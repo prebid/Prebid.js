@@ -90,7 +90,7 @@ pbjs.setConfig({
 | :---------------------------------- | :------- | :------- | :------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`                              | String   | Yes      |         | The name of the module, which is `NeuwoRTDModule`.                                                                                                                                                                                                                                                                                                                         |
 | `params`                            | Object   | Yes      |         | Container for module-specific parameters.                                                                                                                                                                                                                                                                                                                                  |
-| `params.neuwoApiUrl`                | String   | Yes      |         | The endpoint URL for the Neuwo Edge API.                                                                                                                                                                                                                                                                                                                                   |
+| `params.neuwoApiUrl`                | String   | Yes      |         | The Neuwo Edge API endpoint URL: an absolute URL whose path ends in `/edge/v1/iab`. Other URLs log a warning.                                                                                                                                                                                                                                                              |
 | `params.neuwoApiToken`              | String   | Yes      |         | Your unique API token provided by Neuwo.                                                                                                                                                                                                                                                                                                                                   |
 | `params.iabContentTaxonomyVersion`  | String   | No       | `'2.2'` | Specifies the version of the IAB Content Taxonomy to be used. Supported values: `'1.0'`, `'2.2'`, `'3.0'`.                                                                                                                                                                                                                                                                 |
 | `params.enableCache`                | Boolean  | No       | `true`  | If `true`, caches API responses to avoid redundant requests for the same page during the session. Set to `false` to disable caching and make a fresh API call on every bid request.                                                                                                                                                                                        |
@@ -319,13 +319,13 @@ npm ci
 You can run a local development server with the Neuwo module and a test bid adapter using the following command:
 
 ```bash
-npx gulp serve --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
+npx gulp serve --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
 ```
 
 For a faster build without tests:
 
 ```bash
-npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
+npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
 ```
 
 After starting the server, you can access the example page at:
@@ -352,7 +352,7 @@ npx eslint 'modules/neuwoRtdProvider.js' --cache --cache-strategy content
 To run the module-specific tests:
 
 ```bash
-npx gulp test-only --modules=rtdModule,neuwoRtdProvider,msftBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
+npx gulp test-only --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
 ```
 
 Skip building, if the project has already been built:
@@ -388,4 +388,4 @@ npx gulp build --modules=rtdModule,neuwoRtdProvider
 
 This command creates optimised, minified code typically used on websites.
 
-> Version **2.2.6**
+> Version **3.0.0**

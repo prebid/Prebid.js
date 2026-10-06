@@ -1,5 +1,6 @@
 import * as neuwo from "modules/neuwoRtdProvider";
 import * as refererDetection from "src/refererDetection.js";
+import * as utils from "src/utils.js";
 import { server } from "test/mocks/xhr.js";
 
 const NEUWO_API_URL = "https://edge.neuwo.ai/api/aitopics/edge/v1/iab";
@@ -102,80 +103,6 @@ function getNeuwoApiResponse() {
   };
 }
 
-// ============================================================================
-// V1 API Constants and Mocks
-// ============================================================================
-
-const NEUWO_API_URL_V1 = "https://api.url.neuwo.ai/edge/GetAiTopics";
-const IAB_CONTENT_TAXONOMY_VERSION_V1 = "3.0";
-
-// Legacy V1 API config (for backward compatibility tests)
-const configV1 = () => ({
-  params: {
-    neuwoApiUrl: NEUWO_API_URL_V1,
-    neuwoApiToken: NEUWO_API_TOKEN,
-    iabContentTaxonomyVersion: IAB_CONTENT_TAXONOMY_VERSION_V1,
-  },
-});
-
-/**
- * V1 API Response Mock
- * Returns legacy format with marketing_categories structure
- * Field names: ID, label, relevance (capital letters)
- */
-function getNeuwoApiResponseV1() {
-  return {
-    brand_safety: {
-      BS_score: "1.0",
-      BS_indication: "yes",
-    },
-    marketing_categories: {
-      iab_tier_1: [
-        {
-          ID: "274",
-          label: "Home & Garden",
-          relevance: "0.47",
-        },
-      ],
-      iab_tier_2: [
-        {
-          ID: "216",
-          label: "Cooking",
-          relevance: "0.41",
-        },
-      ],
-      iab_tier_3: [],
-      iab_audience_tier_3: [
-        {
-          ID: "49",
-          label: "Demographic | Gender | Female |",
-          relevance: "0.9923",
-        },
-      ],
-      iab_audience_tier_4: [
-        {
-          ID: "127",
-          label: "Demographic | Household Data | 1 Child |",
-          relevance: "0.9673",
-        },
-      ],
-      iab_audience_tier_5: [
-        {
-          ID: "98",
-          label: "Demographic | Household Data | Parents with Children |",
-          relevance: "0.9066",
-        },
-      ],
-    },
-    smart_tags: [
-      {
-        ID: "123",
-        name: "animals-group",
-      },
-    ],
-  };
-}
-
 /**
  * Object generator, like above, written using alternative techniques
  * @returns object with predefined (expected) bidsConfig fields
@@ -230,6 +157,60 @@ describe("neuwoRtdModule", function () {
         neuwo.neuwoRtdModule.init(incompleteConfig),
         "should fail initialization if neuwoApiToken is not set"
       ).to.be.false;
+    });
+
+    describe("endpoint URL check", function () {
+      let logWarnStub;
+
+      beforeEach(function () {
+        logWarnStub = sinon.stub(utils, "logWarn");
+      });
+
+      afterEach(function () {
+        logWarnStub.restore();
+      });
+
+      function initWithUrl(neuwoApiUrl) {
+        const conf = config();
+        conf.params.neuwoApiUrl = neuwoApiUrl;
+        return neuwo.neuwoRtdModule.init(conf);
+      }
+
+      function expectEndpointWarning() {
+        expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+        expect(logWarnStub.firstCall.args[0]).to.equal("NeuwoRTDModule");
+        expect(logWarnStub.firstCall.args[2]).to.match(/problem with the Neuwo API URL/);
+      }
+
+      it("should not warn for an /edge/v1/iab URL", function () {
+        expect(initWithUrl("https://edge.neuwo.ai/api/aitopics/edge/v1/iab")).to.be.true;
+        expect(logWarnStub.called, "should not warn").to.be.false;
+      });
+
+      it("should not warn for an /edge/v1/iab URL with a trailing slash", function () {
+        expect(initWithUrl("https://edge.neuwo.ai/api/aitopics/edge/v1/iab/")).to.be.true;
+        expect(logWarnStub.called, "should not warn").to.be.false;
+      });
+
+      it("should not warn for an /edge/v1/iab URL with query parameters", function () {
+        expect(initWithUrl("https://edge.neuwo.ai/api/aitopics/edge/v1/iab?environment=production")).to.be.true;
+        expect(logWarnStub.called, "should not warn").to.be.false;
+      });
+
+      it("should warn but still initialise when the URL has another path", function () {
+        expect(initWithUrl("https://proxy.example.com/neuwo")).to.be.true;
+        expectEndpointWarning();
+      });
+
+      it("should warn when /edge/v1/iab appears only in the query string", function () {
+        expect(initWithUrl("https://proxy.example.com/api?redirect=/edge/v1/iab")).to.be.true;
+        expectEndpointWarning();
+      });
+
+      it("should warn but still initialise when the URL is not absolute", function () {
+        expect(initWithUrl("/api/aitopics/edge/v1/iab")).to.be.true;
+        expectEndpointWarning();
+      });
     });
   });
 
@@ -1367,6 +1348,32 @@ describe("neuwoRtdModule", function () {
       );
     });
 
+    it("should request IAB Content Taxonomy 2.2 when iabContentTaxonomyVersion is not set", function () {
+      const bidsConfig = bidsConfiglike();
+      const conf = config();
+      delete conf.params.iabContentTaxonomyVersion;
+      conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php";
+
+      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
+      const request = server.requests[0];
+
+      expect(request.url, "should request segtax 6 by default").to.include("iabVersions=6");
+      expect(request.url, "should not send an undefined segtax").to.not.include("iabVersions=undefined");
+    });
+
+    it("should fall back to IAB Content Taxonomy 2.2 when iabContentTaxonomyVersion is unknown", function () {
+      const bidsConfig = bidsConfiglike();
+      const conf = config();
+      conf.params.iabContentTaxonomyVersion = "invalid-version";
+      conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php";
+
+      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
+      const request = server.requests[0];
+
+      expect(request.url, "should request segtax 6 for an unknown version").to.include("iabVersions=6");
+      expect(request.url, "should not send an undefined segtax").to.not.include("iabVersions=undefined");
+    });
+
     describe("when using IAB Content Taxonomy 2.2 (API default)", function () {
       it("should correctly structure the bids object after a successful API response", function () {
         const apiResponse = getNeuwoApiResponse();
@@ -2295,35 +2302,58 @@ describe("neuwoRtdModule", function () {
       expect(contentData.name, "Should successfully process response").to.equal(neuwo.DATA_PROVIDER);
     });
 
-    it("should treat a legacy URL with /v1/iab in query params as a legacy endpoint", function () {
+    it("should request IAB taxonomies and send filter params whatever the URL path", function () {
       const bidsConfig = bidsConfiglike();
       const conf = config();
-      // Proxy URL where /v1/iab appears in query params, not the path
-      conf.params.neuwoApiUrl = "https://proxy.example.com/api?redirect=/v1/iab";
+      conf.params.neuwoApiUrl = "https://proxy.example.com/neuwo";
       conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php";
+      conf.params.iabTaxonomyFilters = { ContentTier1: { limit: 3 } };
 
       neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
       const request = server.requests[0];
 
-      // Legacy endpoints should NOT include iabVersions params
-      expect(request.url, "should not include iabVersions for legacy endpoint").to.not.include("iabVersions=");
-      // Should still include token and url params
-      expect(request.url, "should include token param").to.include("token=");
-      expect(request.url, "should include url param").to.include("url=");
+      expect(request.url, "should start with the configured URL").to.match(/^https:\/\/proxy\.example\.com\/neuwo\?/);
+      expect(request.url, "should request the content taxonomy").to.include("iabVersions=6");
+      expect(request.url, "should request the audience taxonomy").to.include("iabVersions=4");
+      expect(request.url, "should send the filter params").to.include("filter_6_1_limit=3");
     });
 
-    it("should detect /v1/iab endpoint from a malformed URL using fallback parsing", function () {
+    it("should inject nothing and still call back when the response has an unexpected shape", function (done) {
       const bidsConfig = bidsConfiglike();
       const conf = config();
-      // Malformed URL that causes new URL() to throw, but has /v1/iab in path
-      conf.params.neuwoApiUrl = "/v1/iab";
-      conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php";
+      conf.params.websiteToAnalyseUrl = "https://publisher.works/unexpected-shape";
 
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
+      neuwo.getBidRequestData(bidsConfig, () => {
+        expect(bidsConfig.ortb2Fragments.global.site, "should not inject site data").to.be.undefined;
+        expect(bidsConfig.ortb2Fragments.global.user, "should not inject user data").to.be.undefined;
+        done();
+      }, conf, "consent data");
 
-      // Fallback parser should detect /v1/iab in path portion and treat as IAB endpoint
-      expect(request.url, "should include iabVersions for IAB endpoint").to.include("iabVersions=");
+      server.requests[0].respond(
+        200,
+        { "Content-Type": "application/json; encoding=UTF-8" },
+        JSON.stringify({ categories: [] })
+      );
+    });
+
+    it("should not share a cached response between different iabTaxonomyFilters", function () {
+      const conf1 = config();
+      conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
+      conf1.params.iabTaxonomyFilters = { ContentTier1: { limit: 1 } };
+      const conf2 = config();
+      conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
+      conf2.params.iabTaxonomyFilters = { ContentTier1: { limit: 5 } };
+
+      neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf1, "consent data");
+      server.requests[0].respond(
+        200,
+        { "Content-Type": "application/json; encoding=UTF-8" },
+        JSON.stringify(getNeuwoApiResponse())
+      );
+      neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf2, "consent data");
+
+      expect(server.requests.length, "should make a second request for different filters").to.equal(2);
+      expect(server.requests[1].url).to.include("filter_6_1_limit=5");
     });
   });
 
@@ -3040,983 +3070,6 @@ describe("neuwoRtdModule", function () {
             encodeURIComponent(originalUrl)
           );
         });
-      });
-    });
-  });
-
-  // V1 API Format Tests
-  // These tests use the legacy V1 API response format with marketing_categories structure.
-  // V1 API uses GET requests and returns: { marketing_categories: { iab_tier_1: [], iab_tier_2: [], etc. } }
-  // Field names in V1: ID, label, relevance (capital letters)
-  describe("V1 API", function () {
-    describe("getBidRequestData", function () {
-      describe("when using IAB Content Taxonomy 3.0", function () {
-        it("should correctly structure the bids object after a successful API response", function () {
-          const apiResponse = getNeuwoApiResponseV1();
-          const bidsConfig = bidsConfiglike();
-          const conf = configV1();
-          // control xhr api request target for testing
-          conf.params.websiteToAnalyseUrl =
-            "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          expect(request.url, "The request URL should be a string").to.be.a("string");
-          expect(request.url, "The request URL should include the public API token").to.include(
-            conf.params.neuwoApiToken
-          );
-          expect(request.url, "The request URL should include the encoded website URL").to.include(
-            encodeURIComponent(conf.params.websiteToAnalyseUrl)
-          );
-          expect(request.url, "The request URL should include the product identifier").to.include(
-            "_neuwo_prod=PrebidModule"
-          );
-          expect(request.url, "V1 API should NOT include iabVersions parameter").to.not.include(
-            "iabVersions"
-          );
-
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-
-          const contentData = bidsConfig.ortb2Fragments.global.site.content.data[0];
-          expect(contentData.name, "The data provider name should be correctly set").to.equal(
-            neuwo.DATA_PROVIDER
-          );
-          expect(
-            contentData.ext.segtax,
-            "The segtax value should correspond to IAB Content Taxonomy 3.0"
-          ).to.equal(7);
-          expect(
-            contentData.segment[0].id,
-            "The first segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_tier_1[0].ID);
-          expect(
-            contentData.segment[1].id,
-            "The second segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_tier_2[0].ID);
-        });
-      });
-
-      describe("when using IAB Audience Taxonomy 1.1", function () {
-        it("should correctly structure the bids object after a successful API response", function () {
-          const apiResponse = getNeuwoApiResponseV1();
-          const bidsConfig = bidsConfiglike();
-          const conf = configV1();
-          // control xhr api request target for testing
-          conf.params.websiteToAnalyseUrl =
-            "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          expect(request.url, "The request URL should be a string").to.be.a("string");
-          expect(request.url, "The request URL should include the public API token").to.include(
-            conf.params.neuwoApiToken
-          );
-          expect(request.url, "The request URL should include the encoded website URL").to.include(
-            encodeURIComponent(conf.params.websiteToAnalyseUrl)
-          );
-
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-          const userData = bidsConfig.ortb2Fragments.global.user.data[0];
-          expect(userData.name, "The data provider name should be correctly set").to.equal(
-            neuwo.DATA_PROVIDER
-          );
-          expect(
-            userData.ext.segtax,
-            "The segtax value should correspond to IAB Audience Taxonomy 1.1"
-          ).to.equal(4);
-          expect(
-            userData.segment[0].id,
-            "The first segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_audience_tier_3[0].ID);
-          expect(
-            userData.segment[1].id,
-            "The second segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_audience_tier_4[0].ID);
-        });
-      });
-
-      describe("edge cases", function () {
-        it("should not inject data if 'marketing_categories' is missing from the successful API response", function () {
-          const apiResponse = { brand_safety: { BS_score: "1.0" } }; // Missing marketing_categories
-          const bidsConfig = bidsConfiglike();
-          const bidsConfigCopy = bidsConfiglike();
-          const conf = configV1();
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-
-          // After a successful response with missing data, the global ortb2 fragments should remain empty
-          // as the data injection logic checks for marketing_categories in V1 format
-          expect(
-            bidsConfig.ortb2Fragments.global,
-            "The global ORTB fragments should remain empty"
-          ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
-        });
-
-        it("should handle response with missing marketing_categories", function (done) {
-          const bidsConfig = bidsConfiglike();
-          const conf = configV1();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=no-categories";
-
-          neuwo.getBidRequestData(bidsConfig, () => {
-            // Callback should still be called even without marketing_categories
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-            expect(contentData, "No data should be injected without marketing_categories").to.be.undefined;
-            done();
-          }, conf, "consent data");
-
-          const request = server.requests[0];
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify({ brand_safety: { BS_score: "1.0" } }) // Missing marketing_categories
-          );
-        });
-      });
-    });
-
-    describe("with iabTaxonomyFilters (client-side filtering)", function () {
-      it("should work without filtering when no iabTaxonomyFilters provided", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-
-        neuwo.getBidRequestData(
-          bidsConfig,
-          () => {
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-            const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-
-            expect(contentData, "should have content data").to.exist;
-            expect(contentData.segment, "should have unfiltered content segments").to.have.lengthOf(2);
-            expect(userData, "should have user data").to.exist;
-            expect(userData.segment, "should have unfiltered audience segments").to.have.lengthOf(3);
-            done();
-          },
-          conf,
-          "consent data"
-        );
-
-        const request = server.requests[0];
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
-      });
-
-      it("should apply client-side filtering when iabTaxonomyFilters are provided", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.iabTaxonomyFilters = {
-          ContentTier1: { limit: 1, threshold: 0.4 },
-          AudienceTier3: { limit: 1, threshold: 0.9 }
-        };
-
-        neuwo.getBidRequestData(
-          bidsConfig,
-          () => {
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-            const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-
-            expect(contentData, "should have content data").to.exist;
-            expect(contentData.segment, "should have filtered content segments").to.have.lengthOf(2);
-
-            // Check that tier 1 was limited to 1
-            const tier1Items = contentData.segment.filter(s => s.id === "274");
-            expect(tier1Items, "should have only 1 tier 1 item").to.have.lengthOf(1);
-
-            expect(userData, "should have user data").to.exist;
-            // Audience tier 3 should be filtered to 1, but tiers 4 and 5 should remain
-            expect(userData.segment, "should have filtered audience segments").to.have.lengthOf(3);
-
-            done();
-          },
-          conf,
-          "consent data"
-        );
-
-        const request = server.requests[0];
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
-      });
-
-      it("should apply strict client-side filtering that removes all low-relevance items", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.iabTaxonomyFilters = {
-          ContentTier1: { threshold: 0.9 }, // Only keep items with 90%+ relevance
-          ContentTier2: { threshold: 0.9 },
-          AudienceTier4: { threshold: 0.99 },
-          AudienceTier5: { threshold: 0.99 }
-        };
-
-        neuwo.getBidRequestData(
-          bidsConfig,
-          () => {
-            // Tier 1 has 0.47, Tier 2 has 0.41 - both below 0.9 threshold
-            // All content segments are filtered out, so content data should not be injected
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-            expect(contentData, "should not inject content data when all segments filtered out").to.be.undefined;
-
-            const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-            expect(userData, "should have user data").to.exist;
-            // Tier 3 has 0.9923 (passes), Tier 4 has 0.9673 (fails), Tier 5 has 0.9066 (fails)
-            expect(userData.segment, "should have only 1 audience segment").to.have.lengthOf(1);
-
-            done();
-          },
-          conf,
-          "consent data"
-        );
-
-        const request = server.requests[0];
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
-      });
-
-      it("should handle client-side filtering with cached response", function (done) {
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = configV1();
-        conf.params.iabTaxonomyFilters = {
-          ContentTier1: { limit: 1 }
-        };
-
-        // First request
-        neuwo.getBidRequestData(
-          bidsConfig1,
-          () => {
-          // Second request (should use cache)
-            neuwo.getBidRequestData(
-              bidsConfig2,
-              () => {
-                const contentData = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-                expect(contentData, "should have content data from cache").to.exist;
-                expect(contentData.segment, "should apply filtering to cached response").to.have.lengthOf(2);
-                done();
-              },
-              conf,
-              "consent data"
-            );
-          },
-          conf,
-          "consent data"
-        );
-
-        const request = server.requests[0];
-        expect(server.requests, "should only make one API request").to.have.lengthOf(1);
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
-      });
-    });
-
-    describe("OpenRTB 2.5 category fields (V1 API compatibility)", function () {
-      it("should not include iabVersions parameter with legacy API", function () {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.enableOrtb25Fields = true;
-
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-
-        const request = server.requests[0];
-        expect(request.url, "should not include iabVersions parameter").to.not.include("iabVersions");
-      });
-
-      it("should not inject category fields with legacy API", function () {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.enableOrtb25Fields = true;
-
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-        const request = server.requests[0];
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(getNeuwoApiResponseV1())
-        );
-
-        const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-        expect(siteCat, "should not have site.cat with legacy API").to.be.undefined;
-      });
-    });
-
-    describe("filterIabTaxonomyTier", function () {
-      it("should return original array when no filter is provided", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, {});
-        expect(result, "should return all items when no filter is provided").to.have.lengthOf(3);
-      });
-
-      it("should return original array when filter is empty", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies);
-        expect(result, "should return all items when no filter parameter").to.have.lengthOf(2);
-      });
-
-      it("should filter by threshold only", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "4", label: "Category 4", relevance: "0.1" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.4 });
-        expect(result, "should filter out items below threshold").to.have.lengthOf(2);
-        expect(result[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result[1].ID, "should keep second highest relevance item").to.equal("2");
-      });
-
-      it("should limit by count only", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "4", label: "Category 4", relevance: "0.1" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 2 });
-        expect(result, "should limit to specified count").to.have.lengthOf(2);
-        expect(result[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result[1].ID, "should keep second highest relevance item").to.equal("2");
-      });
-
-      it("should return empty array when limit is 0", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 0 });
-        expect(result, "limit 0 should suppress the tier entirely").to.be.an("array").that.is.empty;
-      });
-
-      it("should apply both threshold and limit", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.9" },
-          { ID: "2", label: "Category 2", relevance: "0.7" },
-          { ID: "3", label: "Category 3", relevance: "0.6" },
-          { ID: "4", label: "Category 4", relevance: "0.5" },
-          { ID: "5", label: "Category 5", relevance: "0.2" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.5, limit: 2 });
-        expect(result, "should apply both threshold and limit").to.have.lengthOf(2);
-        expect(result[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result[1].ID, "should keep second highest relevance item").to.equal("2");
-      });
-
-      it("should preserve original order when filter is empty", function () {
-        const taxonomies = [
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, {});
-        expect(result[0].ID, "first item should keep original position").to.equal("3");
-        expect(result[1].ID, "second item should keep original position").to.equal("1");
-        expect(result[2].ID, "third item should keep original position").to.equal("2");
-      });
-
-      it("should sort by relevance descending only when limit is set", function () {
-        const taxonomies = [
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 2 });
-        expect(result).to.have.lengthOf(2);
-        expect(result[0].ID, "first item should have highest relevance").to.equal("1");
-        expect(result[1].ID, "second item should have second highest relevance").to.equal("2");
-      });
-
-      it("should not sort when only threshold is set", function () {
-        const taxonomies = [
-          { ID: "3", label: "Category 3", relevance: "0.6" },
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.2" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.5 });
-        expect(result).to.have.lengthOf(2);
-        expect(result[0].ID, "should preserve original order after threshold filter").to.equal("3");
-        expect(result[1].ID, "should preserve original order after threshold filter").to.equal("1");
-      });
-
-      it("should handle empty array", function () {
-        const result = neuwo.filterIabTaxonomyTier([], { threshold: 0.5, limit: 2 });
-        expect(result, "should return empty array for empty input").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle null input", function () {
-        const result = neuwo.filterIabTaxonomyTier(null, { threshold: 0.5 });
-        expect(result, "should return empty array for null input").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle undefined input", function () {
-        const result = neuwo.filterIabTaxonomyTier(undefined, { threshold: 0.5 });
-        expect(result, "should return empty array for undefined input").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle items with missing relevance", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2" },
-          { ID: "3", label: "Category 3", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.3 });
-        expect(result, "should handle missing relevance").to.have.lengthOf(2);
-      });
-
-      it("should not mutate original array", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" }
-        ];
-        const original = [...taxonomies];
-        neuwo.filterIabTaxonomyTier(taxonomies, { limit: 1 });
-        expect(taxonomies, "should not mutate original array").to.deep.equal(original);
-      });
-
-      it("should sort items with undefined/null relevance to the end", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2" }, // missing relevance
-          { ID: "3", label: "Category 3", relevance: null },
-          { ID: "4", label: "Category 4", relevance: undefined },
-          { ID: "5", label: "Category 5", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 5 });
-        expect(result, "should return all items").to.have.lengthOf(5);
-        expect(result[0].ID, "should have highest relevance first").to.equal("1");
-        expect(result[1].ID, "should have second highest relevance").to.equal("5");
-        // Items with missing/null/undefined relevance should be sorted to the end
-        const lastThreeIds = [result[2].ID, result[3].ID, result[4].ID].sort();
-        expect(lastThreeIds, "items with no relevance should be at the end").to.deep.equal(["2", "3", "4"]);
-      });
-    });
-
-    describe("filterIabTaxonomies", function () {
-      function getTestMarketingCategories() {
-        return {
-          iab_tier_1: [
-            { ID: "1", label: "Cat 1", relevance: "0.9" },
-            { ID: "2", label: "Cat 2", relevance: "0.7" },
-            { ID: "3", label: "Cat 3", relevance: "0.5" }
-          ],
-          iab_tier_2: [
-            { ID: "4", label: "Cat 4", relevance: "0.8" },
-            { ID: "5", label: "Cat 5", relevance: "0.6" }
-          ],
-          iab_audience_tier_3: [
-            { ID: "6", label: "Aud 1", relevance: "0.95" },
-            { ID: "7", label: "Aud 2", relevance: "0.85" },
-            { ID: "8", label: "Aud 3", relevance: "0.75" }
-          ]
-        };
-      }
-
-      it("should return original data when no filters provided", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const result = neuwo.filterIabTaxonomies(marketingCategories, {});
-        expect(result.iab_tier_1, "should return all tier 1 items").to.have.lengthOf(3);
-        expect(result.iab_tier_2, "should return all tier 2 items").to.have.lengthOf(2);
-        expect(result.iab_audience_tier_3, "should return all audience tier 3 items").to.have.lengthOf(3);
-      });
-
-      it("should return original data when filters parameter is undefined", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const result = neuwo.filterIabTaxonomies(marketingCategories);
-        expect(result.iab_tier_1, "should return all tier 1 items").to.have.lengthOf(3);
-      });
-
-      it("should filter ContentTier1 correctly", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const filters = {
-          ContentTier1: { limit: 1, threshold: 0.8 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "should filter tier 1").to.have.lengthOf(1);
-        expect(result.iab_tier_1[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result.iab_tier_2, "should not filter tier 2").to.have.lengthOf(2);
-      });
-
-      it("should filter multiple tiers independently", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const filters = {
-          ContentTier1: { limit: 2, threshold: 0.6 },
-          ContentTier2: { limit: 1, threshold: 0.7 },
-          AudienceTier3: { limit: 2, threshold: 0.8 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "should filter tier 1 to 2 items").to.have.lengthOf(2);
-        expect(result.iab_tier_2, "should filter tier 2 to 1 item").to.have.lengthOf(1);
-        expect(result.iab_tier_2[0].ID, "tier 2 should keep highest item").to.equal("4");
-        expect(result.iab_audience_tier_3, "should filter audience tier 3 to 2 items").to.have.lengthOf(2);
-      });
-
-      it("should handle tier with no matching config", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const filters = {
-          ContentTier1: { limit: 1 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "should filter configured tier").to.have.lengthOf(1);
-        expect(result.iab_tier_2, "should keep all items in non-configured tier").to.have.lengthOf(2);
-      });
-
-      it("should preserve non-array tier data", function () {
-        const marketingCategories = {
-          iab_tier_1: [{ ID: "1", label: "Cat 1", relevance: "0.9" }],
-          some_other_field: "string value",
-          another_field: 123
-        };
-        const filters = {
-          ContentTier1: { limit: 1 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.some_other_field, "should preserve string field").to.equal("string value");
-        expect(result.another_field, "should preserve number field").to.equal(123);
-      });
-
-      it("should handle null marketingCategories", function () {
-        const result = neuwo.filterIabTaxonomies(null, { ContentTier1: { limit: 1 } });
-        expect(result, "should return null for null input").to.be.null;
-      });
-
-      it("should handle undefined marketingCategories", function () {
-        const result = neuwo.filterIabTaxonomies(undefined, { ContentTier1: { limit: 1 } });
-        expect(result, "should return undefined for undefined input").to.be.undefined;
-      });
-
-      it("should handle all tier configurations", function () {
-        const marketingCategories = {
-          iab_tier_1: [
-            { ID: "1", label: "C1", relevance: "0.9" },
-            { ID: "2", label: "C2", relevance: "0.5" }
-          ],
-          iab_tier_2: [
-            { ID: "3", label: "C3", relevance: "0.8" },
-            { ID: "4", label: "C4", relevance: "0.4" }
-          ],
-          iab_tier_3: [
-            { ID: "5", label: "C5", relevance: "0.7" },
-            { ID: "6", label: "C6", relevance: "0.3" }
-          ],
-          iab_audience_tier_3: [
-            { ID: "7", label: "A1", relevance: "0.95" },
-            { ID: "8", label: "A2", relevance: "0.45" }
-          ],
-          iab_audience_tier_4: [
-            { ID: "9", label: "A3", relevance: "0.85" },
-            { ID: "10", label: "A4", relevance: "0.35" }
-          ],
-          iab_audience_tier_5: [
-            { ID: "11", label: "A5", relevance: "0.75" },
-            { ID: "12", label: "A6", relevance: "0.25" }
-          ]
-        };
-        const filters = {
-          ContentTier1: { limit: 1, threshold: 0.8 },
-          ContentTier2: { limit: 1, threshold: 0.7 },
-          ContentTier3: { limit: 1, threshold: 0.6 },
-          AudienceTier3: { limit: 1, threshold: 0.9 },
-          AudienceTier4: { limit: 1, threshold: 0.8 },
-          AudienceTier5: { limit: 1, threshold: 0.7 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "ContentTier1 filtered").to.have.lengthOf(1);
-        expect(result.iab_tier_2, "ContentTier2 filtered").to.have.lengthOf(1);
-        expect(result.iab_tier_3, "ContentTier3 filtered").to.have.lengthOf(1);
-        expect(result.iab_audience_tier_3, "AudienceTier3 filtered").to.have.lengthOf(1);
-        expect(result.iab_audience_tier_4, "AudienceTier4 filtered").to.have.lengthOf(1);
-        expect(result.iab_audience_tier_5, "AudienceTier5 filtered").to.have.lengthOf(1);
-      });
-    });
-
-    describe("transformSegmentsV1ToV2", function () {
-      it("should transform V1 segment format to V2 format", function () {
-        const v1Segments = [
-          { ID: "274", label: "Home & Garden", relevance: "0.47" },
-          { ID: "216", label: "Cooking", relevance: "0.41" }
-        ];
-        const result = neuwo.transformSegmentsV1ToV2(v1Segments);
-
-        expect(result, "should return array with same length").to.have.lengthOf(2);
-        expect(result[0], "first segment should have id property").to.have.property("id", "274");
-        expect(result[0], "first segment should have name property").to.have.property("name", "Home & Garden");
-        expect(result[0], "first segment should have relevance property").to.have.property("relevance", "0.47");
-        expect(result[1], "second segment should have id property").to.have.property("id", "216");
-        expect(result[1], "second segment should have name property").to.have.property("name", "Cooking");
-        expect(result[1], "second segment should have relevance property").to.have.property("relevance", "0.41");
-      });
-
-      it("should handle empty array", function () {
-        const result = neuwo.transformSegmentsV1ToV2([]);
-        expect(result, "should return empty array").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle null input", function () {
-        const result = neuwo.transformSegmentsV1ToV2(null);
-        expect(result, "should return empty array for null").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle undefined input", function () {
-        const result = neuwo.transformSegmentsV1ToV2(undefined);
-        expect(result, "should return empty array for undefined").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle non-array input", function () {
-        const result = neuwo.transformSegmentsV1ToV2("not an array");
-        expect(result, "should return empty array for non-array").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle segments with missing properties", function () {
-        const v1Segments = [
-          { ID: "274", label: "Home & Garden" }, // missing relevance
-          { ID: "216", relevance: "0.41" }, // missing label
-          { label: "Test", relevance: "0.5" } // missing ID
-        ];
-        const result = neuwo.transformSegmentsV1ToV2(v1Segments);
-
-        expect(result, "should return array with same length").to.have.lengthOf(3);
-        expect(result[0].id, "should handle missing relevance").to.equal("274");
-        expect(result[0].relevance, "should set undefined for missing relevance").to.be.undefined;
-        expect(result[1].name, "should set undefined for missing label").to.be.undefined;
-        expect(result[2].id, "should set undefined for missing ID").to.be.undefined;
-      });
-
-      it("should preserve all properties from V1 format", function () {
-        const v1Segments = [
-          { ID: "49", label: "Female", relevance: "0.9923" }
-        ];
-        const result = neuwo.transformSegmentsV1ToV2(v1Segments);
-
-        expect(result[0], "should only have id, name, and relevance properties").to.have.all.keys("id", "name", "relevance");
-      });
-    });
-
-    describe("transformV1ResponseToV2", function () {
-      it("should transform complete V1 response to V2 format", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }],
-            iab_tier_2: [{ ID: "216", label: "Cooking", relevance: "0.41" }],
-            iab_tier_3: [{ ID: "388", label: "Recipes", relevance: "0.35" }],
-            iab_audience_tier_3: [{ ID: "49", label: "Female", relevance: "0.9923" }],
-            iab_audience_tier_4: [{ ID: "431", label: "Age 25-34", relevance: "0.9673" }],
-            iab_audience_tier_5: [{ ID: "98", label: "Interest: Cooking", relevance: "0.9066" }]
-          }
-        };
-        const contentSegtax = 7; // IAB Content Taxonomy 3.0
-        const result = neuwo.transformV1ResponseToV2(v1Response, contentSegtax);
-
-        expect(result, "should have content segtax key").to.have.property("7");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["7"], "content segtax should have all tiers").to.have.all.keys("1", "2", "3");
-        expect(result["4"], "audience segtax should have all tiers").to.have.all.keys("3", "4", "5");
-        expect(result["7"]["1"][0], "content tier 1 should be transformed").to.deep.equal({
-          id: "274",
-          name: "Home & Garden",
-          relevance: "0.47"
-        });
-        expect(result["4"]["3"][0], "audience tier 3 should be transformed").to.deep.equal({
-          id: "49",
-          name: "Female",
-          relevance: "0.9923"
-        });
-      });
-
-      it("should handle different content segtax values", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }]
-          }
-        };
-
-        // Test with segtax 6 (IAB 2.2)
-        const result6 = neuwo.transformV1ResponseToV2(v1Response, 6);
-        expect(result6, "should use segtax 6 for content").to.have.property("6");
-        expect(result6["6"], "should have tier 1").to.have.property("1");
-
-        // Test with segtax 1 (IAB 1.0)
-        const result1 = neuwo.transformV1ResponseToV2(v1Response, 1);
-        expect(result1, "should use segtax 1 for content").to.have.property("1");
-        expect(result1["1"], "should have tier 1").to.have.property("1");
-      });
-
-      it("should handle missing marketing_categories", function () {
-        const v1Response = {};
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result, "should have content segtax key").to.have.property("6");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["6"], "content segtax should be empty object").to.deep.equal({});
-        expect(result["4"], "audience segtax should be empty object").to.deep.equal({});
-      });
-
-      it("should handle null v1Response", function () {
-        const result = neuwo.transformV1ResponseToV2(null, 6);
-
-        expect(result, "should have content segtax key").to.have.property("6");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["6"], "content segtax should be empty object").to.deep.equal({});
-        expect(result["4"], "audience segtax should be empty object").to.deep.equal({});
-      });
-
-      it("should handle undefined v1Response", function () {
-        const result = neuwo.transformV1ResponseToV2(undefined, 6);
-
-        expect(result, "should have content segtax key").to.have.property("6");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["6"], "content segtax should be empty object").to.deep.equal({});
-        expect(result["4"], "audience segtax should be empty object").to.deep.equal({});
-      });
-
-      it("should handle partial V1 response with only content tiers", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }],
-            iab_tier_2: [{ ID: "216", label: "Cooking", relevance: "0.41" }]
-            // No tier 3, no audience tiers
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result["6"], "should have only tier 1 and 2").to.have.all.keys("1", "2");
-        expect(result["6"], "should not have tier 3").to.not.have.property("3");
-        expect(result["4"], "audience segtax should be empty").to.deep.equal({});
-      });
-
-      it("should handle partial V1 response with only audience tiers", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_audience_tier_3: [{ ID: "49", label: "Female", relevance: "0.9923" }],
-            iab_audience_tier_4: [{ ID: "431", label: "Age 25-34", relevance: "0.9673" }]
-            // No content tiers
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result["6"], "content segtax should be empty").to.deep.equal({});
-        expect(result["4"], "should have tier 3 and 4").to.have.all.keys("3", "4");
-        expect(result["4"], "should not have tier 5").to.not.have.property("5");
-      });
-
-      it("should handle empty arrays in V1 response", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [],
-            iab_tier_2: [],
-            iab_audience_tier_3: []
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result["6"]["1"], "content tier 1 should be empty array").to.be.an("array").that.is.empty;
-        expect(result["6"]["2"], "content tier 2 should be empty array").to.be.an("array").that.is.empty;
-        expect(result["4"]["3"], "audience tier 3 should be empty array").to.be.an("array").that.is.empty;
-      });
-
-      it("should convert segtax to string keys", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }]
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(Object.keys(result), "segtax keys should be strings").to.include.members(["6", "4"]);
-        expect(typeof Object.keys(result)[0], "key type should be string").to.equal("string");
-      });
-
-      it("should preserve brand_safety and other non-marketing_categories fields", function () {
-        const v1Response = {
-          brand_safety: { BS_score: "1.0" },
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }]
-          },
-          custom_field: "value"
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result, "should not have brand_safety").to.not.have.property("brand_safety");
-        expect(result, "should not have custom_field").to.not.have.property("custom_field");
-        expect(result, "should only have segtax keys").to.have.all.keys("6", "4");
-      });
-    });
-
-    describe("getBidRequestData with caching (legacy cache key isolation)", function () {
-      beforeEach(function () {
-        neuwo.clearCache();
-      });
-
-      it("should not share cache between different iabContentTaxonomyVersion values", function () {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = configV1();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf1.params.enableCache = true;
-        conf1.params.iabContentTaxonomyVersion = "3.0";
-
-        const conf2 = configV1();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf2.params.enableCache = true;
-        conf2.params.iabContentTaxonomyVersion = "2.2";
-
-        // First call with taxonomy 3.0
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf1, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Verify first call has content under segtax 7 (taxonomy 3.0)
-        const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data?.[0];
-        expect(contentData1, "First call should have content data").to.exist;
-        expect(contentData1.ext.segtax, "First call should use segtax 7").to.equal(7);
-
-        // Second call with taxonomy 2.2 - should NOT use cache from taxonomy 3.0
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf2, "consent data");
-        expect(server.requests.length, "Second call should make a new API request for different taxonomy").to.equal(2);
-
-        server.requests[1].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Verify second call has content under segtax 6 (taxonomy 2.2)
-        const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-        expect(contentData2, "Second call should have content data").to.exist;
-        expect(contentData2.ext.segtax, "Second call should use segtax 6").to.equal(6);
-      });
-
-      it("should not share cache between different iabTaxonomyFilters values", function () {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = configV1();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf1.params.enableCache = true;
-        conf1.params.iabTaxonomyFilters = { ContentTier1: { limit: 1 } };
-
-        const conf2 = configV1();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf2.params.enableCache = true;
-        // No filters
-
-        // First call with filters
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf1, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call without filters - should NOT reuse filtered cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf2, "consent data");
-        expect(server.requests.length, "Second call should make a new API request for different filters").to.equal(2);
-      });
-
-      it("should share cache when legacy config is identical", function () {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = configV1();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf.params.enableCache = true;
-
-        // First call
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call with same config - should use cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Second call should use cache for identical config").to.equal(1);
-
-        const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data?.[0];
-        const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-        expect(contentData1, "First call should have content data").to.exist;
-        expect(contentData2, "Second call should have content data from cache").to.exist;
-        expect(contentData1.segment, "Cached data should match original").to.deep.equal(contentData2.segment);
-      });
-
-      it("should not share pending requests between different taxonomy versions", function (done) {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = configV1();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf1.params.enableCache = true;
-        conf1.params.iabContentTaxonomyVersion = "3.0";
-
-        const conf2 = configV1();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf2.params.enableCache = true;
-        conf2.params.iabContentTaxonomyVersion = "2.2";
-
-        let callbackCount = 0;
-        const callback = () => {
-          callbackCount++;
-          if (callbackCount === 2) {
-            try {
-              // Both should have made separate API requests
-              expect(server.requests.length, "Should make two API requests for different taxonomies").to.equal(2);
-
-              const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data?.[0];
-              const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-              expect(contentData1, "First call should have content data").to.exist;
-              expect(contentData2, "Second call should have content data").to.exist;
-              expect(contentData1.ext.segtax, "First call should use segtax 7").to.equal(7);
-              expect(contentData2.ext.segtax, "Second call should use segtax 6").to.equal(6);
-              done();
-            } catch (e) {
-              done(e);
-            }
-          }
-        };
-
-        // Two concurrent calls with different taxonomy versions
-        neuwo.getBidRequestData(bidsConfig1, callback, conf1, "consent data");
-        neuwo.getBidRequestData(bidsConfig2, callback, conf2, "consent data");
-
-        // Should be two separate requests, not shared pending promise
-        expect(server.requests.length, "Should make two separate API requests").to.equal(2);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-        server.requests[1].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
       });
     });
   });
