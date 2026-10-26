@@ -1,6 +1,6 @@
 /**
  * @module neuwoRtdProvider
- * @version 3.1.0
+ * @version 3.2.0
  * @author Grzegorz Malisz
  * @see {project-root-directory}/integrationExamples/gpt/neuwoRtdProvider_example.html for an example/testing page.
  * @see {project-root-directory}/test/spec/modules/neuwoRtdProvider_spec.js for unit tests.
@@ -20,7 +20,7 @@
 
 import { ajax } from "../src/ajax.js";
 import { submodule } from "../src/hook.js";
-import { getRefererInfo } from "../src/refererDetection.js";
+import { detectReferer, getRefererInfo } from "../src/refererDetection.js";
 import {
   deepSetValue,
   logError,
@@ -30,7 +30,7 @@ import {
 } from "../src/utils.js";
 
 const MODULE_NAME = "NeuwoRTDModule";
-const MODULE_VERSION = "3.1.0";
+const MODULE_VERSION = "3.2.0";
 export const DATA_PROVIDER = "www.neuwo.ai";
 
 const ENRICHMENT_GROUP_KEY = "neuwo_rtd_group";
@@ -71,7 +71,8 @@ const IAB_CONTENT_TAXONOMY_MAP = {
 
 /**
  * Validates the configuration and initialises the module.
- * In the enriched group, also starts the Neuwo API call so the first auction does not have to.
+ * Takes the group from the Neuwo page snippet when it set a valid one, otherwise draws it.
+ * In the enriched group, also starts the Neuwo API call, or adopts the snippet's data, so the first auction does not have to.
  *
  * @param {Object} config The module configuration.
  * @param {Object} userConsent The user consent object.
@@ -96,11 +97,15 @@ function init(config, userConsent) {
       params.neuwoApiUrl
     );
   }
-  enrichmentGroup = drawEnrichmentGroup(params.enrichmentShareSettings);
+  const pageGroup = getPageGroup();
+  if (pageGroup) {
+    logInfo(MODULE_NAME, "init():", "Using the group from the page snippet:", pageGroup);
+  }
+  enrichmentGroup = pageGroup || drawEnrichmentGroup(params.enrichmentShareSettings);
   if (enrichmentGroup === ENRICHMENT_GROUPS.ENRICHED) {
-    const apiUrl = buildNeuwoApiUrl(params);
+    const apiUrl = buildNeuwoApiUrl(params, detectReferer(window));
     if (apiUrl) {
-      getCategories(apiUrl);
+      getCategories(apiUrl, pageGroup ? window.neuwoRtd.data : undefined);
     }
   }
   return true;
@@ -197,9 +202,11 @@ export function getTargetingData(adUnitCodes) {
  * Builds the full Neuwo API URL for the page to analyse.
  *
  * @param {Object} params The module configuration parameters, as documented on `getBidRequestData`.
+ * @param {function} [readReferer=getRefererInfo] Returns the referer info whose `page` is analysed; `init()` passes an
+ *   uncached reader so it does not fix the page URL that the rest of Prebid.js reads before a later `pageUrl`.
  * @returns {string|null} The full API URL, or `null` when there is no URL to analyse.
  */
-export function buildNeuwoApiUrl(params) {
+export function buildNeuwoApiUrl(params, readReferer = getRefererInfo) {
   const {
     websiteToAnalyseUrl,
     neuwoApiUrl,
@@ -213,7 +220,7 @@ export function buildNeuwoApiUrl(params) {
     iabTaxonomyFilters,
   } = params;
 
-  const rawUrl = websiteToAnalyseUrl || getRefererInfo().page;
+  const rawUrl = websiteToAnalyseUrl || readReferer().page;
   if (!rawUrl) {
     logError(MODULE_NAME, "buildNeuwoApiUrl():", "No URL available to analyse");
     return null;
@@ -326,6 +333,16 @@ function isValidApiUrl(url) {
   } catch (e) {
     return false;
   }
+}
+
+/**
+ * Returns the enrichment share group set by the Neuwo page snippet in `window.neuwoRtd`, which is only read.
+ *
+ * @returns {string|undefined} `"enriched"` or `"baseline"`, or `undefined` when the snippet set no valid group.
+ */
+function getPageGroup() {
+  const group = window.neuwoRtd?.group;
+  return Object.values(ENRICHMENT_GROUPS).includes(group) ? group : undefined;
 }
 
 /**

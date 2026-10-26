@@ -1344,6 +1344,92 @@ describe("neuwoRtdModule", function () {
           "&_neuwo_prod=PrebidModule&iabVersions=6&iabVersions=4&iabVersions=1"
       );
     });
+
+    it("should build the exact API URL for representative configurations", function () {
+      const API = "https://ctx.neuwo.ai/api/aitopics/edge/v1/iab";
+      const FILTERS = {
+        ContentTier1: { limit: 1 },
+        ContentTier2: { limit: 2 },
+        ContentTier3: { limit: 2 },
+        AudienceTier3: { limit: 2 },
+        AudienceTier4: { limit: 2 },
+        AudienceTier5: { limit: 1 },
+      };
+      const cases = [
+        {
+          params: {
+            neuwoApiUrl: API,
+            neuwoApiToken: "tkn",
+            iabContentTaxonomyVersion: "2.2",
+            enableOrtb25Fields: true,
+            iabTaxonomyFilters: FILTERS,
+            stripAllQueryParams: true,
+          },
+          page: "https://news.example.com/sports/2026/10/22/story/12345?utm_source=x#comments",
+          expected:
+            API +
+            "?token=tkn&url=https%3A%2F%2Fnews.example.com%2Fsports%2F2026%2F10%2F22%2Fstory%2F12345%23comments&_neuwo_prod=PrebidModule&iabVersions=6&iabVersions=4&iabVersions=1&filter_6_1_limit=1&filter_6_2_limit=2&filter_6_3_limit=2&filter_4_3_limit=2&filter_4_4_limit=2&filter_4_5_limit=1&filter_1_1_limit=1&filter_1_2_limit=2",
+        },
+        {
+          params: {
+            neuwoApiUrl: API,
+            neuwoApiToken: "tkn",
+            iabContentTaxonomyVersion: "2.2",
+            enableOrtb25Fields: false,
+            iabTaxonomyFilters: FILTERS,
+            stripAllQueryParams: true,
+          },
+          page: "https://example.com/a?b=1",
+          expected:
+            API +
+            "?token=tkn&url=https%3A%2F%2Fexample.com%2Fa&_neuwo_prod=PrebidModule&iabVersions=6&iabVersions=4&filter_6_1_limit=1&filter_6_2_limit=2&filter_6_3_limit=2&filter_4_3_limit=2&filter_4_4_limit=2&filter_4_5_limit=1",
+        },
+        {
+          params: {
+            neuwoApiUrl: API,
+            neuwoApiToken: "tkn",
+            iabContentTaxonomyVersion: "3.0",
+            enableOrtb25Fields: true,
+            iabTaxonomyFilters: { ContentTier1: { limit: 3, threshold: 0.1 } },
+            stripQueryParams: ["utm_source"],
+            stripFragments: true,
+          },
+          page: "https://example.com/a?utm_source=x&id=7#top",
+          expected:
+            API +
+            "?token=tkn&url=https%3A%2F%2Fexample.com%2Fa%3Fid%3D7&_neuwo_prod=PrebidModule&iabVersions=7&iabVersions=4&iabVersions=1&filter_7_1_limit=3&filter_7_1_threshold=0.1&filter_1_1_limit=3&filter_1_1_threshold=0.1",
+        },
+        {
+          params: {
+            neuwoApiUrl: API + "?x=1",
+            neuwoApiToken: "tkn",
+            websiteToAnalyseUrl: "https://publisher.works/a.php",
+            stripAllQueryParams: true,
+            enableOrtb25Fields: false,
+          },
+          page: "https://ignored.example/",
+          expected:
+            API +
+            "?x=1&token=tkn&url=https%3A%2F%2Fpublisher.works%2Fa.php&_neuwo_prod=PrebidModule&iabVersions=6&iabVersions=4",
+        },
+        {
+          params: {
+            neuwoApiUrl: API,
+            neuwoApiToken: "tkn",
+            enableOrtb25Fields: false,
+            stripQueryParamsForDomains: ["example.com"],
+          },
+          page: "https://news.example.com/a?b=1",
+          expected:
+            API +
+            "?token=tkn&url=https%3A%2F%2Fnews.example.com%2Fa&_neuwo_prod=PrebidModule&iabVersions=6&iabVersions=4",
+        },
+      ];
+
+      cases.forEach(({ params, page, expected }) => {
+        expect(neuwo.buildNeuwoApiUrl(params, () => ({ page }))).to.equal(expected);
+      });
+    });
   });
 
   describe("getBidRequestData", function () {
@@ -3243,13 +3329,26 @@ describe("neuwoRtdModule", function () {
     });
 
     it("should make no call in init when there is no URL to analyse", function () {
-      const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo").returns({ page: "" });
+      const detectRefererStub = sinon.stub(refererDetection, "detectReferer").returns(() => ({ page: "" }));
 
       try {
         expect(neuwo.neuwoRtdModule.init(config()), "init should succeed").to.be.true;
         expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
       } finally {
-        getRefererInfoStub.restore();
+        detectRefererStub.restore();
+      }
+    });
+
+    it("should leave Prebid's shared referer cache alone in init", function () {
+      const getRefererInfoSpy = sinon.spy(refererDetection, "getRefererInfo");
+
+      try {
+        neuwo.neuwoRtdModule.init(config());
+
+        expect(server.requests.length, "init should still call the Neuwo API").to.equal(1);
+        expect(getRefererInfoSpy.called, "a later pageUrl must still reach the rest of Prebid").to.be.false;
+      } finally {
+        getRefererInfoSpy.restore();
       }
     });
 
@@ -3265,9 +3364,12 @@ describe("neuwoRtdModule", function () {
     });
 
     it("should call the API for a new URL after init", function () {
-      const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo");
-      getRefererInfoStub.onFirstCall().returns({ page: "https://publisher.works/a" });
-      getRefererInfoStub.returns({ page: "https://publisher.works/b" });
+      const detectRefererStub = sinon
+        .stub(refererDetection, "detectReferer")
+        .returns(() => ({ page: "https://publisher.works/a" }));
+      const getRefererInfoStub = sinon
+        .stub(refererDetection, "getRefererInfo")
+        .returns({ page: "https://publisher.works/b" });
 
       try {
         const conf = config();
@@ -3275,8 +3377,10 @@ describe("neuwoRtdModule", function () {
         neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf, "consent data");
 
         expect(server.requests.length, "the new URL should get its own call").to.equal(2);
+        expect(server.requests[0].url).to.include(encodeURIComponent("https://publisher.works/a"));
         expect(server.requests[1].url).to.include(encodeURIComponent("https://publisher.works/b"));
       } finally {
+        detectRefererStub.restore();
         getRefererInfoStub.restore();
       }
     });
@@ -3295,6 +3399,172 @@ describe("neuwoRtdModule", function () {
 
       neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf, "consent data");
       expect(server.requests.length, "the second auction should call fresh").to.equal(2);
+    });
+  });
+
+  describe("page snippet", function () {
+    let randomStub;
+
+    beforeEach(function () {
+      randomStub = sinon.stub(Math, "random").returns(0.5);
+    });
+
+    afterEach(function () {
+      delete window.neuwoRtd;
+      randomStub.restore();
+      neuwo.neuwoRtdModule.init(config());
+    });
+
+    function snippetConfig() {
+      const conf = config();
+      conf.params.websiteToAnalyseUrl = "https://publisher.works/page-snippet";
+      return conf;
+    }
+
+    function groupOf() {
+      return neuwo.neuwoRtdModule.getTargetingData(["div-1"])["div-1"].neuwo_rtd_group;
+    }
+
+    it("should adopt the snippet's promise and make no call", async function () {
+      window.neuwoRtd = { group: "enriched", data: Promise.resolve(getNeuwoApiResponse()) };
+      const conf = snippetConfig();
+      const bidsConfig = bidsConfiglike();
+
+      neuwo.neuwoRtdModule.init(conf);
+      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
+      await flushPromises();
+
+      expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+      expect(bidsConfig.ortb2Fragments.global.site.content.data[0].name).to.equal(neuwo.DATA_PROVIDER);
+      expect(groupOf()).to.equal("enriched");
+    });
+
+    it("should adopt a plain response object", async function () {
+      window.neuwoRtd = { group: "enriched", data: getNeuwoApiResponse() };
+      const conf = snippetConfig();
+      const bidsConfig = bidsConfiglike();
+
+      neuwo.neuwoRtdModule.init(conf);
+      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
+      await flushPromises();
+
+      expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+      expect(bidsConfig.ortb2Fragments.global.site.content.data[0].name).to.equal(neuwo.DATA_PROVIDER);
+    });
+
+    it("should make no call and inject nothing for a baseline snippet", async function () {
+      window.neuwoRtd = { group: "baseline", data: getNeuwoApiResponse() };
+      const conf = snippetConfig();
+      const bidsConfig = bidsConfiglike();
+      const callback = sinon.spy();
+
+      neuwo.neuwoRtdModule.init(conf);
+      neuwo.getBidRequestData(bidsConfig, callback, conf, "consent data");
+      await flushPromises();
+
+      expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+      expect(bidsConfig.ortb2Fragments.global, "should inject nothing").to.deep.equal({});
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+      expect(groupOf()).to.equal("baseline");
+    });
+
+    it("should let the snippet's group win over the module's settings", function () {
+      window.neuwoRtd = { group: "baseline", data: null };
+      const shareOn = snippetConfig();
+      shareOn.params.enrichmentShareSettings = { enabled: true, enrichmentRatio: 1 };
+
+      neuwo.neuwoRtdModule.init(shareOn);
+      expect(groupOf(), "should ignore a ratio of 1").to.equal("baseline");
+
+      neuwo.neuwoRtdModule.init(snippetConfig());
+      expect(groupOf(), "should ignore the share being off").to.equal("baseline");
+      expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+    });
+
+    it("should call the API when an enriched snippet has no data", function () {
+      window.neuwoRtd = { group: "enriched", data: null };
+
+      neuwo.neuwoRtdModule.init(snippetConfig());
+
+      expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+    });
+
+    [
+      { name: "should retry when the snippet's data resolves to null", data: () => Promise.resolve(null) },
+      { name: "should treat rejected snippet data as no data", data: () => Promise.reject(new Error("x")) },
+      { name: "should treat non-object snippet data as no data", data: () => Promise.resolve("oops") },
+    ].forEach(({ name, data }) => {
+      it(name, async function () {
+        window.neuwoRtd = { group: "enriched", data: data() };
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        expect(server.requests.length, "init should use the snippet's data").to.equal(0);
+        await flushPromises();
+        neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf, "consent data");
+
+        expect(server.requests.length, "the auction should call the Neuwo API").to.equal(1);
+      });
+    });
+
+    it("should draw its own group and ignore the data for an invalid group", function () {
+      window.neuwoRtd = { group: "foo", data: getNeuwoApiResponse() };
+      randomStub.returns(0.1);
+
+      neuwo.neuwoRtdModule.init(snippetConfig());
+
+      expect(groupOf()).to.equal("enriched");
+      expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+    });
+
+    it("should ignore the data when the group is missing", function () {
+      window.neuwoRtd = { data: getNeuwoApiResponse() };
+
+      neuwo.neuwoRtdModule.init(snippetConfig());
+
+      expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+    });
+
+    it("should ignore a window.neuwoRtd that is not an object", function () {
+      window.neuwoRtd = null;
+      expect(neuwo.neuwoRtdModule.init(snippetConfig()), "init should succeed with null").to.be.true;
+      expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+
+      neuwo.clearCache();
+      window.neuwoRtd = "x";
+      expect(neuwo.neuwoRtdModule.init(snippetConfig()), "init should succeed with a string").to.be.true;
+      expect(server.requests.length, "init should call the Neuwo API again").to.equal(2);
+    });
+
+    it("should serve only the first auction from the snippet when enableCache is false", async function () {
+      window.neuwoRtd = { group: "enriched", data: getNeuwoApiResponse() };
+      const conf = snippetConfig();
+      conf.params.enableCache = false;
+      const bidsConfig = bidsConfiglike();
+
+      neuwo.neuwoRtdModule.init(conf);
+      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
+      await flushPromises();
+      expect(server.requests.length, "the first auction should use the snippet's data").to.equal(0);
+      expect(bidsConfig.ortb2Fragments.global.site.content.data[0].name).to.equal(neuwo.DATA_PROVIDER);
+
+      neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf, "consent data");
+      expect(server.requests.length, "the second auction should call fresh").to.equal(1);
+    });
+
+    it("should leave window.neuwoRtd unchanged", async function () {
+      const snippet = { group: "enriched", data: getNeuwoApiResponse() };
+      window.neuwoRtd = snippet;
+      const conf = snippetConfig();
+
+      neuwo.neuwoRtdModule.init(conf);
+      neuwo.getBidRequestData(bidsConfiglike(), () => {}, conf, "consent data");
+      await flushPromises();
+
+      expect(window.neuwoRtd).to.equal(snippet);
+      expect(Object.keys(snippet)).to.deep.equal(["group", "data"]);
+      expect(snippet.group).to.equal("enriched");
+      expect(snippet.data).to.deep.equal(getNeuwoApiResponse());
     });
   });
 
