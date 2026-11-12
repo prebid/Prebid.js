@@ -3534,13 +3534,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "anyclip",
-      "aliasOf": "anyclip",
-      "gvlid": 1400,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "anzuDSP",
       "aliasOf": null,
       "gvlid": 733,
