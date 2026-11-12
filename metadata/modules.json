@@ -2789,13 +2789,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "smoot",
-      "aliasOf": null,
-      "gvlid": 1481,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "stmads",
       "aliasOf": null,
       "gvlid": null,
