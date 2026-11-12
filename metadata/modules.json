@@ -2642,13 +2642,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "iqzone",
-      "aliasOf": null,
-      "gvlid": 1577,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "kiviads",
       "aliasOf": null,
       "gvlid": null,
