@@ -2593,13 +2593,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "appMonstaMedia",
-      "aliasOf": null,
-      "gvlid": 1283,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "appStockSSP",
       "aliasOf": null,
       "gvlid": 1223,
