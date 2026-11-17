@@ -2390,13 +2390,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "bidfuse",
-      "aliasOf": null,
-      "gvlid": 1466,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "colossusssp",
       "aliasOf": null,
       "gvlid": null,
