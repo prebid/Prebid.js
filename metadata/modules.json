@@ -5921,11 +5921,6 @@
     },
     {
       "componentType": "analytics",
-      "componentName": "growthCodeAnalytics",
-      "gvlid": null
-    },
-    {
-      "componentType": "analytics",
       "componentName": "hadronAnalytics",
       "gvlid": 561
     },
