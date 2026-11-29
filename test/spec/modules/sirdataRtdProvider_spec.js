@@ -181,6 +181,38 @@ describe('sirdataRtdProvider', function () {
       addSegmentData(firstReqBidsConfigObj, firstData, adUnits, function() { return true; });
       expect(firstReqBidsConfigObj.ortb2Fragments.global.user.data[0].ext.segtax).to.equal(4);
     });
+
+    it('shares publisher data with every listed bidder, including the first one, and not with unlisted bidders', function () {
+      sirdataSubmodule.init({
+        params: {
+          partnerId: 1,
+          key: 1,
+          setGptKeyValues: false,
+          bidders: [{ bidder: 'smartadserver' }, { bidder: 'ix' }]
+        }
+      });
+
+      const adUnits = [{
+        bids: [{ bidder: 'smartadserver' }, { bidder: 'ix' }, { bidder: 'rubicon' }]
+      }];
+      const reqBidsConfigObj = {
+        adUnits: adUnits,
+        ortb2Fragments: { global: {}, bidder: {} }
+      };
+      const data = {
+        segments: [111111, 222222],
+        segtaxid: 4,
+        cattaxid: null,
+        contextual_categories: {}
+      };
+
+      addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+      const expectedSegments = [{ id: '111111' }, { id: '222222' }];
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.smartadserver.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.ix.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.rubicon).to.be.undefined;
+    });
   });
 
   describe('Get Segments And Categories', function () {
