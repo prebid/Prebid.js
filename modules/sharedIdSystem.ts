@@ -44,7 +44,9 @@ export type SharedIdParams = {
   /**
    * If true, the `pixelUrl` request also carries the page's consent data, so the endpoint can decide on storage with
    * it: `gdpr` (1 or 0, when GDPR applicability is known), `gdpr_consent`, `us_privacy`, `gpp` and `gpp_sid`
-   * (comma-separated section IDs), each only when available. Default is false.
+   * (comma-separated section IDs), each only when available. With `consentManagementGcm`, it also carries the page's
+   * Google Consent Mode state as `gcm_ad_storage`, `gcm_analytics_storage`, `gcm_ad_user_data` and
+   * `gcm_ad_personalization` (`granted` or `denied`), each only when the page set that signal. Default is false.
    */
   pixelConsent?: boolean;
   /**
@@ -156,6 +158,8 @@ export function resetPixelStorageWarning() {
   warnedPixelStorage = false;
 }
 
+const GCM_SIGNALS = ['ad_storage', 'analytics_storage', 'ad_user_data', 'ad_personalization'] as const;
+
 /**
  * The extra `pixelUrl` query params: the page's consent data when `pixelConsent` is set, and the
  * cookie domain when `pixelCookieDomain` is set. Empty values are left out.
@@ -171,6 +175,10 @@ function pixelParams(
       .forEach(([key, value]) => {
         params[key] = String(value);
       });
+    GCM_SIGNALS.forEach(signal => {
+      const value = consentData?.gcm?.[signal];
+      if (value === 'granted' || value === 'denied') params[`gcm_${signal}`] = value;
+    });
   }
   if (pixelCookieDomain) {
     // the domain the User ID module writes the ID cookie on. Only probed when asked for: the probe writes test cookies
