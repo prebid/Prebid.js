@@ -331,7 +331,7 @@ const handleRtdWithBundle = async (reqBidsConfigObj, optableExtraData, mergeFn, 
 
   mergeFn(
     reqBidsConfigObj.ortb2Fragments.global,
-    toExtEids(targetingData.ortb2),
+    toExtEids(targetingData.ortb2).map(cleanEid),
   );
   logMessage('Prebid\'s global ORTB2 object after merge: ', reqBidsConfigObj.ortb2Fragments.global);
 };
@@ -351,7 +351,7 @@ export const defaultHandleRtd = async (reqBidsConfigObj, optableExtraData, merge
   isBundleLoaded(instance),
   readResolvedCache,
   (remaining) => handleRtdWithBundle(reqBidsConfigObj, optableExtraData, mergeFn, instance, remaining),
-  (cachedOrtb2) => mergeFn(reqBidsConfigObj.ortb2Fragments.global, toExtEids(cachedOrtb2)),
+  (cachedOrtb2) => mergeFn(reqBidsConfigObj.ortb2Fragments.global, toExtEids(cachedOrtb2).map(cleanEid)),
   timeout,
 );
 
