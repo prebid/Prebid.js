@@ -1031,8 +1031,10 @@ export const getBidRequestData = (reqBidsConfigObj, callback, moduleConfig, user
  * @returns {Object} Targeting data
  */
 export const getTargetingData = (adUnits, moduleConfig, userConsent, auction) => {
-  // Extract `adserverTargeting` and `instance` from the module configuration
-  const { adserverTargeting, instance } = parseConfig(moduleConfig);
+  // Extract targeting flag from parsed config, but read instance independently
+  // so targeting mode is not affected by bundleUrl validation.
+  const { adserverTargeting } = parseConfig(moduleConfig);
+  const instance = deepAccess(moduleConfig, 'params.instance');
   logMessage('Ad Server targeting: ', adserverTargeting);
 
   if (!adserverTargeting) {
