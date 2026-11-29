@@ -553,12 +553,14 @@ const cleanEid = (eid) => ({ ...withoutPrivateKeys(eid), uids: (eid.uids || []).
 
 export const toCacheFormat = (response) => {
   const user = response?.ortb2?.user;
-  const eids = Array.isArray(user?.eids) ? user.eids : [];
-  const wireShaped = eids.some(eid => eid?.uids?.[0]?.ext?.optable?.ref !== undefined);
+  const userEids = Array.isArray(user?.eids) ? user.eids : [];
+  const extEids = Array.isArray(user?.ext?.eids) ? user.ext.eids : [];
+  const allEids = userEids.concat(extEids);
+  const wireShaped = allEids.some(eid => eid?.uids?.[0]?.ext?.optable?.ref !== undefined);
   let refs = { ...response.refs };
   if (wireShaped) {
     refs = {};
-    eids.forEach(eid => {
+    allEids.forEach(eid => {
       const refKey = eid?.uids?.[0]?.ext?.optable?.ref;
       if (refKey !== undefined && response.refs && Object.prototype.hasOwnProperty.call(response.refs, refKey)) {
         refs[eid.source] = response.refs[refKey];
@@ -568,12 +570,20 @@ export const toCacheFormat = (response) => {
     });
   }
   const copy = { ...response, refs };
-  if (user?.eids) {
+  if (user?.eids || user?.ext?.eids) {
     copy.ortb2 = {
       ...response.ortb2,
       user: {
         ...user,
-        eids: eids.map(cleanEid),
+        ...(user?.eids ? { eids: userEids.map(cleanEid) } : {}),
+        ...(user?.ext
+          ? {
+            ext: {
+              ...user.ext,
+              ...(user?.ext?.eids ? { eids: extEids.map(cleanEid) } : {}),
+            }
+          }
+          : {}),
       },
     };
   }
