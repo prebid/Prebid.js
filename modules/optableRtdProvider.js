@@ -234,10 +234,15 @@ const withoutPrivateKeys = (eid) => Object.fromEntries(Object.entries(eid).filte
 const readResolvedCache = () => {
   try {
     const ortb2 = JSON.parse(storage.getDataFromLocalStorage(OPTABLE_RESOLVED_KEY) || 'null')?.ortb2;
-    if (!ortb2?.user?.eids?.length) {
+    const hasUserEids = Array.isArray(ortb2?.user?.eids) && ortb2.user.eids.length > 0;
+    const hasExtEids = Array.isArray(ortb2?.user?.ext?.eids) && ortb2.user.ext.eids.length > 0;
+    if (!hasUserEids && !hasExtEids) {
       return null;
     }
-    const user = { ...ortb2.user, eids: ortb2.user.eids.map(withoutPrivateKeys) };
+    const user = { ...ortb2.user };
+    if (Array.isArray(user.eids)) {
+      user.eids = user.eids.map(withoutPrivateKeys);
+    }
     if (Array.isArray(user.ext?.eids)) {
       user.ext = { ...user.ext, eids: user.ext.eids.map(withoutPrivateKeys) };
     }
