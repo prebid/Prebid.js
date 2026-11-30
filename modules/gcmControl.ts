@@ -17,6 +17,7 @@ import {
   type Activity
 } from '../src/activities/activities.js';
 import { MODULE_TYPE_ANALYTICS, MODULE_TYPE_BIDDER, MODULE_TYPE_UID, type ModuleType } from '../src/activities/modules.js';
+import type { GCMSignal } from '../libraries/consentManagement/consentUtils.js';
 
 const RULE_NAME = 'GCM';
 
@@ -42,7 +43,7 @@ export const DEFAULT_RULES: GCMRules = {
   analytics_storage: [ACTIVITY_REPORT_ANALYTICS, { activity: ACTIVITY_ACCESS_DEVICE, componentTypes: [MODULE_TYPE_ANALYTICS] }],
   ad_user_data: [ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD, ACTIVITY_TRANSMIT_PRECISE_GEO],
   ad_personalization: [ACTIVITY_TRANSMIT_UFPD, ACTIVITY_ENRICH_EIDS],
-};
+} satisfies Record<GCMSignal, GCMActivityRule[]>;
 
 /**
  * These options live under the GCM consent module's configuration, so they only mean anything to a
