@@ -16,6 +16,7 @@ import { coppaDataHandler } from '../src/consentHandler.js';
  * @typedef {import('../src/adapters/bidderFactory.js').SyncOptions} SyncOptions
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
  * @typedef {import('../src/adapters/bidderFactory.js').validBidRequests} validBidRequests
+ * @typedef {import('./gumgumBidAdapter.d.ts').GumgumBidParams} GumgumBidParams
  */
 
 const BIDDER_CODE = 'gumgum';
@@ -115,7 +116,9 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
 }
 
 function getWrapperCode(wrapper, data) {
-  return wrapper.replace('AD_JSON', window.btoa(JSON.stringify(data)));
+  // btoa only takes Latin-1, and gumgum.js decodes with plain atob, so escape the rest for JSON.parse.
+  const json = JSON.stringify(data).replace(/[\u0100-\uffff]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return wrapper.replace('AD_JSON', window.btoa(json));
 }
 
 /**
@@ -543,7 +546,7 @@ function buildRequests(validBidRequests, bidderRequest) {
       sizes = mediaTypes.banner.sizes;
     } else if (mediaTypes.video) {
       sizes = mediaTypes.video.playerSize;
-      data = _getVidParams(mediaTypes.video);
+      Object.assign(data, _getVidParams(mediaTypes.video));
     }
 
     // ADJS-1024 & ADSS-1297 & ADTS-175
@@ -648,7 +651,8 @@ export function getCids(site) {
   if (site.content && Array.isArray(site.content.data)) {
     for (const dataItem of site.content.data) {
       if (typeof dataItem?.name === 'string' && (dataItem.name.includes('iris.com') || dataItem.name.includes('iris.tv'))) {
-        return Array.isArray(dataItem.ext?.cids) ? dataItem.ext.cids.join(',') : '';
+        const cids = dataItem.cids ?? dataItem.ext?.cids;
+        return Array.isArray(cids) ? cids.join(',') : '';
       }
     }
   }

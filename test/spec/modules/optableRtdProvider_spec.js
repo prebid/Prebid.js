@@ -291,6 +291,55 @@ describe('Optable RTD Submodule', function () {
       expect(mergeFn.called).to.be.false;
     });
 
+    it('stops waiting for the bundle after auctionDelay, and does not run the handler when it loads later', async function () {
+      sandbox.stub(storage, 'getDataFromLocalStorage').returns(null);
+      const bundleHandleRtd = sinon.stub().resolves();
+
+      const pending = defaultHandleRtd(reqBidsConfigObj, {}, mergeFn, null, 20);
+      expect(window.optable.cmd.length).to.equal(1);
+      const outcome = await Promise.race([
+        pending.then(() => 'released'),
+        new Promise(resolve => setTimeout(() => resolve('still waiting'), 500)),
+      ]);
+      expect(outcome).to.equal('released');
+
+      // The bundle loads after the auction was released
+      window.optable.rtd = { handleRtd: bundleHandleRtd };
+      window.optable.cmd[0]();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(bundleHandleRtd.called).to.be.false;
+      expect(mergeFn.called).to.be.false;
+    });
+
+    it('does not wait for the bundle when the auction is not delayed', async function () {
+      sandbox.stub(storage, 'getDataFromLocalStorage').returns(null);
+
+      await defaultHandleRtd(reqBidsConfigObj, {}, mergeFn, null, 0);
+
+      expect(window.optable.cmd.length).to.equal(0);
+      expect(mergeFn.called).to.be.false;
+    });
+
+    it('waits for the SDK event only for what is left of auctionDelay after the bundle loads', async function () {
+      sandbox.stub(storage, 'getDataFromLocalStorage').returns(null);
+      const clock = sandbox.useFakeTimers();
+
+      let released = false;
+      const pending = defaultHandleRtd(reqBidsConfigObj, {}, mergeFn, null, 100).then(() => { released = true; });
+      await clock.tickAsync(60);
+      // The bundle loads 60ms in, without targeting cached yet
+      window.optable.instance = {};
+      window.optable.cmd[0]();
+      await clock.tickAsync(39);
+      expect(released).to.be.false;
+      await clock.tickAsync(1);
+      expect(released).to.be.true;
+      await pending;
+
+      expect(mergeFn.called).to.be.false;
+    });
+
     it('ignores a cache entry without EIDs', function () {
       sandbox.stub(storage, 'getDataFromLocalStorage')
         .returns(JSON.stringify({ ortb2: { user: { eids: [] } } }));
@@ -310,10 +359,15 @@ describe('Optable RTD Submodule', function () {
 
     it('strips cache-only _-prefixed metadata from cached EIDs', function () {
       sandbox.stub(storage, 'getDataFromLocalStorage').returns(JSON.stringify({
-        ortb2: { user: { eids: [{ source: 'uidapi.com', uids: [{ id: 'abc' }], _ref: { refreshToken: 'secret' }, _id5: { signature: 'sig' } }] } }
+        ortb2: {
+          user: {
+            eids: [{ source: 'uidapi.com', uids: [{ id: 'abc' }], _ref: { refreshToken: 'secret' }, _id5: { signature: 'sig' } }],
+            ext: { eids: [{ source: 'id5-sync.com', uids: [{ id: 'def' }], _id5: { signature: 'sig' } }] }
+          }
+        }
       }));
       expect(readCachedTargeting()).to.deep.equal({
-        user: { ext: { eids: [{ source: 'uidapi.com', uids: [{ id: 'abc' }] }] } }
+        user: { ext: { eids: [{ source: 'id5-sync.com', uids: [{ id: 'def' }] }, { source: 'uidapi.com', uids: [{ id: 'abc' }] }] } }
       });
     });
   });
@@ -863,6 +917,35 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal([{ source: 'existing.com' }]);
     });
 
+    it('merges EIDs from both user.eids and user.ext.eids in the response', function () {
+      const targetingData = {
+        ortb2: {
+          user: {
+            eids: [{ source: 'optable.co', uids: [{ id: 'a' }] }],
+            ext: { foo: 'bar', eids: [{ source: 'id5-sync.com', _id5: { signature: 'sig' }, uids: [{ id: 'b', ext: { optable: { ref: 'r1' } } }] }] }
+          }
+        }
+      };
+
+      targetingHandleRtd(reqBidsConfigObj, targetingData, mergeFn);
+      expect(mergeFn.firstCall.args[1].user).to.deep.equal({
+        ext: {
+          foo: 'bar',
+          eids: [
+            { source: 'optable.co', uids: [{ id: 'a' }] },
+            { source: 'id5-sync.com', uids: [{ id: 'b' }] }
+          ]
+        }
+      });
+    });
+
+    it('keeps EIDs that are only under user.ext.eids when user.eids is empty', function () {
+      const targetingData = { ortb2: { user: { eids: [], ext: { eids: [{ source: 'optable.co', uids: [{ id: 'a' }] }] } } } };
+
+      targetingHandleRtd(reqBidsConfigObj, targetingData, mergeFn);
+      expect(mergeFn.firstCall.args[1].user.ext.eids).to.deep.equal([{ source: 'optable.co', uids: [{ id: 'a' }] }]);
+    });
+
     it('skips Optable UID2 EIDs when user.ext.eids already has one', function () {
       reqBidsConfigObj.ortb2Fragments.global = { user: { ext: { eids: [{ source: 'uidapi.com', uids: [{ id: 'pub-uid2' }] }] } } };
       const targetingData = {
@@ -962,17 +1045,16 @@ describe('Optable RTD Submodule - enableTargeting', function () {
     it('calls targeting API with correct parameters', async function () {
       storage.getDataFromLocalStorage.returns(null);
 
-      ajaxStub.callsFake((url, options) => {
-        expect(url).to.include('https://dcn.customer.com/v2/targeting');
-        expect(url).to.include('o=my-site');
-        expect(url).to.include('t=my-node');
-        expect(url).to.include('id=id1');
-        options.success('{"ortb2":{"user":{"eids":[]}}}');
-      });
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
 
       expect(ajaxStub.calledOnce).to.be.true;
+      const url = new URL(ajaxStub.firstCall.args[0]);
+      expect(`${url.origin}${url.pathname}`).to.equal('https://dcn.customer.com/v2/targeting');
+      expect(url.searchParams.get('o')).to.equal('my-site');
+      expect(url.searchParams.get('t')).to.equal('my-node');
+      expect(url.searchParams.getAll('id')).to.deep.equal(['id1']);
       expect(ajaxStub.firstCall.args[3]).to.deep.equal({ method: 'GET', withCredentials: true, keepalive: true });
       expect(callback.calledOnce).to.be.true;
     });
@@ -997,21 +1079,25 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       };
       storage.getDataFromLocalStorage.returns(JSON.stringify(cachedData));
 
-      let apiCallMade = false;
+      // Hold the API response so the background refresh finishes inside this test
+      let respond;
       ajaxStub.callsFake((url, options) => {
-        apiCallMade = true;
-        // Simulate async API call
-        setTimeout(() => {
-          options.success('{"ortb2":{"user":{"eids":[{"source":"fresh.com"}]}}}');
-        }, 10);
+        respond = options.success;
       });
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
 
       // Callback should be called immediately with cached data
       expect(callback.calledOnce).to.be.true;
+      expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal(cachedData.ortb2.user.eids);
       // API call should still be made for background update
-      expect(apiCallMade).to.be.true;
+      expect(ajaxStub.calledOnce).to.be.true;
+      expect(storage.setDataInLocalStorage.called).to.be.false;
+
+      respond('{"ortb2":{"user":{"eids":[{"source":"fresh.com"}]}}}');
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(storage.setDataInLocalStorage.calledWith(OPTABLE_RESOLVED_KEY, sinon.match('fresh.com'))).to.be.true;
     });
 
     it('waits for API call when no cache available', async function () {
@@ -1054,20 +1140,20 @@ describe('Optable RTD Submodule - enableTargeting', function () {
         }
       };
 
-      ajaxStub.callsFake((url, options) => {
-        expect(url).to.include('gpp=DBABMA~test');
-        expect(url).to.include('gpp_sid=2,6');
-        expect(url).to.include('gdpr_consent=CPXxxx');
-        expect(url).to.include('gdpr=1');
-        options.success('{"ortb2":{"user":{"eids":[]}}}');
-      });
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, userConsent);
       expect(ajaxStub.calledOnce).to.be.true;
+      // Assert outside the ajax stub: an expect() thrown in there is swallowed by the module's error handling
+      const params = new URL(ajaxStub.firstCall.args[0]).searchParams;
+      expect(params.get('gpp')).to.equal('DBABMA~test');
+      expect(params.get('gpp_sid')).to.equal('2,6');
+      expect(params.get('gdpr_consent')).to.equal('CPXxxx');
+      expect(params.get('gdpr')).to.equal('1');
       expect(ajaxStub.firstCall.args[3].withCredentials).to.be.false;
     });
 
-    it('follows TCF Purpose 1 for credentials when GDPR applies', async function () {
+    it('follows TCF Purpose 1 when GDPR applies, and the global deviceAccess setting, for credentials', async function () {
       storage.getDataFromLocalStorage.returns(null);
       ajaxStub.callsFake((url, options) => options.success('{}'));
 
@@ -1084,48 +1170,127 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       resetTargetingRequest();
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, consentWith(true, undefined));
       expect(ajaxStub.secondCall.args[3].withCredentials).to.be.true;
+
+      resetTargetingRequest();
+      sandbox.stub(config, 'getConfig').callThrough().withArgs('deviceAccess').returns(false);
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, consentWith(true, undefined));
+      expect(ajaxStub.thirdCall.args[3].withCredentials).to.be.false;
     });
 
     it('adds default __passport__ ID when no IDs configured', async function () {
       storage.getDataFromLocalStorage.returns(null);
       moduleConfig.params.ids = [];
 
-      ajaxStub.callsFake((url, options) => {
-        expect(url).to.include('id=__passport__');
-        options.success('{"ortb2":{"user":{"eids":[]}}}');
-      });
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
       expect(ajaxStub.calledOnce).to.be.true;
+      expect(new URL(ajaxStub.firstCall.args[0]).searchParams.getAll('id')).to.deep.equal(['__passport__']);
     });
 
-    it('includes passport in cookieless mode', async function () {
+    it('includes passport in cookieless mode, without credentials', async function () {
       storage.getDataFromLocalStorage.returns(null);
       moduleConfig.params.cookies = false;
       storage.getDataFromLocalStorage.withArgs(sinon.match(/OPTABLE_PASSPORT/)).returns('test-passport');
 
-      ajaxStub.callsFake((url, options) => {
-        expect(url).to.include('cookies=no');
-        expect(url).to.include('passport=test-passport');
-        options.success('{"ortb2":{"user":{"eids":[]}}}');
-      });
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
       expect(ajaxStub.calledOnce).to.be.true;
+      const params = new URL(ajaxStub.firstCall.args[0]).searchParams;
+      expect(params.get('cookies')).to.equal('no');
+      expect(params.get('passport')).to.equal('test-passport');
+      expect(ajaxStub.firstCall.args[3].withCredentials).to.be.false;
     });
 
     it('includes cookies=yes in cookie mode', async function () {
       storage.getDataFromLocalStorage.returns(null);
       moduleConfig.params.cookies = true;
 
-      ajaxStub.callsFake((url, options) => {
-        expect(url).to.include('cookies=yes');
-        expect(url).to.not.include('passport=');
-        options.success('{"ortb2":{"user":{"eids":[]}}}');
-      });
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
       expect(ajaxStub.calledOnce).to.be.true;
+      const params = new URL(ajaxStub.firstCall.args[0]).searchParams;
+      expect(params.get('cookies')).to.equal('yes');
+      expect(params.has('passport')).to.be.false;
+      expect(ajaxStub.firstCall.args[3].withCredentials).to.be.true;
+    });
+
+    it('shares one API call between concurrent auctions with the same parameters', async function () {
+      storage.getDataFromLocalStorage.returns(null);
+      let respond;
+      ajaxStub.callsFake((url, options) => {
+        respond = options.success;
+      });
+
+      const first = getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      const second = getBidRequestData({ ortb2Fragments: { global: {} } }, callback, moduleConfig, {});
+      respond('{"ortb2":{"user":{"eids":[]}}}');
+      await Promise.all([first, second]);
+
+      expect(ajaxStub.calledOnce).to.be.true;
+      expect(callback.calledTwice).to.be.true;
+    });
+
+    it('calls the API again when the identifiers change', async function () {
+      storage.getDataFromLocalStorage.returns(null);
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
+
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      moduleConfig.params.ids = ['e:logged-in'];
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+
+      expect(ajaxStub.calledTwice).to.be.true;
+      expect(new URL(ajaxStub.secondCall.args[0]).searchParams.getAll('id')).to.deep.equal(['e:logged-in']);
+    });
+
+    it('calls the API again when consent changes', async function () {
+      storage.getDataFromLocalStorage.returns(null);
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
+
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, { gdpr: { gdprApplies: true, consentString: 'before' } });
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, { gdpr: { gdprApplies: true, consentString: 'after' } });
+
+      expect(ajaxStub.calledTwice).to.be.true;
+      expect(new URL(ajaxStub.secondCall.args[0]).searchParams.get('gdpr_consent')).to.equal('after');
+    });
+
+    it('serves the targeting for the current identifiers when they change back (A, B, A)', async function () {
+      const store = {};
+      storage.getDataFromLocalStorage.callsFake((key) => store[key] ?? null);
+      storage.setDataInLocalStorage.callsFake((key, value) => { store[key] = value; });
+      ajaxStub.callsFake((url, options) => {
+        const id = new URL(url).searchParams.get('id');
+        options.success(JSON.stringify({ ortb2: { user: { eids: [{ source: `${id}.com`, uids: [{ id }] }] } } }));
+      });
+      const auction = async (id) => {
+        moduleConfig.params.ids = [id];
+        const request = { ortb2Fragments: { global: {} } };
+        await getBidRequestData(request, callback, moduleConfig, {});
+        return request.ortb2Fragments.global.user.ext.eids.map(eid => eid.source);
+      };
+
+      expect(await auction('a')).to.deep.equal(['a.com']);
+      // B is served A's cache while its own request refreshes it
+      expect(await auction('b')).to.deep.equal(['a.com']);
+      expect(await auction('a')).to.deep.equal(['a.com']);
+      expect(JSON.parse(store[OPTABLE_RESOLVED_KEY]).ortb2.user.eids[0].source).to.equal('a.com');
+      expect(ajaxStub.calledTwice).to.be.true;
+    });
+
+    it('refreshes the cache in the background once for each set of parameters', async function () {
+      storage.getDataFromLocalStorage.returns(JSON.stringify({ ortb2: { user: { eids: [{ source: 'cached.com', uids: [{ id: 'x' }] }] } } }));
+      ajaxStub.callsFake((url, options) => options.success('{"ortb2":{"user":{"eids":[]}}}'));
+
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      expect(ajaxStub.calledOnce).to.be.true;
+
+      moduleConfig.params.hids = ['h1'];
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      expect(ajaxStub.calledTwice).to.be.true;
     });
 
     it('updates passport from API response', async function () {
@@ -1183,6 +1348,21 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       expect(ajaxStub.calledOnce).to.be.true;
     });
 
+    it('caches but does not merge an API response when the auction is not delayed', async function () {
+      storage.getDataFromLocalStorage.returns(null);
+      const handleRtd = sinon.spy();
+      moduleConfig.params.handleRtd = handleRtd;
+      ajaxStub.callsFake((url, options) => {
+        setTimeout(() => options.success('{"ortb2":{"user":{"eids":[{"source":"late.com"}]}}}'), 0);
+      });
+
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 0);
+
+      expect(handleRtd.called).to.be.false;
+      expect(callback.calledOnce).to.be.true;
+      expect(storage.setDataInLocalStorage.calledWith(OPTABLE_RESOLVED_KEY)).to.be.true;
+    });
+
     it('caches a response that arrives after auctionDelay without merging it', async function () {
       storage.getDataFromLocalStorage.returns(null);
       const handleRtd = sinon.spy();
@@ -1225,29 +1405,18 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       expect(ajaxStub.calledTwice).to.be.true;
     });
 
-    it('uses the bundle cache instead of calling the DCN when the bundle is loading', async function () {
-      window.optable = { cmd: [] };
-      const eids = [{ source: 'optable.co', uids: [{ id: 'cached-id' }] }];
-      storage.getDataFromLocalStorage.withArgs(OPTABLE_RESOLVED_KEY).returns(JSON.stringify({ ortb2: { user: { eids } } }));
+    it('calls the DCN directly when the page set up window.optable but the SDK has not loaded', async function () {
+      window.optable = { cmd: [], site: 'my-site' };
+      storage.getDataFromLocalStorage.returns(null);
+      const eids = [{ source: 'optable.co', uids: [{ id: 'direct-id' }] }];
+      ajaxStub.callsFake((url, options) => options.success(JSON.stringify({ ortb2: { user: { eids } } })));
 
       await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 1000);
 
-      expect(ajaxStub.called).to.be.false;
-      expect(storage.setDataInLocalStorage.calledWith(OPTABLE_RESOLVED_KEY)).to.be.false;
+      expect(ajaxStub.calledOnce).to.be.true;
+      expect(window.optable.cmd).to.have.length(0);
       expect(callback.calledOnce).to.be.true;
       expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal(eids);
-      delete window.optable;
-    });
-
-    it('waits for the loading bundle when its cache is empty', async function () {
-      window.optable = { cmd: [] };
-      storage.getDataFromLocalStorage.withArgs(OPTABLE_RESOLVED_KEY).returns(JSON.stringify({ refs: {} }));
-
-      getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 1000);
-
-      expect(window.optable.cmd).to.have.length(1);
-      expect(ajaxStub.called).to.be.false;
-      expect(callback.called).to.be.false;
       delete window.optable;
     });
 
@@ -1289,7 +1458,7 @@ describe('Optable RTD Submodule - enableTargeting', function () {
     });
 
     it('waits for an async handleRtd before releasing the auction', async function () {
-      storage.getDataFromLocalStorage.returns(JSON.stringify({ ortb2: { user: { eids: [] } } }));
+      storage.getDataFromLocalStorage.returns(JSON.stringify({ ortb2: { user: { eids: [{ source: 'cached.com', uids: [{ id: 'x' }] }] } } }));
       ajaxStub.callsFake(() => {});
       let handled = false;
       moduleConfig.params.handleRtd = () => new Promise(resolve => setTimeout(() => {
@@ -1317,13 +1486,54 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       expect(callback.calledOnce).to.be.true;
     });
 
-    it('handles invalid config gracefully', async function () {
+    it('uses the cached SDK targeting for a partial direct API configuration', async function () {
       moduleConfig.params.host = null;
+      const eids = [{ source: 'optable.co', uids: [{ id: 'cached-id' }] }];
+      storage.getDataFromLocalStorage.withArgs(OPTABLE_RESOLVED_KEY).returns(JSON.stringify({ ortb2: { user: { eids } } }));
 
-      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 1000);
 
       expect(ajaxStub.called).to.be.false;
       expect(callback.calledOnce).to.be.true;
+      expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal(eids);
+    });
+
+    it('waits for the API instead of serving the empty cache placeholder a bundle wrote', async function () {
+      const eids = [{ source: 'optable.co', uids: [{ id: 'fresh-id' }] }];
+      storage.getDataFromLocalStorage.withArgs(OPTABLE_RESOLVED_KEY).returns(JSON.stringify({ refs: {} }));
+      ajaxStub.callsFake((url, options) => options.success(JSON.stringify({ ortb2: { user: { eids } } })));
+
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 1000);
+
+      expect(ajaxStub.calledOnce).to.be.true;
+      expect(callback.calledOnce).to.be.true;
+      expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal(eids);
+    });
+
+    it('serves a cached response whose EIDs are only under user.ext.eids', async function () {
+      const eids = [{ source: 'optable.co', uids: [{ id: 'cached-id' }] }];
+      storage.getDataFromLocalStorage.returns(JSON.stringify({ ortb2: { user: { ext: { eids } } } }));
+      ajaxStub.callsFake(() => {});
+
+      await getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
+
+      expect(callback.calledOnce).to.be.true;
+      expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal(eids);
+    });
+
+    it('leaves the cache alone when the SDK loads before the direct response arrives', async function () {
+      storage.getDataFromLocalStorage.returns(null);
+      let respond;
+      ajaxStub.callsFake((url, options) => { respond = options.success; });
+
+      const pending = getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 1000);
+      window.optable = { instance: { targeting: sinon.stub() } };
+      respond('{"ortb2":{"user":{"eids":[]}}}');
+      await pending;
+
+      expect(storage.setDataInLocalStorage.calledWith(OPTABLE_RESOLVED_KEY)).to.be.false;
+      expect(storage.setDataInLocalStorage.calledWith(sinon.match(/^OPTABLE_TARGETING_/))).to.be.false;
+      delete window.optable;
     });
 
     it('updates SDK-compatible targeting cache after successful API call', async function () {
@@ -1560,6 +1770,30 @@ describe('Optable RTD Submodule - enableTargeting', function () {
 
       expect(callback.calledOnce).to.be.true;
       expect(reqBidsConfigObj.ortb2Fragments.global.user.ext.eids).to.deep.equal(eids);
+    });
+
+    it('releases the auction when the SDK does not load within auctionDelay, and ignores it loading later', async function () {
+      const moduleConfig = { params: { enableTargeting: true } };
+      const handleRtd = sinon.spy();
+      moduleConfig.params.handleRtd = handleRtd;
+
+      const pending = getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {}, 20);
+      const outcome = await Promise.race([
+        pending.then(() => 'released'),
+        new Promise(resolve => setTimeout(() => resolve('still waiting'), 500)),
+      ]);
+      expect(outcome).to.equal('released');
+      expect(callback.calledOnce).to.be.true;
+
+      window.optable.instance = {
+        targeting: sinon.stub(),
+        targetingFromCache: sinon.stub().returns({ ortb2: { user: { eids: [{ source: 'optable.co', uids: [{ id: 'late' }] }] } } })
+      };
+      window.optable.cmd[0]();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(handleRtd.called).to.be.false;
+      expect(reqBidsConfigObj.ortb2Fragments.global.user).to.be.undefined;
     });
   });
 });

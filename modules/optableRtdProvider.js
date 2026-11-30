@@ -3,7 +3,7 @@ import { loadExternalScript } from '../src/adloader.js';
 import { config } from '../src/config.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { deepAccess, mergeDeep, prefixLog } from '../src/utils.js';
+import { deepAccess, hasDeviceAccess, mergeDeep, prefixLog } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 
 /**
@@ -237,7 +237,11 @@ const readResolvedCache = () => {
     if (!ortb2?.user?.eids?.length) {
       return null;
     }
-    return { ...ortb2, user: { ...ortb2.user, eids: ortb2.user.eids.map(withoutPrivateKeys) } };
+    const user = { ...ortb2.user, eids: ortb2.user.eids.map(withoutPrivateKeys) };
+    if (Array.isArray(user.ext?.eids)) {
+      user.ext = { ...user.ext, eids: user.ext.eids.map(withoutPrivateKeys) };
+    }
+    return { ...ortb2, user };
   } catch (error) {
     logWarn('Could not read cached targeting data', error);
     return null;
@@ -258,16 +262,19 @@ export const readCachedTargeting = () => {
  * Run `withBundle` once the Optable bundle has loaded. Until it loads, hand the
  * targeting it cached on a previous page to `withCache` instead of waiting, so
  * auctions that start first still get Optable data; with nothing cached, wait
- * for the bundle.
+ * for the bundle, but no longer than `timeout`: the RTD framework releases the
+ * auction after auctionDelay, so anything merged later would be wasted work.
  * @param {boolean} bundleLoaded Whether the bundle has already loaded
  * @param {function(): (Object|null)} readCache Reads the cache, null when there is nothing usable
- * @param {function(): *} withBundle Called once the bundle is available
+ * @param {function((number|null)): *} withBundle Called once the bundle is available, with what is left of `timeout`
  * @param {function(Object): *} withCache Called with what `readCache` returned
+ * @param {number|null} [timeout] Stop waiting for the bundle after this many ms (the RTD auctionDelay);
+ *   0 does not wait, and unset waits until the bundle loads
  * @returns {Promise<*>} What the chosen callback returns
  */
-const withBundleOrCache = async (bundleLoaded, readCache, withBundle, withCache) => {
+const withBundleOrCache = async (bundleLoaded, readCache, withBundle, withCache, timeout = null) => {
   if (bundleLoaded) {
-    return withBundle();
+    return withBundle(timeout);
   }
 
   const cached = readCache();
@@ -276,10 +283,30 @@ const withBundleOrCache = async (bundleLoaded, readCache, withBundle, withCache)
     return withCache(cached);
   }
 
+  const bounded = typeof timeout === 'number';
+  if (bounded && timeout <= 0) {
+    logMessage('Optable bundle not loaded yet and no cached data; the auction is not delayed, so not waiting');
+    return;
+  }
+
   logMessage('Optable bundle not loaded yet and no cached data, waiting for the bundle');
+  const deadline = bounded ? Date.now() + timeout : null;
   window.optable = window.optable || { cmd: [] };
-  await new Promise((resolve) => window.optable.cmd.push(resolve));
-  return withBundle();
+  const loaded = await new Promise((resolve) => {
+    let timer;
+    window.optable.cmd.push(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+    if (bounded) {
+      timer = setTimeout(() => resolve(false), timeout);
+    }
+  });
+  if (!loaded) {
+    logWarn(`Optable bundle did not load within ${timeout}ms`);
+    return;
+  }
+  return withBundle(bounded ? Math.max(deadline - Date.now(), 0) : null);
 };
 
 /**
@@ -323,8 +350,9 @@ const handleRtdWithBundle = async (reqBidsConfigObj, optableExtraData, mergeFn, 
 export const defaultHandleRtd = async (reqBidsConfigObj, optableExtraData, mergeFn, instance = null, timeout = null) => withBundleOrCache(
   isBundleLoaded(instance),
   readResolvedCache,
-  () => handleRtdWithBundle(reqBidsConfigObj, optableExtraData, mergeFn, instance, timeout),
+  (remaining) => handleRtdWithBundle(reqBidsConfigObj, optableExtraData, mergeFn, instance, remaining),
   (cachedOrtb2) => mergeFn(reqBidsConfigObj.ortb2Fragments.global, toExtEids(cachedOrtb2)),
+  timeout,
 );
 
 /**
@@ -342,7 +370,11 @@ export const mergeOptableData = async (handleRtdFn, reqBidsConfigObj, optableExt
 };
 
 let sessionID = null;
-let targetingRequest = null;
+/**
+ * Targeting requests by `targetingRequestKey`, as `{ request, data }` with `data` set once it succeeds;
+ * failed ones are dropped so the next auction retries
+ */
+let targetingRequests = new Map();
 
 /**
  * Generates a random session ID (base64url encoded 16-byte random value), once per page load
@@ -464,7 +496,8 @@ const getCachedTargeting = (cacheKey) => {
  */
 const readUsableCache = (cacheKey) => {
   const cached = getCachedTargeting(cacheKey);
-  return (cached?.ortb2?.user?.eids?.length || cached?.split_test_assignment) ? cached : null;
+  const user = cached?.ortb2?.user;
+  return (user?.eids?.length || user?.ext?.eids?.length || cached?.split_test_assignment) ? cached : null;
 };
 
 /**
@@ -511,6 +544,13 @@ const stripRefPointer = (uid) => {
  * @param {Object} response Targeting response
  * @returns {Object} Response in cache format
  */
+/**
+ * Strip ext.optable.ref pointers and `_`-prefixed metadata from an EID
+ * @param {Object} eid ORTB2 EID
+ * @returns {Object} EID safe to send to bidders
+ */
+const cleanEid = (eid) => ({ ...withoutPrivateKeys(eid), uids: (eid.uids || []).map(stripRefPointer) });
+
 export const toCacheFormat = (response) => {
   const user = response?.ortb2?.user;
   const eids = Array.isArray(user?.eids) ? user.eids : [];
@@ -533,7 +573,7 @@ export const toCacheFormat = (response) => {
       ...response.ortb2,
       user: {
         ...user,
-        eids: eids.map((eid) => ({ ...withoutPrivateKeys(eid), uids: (eid.uids || []).map(stripRefPointer) })),
+        eids: eids.map(cleanEid),
       },
     };
   }
@@ -581,7 +621,7 @@ const handleSDKMode = async (handleRtdFn, reqBidsConfigObj, mergeFn, options, in
  */
 const extractConsent = (userConsent) => {
   const consent = {
-    deviceAccess: true,
+    deviceAccess: hasDeviceAccess(),
     gpp: null,
     gppSectionIDs: null,
     gdpr: null,
@@ -597,9 +637,9 @@ const extractConsent = (userConsent) => {
     consent.gdprApplies = userConsent.gdpr.gdprApplies;
     consent.gdpr = userConsent.gdpr.consentString || null;
 
-    // deviceAccess follows TCF Purpose 1 when GDPR applies
+    // deviceAccess also follows TCF Purpose 1 when GDPR applies
     if (userConsent.gdpr.gdprApplies) {
-      consent.deviceAccess = userConsent.gdpr.vendorData?.purpose?.consents?.[1] === true;
+      consent.deviceAccess = consent.deviceAccess && userConsent.gdpr.vendorData?.purpose?.consents?.[1] === true;
     }
   }
 
@@ -705,37 +745,89 @@ const callTargetingAPI = (params) => {
         logError('Targeting API call failed', error);
         resolve(null);
       }
-    }, null, { method: 'GET', withCredentials: params.consent.deviceAccess, keepalive: true });
+    }, null, { method: 'GET', withCredentials: params.consent.deviceAccess && params.cookies !== false, keepalive: true });
   });
 };
 
 /**
- * Call the targeting API once per page load and update both caches. Concurrent
- * auctions share the request; a failed call is retried by the next auction.
+ * What a targeting request depends on. Leaves out the passport, which the first
+ * response updates, and the session ID, which is fixed per page load.
+ * @param {Object} apiParams Targeting API parameters
+ * @returns {string} Key shared by requests that would get the same answer
+ */
+const targetingRequestKey = (apiParams) => {
+  const { host, node, site, ids, hids, consent, cookies, cacheKey } = apiParams;
+  return JSON.stringify([host, node, site, ids, hids, consent, cookies !== false, cacheKey]);
+};
+
+/**
+ * Write a targeting response to both caches
+ * @param {Object} apiParams Targeting API parameters the response answers
+ * @param {Object} data Targeting response
+ */
+const storeTargeting = (apiParams, data) => {
+  // Once the SDK has loaded, the cache holds the bundle's merged data; a direct response must not replace it
+  if (isSDKAvailable(apiParams.instance)) {
+    logMessage('Optable SDK has loaded, leaving the targeting cache to it');
+    return;
+  }
+  setCachedTargeting(apiParams.cacheKey, data);
+  setSDKTargetingCache(apiParams.host, apiParams.node, data);
+};
+
+/**
+ * Call the targeting API once per page load for each set of parameters (host, node,
+ * site, identifiers, consent, cookie mode and cache key), and update both caches.
+ * Concurrent auctions with the same parameters share the request; a failed call is
+ * retried by the next auction.
  * @param {Object} apiParams Targeting API parameters
  * @returns {Promise<Object|null>} Targeting response or null
  */
 const fetchTargeting = (apiParams) => {
-  if (!targetingRequest) {
-    targetingRequest = callTargetingAPI(apiParams).then(data => {
+  const key = targetingRequestKey(apiParams);
+  if (!targetingRequests.has(key)) {
+    const entry = { data: null };
+    const forget = () => {
+      if (targetingRequests.get(key) === entry) {
+        targetingRequests.delete(key);
+      }
+    };
+    entry.request = callTargetingAPI(apiParams).then(data => {
       if (data) {
-        setCachedTargeting(apiParams.cacheKey, data);
-        setSDKTargetingCache(apiParams.host, apiParams.node, data);
+        entry.data = data;
+        storeTargeting(apiParams, data);
       } else {
-        targetingRequest = null;
+        forget();
       }
       return data;
     }).catch(err => {
       logError('Targeting request failed', err);
-      targetingRequest = null;
+      forget();
       return null;
     });
+    targetingRequests.set(key, entry);
   }
-  return targetingRequest;
+  return targetingRequests.get(key).request;
+};
+
+/**
+ * The response this page already got for these parameters, written back to both
+ * caches: the caches are shared, so a call with other parameters (say other `ids`)
+ * may have replaced it since
+ * @param {Object} apiParams Targeting API parameters
+ * @returns {Object|null} Targeting response, or null when there is none yet
+ */
+const reuseTargeting = (apiParams) => {
+  const data = targetingRequests.get(targetingRequestKey(apiParams))?.data;
+  if (!data) {
+    return null;
+  }
+  storeTargeting(apiParams, data);
+  return data;
 };
 
 export function resetTargetingRequest() {
-  targetingRequest = null;
+  targetingRequests = new Map();
 }
 
 /**
@@ -762,12 +854,15 @@ export const targetingHandleRtd = (reqBidsConfigObj, targetingData, mergeFn, opt
 
   if (targetingData.ortb2) {
     targetingData = toCacheFormat(targetingData);
-    const { eids: optableEids, ...user } = targetingData.ortb2.user ?? {};
-    const eidCount = optableEids?.length || 0;
+    // A response can carry EIDs under user.eids, user.ext.eids or both; keep them all
+    const { eids: userEids, ext: userExt, ...user } = targetingData.ortb2.user ?? {};
+    const { eids: extEids, ...ext } = userExt ?? {};
+    const optableEids = [...(userEids || []), ...(extEids || []).map(cleanEid)];
+    const eidCount = optableEids.length;
     logMessage(`targetingHandleRtd: received targeting data with ${eidCount} EIDs`);
 
     let eids = optableEids;
-    if (options.skipMergeIfUid2Exists && eids) {
+    if (options.skipMergeIfUid2Exists && eids.length) {
       const globalUser = reqBidsConfigObj.ortb2Fragments?.global?.user;
       if (hasUid2Eid(globalUser?.ext?.eids) || hasUid2Eid(globalUser?.eids)) {
         eids = eids.filter(eid => eid.source !== UID2_SOURCE);
@@ -776,11 +871,12 @@ export const targetingHandleRtd = (reqBidsConfigObj, targetingData, mergeFn, opt
     }
 
     // Prebid has already normalized EIDs to user.ext.eids by the time RTD runs
+    const mergedExt = eids.length ? { ...ext, eids } : ext;
     mergeFn(reqBidsConfigObj.ortb2Fragments.global, {
       ...targetingData.ortb2,
-      user: eids ? { ...user, ext: { ...user.ext, eids } } : user,
+      user: Object.keys(mergedExt).length ? { ...user, ext: mergedExt } : user,
     });
-    logMessage(`EIDs merged into ortb2Fragments.global.user.ext.eids (${eids?.length || 0} EIDs)`);
+    logMessage(`EIDs merged into ortb2Fragments.global.user.ext.eids (${eids.length} EIDs)`);
   }
 
   if (reqBidsConfigObj.adUnits && Array.isArray(reqBidsConfigObj.adUnits)) {
@@ -823,22 +919,18 @@ const getTargetingBidRequestData = async (reqBidsConfigObj, callback, moduleConf
     const options = { skipMergeIfUid2Exists };
 
     const sdkAvailable = isSDKAvailable(instance);
-    // Pages set up window.optable before loading the Optable bundle, which keeps its own merged cache under
-    // OPTABLE_RESOLVED; let it answer rather than overwrite that cache with a direct call
-    const bundleExpected = !sdkAvailable && !!window.optable;
-    if (!sdkAvailable && !bundleExpected && !hasDirectApiConfig && (host || node || site)) {
-      logError('host, node and site are all required for direct API calls, skipping Optable RTD');
-      callback();
-      return;
+    if (!sdkAvailable && !hasDirectApiConfig && (host || node || site)) {
+      logWarn('host, node and site are all required for direct API calls, using the Optable Web SDK instead');
     }
 
-    if (sdkAvailable || bundleExpected || !hasDirectApiConfig) {
+    if (sdkAvailable || !hasDirectApiConfig) {
       logMessage('SDK mode: using the Optable Web SDK targeting');
       await withBundleOrCache(
         sdkAvailable,
         () => readUsableCache(cacheKey),
-        () => handleSDKMode(handleRtdFn, reqBidsConfigObj, mergeDeep, options, instance, timeout),
+        (remaining) => handleSDKMode(handleRtdFn, reqBidsConfigObj, mergeDeep, options, instance, remaining),
         (cachedData) => handleRtdFn(reqBidsConfigObj, cachedData, mergeDeep, options),
+        timeout,
       );
       callback();
       return;
@@ -850,12 +942,13 @@ const getTargetingBidRequestData = async (reqBidsConfigObj, callback, moduleConf
     const consent = extractConsent(userConsent);
     const { ids, hids } = extractIdentifiers(configIds, configHids);
     const passport = getPassport(host, node);
-    const apiParams = { host, node, site, ids, hids, consent, sessionId, passport, cookies, timeout: effectiveTimeout, cacheKey };
+    const apiParams = { host, node, site, ids, hids, consent, sessionId, passport, cookies, timeout: effectiveTimeout, cacheKey, instance };
 
     logMessage(`Direct API mode: host=${host}, node=${node}, site=${site}, cookies=${cookies}, timeout=${effectiveTimeout}`);
 
-    // Serve the cache immediately and refresh it in the background, once per page load
-    const cachedData = getCachedTargeting(cacheKey);
+    // Serve the cache immediately and refresh it in the background, once per page load for these
+    // parameters; once that refresh has answered, serve its answer, as the shared cache may hold another's
+    const cachedData = reuseTargeting(apiParams) || readUsableCache(cacheKey);
     if (cachedData) {
       fetchTargeting(apiParams);
       await handleRtdFn(reqBidsConfigObj, cachedData, mergeDeep, options);
@@ -873,7 +966,8 @@ const getTargetingBidRequestData = async (reqBidsConfigObj, callback, moduleConf
     }
 
     // The RTD framework stops waiting after auctionDelay
-    if (timeout && Date.now() - startedAt >= timeout) {
+    // 0 means the auction is not delayed, so it has already moved on
+    if (timeout != null && Date.now() - startedAt >= timeout) {
       logWarn('Targeting API answered after auctionDelay, cached for the next auction');
       callback();
       return;
