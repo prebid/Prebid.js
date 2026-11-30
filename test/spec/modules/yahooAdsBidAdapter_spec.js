@@ -280,6 +280,34 @@ describe('Yahoo Advertising Bid Adapter:', () => {
       expect(imageCount).to.equal(1);
     });
 
+    it('should parse pixels with whitespace around the src "=" and mixed-case tags without throwing', () => {
+      const SPACED_URL = 'https://example.com/sync?spaced=1';
+      const spacedResponses = [{
+        body: {
+          ext: {
+            pixels: `<IMG SRC = "${SPACED_URL}">`
+          }
+        }
+      }];
+      const syncOptions = {
+        iframeEnabled: true,
+        pixelEnabled: true
+      };
+      let pixelObjects;
+      expect(() => {
+        pixelObjects = spec.getUserSyncs(
+          syncOptions,
+          spacedResponses,
+          bidderRequest.gdprConsent,
+          bidderRequest.uspConsent,
+          bidderRequest.gppConsent
+        );
+      }).to.not.throw();
+      expect(pixelObjects.length).to.equal(1);
+      expect(pixelObjects[0].type).to.equal('image');
+      expect(pixelObjects[0].url).to.contain('https://example.com/sync');
+    });
+
     describe('user consent parameters are updated', () => {
       const syncOptions = {
         iframeEnabled: true,
@@ -413,6 +441,30 @@ describe('Yahoo Advertising Bid Adapter:', () => {
       expect(data.cur).to.deep.equal(['EUR']);
       expect(data.imp[0].bidfloor).is.a('number');
       expect(data.imp[0].bidfloor).to.equal(5.55);
+    });
+
+    it('should read cur from the bid\'s floor currency (not the auction request) when no bidOverride.cur is set', () => {
+      const { bidRequest, validBidRequests, bidderRequest } = generateBuildRequestMock({});
+      // No params.bidOverride.cur; the floor module reports a non-USD currency on the bid itself.
+      bidRequest.getFloor = () => ({
+        floor: 3.21,
+        currency: 'GBP',
+        mediaType: 'banner'
+      });
+      const data = spec.buildRequests(validBidRequests, bidderRequest)[0].data;
+      expect(data.cur).to.deep.equal(['GBP']);
+      expect(data.imp[0].bidfloor).to.equal(3.21);
+    });
+
+    it('should not throw and should fall back to the default currency when getFloor returns null (no-floor rule)', () => {
+      const { bidRequest, validBidRequests, bidderRequest } = generateBuildRequestMock({});
+      // Price Floors returns null for a rule explicitly set to "no floor".
+      bidRequest.getFloor = () => null;
+      let data;
+      expect(() => {
+        data = spec.buildRequests(validBidRequests, bidderRequest)[0].data;
+      }).to.not.throw();
+      expect(data.cur).to.deep.equal(['USD']);
     });
   });
 
@@ -1025,6 +1077,43 @@ describe('Yahoo Advertising Bid Adapter:', () => {
           dfp_ad_unit_code: AD_UNIT_CODE_2
         }
       });
+    });
+
+    it('should route to the pubId endpoint in singleRequestMode when the bid carries pubId params', () => {
+      const { validBidRequests, bidderRequest } = generateBuildRequestMock({ pubIdMode: true });
+      bidderRequest.bids = validBidRequests;
+      config.setConfig({
+        yahooAds: {
+          singleRequestMode: true
+        }
+      });
+      const response = spec.buildRequests(validBidRequests, bidderRequest);
+      expect(response).to.be.an('array').with.lengthOf(1);
+      expect(response[0]).to.deep.include({
+        method: 'POST',
+        url: 'https://c2shb.pubgw.yahoo.com/admax/bid/partners/PBJS'
+      });
+    });
+
+    it('should honour params.testing.e2etest in singleRequestMode (read from the bid, not the auction request)', () => {
+      const { bidRequest, validBidRequests, bidderRequest } = generateBuildRequestMock({});
+      bidRequest.params = {
+        dcn: '1234',
+        pos: '5678',
+        testing: {
+          e2etest: true
+        }
+      };
+      bidderRequest.bids = validBidRequests;
+      config.setConfig({
+        yahooAds: {
+          singleRequestMode: true
+        }
+      });
+      const data = spec.buildRequests(validBidRequests, bidderRequest)[0].data;
+      expect(data.site.id).to.be.equal('8a969516017a7a396ec539d97f540011');
+      expect(data.imp[0].tagid).to.be.equal('8a969978017a7aaabab4ab0bc01a0009');
+      expect(data.imp[0].ext.e2eTestMode).to.be.true;
     });
   });
 
