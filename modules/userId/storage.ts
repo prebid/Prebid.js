@@ -66,11 +66,15 @@ export function touchStoredValue(submodule) {
 
 function isStored(submodule, storageType, valueStr) {
   const name = submodule.config.storage.name;
-  switch (storageType) {
-    case COOKIE:
-      return submodule.storageMgr.getCookie(name) === String(valueStr);
-    case LOCAL_STORAGE:
-      return submodule.storageMgr.getDataFromLocalStorage(name) === encodeURIComponent(valueStr);
+  try {
+    switch (storageType) {
+      case COOKIE:
+        return submodule.storageMgr.getCookie(name) === String(valueStr);
+      case LOCAL_STORAGE:
+        return submodule.storageMgr.getDataFromLocalStorage(name) === encodeURIComponent(valueStr);
+    }
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
   }
   return false;
 }

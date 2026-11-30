@@ -3567,6 +3567,18 @@ describe('User ID', function () {
         expect(coreStorage.getCookie(NAME)).to.equal('new-id');
       });
 
+      it('replaces a stored cookie that cannot be decoded', async () => {
+        sandbox.stub(utils, 'logError');
+        document.cookie = `${NAME}=abc%xyz; path=/`;
+        cookieWrites.length = 0;
+        mockIdSystem.getId.returns({ id: 'new-id' });
+        const ids = await run({ type: 'cookie&html5' });
+        expect(ids).to.eql({ mid: 'new-id' });
+        expect(writesOf('')).to.have.length(1);
+        expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
+      });
+
       it('writes an ID when none is stored', async () => {
         mockIdSystem.getId.returns({ id: 'new-id' });
         await run({ type: 'cookie' });
