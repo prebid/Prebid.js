@@ -8,6 +8,15 @@
       "osVersion": "10"
     }
   },
+  "firefox_55": {
+    "name": "Firefox 55",
+    "browserstack": {
+      "browserName": "firefox",
+      "browserVersion": "55.0",
+      "os": "Windows",
+      "osVersion": "10"
+    }
+  },
   "firefox_65": {
     "name": "Firefox 65",
     "browserstack": {
