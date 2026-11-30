@@ -19,7 +19,9 @@ Built with manual OpenRTB request construction.
 - Supply chain (schain): supported
 - User IDs (eids): supported
 - Floors: via the Price Floors module, resolved per media type and size
-  (lowest floor sent as `imp.bidfloor` with `bidfloorcur`)
+  (lowest floor sent as `imp.bidfloor` with `bidfloorcur`). Floors are in USD:
+  without the module, an `ortb2Imp.bidfloor` in another currency is converted
+  through the Currency module, and is not sent when it cannot be converted
 - User syncs: iframe preferred, image pixel as fallback
 - Banner slot signals in `imp.banner.ext`: `viewability` (percent-in-view) and
   `scrollOffset` (pixels of scrolling left until the slot enters the viewport;
@@ -34,7 +36,8 @@ Built with manual OpenRTB request construction.
 
 The adapter stores one key, `camino_sid` (a random UUID), in localStorage via
 Prebid's storage manager, so it is only written when storage is allowed. It is
-sent with bid requests (`ext.session.id`) and user syncs (`sid`), so Camino's
+neither written nor sent when the publisher's activity controls deny
+`transmitEids` or `transmitUfpd` for Camino. Otherwise it is sent with bid requests (`ext.session.id`) and user syncs (`sid`), so Camino's
 sync server can link a user sync to the bid requests from the same browser.
 Bid requests also carry Camino's cookie, but browsers that block third-party
 cookies (such as Safari) drop it; this id lets the synced user IDs still be

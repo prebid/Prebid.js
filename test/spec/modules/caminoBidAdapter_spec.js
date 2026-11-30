@@ -3,6 +3,8 @@ import { spec } from 'modules/caminoBidAdapter.js';
 import { BANNER, VIDEO } from 'src/mediaTypes.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { config } from 'src/config.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
 
 describe('caminoBidAdapter', function () {
   const bannerBid = {
@@ -297,6 +299,23 @@ describe('caminoBidAdapter', function () {
       expect(imp.video.h).to.equal(480);
     });
 
+    it('sends the page position from mediaTypes.banner.pos', function () {
+      const bid = { ...bannerBid, mediaTypes: { banner: { ...bannerBid.mediaTypes.banner, pos: 1 } } };
+      const imp = JSON.parse(buildRequest([bid], bidderRequest).data).imp[0];
+      expect(imp.banner.pos).to.equal(1);
+    });
+
+    it('sends the page position from mediaTypes.video.pos', function () {
+      const bid = { ...videoBid, mediaTypes: { video: { ...videoBid.mediaTypes.video, pos: 3 } } };
+      const imp = JSON.parse(buildRequest([bid], bidderRequest).data).imp[0];
+      expect(imp.video.pos).to.equal(3);
+    });
+
+    it('omits the page position when the publisher sets none', function () {
+      const imp = JSON.parse(buildRequest([bannerBid], bidderRequest).data).imp[0];
+      expect(imp.banner).to.not.have.property('pos');
+    });
+
     it('forwards tmax', function () {
       const data = JSON.parse(buildRequest([bannerBid], bidderRequest).data);
       expect(data.tmax).to.equal(3000);
@@ -383,6 +402,40 @@ describe('caminoBidAdapter', function () {
       expect(data.ext.session.refreshCount).to.be.a('number');
     });
 
+    [ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD].forEach((activity) => {
+      it(`omits and does not store the session id when ${activity} is denied`, function () {
+        getGlobal().bidderSettings = { camino: { storageAllowed: true } };
+        localStorage.removeItem('camino_sid');
+        const unregister = registerActivityControl(activity, 'camino test', () => ({ allow: false }));
+        try {
+          const data = JSON.parse(buildRequest([bannerBid], bidderRequest).data);
+          expect(data.ext.session.id).to.be.undefined;
+          expect(data.ext.session.refreshCount).to.be.a('number');
+          expect(localStorage.getItem('camino_sid')).to.equal(null);
+        } finally {
+          unregister();
+          getGlobal().bidderSettings = {};
+        }
+      });
+    });
+
+    it('applies a transmitEids rule set for the alias the adapter runs under', function () {
+      getGlobal().bidderSettings = { camino: { storageAllowed: true } };
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_EIDS, 'camino test', (params) => {
+        return params.componentName === 'caminoAlias' ? { allow: false } : undefined;
+      });
+      try {
+        const aliased = JSON.parse(buildRequest([bannerBid], { ...bidderRequest, bidderCode: 'caminoAlias' }).data);
+        const other = JSON.parse(buildRequest([bannerBid], { ...bidderRequest, bidderCode: 'camino' }).data);
+        expect(aliased.ext.session.id).to.be.undefined;
+        expect(other.ext.session.id).to.be.a('string');
+      } finally {
+        unregister();
+        localStorage.removeItem('camino_sid');
+        getGlobal().bidderSettings = {};
+      }
+    });
+
     it('includes bidfloor when getFloor is available', function () {
       const bid = Object.assign({}, bannerBid, {
         getFloor: () => ({ currency: 'USD', floor: 1.25 })
@@ -420,6 +473,64 @@ describe('caminoBidAdapter', function () {
       const data = JSON.parse(buildRequest([bid], bidderRequest).data);
       expect(data.imp[0].bidfloor).to.be.undefined;
       expect(data.imp[0].bidfloorcur).to.be.undefined;
+    });
+
+    describe('floor inherited from ortb2Imp', function () {
+      const eurBid = { ...bannerBid, bidId: 'bid-eur', ortb2Imp: { bidfloor: 2, bidfloorcur: 'EUR' } };
+
+      function withConversion(convert, fn) {
+        const original = getGlobal().convertCurrency;
+        getGlobal().convertCurrency = convert;
+        try {
+          fn();
+        } finally {
+          getGlobal().convertCurrency = original;
+        }
+      }
+
+      it('keeps a USD floor, and one with no currency, as they are', function () {
+        const usd = { ...bannerBid, ortb2Imp: { bidfloor: 2, bidfloorcur: 'USD' } };
+        const bare = { ...bannerBid, ortb2Imp: { bidfloor: 3 } };
+        const imps = JSON.parse(buildRequest([usd, bare], bidderRequest).data).imp;
+        expect(imps[0].bidfloor).to.equal(2);
+        expect(imps[0].bidfloorcur).to.equal('USD');
+        expect(imps[1].bidfloor).to.equal(3);
+      });
+
+      it('converts a floor in another currency to USD', function () {
+        withConversion((amount, from, to) => {
+          expect([from, to]).to.deep.equal(['EUR', 'USD']);
+          return amount * 1.1;
+        }, () => {
+          const imp = JSON.parse(buildRequest([eurBid], bidderRequest).data).imp[0];
+          expect(imp.bidfloor).to.be.closeTo(2.2, 0.0001);
+          expect(imp.bidfloorcur).to.equal('USD');
+        });
+      });
+
+      it('drops a floor that cannot be converted and still sends the imp', function () {
+        withConversion(() => { throw new Error('no rate'); }, () => {
+          const imp = JSON.parse(buildRequest([eurBid], bidderRequest).data).imp[0];
+          expect(imp.id).to.equal('bid-eur');
+          expect(imp).to.not.have.property('bidfloor');
+          expect(imp).to.not.have.property('bidfloorcur');
+        });
+      });
+
+      it('drops a floor in another currency when the Currency module is absent', function () {
+        withConversion(undefined, () => {
+          const imp = JSON.parse(buildRequest([eurBid], bidderRequest).data).imp[0];
+          expect(imp).to.not.have.property('bidfloor');
+          expect(imp).to.not.have.property('bidfloorcur');
+        });
+      });
+
+      it('prefers the Price Floors module floor over the inherited one', function () {
+        const bid = { ...eurBid, getFloor: () => ({ currency: 'USD', floor: 1.25 }) };
+        const imp = JSON.parse(buildRequest([bid], bidderRequest).data).imp[0];
+        expect(imp.bidfloor).to.equal(1.25);
+        expect(imp.bidfloorcur).to.equal('USD');
+      });
     });
   });
 
@@ -556,6 +667,18 @@ describe('caminoBidAdapter', function () {
       expect(syncs).to.deep.equal([]);
     });
 
+    it('flags COPPA traffic on the iframe and image sync URLs', function () {
+      const iframe = spec.getUserSyncs({ iframeEnabled: true }, [], undefined, undefined, undefined, true);
+      const image = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], undefined, undefined, undefined, true);
+      expect(iframe[0].url).to.include('coppa=1');
+      expect(image[0].url).to.include('coppa=1');
+    });
+
+    it('omits the COPPA flag when COPPA does not apply', function () {
+      const syncs = spec.getUserSyncs({ iframeEnabled: true }, [], undefined, undefined, undefined, false);
+      expect(syncs[0].url).to.not.include('coppa');
+    });
+
     describe('session id forwarding', function () {
       const SID_KEY = 'camino_sid';
 
@@ -586,6 +709,33 @@ describe('caminoBidAdapter', function () {
         localStorage.removeItem(SID_KEY);
         const syncs = spec.getUserSyncs({ iframeEnabled: true }, []);
         expect(syncs[0].url).to.not.include('sid=');
+      });
+
+      [ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD].forEach((activity) => {
+        it(`omits sid when ${activity} is denied`, function () {
+          localStorage.setItem(SID_KEY, 'sess-abc-123');
+          const unregister = registerActivityControl(activity, 'camino test', () => ({ allow: false }));
+          try {
+            const syncs = spec.getUserSyncs({ iframeEnabled: true }, []);
+            expect(syncs[0].url).to.not.include('sid=');
+          } finally {
+            unregister();
+          }
+        });
+      });
+
+      it('applies a transmitUfpd rule set for the alias the adapter runs under', function () {
+        localStorage.setItem(SID_KEY, 'sess-abc-123');
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'camino test', (params) => {
+          return params.componentName === 'caminoAlias' ? { allow: false } : undefined;
+        });
+        try {
+          const aliasSpec = Object.assign({}, spec, { code: 'caminoAlias' });
+          expect(aliasSpec.getUserSyncs({ iframeEnabled: true }, [])[0].url).to.not.include('sid=');
+          expect(spec.getUserSyncs({ iframeEnabled: true }, [])[0].url).to.include('sid=sess-abc-123');
+        } finally {
+          unregister();
+        }
       });
     });
   });

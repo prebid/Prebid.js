@@ -9,6 +9,7 @@ import {
   isGptPubadsDefined,
   isInteger,
   isPlainObject,
+  logWarn,
   parseSizesInput,
   createTrackPixelHtml,
   replaceAuctionPrice,
@@ -21,6 +22,14 @@ import { isSlotMatchingAdUnitCode } from "../libraries/gptUtils/gptUtils.js";
 import { getBoundingClientRect } from "../libraries/boundingClientRect/boundingClientRect.js";
 import { percentInView } from "../libraries/percentInView/percentInView.js";
 import { getUserSyncParams } from "../libraries/userSyncUtils/userSyncUtils.js";
+import { convertCurrency } from "../libraries/currencyUtils/currency.js";
+import { isActivityAllowed } from "../src/activities/rules.js";
+import { activityParams } from "../src/activities/activityParams.js";
+import { MODULE_TYPE_BIDDER } from "../src/activities/modules.js";
+import {
+  ACTIVITY_TRANSMIT_EIDS,
+  ACTIVITY_TRANSMIT_UFPD,
+} from "../src/activities/activities.js";
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -55,6 +64,7 @@ const VIDEO_PARAMS = [
   "playbackmethod",
   "api",
   "linearity",
+  "pos",
 ];
 
 const BID_URL = "https://rtb.cmngrp.com/auction/open";
@@ -97,7 +107,7 @@ export const spec = {
       const publisherId = String(bid.params.publisherId);
       accounts.set(publisherId, [...(accounts.get(publisherId) || []), bid]);
     });
-    const session = buildSession();
+    const session = buildSession(bidderRequest?.bidderCode);
     return [...accounts.values()].map((bids) =>
       buildRequest(bids, bidderRequest, session),
     );
@@ -119,13 +129,20 @@ export const spec = {
     gdprConsent,
     uspConsent,
     gppConsent,
+    coppa,
   ) {
     const params = getUserSyncParams(gdprConsent, uspConsent, gppConsent);
+    // The sync is a separate call from the auction, so regs.coppa does not
+    // reach it: flag child-directed traffic on the sync URL too.
+    if (coppa) {
+      params.coppa = 1;
+    }
     // Forward the localStorage session id so the sync hub can map it to the
     // camino_uid cookie. The bid request carries that cookie where third-party
     // cookies are allowed; where they are blocked (Safari), this alias is how
     // buyeruids synced here are found at bid time.
-    const sid = readSessionID();
+    // For an alias, core calls this on a copy of the spec whose code is the alias.
+    const sid = readSessionID(this?.code);
     if (sid) {
       params.sid = sid;
     }
@@ -262,6 +279,12 @@ function buildImp(bidRequest) {
         ...measureSlot(bidRequest.adUnitCode, format[0]),
       },
     };
+    // Page position is read from mediaTypes.banner.pos, with the publisher's
+    // ortb2Imp.banner.pos (already spread above) as the fallback.
+    const pos = deepAccess(bidRequest, "mediaTypes.banner.pos");
+    if (pos != null) {
+      imp.banner.pos = pos;
+    }
     mediaType = BANNER;
     sizes = format.map((size) => [size.w, size.h]);
   }
@@ -270,9 +293,38 @@ function buildImp(bidRequest) {
   if (floor != null) {
     imp.bidfloor = floor;
     imp.bidfloorcur = CURRENCY;
+  } else {
+    inheritedFloorToUSD(imp, bidRequest.adUnitCode);
   }
 
   return imp;
+}
+
+// The endpoint reads imp.bidfloor as USD whatever bidfloorcur says, so a floor
+// inherited from the publisher's ortb2Imp in another currency is restated in
+// USD (through the Currency module). When it cannot be, the floor is dropped:
+// sent unconverted it would be read as a USD amount and misprice the imp.
+function inheritedFloorToUSD(imp, adUnitCode) {
+  const currency = String(imp.bidfloorcur || CURRENCY).toUpperCase();
+  if (!(imp.bidfloor > 0) || currency === CURRENCY) {
+    return;
+  }
+  let floor;
+  try {
+    floor = convertCurrency(imp.bidfloor, currency, CURRENCY, false);
+  } catch (e) {
+    // no Currency module, or no rate for this currency
+  }
+  if (floor > 0) {
+    imp.bidfloor = floor;
+    imp.bidfloorcur = CURRENCY;
+  } else {
+    logWarn(
+      `camino: dropped the ortb2Imp floor of ${adUnitCode}, it is in ${currency} and cannot be converted to ${CURRENCY}`,
+    );
+    delete imp.bidfloor;
+    delete imp.bidfloorcur;
+  }
 }
 
 // The video fields Camino needs to request video. Type checks on the rest of
@@ -310,12 +362,26 @@ function buildVideo(video) {
   return ortbVideo;
 }
 
+// The session id is a stable browser identifier, so it is used only when the
+// publisher lets identifiers and user data reach Camino and storage is allowed.
+// Core's redaction does not cover it: it rides in ext.session and on the sync
+// URL, not in the standard user fields. bidderCode is the code the adapter
+// runs under, so rules a publisher sets for an alias of Camino apply.
+function sessionIDAllowed(bidderCode) {
+  const params = activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE);
+  return (
+    isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, params) &&
+    isActivityAllowed(ACTIVITY_TRANSMIT_UFPD, params) &&
+    storage.localStorageIsEnabled()
+  );
+}
+
 // readSessionID returns the persisted session id without generating one. Used by
 // getUserSyncs (syncs fire after the auction, so buildSession has already stored
-// it); returns '' when storage is unavailable or no id exists yet.
-function readSessionID() {
+// it); returns '' when the id may not be used or no id exists yet.
+function readSessionID(bidderCode) {
   try {
-    if (storage.localStorageIsEnabled()) {
+    if (sessionIDAllowed(bidderCode)) {
       return storage.getDataFromLocalStorage(SESSION_STORAGE_KEY) || "";
     }
   } catch (e) {
@@ -326,11 +392,11 @@ function readSessionID() {
 
 // Session signals: refreshCount is how many auctions this page view already
 // ran (0 on the first), and id is a session id persisted in localStorage via
-// Prebid's consent-gated storage manager (omitted when storage is unavailable).
-function buildSession() {
+// Prebid's consent-gated storage manager (omitted when it may not be used).
+function buildSession(bidderCode) {
   const session = { refreshCount: pageAuctions++ };
   try {
-    if (storage.localStorageIsEnabled()) {
+    if (sessionIDAllowed(bidderCode)) {
       let id = storage.getDataFromLocalStorage(SESSION_STORAGE_KEY);
       if (!id) {
         id = generateUUID();
