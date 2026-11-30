@@ -796,6 +796,7 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
       response = submodule.submodule.getId(extendedConfig, consentData, storedId, handle.view);
     } else if (typeof submodule.submodule.extendId === 'function') {
       // If the id exists already, give submodule a chance to decide additional actions that need to be taken
+      handle.extend = true;
       response = submodule.submodule.extendId(submodule.config, consentData, storedId, handle.view);
     }
   } else {

@@ -64,7 +64,18 @@ export function touchStoredValue(submodule) {
   writeStorage(submodule);
 }
 
-function writeStorage(submodule, value?: SerializableId) {
+function isStored(submodule, storageType, valueStr) {
+  const name = submodule.config.storage.name;
+  switch (storageType) {
+    case COOKIE:
+      return submodule.storageMgr.getCookie(name) === String(valueStr);
+    case LOCAL_STORAGE:
+      return submodule.storageMgr.getDataFromLocalStorage(name) === encodeURIComponent(valueStr);
+  }
+  return false;
+}
+
+function writeStorage(submodule, value?: SerializableId, { skipUnchanged = false } = {}) {
   const storage = submodule.config.storage;
 
   try {
@@ -72,12 +83,13 @@ function writeStorage(submodule, value?: SerializableId) {
     const expiresStr = (new Date(Date.now() + (storage.expires * (60 * 60 * 24 * 1000)))).toUTCString();
 
     submodule.enabledStorageTypes.forEach(storageType => {
+      const newValueStr = valueStr != null && skipUnchanged && isStored(submodule, storageType, valueStr) ? null : valueStr;
       switch (storageType) {
         case COOKIE:
-          setValueInCookie(submodule, valueStr, expiresStr);
+          setValueInCookie(submodule, newValueStr, expiresStr);
           break;
         case LOCAL_STORAGE:
-          setValueInLocalStorage(submodule, valueStr, expiresStr);
+          setValueInLocalStorage(submodule, newValueStr, expiresStr);
           break;
       }
     });
@@ -205,7 +217,14 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
+   * True for an extendId invocation.
+   */
+  extend: boolean;
+  /**
    * Store ID data on the submodule's behalf, without it counting as the submodule managing storage.
+   * A getId result equal to the stored value is not written again, only its bookkeeping (consent hash, refresh
+   * time): the value may have been set by a server, with a longer expiry than a write from script can have.
+   * An extendId result is always written: returning the stored ID from extendId is how a submodule renews it.
    */
   store(value: SerializableId): void;
   /**
@@ -274,8 +293,9 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
         },
         managed: false,
         closed: false,
+        extend: false,
         store(value) {
-          if (!isStale() && hasStorage()) setStoredValue(submodule, value);
+          if (!isStale() && hasStorage()) writeStorage(submodule, value, { skipUnchanged: !handle.extend });
         },
         setId(id?) {
           // callbacks often complete asynchronously: never let an error here leave the batch (and with it the
