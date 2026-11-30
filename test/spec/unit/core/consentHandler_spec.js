@@ -423,6 +423,26 @@ describe('gvlidRegistry', () => {
     expect(registry.get('name')).to.eql({ modules: { type: 123, otherType: 321 } });
   });
 
+  it('returns `gvlid` when the only module re-registers with a different ID', () => {
+    registry.register('type', 'name', 123);
+    registry.register('type', 'name', 321);
+    expect(registry.get('name')).to.eql({ gvlid: 321, modules: { type: 321 } });
+  });
+
+  it('returns `gvlid` when a re-registration resolves a conflict', () => {
+    registry.register('type', 'name', 123);
+    registry.register('otherType', 'name', 321);
+    registry.register('otherType', 'name', 123);
+    expect(registry.get('name')).to.eql({ gvlid: 123, modules: { type: 123, otherType: 123 } });
+  });
+
+  it('does not return `gvlid` when a re-registration introduces a conflict', () => {
+    registry.register('type', 'name', 123);
+    registry.register('otherType', 'name', 123);
+    registry.register('otherType', 'name', 321);
+    expect(registry.get('name')).to.eql({ modules: { type: 123, otherType: 321 } });
+  });
+
   describe('lists of GVL IDs', () => {
     it('can register a list', () => {
       registry.register('type', 'name', [321, 123, 321]);
