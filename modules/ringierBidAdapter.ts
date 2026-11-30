@@ -223,6 +223,16 @@ function fireRequestEvent(params: Partial<RingierBidParams>[], type: 'timeout' |
 // Prebid Server syncs the bidders configured for this account
 let syncAccount: string | undefined;
 
+/**
+ * The bidders synced behind the iframe are chosen on the server, and load-cookie.html cannot pass the publisher's
+ * filterSettings on to cookie_sync. The iframe is therefore only used when no bidder is kept from iframe syncs.
+ */
+function iframeSyncsOpenToAllBidders(): boolean {
+  const filterSettings = config.getConfig('userSync')?.filterSettings;
+  const iframeFilter = filterSettings?.all ?? filterSettings?.iframe;
+  return iframeFilter == null || (iframeFilter.bidders === '*' && (iframeFilter.filter || 'include') === 'include');
+}
+
 function getImageSyncs(serverResponses): string[] {
   const urls: string[] = (serverResponses || []).flatMap(response => {
     const syncs = response?.body?.ext?.[BIDDER_CODE]?.syncs;
@@ -282,7 +292,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (coppa === true || !canSync(gdprConsent)) return [];
     const origin = new URL(getEndpoint()).origin;
 
-    if (syncOptions.iframeEnabled) {
+    if (syncOptions.iframeEnabled && iframeSyncsOpenToAllBidders()) {
       const params: Record<string, string> = {
         endpoint: `${origin}${COOKIE_SYNC_PATH}`,
         max_sync_count: String(MAX_SYNC_COUNT),

@@ -725,6 +725,42 @@ describe('ringierBidAdapter', function () {
       expect(parseSync(sync).params).to.not.have.property('gpp_sid');
     });
 
+    describe('with userSync.filterSettings', function () {
+      const responses = [{ body: { ext: { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } } } }];
+
+      function syncsWith(filterSettings, syncOptions = { iframeEnabled: true }) {
+        config.setConfig({ userSync: { filterSettings } });
+        return spec.getUserSyncs(syncOptions, responses, null, null, null);
+      }
+
+      it('keeps the sync iframe when every bidder may sync by iframe', function () {
+        expect(syncsWith({ iframe: { bidders: '*', filter: 'include' } }).map(sync => sync.type)).to.deep.equal(['iframe']);
+        expect(syncsWith({ all: { bidders: '*', filter: 'include' } }).map(sync => sync.type)).to.deep.equal(['iframe']);
+        expect(syncsWith({ iframe: { bidders: '*' } }).map(sync => sync.type)).to.deep.equal(['iframe']);
+      });
+
+      it('drops the sync iframe when iframe syncs are limited to named bidders', function () {
+        expect(syncsWith({ iframe: { bidders: ['ringier'], filter: 'include' } })).to.deep.equal([]);
+        expect(syncsWith({ iframe: { bidders: ['ringier', 'bidderA'] } })).to.deep.equal([]);
+      });
+
+      it('drops the sync iframe when a bidder is excluded from iframe syncs', function () {
+        expect(syncsWith({ iframe: { bidders: ['bidderA'], filter: 'exclude' } })).to.deep.equal([]);
+      });
+
+      it('applies filterSettings.all to the sync iframe', function () {
+        expect(syncsWith({ all: { bidders: ['bidderA'], filter: 'exclude' } })).to.deep.equal([]);
+        expect(syncsWith({ all: { bidders: ['ringier'], filter: 'include' } })).to.deep.equal([]);
+      });
+
+      it('falls back to image syncs when the sync iframe is dropped', function () {
+        const filterSettings = { iframe: { bidders: ['ringier'], filter: 'include' } };
+        expect(syncsWith(filterSettings, { iframeEnabled: true, pixelEnabled: true })).to.deep.equal([
+          { type: 'image', url: 'https://ssp-a.example/sync' },
+        ]);
+      });
+    });
+
     it('registers at most ten image syncs and ignores malformed sync lists', function () {
       const syncs = Array.from({ length: 12 }, (_, i) => ({ type: 'image', url: `https://ssp-${i}.example/sync` }));
       const responses = [

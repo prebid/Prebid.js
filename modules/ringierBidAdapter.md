@@ -60,19 +60,24 @@ With iframe syncs allowed, the adapter registers one iframe from the Bidlayer do
 It calls the Prebid Server `/cookie_sync` endpoint of the Bidlayer with the `publisherId` as account, and Prebid Server
 syncs the bidders configured for this publisher. A `publisherId` made of digits only, or with characters other than
 letters, digits, `.`, `_` and `-`, cannot be passed on; the sync then runs without account.
-GDPR, GPP and US Privacy consent are passed on. No sync takes place when COPPA applies. With only image syncs allowed, the adapter registers the image syncs
-listed in the auction response. When GDPR applies, no sync takes place without TCF purpose 1 consent; an unknown
-GDPR scope counts as GDPR applying.
+GDPR, GPP and US Privacy consent are passed on. No sync takes place when COPPA applies. When GDPR applies, no sync
+takes place without TCF purpose 1 consent; an unknown GDPR scope counts as GDPR applying.
+
+The bidders behind the iframe are synced by Prebid Server, which does not see `userSync.filterSettings`. The adapter
+therefore registers the iframe only when iframe syncs are open to every bidder:
 
 ```javascript
 pbjs.setConfig({
   userSync: {
     filterSettings: {
-      iframe: { bidders: ['ringier'], filter: 'include' }
+      iframe: { bidders: '*', filter: 'include' }
     }
   }
 });
 ```
+
+When `filterSettings` names bidders for iframe syncs (an `include` list or an `exclude` list, under `iframe` or `all`),
+or with only image syncs allowed, the adapter registers the image syncs listed in the auction response instead.
 
 ## Disclosures
 
