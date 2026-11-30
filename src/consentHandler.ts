@@ -211,9 +211,6 @@ export function consentHandler<T, M>(
       return df.promise;
     },
     setConsentData(data: T, time = timestamp()) {
-      // Enable first so `resolve` clears `resolvedWhileDisabled`: configParser sets null consent here
-      // for an unsupported cmpApi before `enable()`, and that resolution must survive the later `enable()`.
-      enabled = true;
       generatedTime = time;
       resolve(data);
     },

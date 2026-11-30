@@ -52,6 +52,14 @@ describe('Consent data handler', () => {
     expect(await handler.promise).to.equal(null);
   });
 
+  it('stays disabled when a late setConsentData arrives after reset', () => {
+    handler.enable();
+    handler.reset();
+    handler.setConsentData({ consent: 'late' });
+    expect(handler.enabled).to.be.false;
+    expect(handler.getConsentData()).to.equal(null);
+  });
+
   it('releases existing readers when a framework stays disabled', async () => {
     handler.enable();
     const pending = handler.promise;
