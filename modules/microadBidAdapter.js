@@ -1,4 +1,4 @@
-import { deepAccess, isArray, isEmpty, isStr } from '../src/utils.js';
+import { isArray, isEmpty, isStr } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
@@ -64,12 +64,12 @@ export const spec = {
 
     const requests = [];
     const aidsParams = [];
-    const userIdAsEids = deepAccess(validBidRequests, '0.userIdAsEids');
+    const userIdAsEids = validBidRequests[0]?.userIdAsEids;
 
     if (isArray(userIdAsEids)) {
       AUDIENCE_IDS.forEach((audienceId) => {
         const targetEid = userIdAsEids.find((eid) => eid.source === audienceId.source);
-        const uid = deepAccess(targetEid, 'uids.0');
+        const uid = targetEid?.uids?.[0];
 
         if (!isEmpty(uid?.id) && isStr(uid.id)) {
           const aidParam = { type: audienceId.type, id: uid.id };
@@ -121,8 +121,8 @@ export const spec = {
         params['idl_env'] = idlEnv;
       }
 
-      const pbadslot = deepAccess(bid, 'ortb2Imp.ext.data.pbadslot');
-      const gpid = deepAccess(bid, 'ortb2Imp.ext.gpid');
+      const pbadslot = bid.ortb2Imp?.ext?.data?.pbadslot;
+      const gpid = bid.ortb2Imp?.ext?.gpid;
       if (gpid) {
         params['gpid'] = gpid;
       }
@@ -131,12 +131,12 @@ export const spec = {
         params['pbadslot'] = pbadslot;
       }
 
-      const adservname = deepAccess(bid, 'ortb2Imp.ext.data.adserver.name');
+      const adservname = bid.ortb2Imp?.ext?.data?.adserver?.name;
       if (adservname) {
         params['adservname'] = adservname;
       }
 
-      const adservadslot = deepAccess(bid, 'ortb2Imp.ext.data.adserver.adslot');
+      const adservadslot = bid.ortb2Imp?.ext?.data?.adserver?.adslot;
       if (adservadslot) {
         params['adservadslot'] = adservadslot;
       }
