@@ -294,6 +294,20 @@ describe('User ID', function () {
         });
       });
     });
+
+    describe('serverSet parameter', () => {
+      [true, false].forEach(value => {
+        it(`should accept ${value}`, () => {
+          expect(getValidSubmoduleConfigs([mockConfig({ serverSet: value })])[0].storage.serverSet).to.equal(value);
+          sinon.assert.notCalled(utils.logWarn);
+        });
+      });
+
+      it('should log a warning and be ignored when not a boolean', () => {
+        expect(getValidSubmoduleConfigs([mockConfig({ serverSet: 'true' })])[0].storage.serverSet).to.not.exist;
+        sinon.assert.called(utils.logWarn);
+      });
+    });
   });
 
   describe('Decorate Ad Units', function () {
@@ -3468,7 +3482,7 @@ describe('User ID', function () {
       });
     });
 
-    describe('when a fetched ID equals the stored one', () => {
+    describe('when getId returns the stored ID', () => {
       const NAME = 'MOCKID_UNCHANGED';
       const SUFFIXES = ['', '_exp', '_cst', '_last'];
       let cookieWrites, mockIdSystem;
@@ -3536,110 +3550,129 @@ describe('User ID', function () {
         return getGlobal().getUserIdsAsync();
       }
 
-      it('does not rewrite the cookie, but renews its consent hash and refresh time', async () => {
-        storeCookies('stored-id');
-        mockIdSystem.getId.returns({ id: 'stored-id' });
-        const ids = await run({ type: 'cookie', refreshInSeconds: 3600 });
-        sinon.assert.calledOnce(mockIdSystem.getId);
-        expect(ids).to.eql({ mid: 'stored-id' });
-        expect(writesOf('')).to.eql([]);
-        expect(writesOf('_cst')).to.have.length(1);
-        expect(writesOf('_last')).to.have.length(1);
-        expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
-        expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+      describe('with storage.serverSet', () => {
+        it('does not rewrite the cookie, but renews its consent hash and refresh time', async () => {
+          storeCookies('stored-id');
+          mockIdSystem.getId.returns({ id: 'stored-id' });
+          const ids = await run({ type: 'cookie', refreshInSeconds: 3600, serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(ids).to.eql({ mid: 'stored-id' });
+          expect(writesOf('')).to.eql([]);
+          expect(writesOf('_cst')).to.have.length(1);
+          expect(writesOf('_last')).to.have.length(1);
+          expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
+          expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        });
+
+        it('does not rewrite a stored object that serialises the same', async () => {
+          storeCookies(JSON.stringify({ id: 'stored-id', ext: { a: 1 } }));
+          mockIdSystem.getId.returns({ id: { id: 'stored-id', ext: { a: 1 } } });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.eql([]);
+          expect(writesOf('_cst')).to.have.length(1);
+        });
+
+        it('does not rewrite the cookie when consent changed and the callback returns the same ID', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
+          const ids = await run({ type: 'cookie', serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(ids).to.eql({ mid: 'stored-id' });
+          expect(writesOf('')).to.eql([]);
+          expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
+        });
+
+        it('writes a changed ID', async () => {
+          storeCookies('stored-id');
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          const ids = await run({ type: 'cookie', serverSet: true });
+          expect(ids).to.eql({ mid: 'new-id' });
+          expect(writesOf('')).to.have.length(1);
+          expect(writesOf('')[0]).to.include('expires=');
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('writes a changed ID from the callback', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('new-id') });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('writes an ID when none is stored', async () => {
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('replaces a stored cookie that cannot be decoded', async () => {
+          sandbox.stub(utils, 'logError');
+          document.cookie = `${NAME}=abc%xyz; path=/`;
+          cookieWrites.length = 0;
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          const ids = await run({ type: 'cookie&html5', serverSet: true });
+          expect(ids).to.eql({ mid: 'new-id' });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+          expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
+        });
+
+        it('still rewrites the ID that extendId returns, renewing its expiry', async () => {
+          storeCookies('stored-id', getConsentHash());
+          mockIdSystem.extendId.returns({ id: 'stored-id' });
+          await run({ type: 'cookie', serverSet: true });
+          sinon.assert.notCalled(mockIdSystem.getId);
+          sinon.assert.calledOnce(mockIdSystem.extendId);
+          expect(writesOf('')).to.have.length(1);
+        });
+
+        it('leaves html5 storage as without it', async () => {
+          storeHtml5('stored id');
+          mockIdSystem.getId.returns({ id: 'stored id' });
+          await run({ type: 'html5', serverSet: true });
+          expect(html5WritesOf('')).to.have.length(1);
+          expect(html5WritesOf('_exp')).to.have.length(1);
+          expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal(encodeURIComponent('stored id'));
+        });
+
+        it('applies only to the cookie when both storage types are used', async () => {
+          storeCookies('stored-id');
+          storeHtml5('stored-id');
+          mockIdSystem.getId.returns({ id: 'stored-id' });
+          await run({ type: 'cookie&html5', serverSet: true });
+          expect(writesOf('')).to.eql([]);
+          expect(html5WritesOf('')).to.have.length(1);
+        });
       });
 
-      it('does not rewrite a stored object that serialises the same', async () => {
-        storeCookies(JSON.stringify({ id: 'stored-id', ext: { a: 1 } }));
-        mockIdSystem.getId.returns({ id: { id: 'stored-id', ext: { a: 1 } } });
-        await run({ type: 'cookie' });
-        expect(writesOf('')).to.eql([]);
-        expect(writesOf('_cst')).to.have.length(1);
-      });
+      describe('without storage.serverSet', () => {
+        [undefined, false].forEach(serverSet => {
+          it(`rewrites the cookie with the same ID (serverSet: ${serverSet})`, async () => {
+            storeCookies('stored-id');
+            mockIdSystem.getId.returns({ id: 'stored-id' });
+            await run({ type: 'cookie', serverSet });
+            expect(writesOf('')).to.have.length(1);
+            expect(writesOf('')[0]).to.include('expires=');
+            expect(writesOf('_cst')).to.have.length(1);
+          });
+        });
 
-      it('writes a changed ID as before', async () => {
-        storeCookies('stored-id');
-        mockIdSystem.getId.returns({ id: 'new-id' });
-        const ids = await run({ type: 'cookie' });
-        expect(ids).to.eql({ mid: 'new-id' });
-        expect(writesOf('')).to.have.length(1);
-        expect(writesOf('')[0]).to.include('expires=');
-        expect(coreStorage.getCookie(NAME)).to.equal('new-id');
-      });
+        it('rewrites the cookie when consent changed and the callback returns the same ID', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
+          await run({ type: 'cookie' });
+          expect(writesOf('')).to.have.length(1);
+        });
 
-      it('replaces a stored cookie that cannot be decoded', async () => {
-        sandbox.stub(utils, 'logError');
-        document.cookie = `${NAME}=abc%xyz; path=/`;
-        cookieWrites.length = 0;
-        mockIdSystem.getId.returns({ id: 'new-id' });
-        const ids = await run({ type: 'cookie&html5' });
-        expect(ids).to.eql({ mid: 'new-id' });
-        expect(writesOf('')).to.have.length(1);
-        expect(coreStorage.getCookie(NAME)).to.equal('new-id');
-        expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
-      });
-
-      it('writes an ID when none is stored', async () => {
-        mockIdSystem.getId.returns({ id: 'new-id' });
-        await run({ type: 'cookie' });
-        expect(writesOf('')).to.have.length(1);
-        expect(coreStorage.getCookie(NAME)).to.equal('new-id');
-      });
-
-      it('does not rewrite the cookie when consent changed and the callback returns the same ID', async () => {
-        storeCookies('stored-id', 'other-consent');
-        mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
-        const ids = await run({ type: 'cookie' });
-        sinon.assert.calledOnce(mockIdSystem.getId);
-        expect(ids).to.eql({ mid: 'stored-id' });
-        expect(writesOf('')).to.eql([]);
-        expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
-      });
-
-      it('writes the ID when the callback returns a different one', async () => {
-        storeCookies('stored-id', 'other-consent');
-        mockIdSystem.getId.returns({ callback: (setId) => setId('new-id') });
-        await run({ type: 'cookie' });
-        expect(writesOf('')).to.have.length(1);
-        expect(coreStorage.getCookie(NAME)).to.equal('new-id');
-      });
-
-      it('still rewrites the ID that extendId returns, renewing its expiry', async () => {
-        storeCookies('stored-id', getConsentHash());
-        mockIdSystem.extendId.returns({ id: 'stored-id' });
-        await run({ type: 'cookie' });
-        sinon.assert.notCalled(mockIdSystem.getId);
-        sinon.assert.calledOnce(mockIdSystem.extendId);
-        expect(writesOf('')).to.have.length(1);
-      });
-
-      it('does not rewrite the html5 value, but renews its expiry and consent hash', async () => {
-        storeHtml5('stored id');
-        mockIdSystem.getId.returns({ id: 'stored id' });
-        await run({ type: 'html5', refreshInSeconds: 3600 });
-        expect(html5WritesOf('')).to.eql([]);
-        expect(html5WritesOf('_exp')).to.have.length(1);
-        expect(new Date(coreStorage.getDataFromLocalStorage(`${NAME}_exp`)).getTime()).to.be.greaterThan(Date.now() + 29 * 24 * 3600 * 1000);
-        expect(coreStorage.getDataFromLocalStorage(`${NAME}_cst`)).to.equal(getConsentHash());
-        expect(coreStorage.getDataFromLocalStorage(`${NAME}_last`)).to.exist;
-        expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal(encodeURIComponent('stored id'));
-      });
-
-      it('writes a changed html5 value as before', async () => {
-        storeHtml5('stored id');
-        mockIdSystem.getId.returns({ id: 'new id' });
-        await run({ type: 'html5' });
-        expect(html5WritesOf('')).to.have.length(1);
-        expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal(encodeURIComponent('new id'));
-      });
-
-      it('compares each storage type on its own', async () => {
-        storeHtml5('stored-id');
-        mockIdSystem.getId.returns({ id: 'stored-id' });
-        await run({ type: 'cookie&html5' });
-        expect(html5WritesOf('')).to.eql([]);
-        expect(writesOf('')).to.have.length(1);
-        expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        it('rewrites the html5 value with the same ID', async () => {
+          storeHtml5('stored id');
+          mockIdSystem.getId.returns({ id: 'stored id' });
+          await run({ type: 'html5' });
+          expect(html5WritesOf('')).to.have.length(1);
+          expect(new Date(coreStorage.getDataFromLocalStorage(`${NAME}_exp`)).getTime()).to.be.greaterThan(Date.now() + 29 * 24 * 3600 * 1000);
+        });
       });
     });
 

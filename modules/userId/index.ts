@@ -937,6 +937,10 @@ export function getValidSubmoduleConfigs(configRegistry) {
           }
         }
       });
+      if (config.storage.serverSet != null && typeof config.storage.serverSet !== 'boolean') {
+        err('storage.serverSet must be a boolean and will be ignored', config);
+        delete config.storage.serverSet;
+      }
     }
     return true;
   });
