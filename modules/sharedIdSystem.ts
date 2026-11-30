@@ -12,6 +12,7 @@ import { VENDORLESS_GVLID } from '../src/consentHandler.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { domainOverrideToRootDomain } from '../libraries/domainOverrideToRootDomain/index.js';
 import { getUserSyncParams } from '../libraries/userSyncUtils/userSyncUtils.js';
+import { GCM_SIGNALS } from '../libraries/consentManagement/consentUtils.js';
 
 import type { AllConsentData } from '../src/consentHandler.ts';
 import type { IdHandle, IdProviderSpec, ProviderResponse } from "./userId/spec.ts";
@@ -157,8 +158,6 @@ function checkPixelStorage(config, pixelUrl) {
 export function resetPixelStorageWarning() {
   warnedPixelStorage = false;
 }
-
-const GCM_SIGNALS = ['ad_storage', 'analytics_storage', 'ad_user_data', 'ad_personalization'] as const;
 
 /**
  * The extra `pixelUrl` query params: the page's consent data when `pixelConsent` is set, and the
