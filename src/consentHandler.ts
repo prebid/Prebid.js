@@ -110,6 +110,9 @@ export function consentHandler<T, M>(
   let hash;
   let error;
   let hasError;
+  // true when `ready` was set only by a read of `.promise` while disabled (which resolves to null);
+  // `enable()` undoes that so the handler waits for real consent, while a genuine `setConsentData` clears it.
+  let resolvedWhileDisabled = false;
   const listeners = [];
   function reset() {
     if (waiting && !ready) {
@@ -163,12 +166,14 @@ export function consentHandler<T, M>(
     hasError = false;
     error = null;
     ready = true;
+    resolvedWhileDisabled = false;
     df.resolve(data);
     notifyListeners(changed);
   }
   function reject(err) {
     const changed = update(null);
     ready = true;
+    resolvedWhileDisabled = false;
     error = err;
     hasError = true;
     df.reject(err);
@@ -182,6 +187,10 @@ export function consentHandler<T, M>(
       return generatedTime;
     },
     enable() {
+      if (resolvedWhileDisabled && ready) {
+        reset();
+        resolvedWhileDisabled = false;
+      }
       enabled = true;
     },
     get enabled() {
@@ -196,11 +205,15 @@ export function consentHandler<T, M>(
       }
       if (!enabled) {
         resolve(null);
+        resolvedWhileDisabled = true;
       }
       waiting = !ready;
       return df.promise;
     },
     setConsentData(data: T, time = timestamp()) {
+      // Enable first so `resolve` clears `resolvedWhileDisabled`: configParser sets null consent here
+      // for an unsupported cmpApi before `enable()`, and that resolution must survive the later `enable()`.
+      enabled = true;
       generatedTime = time;
       resolve(data);
     },
@@ -320,9 +333,9 @@ type GVLIDResult<T = GVLID> = {
 };
 
 export function gvlidRegistry<T = GVLID>() {
-  const registry = {};
-  const flat = {};
-  const none = {};
+  const registry = Object.create(null);
+  const flat = Object.create(null);
+  const none = Object.create(null);
   return {
     /**
      * Register a module's GVL ID.
@@ -333,7 +346,7 @@ export function gvlidRegistry<T = GVLID>() {
     register(moduleType: ModuleType, moduleName: string, gvlid: T) {
       gvlid = normalizeGvlid(gvlid) as T;
       if (gvlid) {
-        const moduleMap = (registry[moduleName] = registry[moduleName] || {});
+        const moduleMap = (registry[moduleName] = registry[moduleName] || Object.create(null));
         moduleMap[moduleType] = gvlid;
         const values = Object.values(moduleMap);
         flat[moduleName] = values.every((value) => deepEqual(value, values[0])) ? values[0] : none;
@@ -349,8 +362,8 @@ export function gvlidRegistry<T = GVLID>() {
      *   `gvlid` is the single GVL ID for this family of modules (only defined if all modules with this name declare the same ID).
      */
     get(moduleName: string) {
-      const result: GVLIDResult<T> = { modules: registry[moduleName] || {} };
-      if (flat.hasOwnProperty(moduleName) && flat[moduleName] !== none) {
+      const result: GVLIDResult<T> = { modules: registry[moduleName] || Object.create(null) };
+      if (Object.prototype.hasOwnProperty.call(flat, moduleName) && flat[moduleName] !== none) {
         result.gvlid = flat[moduleName];
       }
       return result;

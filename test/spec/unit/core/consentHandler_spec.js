@@ -33,6 +33,25 @@ describe('Consent data handler', () => {
     }
   });
 
+  it('does not settle on a disabled read: after enable() a later read waits for consent', async () => {
+    expect(await handler.promise).to.equal(null);
+    handler.enable();
+    const pending = handler.promise;
+    const settled = sinon.spy();
+    pending.then(settled);
+    await Promise.resolve();
+    sinon.assert.notCalled(settled);
+    handler.setConsentData('later');
+    expect(await pending).to.equal('later');
+  });
+
+  it('keeps a setConsentData(null) resolution when enable() follows it', async () => {
+    handler.setConsentData(null);
+    handler.enable();
+    expect(handler.ready).to.be.true;
+    expect(await handler.promise).to.equal(null);
+  });
+
   it('releases existing readers when a framework stays disabled', async () => {
     handler.enable();
     const pending = handler.promise;
@@ -441,6 +460,19 @@ describe('gvlidRegistry', () => {
     registry.register('otherType', 'name', 123);
     registry.register('otherType', 'name', 321);
     expect(registry.get('name')).to.eql({ modules: { type: 123, otherType: 321 } });
+  });
+
+  it('handles a module named `hasOwnProperty` without breaking register or get', () => {
+    expect(() => {
+      registry.register('type', 'hasOwnProperty', 123);
+      registry.register('otherType', 'hasOwnProperty', 123);
+    }).to.not.throw();
+    expect(registry.get('hasOwnProperty')).to.eql({ gvlid: 123, modules: { type: 123, otherType: 123 } });
+  });
+
+  it('does not treat inherited object property names as registrations', () => {
+    expect(registry.get('constructor')).to.eql({ modules: {} });
+    expect(registry.get('constructor')).to.not.have.property('gvlid');
   });
 
   describe('lists of GVL IDs', () => {
