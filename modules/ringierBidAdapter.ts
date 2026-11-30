@@ -18,6 +18,7 @@ const COOKIE_SYNC_PATH = '/cookie_sync';
 const MAX_SYNC_COUNT = 10;
 // load-cookie.html splits `args` at `,` and `:` and turns digit-only values into numbers, which Prebid Server rejects as account
 const SYNC_ACCOUNT_PATTERN = /^(?!\d+$)[\w.-]+$/;
+const US_PRIVACY_PATTERN = /^\d[YN-]{3}$/i;
 const DEFAULT_TTL = 300;
 // OpenRTB default for a response without `cur`
 const DEFAULT_CURRENCY = 'USD';
@@ -277,8 +278,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     return response.bids || [];
   },
 
-  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) {
-    if (!canSync(gdprConsent)) return [];
+  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
+    if (coppa === true || !canSync(gdprConsent)) return [];
     const origin = new URL(getEndpoint()).origin;
 
     if (syncOptions.iframeEnabled) {
@@ -286,12 +287,20 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         endpoint: `${origin}${COOKIE_SYNC_PATH}`,
         max_sync_count: String(MAX_SYNC_COUNT),
       };
+      // load-cookie.html has no parameter of its own for these two; `args` puts them into the cookie_sync request
+      const args: string[] = [];
       if (isNonEmptyString(syncAccount)) {
         if (SYNC_ACCOUNT_PATTERN.test(syncAccount)) {
-          params.args = `account:${syncAccount}`;
+          args.push(`account:${syncAccount}`);
         } else {
           logWarn(`${BIDDER_CODE}: publisherId ${syncAccount} cannot be passed to the user sync, syncing without account`);
         }
+      }
+      if (isNonEmptyString(uspConsent) && US_PRIVACY_PATTERN.test(uspConsent)) {
+        args.push(`us_privacy:${uspConsent}`);
+      }
+      if (args.length > 0) {
+        params.args = args.join(',');
       }
       if (typeof gdprConsent?.gdprApplies === 'boolean') {
         params.gdpr = gdprConsent.gdprApplies ? '1' : '0';

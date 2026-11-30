@@ -60,7 +60,7 @@ With iframe syncs allowed, the adapter registers one iframe from the Bidlayer do
 It calls the Prebid Server `/cookie_sync` endpoint of the Bidlayer with the `publisherId` as account, and Prebid Server
 syncs the bidders configured for this publisher. A `publisherId` made of digits only, or with characters other than
 letters, digits, `.`, `_` and `-`, cannot be passed on; the sync then runs without account.
-GDPR and GPP consent are passed on. With only image syncs allowed, the adapter registers the image syncs
+GDPR, GPP and US Privacy consent are passed on. No sync takes place when COPPA applies. With only image syncs allowed, the adapter registers the image syncs
 listed in the auction response. When GDPR applies, no sync takes place without TCF purpose 1 consent; an unknown
 GDPR scope counts as GDPR applying.
 

@@ -669,6 +669,34 @@ describe('ringierBidAdapter', function () {
       expect(parseSync(sync).params.endpoint).to.equal('https://other.ringier-advertising.ch/cookie_sync');
     });
 
+    it('does not sync when COPPA applies, whatever the other consent signals say', function () {
+      const options = { iframeEnabled: true, pixelEnabled: true };
+      const responses = [{ body: { ext: { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } } } }];
+      expect(spec.getUserSyncs(options, responses, consentWithPurpose1, undefined, gppConsent, true)).to.deep.equal([]);
+      expect(spec.getUserSyncs({ pixelEnabled: true }, responses, null, null, null, true)).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, responses, null, null, null, false)).to.have.lengthOf(1);
+    });
+
+    it('hands the US Privacy string to cookie_sync next to the account', function () {
+      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, '1YYN', null);
+      expect(parseSync(sync).params.args).to.equal('account:pub-1,us_privacy:1YYN');
+    });
+
+    it('hands the US Privacy string on when the publisherId cannot be passed as account', function () {
+      sandbox.stub(utils, 'logWarn');
+      const bids = [makeBidRequest({ params: { publisherId: '12345', placementId: 'p' } })];
+      spec.buildRequests(bids, makeBidderRequest(bids));
+      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, '1-N-', null);
+      expect(parseSync(sync).params.args).to.equal('us_privacy:1-N-');
+    });
+
+    it('ignores a US Privacy value that is not a US Privacy string', function () {
+      ['', '1YY', '1YYN,account:other', 'YYNN', 7, undefined].forEach(usp => {
+        const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, usp, null);
+        expect(parseSync(sync).params.args).to.equal('account:pub-1');
+      });
+    });
+
     it('does not sync without purpose 1 consent', function () {
       const noPurpose1 = { gdprApplies: true, consentString: 'X', vendorData: { purpose: { consents: { 1: false } } } };
       expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [], noPurpose1)).to.deep.equal([]);
