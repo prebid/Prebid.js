@@ -205,7 +205,6 @@ let identityGlobalName: string | undefined;
 let alreadySubscribedOnGAM = false;
 let reportList: Record<string, Record<string, number>> = {};
 let cleanReportsID: ReturnType<typeof setTimeout> | undefined;
-let auctionStartTimes: Record<string, number> = {};
 let iiqConfig: any;
 
 const PARAMS_NAMES: Record<string, string> = {
@@ -281,9 +280,6 @@ const iiqAnalyticsAnalyticsAdapter: any = Object.assign(adapter({ url: DEFAULT_U
   initOptions: getDefaultInitOptions(),
   track({ eventType, args }: { eventType: string; args: any }) {
     switch (eventType) {
-      case AUCTION_INIT:
-        auctionStartTimes[args.auctionId] = args.timestamp;
-        break;
       case BID_WON:
         bidWon(args);
         break;
@@ -311,7 +307,7 @@ const iiqAnalyticsAnalyticsAdapter: any = Object.assign(adapter({ url: DEFAULT_U
 });
 
 // Events needed
-const { AUCTION_INIT, BID_WON, BID_REQUESTED } = EVENTS;
+const { BID_WON, BID_REQUESTED } = EVENTS;
 
 function initAdapterConfig(config: any): void {
   if (iiqAnalyticsAnalyticsAdapter.initOptions.adapterConfigInitialized) return;
@@ -506,13 +502,12 @@ export function preparePayload(data: any): Record<string, any> | void {
     result[PARAMS_NAMES.userPercentage] = iiqAnalyticsAnalyticsAdapter.initOptions.userPercentage;
   }
   prepareData(data, result);
-  // AUCTION_INIT comes through the analytics queue, so a manual win can arrive before it - fall back to the auction itself
-  const auctionStart = auctionStartTimes[result.prebidAuctionId] ??
-    auctionManager.index.getAuction({ auctionId: result.prebidAuctionId })?.getAuctionStart();
+  const auctionStart = auctionManager.index
+    .getAuction({ auctionId: result.prebidAuctionId })?.getAuctionStart();
   result[PARAMS_NAMES.auctionStartTime] = auctionStart || 0;
-  if (typeof auctionStart !== 'undefined') {
+  if (auctionStart) {
     const eidt = result[PARAMS_NAMES.eidsReadTime];
-    result[PARAMS_NAMES.hadEids] = !(eidt === null || result[PARAMS_NAMES.auctionStartTime] < eidt);
+    result[PARAMS_NAMES.hadEids] = eidt !== null && eidt <= auctionStart;
   }
 
   if (shouldSubscribeOnGAM()) {
@@ -701,7 +696,6 @@ iiqAnalyticsAnalyticsAdapter.disableAnalytics = function(): void {
   identityGlobalName = undefined;
   alreadySubscribedOnGAM = false;
   reportList = {};
-  auctionStartTimes = {};
   cleanReportsID = undefined;
   iiqConfig = undefined;
   iiqAnalyticsAnalyticsAdapter.initOptions = getDefaultInitOptions();

@@ -1172,10 +1172,34 @@ describe("IntentIQ tests all", function () {
     });
   });
 
+  // Stubs auctionManager.index.getAuction for the enclosing describe; returns a setter for an auction's start time
+  const stubAuctionStartTimes = () => {
+    let getAuctionStub;
+    beforeEach(function () {
+      getAuctionStub = sinon.stub(auctionManager.index, 'getAuction');
+    });
+    afterEach(function () {
+      getAuctionStub.restore();
+    });
+    return (auctionId, timestamp) =>
+      getAuctionStub.withArgs({ auctionId }).returns({ getAuctionStart: () => timestamp });
+  };
+
   describe('ast (auction start time)', function () {
-    it('ast equals AUCTION_INIT timestamp of the won auction', function () {
+    const setAuctionStart = stubAuctionStartTimes();
+
+    it('ast equals the auction start from auctionManager for the won auction', function () {
       const wonRequest = getWonRequest();
-      events.emit(EVENTS.AUCTION_INIT, { auctionId: wonRequest.auctionId, timestamp: 1700000000123 });
+      setAuctionStart(wonRequest.auctionId, 1700000000123);
+      events.emit(EVENTS.BID_WON, wonRequest);
+
+      expect(getDecodedPayload().ast).to.equal(1700000000123);
+    });
+
+    it('ast is taken from auctionManager, not from AUCTION_INIT', function () {
+      const wonRequest = getWonRequest();
+      setAuctionStart(wonRequest.auctionId, 1700000000123);
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: wonRequest.auctionId, timestamp: 1700000000999 });
       events.emit(EVENTS.BID_WON, wonRequest);
 
       expect(getDecodedPayload().ast).to.equal(1700000000123);
@@ -1190,8 +1214,8 @@ describe("IntentIQ tests all", function () {
     it('each of two auctions reports its own ast', function () {
       const firstWon = getWonRequest();
       const secondWon = { ...getWonRequest(), auctionId: firstWon.auctionId + '-second' };
-      events.emit(EVENTS.AUCTION_INIT, { auctionId: firstWon.auctionId, timestamp: 1700000000100 });
-      events.emit(EVENTS.AUCTION_INIT, { auctionId: secondWon.auctionId, timestamp: 1700000000200 });
+      setAuctionStart(firstWon.auctionId, 1700000000100);
+      setAuctionStart(secondWon.auctionId, 1700000000200);
       events.emit(EVENTS.BID_WON, secondWon);
       events.emit(EVENTS.BID_WON, firstWon);
 
@@ -1219,9 +1243,10 @@ describe("IntentIQ tests all", function () {
 
   describe('hadEids', function () {
     const AUCTION_START = 1700000000100;
+    const setAuctionStart = stubAuctionStartTimes();
     const emitTrackedWin = () => {
       const wonRequest = getWonRequest();
-      events.emit(EVENTS.AUCTION_INIT, { auctionId: wonRequest.auctionId, timestamp: AUCTION_START });
+      setAuctionStart(wonRequest.auctionId, AUCTION_START);
       events.emit(EVENTS.BID_WON, wonRequest);
     };
 
@@ -1249,8 +1274,8 @@ describe("IntentIQ tests all", function () {
       const firstWon = getWonRequest();
       const secondWon = { ...getWonRequest(), auctionId: firstWon.auctionId + '-second' };
       window[identityName].eidt = AUCTION_START + 100;
-      events.emit(EVENTS.AUCTION_INIT, { auctionId: firstWon.auctionId, timestamp: AUCTION_START });
-      events.emit(EVENTS.AUCTION_INIT, { auctionId: secondWon.auctionId, timestamp: AUCTION_START + 200 });
+      setAuctionStart(firstWon.auctionId, AUCTION_START);
+      setAuctionStart(secondWon.auctionId, AUCTION_START + 200);
       events.emit(EVENTS.BID_WON, firstWon);
       events.emit(EVENTS.BID_WON, secondWon);
 
@@ -1266,27 +1291,21 @@ describe("IntentIQ tests all", function () {
     });
   });
 
-  describe('ast for manual win reported before AUCTION_INIT reached the adapter', function () {
+  describe('ast/hadEids for manual win (reportExternalWin)', function () {
     const AUCTION_START = 1700000000100;
     const AUCTION_ID = 'manual-win-auction';
-    let getAuctionStub;
+    const setAuctionStart = stubAuctionStartTimes();
 
     beforeEach(function () {
       enableAnalyticWithSpecialOptions({ manualWinReportEnabled: true });
-      // the auction exists in Prebid, but AUCTION_INIT is still in the analytics queue
-      getAuctionStub = sinon.stub(auctionManager.index, 'getAuction');
-      getAuctionStub.withArgs({ auctionId: AUCTION_ID }).returns({ getAuctionStart: () => AUCTION_START });
-    });
-
-    afterEach(function () {
-      getAuctionStub.restore();
+      setAuctionStart(AUCTION_ID, AUCTION_START);
     });
 
     const reportManualWin = (auctionId) => {
       window[`intentIqAnalyticsAdapter_${partner}`].reportExternalWin({ cpm: 1, currency: 'USD', prebidAuctionId: auctionId });
     };
 
-    it('ast falls back to the auction start from auctionManager and hadEids is computed', function () {
+    it('ast is the auction start from auctionManager and hadEids is computed', function () {
       window[identityName].eidt = AUCTION_START;
       reportManualWin(AUCTION_ID);
 
