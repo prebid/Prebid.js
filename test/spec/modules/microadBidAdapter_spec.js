@@ -270,37 +270,27 @@ describe('microadBidAdapter', () => {
       });
     });
 
-    it('should not add Liveramp identity link and Audience ID if it is not available in request parameters', () => {
-      const bidRequestWithOutLiveramp = Object.assign({}, bidRequestTemplate, {
-        userId: {}
-      });
-      const requests = spec.buildRequests([bidRequestWithOutLiveramp], bidderRequest);
-      requests.forEach(request => {
-        expect(request.data).to.deep.equal(
-          Object.assign({}, expectedResultTemplate, {
-            cbt: request.data.cbt
-          })
-        );
-      });
-    });
-
-    it('should send aids from bid.userIdAsEids instead of raw bid.userId', () => {
+    it('should not send audience IDs from raw bid.userId', () => {
       const bidRequestWithUserId = {
         ...bidRequestTemplate,
-        userId: { imuid: 'imuid-sample', idl_env: 'idl-env-sample', pubcid: 'shared-id-sample' },
-        userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: 'id5id-sample', atype: 1 }] }]
+        userId: {
+          imuid: 'imuid-sample',
+          id5id: { uid: 'id5id-sample' },
+          tdid: 'tdid-sample',
+          idl_env: 'idl-env-sample',
+          pubcid: 'shared-id-sample'
+        }
       };
       const requests = spec.buildRequests([bidRequestWithUserId], bidderRequest);
       requests.forEach((request) => {
         expect(request.data).to.deep.equal({
           ...expectedResultTemplate,
-          cbt: request.data.cbt,
-          aids: JSON.stringify([{ type: 8, id: 'id5id-sample' }])
+          cbt: request.data.cbt
         });
       });
     });
 
-    it('should send only audience IDs whose EID source is supported', () => {
+    it('should send audience IDs from supported EID sources', () => {
       const id5Ext = {
         linkType: 2,
         pba: 'pba-sample',
@@ -318,6 +308,30 @@ describe('microadBidAdapter', () => {
             uids: [{ id: 'imuid-sample', atype: 1 }]
           },
           {
+            source: 'novatiq.com',
+            uids: [{ id: 'novatiq-sample', atype: 1 }]
+          },
+          {
+            source: 'dac.co.jp',
+            uids: [{ id: 'dac-sample', atype: 1 }]
+          },
+          {
+            source: 'liveramp.com',
+            uids: [{ id: 'idl-env-sample', atype: 1 }]
+          },
+          {
+            source: 'criteo.com',
+            uids: [{ id: 'criteo-sample', atype: 1 }]
+          },
+          {
+            source: 'pubcid.org',
+            uids: [{ id: 'pubcid-sample', atype: 1 }]
+          },
+          {
+            source: 'uidapi.com',
+            uids: [{ id: 'uid2-sample', atype: 1 }]
+          },
+          {
             source: 'ppid.intimatemerger.com',
             uids: [{ id: 'ppid-sample', atype: 1 }]
           },
@@ -333,53 +347,45 @@ describe('microadBidAdapter', () => {
       const requests = spec.buildRequests([bidRequestWithEids], bidderRequest);
 
       requests.forEach((request) => {
-        expect(JSON.parse(request.data.aids)).to.deep.equal([
-          { type: 6, id: 'imuid-sample' },
-          { type: 8, id: 'id5id-sample', ext: id5Ext },
-          { type: 9, id: 'tdid-sample', ext: { rtiPartner: 'TDID' } }
-        ]);
-      });
-    });
-
-    it('should send idl_env from the LiveRamp audience ID', () => {
-      const bidRequestWithLiverampEid = {
-        ...bidRequestTemplate,
-        userIdAsEids: [
-          {
-            source: 'liveramp.com',
-            uids: [{ id: 'idl-env-sample', atype: 1 }]
-          }
-        ]
-      };
-      const requests = spec.buildRequests([bidRequestWithLiverampEid], bidderRequest);
-
-      requests.forEach((request) => {
         expect(request.data).to.deep.equal({
           ...expectedResultTemplate,
           cbt: request.data.cbt,
-          aids: JSON.stringify([{ type: 13, id: 'idl-env-sample' }]),
+          aids: JSON.stringify([
+            { type: 6, id: 'imuid-sample' },
+            { type: 8, id: 'id5id-sample', ext: id5Ext },
+            { type: 9, id: 'tdid-sample', ext: { rtiPartner: 'TDID' } },
+            { type: 10, id: 'novatiq-sample' },
+            { type: 12, id: 'dac-sample' },
+            { type: 13, id: 'idl-env-sample' },
+            { type: 14, id: 'criteo-sample' },
+            { type: 15, id: 'pubcid-sample' },
+            { type: 17, id: 'uid2-sample' }
+          ]),
           idl_env: 'idl-env-sample'
         });
       });
     });
 
-    it('should ignore unsupported, empty, and invalid audience EIDs', () => {
-      const bidRequestWithEids = {
-        ...bidRequestTemplate,
-        userIdAsEids: [
-          { source: 'unsupported.example', uids: [{ id: 'unsupported-sample', atype: 1 }] },
-          { source: 'intimatemerger.com', uids: [] },
-          { source: 'id5-sync.com', uids: [{ id: '', atype: 1 }] },
-          { source: 'adserver.org', uids: [{ id: 123, atype: 1 }] },
-          { source: 'pubcid.org' }
-        ]
-      };
-      const requests = spec.buildRequests([bidRequestWithEids], bidderRequest);
+    const invalidAudienceEids = {
+      'a non-array EID value': {},
+      'unsupported or invalid EIDs': [
+        { source: 'unsupported.example', uids: [{ id: 'unsupported-sample', atype: 1 }] },
+        { source: 'intimatemerger.com', uids: [] },
+        { source: 'id5-sync.com', uids: [{ id: '', atype: 1 }] },
+        { source: 'adserver.org', uids: [{ id: 123, atype: 1 }] },
+        { source: 'pubcid.org' }
+      ]
+    };
 
-      requests.forEach((request) => {
-        expect(request.data).to.deep.equal({
-          ...expectedResultTemplate,
-          cbt: request.data.cbt
+    Object.entries(invalidAudienceEids).forEach(([description, userIdAsEids]) => {
+      it(`should ignore ${description}`, () => {
+        const requests = spec.buildRequests([{ ...bidRequestTemplate, userIdAsEids }], bidderRequest);
+
+        requests.forEach((request) => {
+          expect(request.data).to.deep.equal({
+            ...expectedResultTemplate,
+            cbt: request.data.cbt
+          });
         });
       });
     });
