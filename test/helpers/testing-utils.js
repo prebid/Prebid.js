@@ -30,10 +30,11 @@ const utils = {
   switchFrame: async function(frameRef) {
     const iframe = await $(frameRef);
     await iframe.waitForExist({ timeout: DEFAULT_TIMEOUT });
-    // Send only the W3C element reference. `browser.switchFrame(iframe)` sends the whole element object
-    // (with `sessionId` and `elementId`), which the older Selenium servers BrowserStack runs for older
-    // browsers (Chrome 75) reject with "Unsupported frame locator: java.util.HashMap".
-    await browser.switchToFrame({ [ELEMENT_KEY]: iframe.elementId });
+    // Send a plain element reference with both the W3C key and the legacy JSON Wire `ELEMENT` key.
+    // `browser.switchFrame(iframe)` sends the whole element object, and the older Selenium servers
+    // BrowserStack runs for older browsers (Chrome 75) reject that, and a W3C-only reference too, with
+    // "Unsupported frame locator: java.util.HashMap"; they look for `ELEMENT`. W3C drivers ignore the extra key.
+    await browser.switchToFrame({ [ELEMENT_KEY]: iframe.elementId, ELEMENT: iframe.elementId });
   },
   async loadAndWaitForElement(url, selector, pause = 5000, timeout = DEFAULT_TIMEOUT, retries = 3, attempt = 1) {
     // A previous suite's "should render GAM creative" leaves the driver inside the
