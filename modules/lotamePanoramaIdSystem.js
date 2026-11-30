@@ -227,9 +227,18 @@ function checkConfigHasErrorsAndReport(config) {
  * @param {IdHandle} handle
  */
 function removeCoreCopy(handle) {
-  // the core's copy can't be told apart from Lotame's own `panoramaId` (same name), but its _cst key can
-  if (getFromStorage(`${KEY_ID}_cst`) == null) return;
-  const ownLocalValue = storage.hasLocalStorage() ? storage.getDataFromLocalStorage(KEY_ID) : null;
+  // The core's copy shares Lotame's `panoramaId` name, and its bookkeeping keys (e.g. `panoramaId_cst`) are the
+  // core's, not disclosed by Lotame, so they can't be read here to tell whether there is a copy. Remove it every
+  // time instead: remove() goes through the core's own storage, and deleting keys that aren't there is harmless.
+  let ownLocalValue = storage.hasLocalStorage() ? storage.getDataFromLocalStorage(KEY_ID) : null;
+  if (ownLocalValue != null && storage.getDataFromLocalStorage(`${KEY_ID}_exp`) != null) {
+    // `panoramaId_exp` (which Lotame does disclose) is the core's: it wrote localStorage `panoramaId` last, URI-encoded
+    try {
+      ownLocalValue = decodeURIComponent(ownLocalValue);
+    } catch (e) {
+      ownLocalValue = null;
+    }
+  }
   handle.remove();
   // remove() also deletes Lotame's own localStorage `panoramaId`
   if (ownLocalValue != null) {
