@@ -8,6 +8,7 @@ import {
   timestamp,
   isStr,
   logError,
+  logWarn,
   isBoolean,
   buildUrl,
   isEmpty,
@@ -43,6 +44,11 @@ const DO_NOT_HONOR_CONFIG = false;
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 let cookieDomain;
+let serverSetWarned = false;
+
+export function resetServerSetWarning() {
+  serverSetWarned = false;
+}
 const defaultStorageConfig = {
   type: 'cookie&html5',
   name: 'panoramaId'
@@ -315,6 +321,10 @@ export const lotamePanoramaIdSubmodule = {
     const clientId = configParams.clientId;
     const hasCustomClientId = !isEmpty(clientId);
     const storageConfig = { ...defaultStorageConfig, ...config.storage };
+    if (storageConfig.serverSet === true && !serverSetWarned) {
+      serverSetWarned = true;
+      logWarn(`${MODULE_NAME}: storage.serverSet is enabled, so unchanged ${KEY_PROFILE} and ${KEY_ID} cookies are not rewritten from script. Only use it if a first-party server re-sets the ${KEY_PROFILE} cookie on your domain; otherwise Safari expires it within 7 days. See https://github.com/prebid/Prebid.js/blob/master/modules/lotamePanoramaIdSystem.md`);
+    }
     const localCache = getLotameLocalCache(clientId, storageConfig);
 
     const hasExpiredPanoId = Date.now() > localCache.expiryTimestampMs;
