@@ -27,9 +27,11 @@ reads nor writes cookies or other device storage.
 Adhouse also passes on demand from SSPs it works with through its own Prebid
 Server. To let those SSPs recognise the user, the adapter offers an iframe sync
 (`https://bid.adhouse.pro/asp/usersync`, with the GDPR, US Privacy and GPP
-signals). The ids it collects are kept in a cookie on `adhouse.pro`, which is
-why bid requests are sent with credentials. Iframe syncs are off by default in
-Prebid.js; enable them for this bidder with:
+signals). The ids it collects are kept in the `uids` cookie on `adhouse.pro`
+(90 days, see `metadata/disclosures/modules/adhouseBidAdapterDisclosure.json`),
+which is why bid requests are sent with credentials. No sync is offered when
+the page sets `coppa: true`. Iframe syncs are off by default in Prebid.js;
+enable them for this bidder with:
 
 ```js
 pbjs.setConfig({

@@ -250,6 +250,15 @@ describe('adhouseBidAdapter', function () {
       );
     });
 
+    it('returns nothing when the page is flagged as COPPA', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [], undefined, undefined, undefined, true)).to.deep.equal([]);
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [], undefined, undefined, undefined, false)).to.have.lengthOf(1);
+    });
+
+    it('declares its device storage disclosure', function () {
+      expect(spec.disclosureURL).to.equal('local://modules/adhouseBidAdapterDisclosure.json');
+    });
+
     it('sends gdpr=0 when GDPR does not apply', function () {
       const syncs = spec.getUserSyncs({ iframeEnabled: true }, [], { gdprApplies: false, consentString: '' });
       expect(syncs[0].url).to.equal(SYNC_URL + '?gdpr=0&gdpr_consent=');

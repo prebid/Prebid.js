@@ -74,6 +74,7 @@ function getFloor(bidRequest) {
 
 export const spec = {
   code: BIDDER_CODE,
+  disclosureURL: 'local://modules/adhouseBidAdapterDisclosure.json',
   supportedMediaTypes: [BANNER].concat(FEATURES.VIDEO ? [VIDEO] : []),
 
   /**
@@ -128,8 +129,8 @@ export const spec = {
     return converter.fromORTB({ response: response.body, request: request.data }).bids;
   },
 
-  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) {
-    if (!syncOptions || !syncOptions.iframeEnabled) {
+  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
+    if (!syncOptions || !syncOptions.iframeEnabled || coppa) {
       return [];
     }
     const params = [];

@@ -1,0 +1,18 @@
+{
+  "disclosures": [
+    {
+      "identifier": "uids",
+      "type": "cookie",
+      "maxAgeSeconds": 7776000,
+      "cookieRefresh": true,
+      "domains": [".adhouse.pro"],
+      "purposes": [1, 2, 4]
+    }
+  ],
+  "domains": [
+    {
+      "domain": ".adhouse.pro",
+      "use": "Adhouse's Prebid Server keeps the user ids that its demand partners return through the user sync iframe in the uids cookie, and passes each partner its own id in bid requests for placements Adhouse resells."
+    }
+  ]
+}
