@@ -81,17 +81,20 @@ function transformSizes(sizes) {
 }
 
 function extractUserSyncUrls(syncOptions, pixels) {
-  const itemsRegExp = /(img|iframe)[\s\S]*?src\s*=\s*("|')(.*?)\2/gi;
-  const tagNameRegExp = /\w*(?=\s)/;
-  const srcRegExp = /src=("|')(.*?)\1/;
+  // [^<]*? (rather than [\s\S]*?) keeps the gap between the tag name and its src
+  // attribute inside a single element, so src binds to the tag that owns it even when
+  // tags are adjacent (e.g. `</iframe><img src=...>`). Group 1 = tag, group 3 = url.
+  const itemsRegExp = /(img|iframe)[^<]*?src\s*=\s*("|')(.*?)\2/gi;
   const userSyncObjects = [];
 
   if (pixels) {
     const matchedItems = pixels.match(itemsRegExp);
     if (matchedItems) {
       matchedItems.forEach(item => {
-        const tagName = item.match(tagNameRegExp)[0];
-        const url = item.match(srcRegExp)[2];
+        itemsRegExp.lastIndex = 0;
+        const match = itemsRegExp.exec(item);
+        const tagName = match && match[1];
+        const url = match && match[3];
 
         if (tagName && url) {
           const tagType = tagName.toLowerCase() === 'img' ? 'image' : 'iframe';
@@ -279,7 +282,7 @@ function generateOpenRtbObject(bidderRequest, bid) {
   if (bidderRequest) {
     let outBoundBidRequest = {
       id: generateUUID(),
-      cur: [getFloorModuleData(bidderRequest).currency || deepAccess(bid, 'params.bidOverride.cur') || DEFAULT_CURRENCY],
+      cur: [getFloorModuleData(bid).currency || deepAccess(bid, 'params.bidOverride.cur') || DEFAULT_CURRENCY],
       cattax: bidderRequest.ortb2?.cattax || 1,
       ...(bidderRequest.ortb2?.wlangb && { wlangb: bidderRequest.ortb2.wlangb }),
       imp: [],
@@ -638,23 +641,29 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
   return outBoundBidRequest;
 };
 
-function generateServerRequest({ payload, requestOptions, bidderRequest }) {
-  const pubIdMode = getPubIdMode(bidderRequest);
-  const overrideEndpoint = getConfigValue(bidderRequest, 'endpoint');
+function generateServerRequest({ payload, requestOptions, bidderRequest, bidRequest }) {
+  // `bidRequest` is the individual/representative bid and carries the per-bid params
+  // (pubId/dcn/pos, testing.e2etest) needed to pick the endpoint and e2etest behaviour.
+  // `bidderRequest` is the auction-level request kept for response matching in interpretResponse().
+  // In the per-bid path `bidRequest` is omitted and `bidderRequest` is the bid itself, so
+  // `bidRequest || bidderRequest` preserves the existing behaviour there.
+  const paramSource = bidRequest || bidderRequest;
+  const pubIdMode = getPubIdMode(paramSource);
+  const overrideEndpoint = getConfigValue(paramSource, 'endpoint');
   let sspEndpoint = overrideEndpoint || SSP_ENDPOINT_DCN_POS;
 
   if (pubIdMode === true) {
     sspEndpoint = overrideEndpoint || SSP_ENDPOINT_PUBID;
   };
 
-  if (deepAccess(bidderRequest, 'params.testing.e2etest') === true) {
+  if (deepAccess(paramSource, 'params.testing.e2etest') === true) {
     logInfo('Adapter e2etest mode is active');
     requestOptions.withCredentials = false;
 
     if (pubIdMode === true) {
       payload.site.id = TEST_MODE_PUBID_DCN;
     } else {
-      const mediaTypeMode = getAdapterMode(bidderRequest);
+      const mediaTypeMode = getAdapterMode(paramSource);
       payload.site.id = TEST_MODE_DCN;
       payload.imp.forEach(impObject => {
         impObject.ext.e2eTestMode = true;
@@ -743,11 +752,12 @@ export const spec = {
     }
 
     if (getConfigValue(bidderRequest, 'singleRequestMode') === true) {
-      const payload = generateOpenRtbObject(bidderRequest, filteredBidRequests[0]);
+      const representativeBid = filteredBidRequests[0];
+      const payload = generateOpenRtbObject(bidderRequest, representativeBid);
       filteredBidRequests.forEach(bid => {
         appendImpObject(bid, payload);
       });
-      return [generateServerRequest({ payload, requestOptions, bidderRequest })];
+      return [generateServerRequest({ payload, requestOptions, bidderRequest, bidRequest: representativeBid })];
     }
 
     return filteredBidRequests.map(bid => {
