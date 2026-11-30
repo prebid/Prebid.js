@@ -282,7 +282,7 @@ function generateOpenRtbObject(bidderRequest, bid) {
   if (bidderRequest) {
     let outBoundBidRequest = {
       id: generateUUID(),
-      cur: [getFloorModuleData(bid).currency || deepAccess(bid, 'params.bidOverride.cur') || DEFAULT_CURRENCY],
+      cur: [getFloorModuleData(bid)?.currency || deepAccess(bid, 'params.bidOverride.cur') || DEFAULT_CURRENCY],
       cattax: bidderRequest.ortb2?.cattax || 1,
       ...(bidderRequest.ortb2?.wlangb && { wlangb: bidderRequest.ortb2.wlangb }),
       imp: [],

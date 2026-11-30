@@ -455,6 +455,17 @@ describe('Yahoo Advertising Bid Adapter:', () => {
       expect(data.cur).to.deep.equal(['GBP']);
       expect(data.imp[0].bidfloor).to.equal(3.21);
     });
+
+    it('should not throw and should fall back to the default currency when getFloor returns null (no-floor rule)', () => {
+      const { bidRequest, validBidRequests, bidderRequest } = generateBuildRequestMock({});
+      // Price Floors returns null for a rule explicitly set to "no floor".
+      bidRequest.getFloor = () => null;
+      let data;
+      expect(() => {
+        data = spec.buildRequests(validBidRequests, bidderRequest)[0].data;
+      }).to.not.throw();
+      expect(data.cur).to.deep.equal(['USD']);
+    });
   });
 
   describe('Schain module support:', () => {
