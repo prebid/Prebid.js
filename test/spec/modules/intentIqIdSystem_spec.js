@@ -2,9 +2,11 @@
 import { expect } from 'chai';
 import * as utils from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
+import { targetingConfigApi } from 'test/mocks/gpt.js';
 import {
   intentIqIdSubmodule,
   handleClientHints,
+  dep,
   firstPartyData as moduleFPD,
   isCMPStringTheSame, createPixelUrl, translateMetadata,
   initializeGlobalIIQ,
@@ -14,8 +16,9 @@ import { storage, readData, storeData } from '../../../libraries/intentIqUtils/s
 import { gppDataHandler, uspDataHandler, gdprDataHandler } from '../../../src/consentHandler.js';
 import { clearAllCookies } from '../../helpers/cookies.js';
 import { detectBrowser, detectBrowserFromUserAgent, detectBrowserFromUserAgentData } from '../../../libraries/intentIqUtils/detectBrowserUtils.js';
-import { CLIENT_HINTS_KEY, FIRST_PARTY_KEY, PREBID, WITH_IIQ, WITHOUT_IIQ } from '../../../libraries/intentIqConstants/intentIqConstants.js';
+import { APS_EIDS_KEY, CLIENT_HINTS_KEY, FIRST_PARTY_KEY, PREBID, WITH_IIQ, WITHOUT_IIQ } from '../../../libraries/intentIqConstants/intentIqConstants.js';
 import { decryptData, encryptData } from '../../../libraries/intentIqUtils/cryptionUtils.js';
+import { highEntropyValuesAccessor } from '../../../src/fpd/sua.js';
 
 const partner = 10;
 const pai = '11';
@@ -58,27 +61,11 @@ export const testClientHints = {
   wow64: false
 };
 
-function stubCHDeferred() {
-  let resolve, reject;
-  const p = new Promise((res, rej) => { resolve = res; reject = rej; });
-  const originalUAD = navigator.userAgentData;
-  const stub = sinon.stub(navigator, 'userAgentData').value({
-    ...originalUAD,
-    getHighEntropyValues: () => p
-  });
-  return { resolve, reject, stub };
-}
-
-function stubCHReject(err = new Error('boom')) {
-  ensureUAData();
-  return sinon.stub(navigator.userAgentData, 'getHighEntropyValues')
-    .callsFake(() => Promise.reject(err));
-}
-
-function ensureUAData() {
-  if (!navigator.userAgentData) {
-    Object.defineProperty(navigator, 'userAgentData', { value: {}, configurable: true });
-  }
+function stubCHDeferred(stub) {
+  let resolve;
+  const p = new Promise(res => { resolve = res; });
+  stub.returns(p);
+  return { resolve };
 }
 
 async function waitForClientHints() {
@@ -105,23 +92,12 @@ async function waitForClientHints() {
 
 const testAPILink = 'https://new-test-api.intentiq.com';
 const syncTestAPILink = 'https://new-test-sync.intentiq.com';
-const mockGAM = () => {
-  const targetingObject = {};
-  return {
-    cmd: [],
-    pubads: () => ({
-      setTargeting: (key, value) => {
-        targetingObject[key] = value;
-      },
-      getTargeting: (key) => {
-        return [targetingObject[key]];
-      },
-      getTargetingKeys: () => {
-        return Object.keys(targetingObject);
-      }
-    })
-  };
-};
+const mockGAM = () => ({
+  cmd: [],
+  ...targetingConfigApi()
+});
+const getGamTargeting = (gam, key) => gam.getConfig('targeting').targeting[key];
+const getGamTargetingKeys = (gam) => Object.keys(gam.getConfig('targeting').targeting);
 
 const regionCases = [
   { name: 'no region (default)', region: undefined, expected: 'https://api.intentiq.com' },
@@ -142,6 +118,9 @@ describe('IntentIQ tests', function () {
   let sandbox;
   let logErrorStub;
   let clock;
+  let politeTriggerPixelStub;
+  let getHighEntropyValuesStub;
+  const syncPixels = () => politeTriggerPixelStub.getCalls().map((call) => ({ url: call.args[0], args: call.args }));
   const testLSValue = {
     'date': Date.now(),
     'cttl': 2000,
@@ -170,6 +149,8 @@ describe('IntentIQ tests', function () {
     storage.setCookie(FIRST_PARTY_KEY, '', expiredDate, 'Lax');
     storage.setCookie(FIRST_PARTY_KEY + '_' + partner, '', expiredDate, 'Lax');
     sandbox = sinon.createSandbox();
+    politeTriggerPixelStub = sandbox.stub(utils, 'politeTriggerPixel');
+    getHighEntropyValuesStub = sandbox.stub(dep, 'getHighEntropyValues').resolves(null);
     logErrorStub = sinon.stub(utils, 'logError');
     clock = sinon.useFakeTimers({ now: Date.now() });
     globalThis.__iiqClock = clock;
@@ -220,7 +201,7 @@ describe('IntentIQ tests', function () {
     expect(submodule).to.be.undefined;
   });
 
-  it('should use setConfig when available in setGamReporting', function () {
+  it('should use setConfig in setGamReporting', function () {
     const setConfigSpy = sinon.spy();
     const pubadsSetTargetingSpy = sinon.spy();
     const mockGAM = {
@@ -242,22 +223,6 @@ describe('IntentIQ tests', function () {
       }
     });
     expect(pubadsSetTargetingSpy.called).to.equal(false);
-  });
-
-  it('should fall back to pubads.setTargeting when setConfig is missing', function () {
-    const pubadsSetTargetingSpy = sinon.spy();
-    const mockGAM = {
-      cmd: [],
-      pubads: () => ({
-        setTargeting: pubadsSetTargetingSpy
-      })
-    };
-
-    setGamReporting(mockGAM, 'intent_iq_group', 'B');
-    mockGAM.cmd.forEach((fn) => fn());
-
-    expect(pubadsSetTargetingSpy.calledOnce).to.equal(true);
-    expect(pubadsSetTargetingSpy.firstCall.args).to.deep.equal(['intent_iq_group', 'B']);
   });
 
   it('should not save data in cookie if relevant type not set', async function () {
@@ -330,7 +295,7 @@ describe('IntentIQ tests', function () {
 
     if (currentBrowserLowerCase === usedBrowser) {
       await waitForClientHints();
-      const at20request = server.requests[0];
+      const at20request = syncPixels()[0];
       expect(at20request.url).to.contain(`&source=${PREBID}`);
       expect(at20request.url).to.contain(`at=20`);
     }
@@ -401,17 +366,7 @@ describe('IntentIQ tests', function () {
     const expectedGamParameterName = 'intent_iq_group';
     defaultConfigParams.params.abPercentage = 0; // "B" provided percentage by user
 
-    const originalPubads = mockGamObject.pubads;
-    const setTargetingSpy = sinon.spy();
-    mockGamObject.pubads = function () {
-      const obj = { ...originalPubads.apply(this, arguments) };
-      const originalSetTargeting = obj.setTargeting;
-      obj.setTargeting = function (...args) {
-        setTargetingSpy(...args);
-        return originalSetTargeting.apply(this, args);
-      };
-      return obj;
-    };
+    const setTargetingSpy = sinon.spy(mockGamObject, 'setConfig');
 
     defaultConfigParams.params.gamObjectReference = mockGamObject;
 
@@ -423,14 +378,14 @@ describe('IntentIQ tests', function () {
     mockGamObject.cmd.forEach(cb => cb());
     mockGamObject.cmd = [];
 
-    const groupBeforeResponse = mockGamObject.pubads().getTargeting(expectedGamParameterName);
+    const groupBeforeResponse = getGamTargeting(mockGamObject, expectedGamParameterName);
 
     request.respond(200, responseHeader, JSON.stringify({ tc: 20 }));
 
     mockGamObject.cmd.forEach(cb => cb());
     mockGamObject.cmd = [];
 
-    const groupAfterResponse = mockGamObject.pubads().getTargeting(expectedGamParameterName);
+    const groupAfterResponse = getGamTargeting(mockGamObject, expectedGamParameterName);
 
     expect(request.url).to.contain('https://api.intentiq.com/profiles_engine/ProfilesEngineServlet?at=39');
     expect(groupBeforeResponse).to.deep.equal([WITHOUT_IIQ]);
@@ -450,11 +405,11 @@ describe('IntentIQ tests', function () {
 
     const req = server.requests[0];
     mockGam.cmd.forEach(fn => fn());
-    const before = mockGam.pubads().getTargeting('intent_iq_group');
+    const before = getGamTargeting(mockGam, 'intent_iq_group');
 
     req.respond(200, responseHeader, JSON.stringify({ tc: 41 }));
     mockGam.cmd.forEach(fn => fn());
-    const after = mockGam.pubads().getTargeting('intent_iq_group');
+    const after = getGamTargeting(mockGam, 'intent_iq_group');
 
     expect(before).to.deep.equal([WITH_IIQ]);
     expect(after).to.deep.equal([WITHOUT_IIQ]);
@@ -474,7 +429,7 @@ describe('IntentIQ tests', function () {
     await waitForClientHints();
 
     mockGam.cmd.forEach(fn => fn());
-    const group = mockGam.pubads().getTargeting('intent_iq_group');
+    const group = getGamTargeting(mockGam, 'intent_iq_group');
 
     expect(group).to.deep.equal([WITHOUT_IIQ]);
   });
@@ -490,7 +445,7 @@ describe('IntentIQ tests', function () {
     const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     mockGamObject.cmd.forEach(cb => cb());
-    const targetingKeys = mockGamObject.pubads().getTargetingKeys();
+    const targetingKeys = getGamTargetingKeys(mockGamObject);
 
     expect(targetingKeys).to.include(customParamName);
   });
@@ -498,15 +453,7 @@ describe('IntentIQ tests', function () {
   it('should NOT call GAM setTargeting when current browser is in browserBlackList', function () {
     const usedBrowser = 'chrome';
     const gam = mockGAM();
-    const pa = gam.pubads();
-    sinon.stub(gam, 'pubads').returns(pa);
-
-    const originalSetTargeting = pa.setTargeting;
-    let setTargetingCalls = 0;
-    pa.setTargeting = function (...args) {
-      setTargetingCalls++;
-      return originalSetTargeting.apply(this, args);
-    };
+    const setConfigSpy = sinon.spy(gam, 'setConfig');
 
     localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
       pcid: 'pcid-1',
@@ -529,8 +476,8 @@ describe('IntentIQ tests', function () {
     gam.cmd.forEach(fn => fn());
     const currentBrowserLowerCase = detectBrowser();
     if (currentBrowserLowerCase === usedBrowser) {
-      expect(setTargetingCalls).to.equal(0);
-      expect(pa.getTargetingKeys()).to.not.include('custom_gam_param');
+      sinon.assert.notCalled(setConfigSpy);
+      expect(getGamTargetingKeys(gam)).to.not.include('custom_gam_param');
     }
   });
 
@@ -972,7 +919,7 @@ describe('IntentIQ tests', function () {
 
     await waitForClientHints();
 
-    const at20request = server.requests[0];
+    const at20request = syncPixels()[0];
     expect(at20request.url).to.contain(`&spd=${encodedSpd}`);
     expect(at20request.url).to.contain(`at=20`);
   });
@@ -991,7 +938,7 @@ describe('IntentIQ tests', function () {
 
     await waitForClientHints();
 
-    const at20request = server.requests[0];
+    const at20request = syncPixels()[0];
     expect(at20request.url).to.contain(`&spd=${encodedSpd}`);
     expect(at20request.url).to.contain(`at=20`);
   });
@@ -1301,6 +1248,95 @@ describe('IntentIQ tests', function () {
       expect(updatedFirstPartyData.isOptedOut).to.equal(false);
     });
 
+    function getFirstPartyWrites(setLsSpy, key = FIRST_PARTY_KEY) {
+      return setLsSpy.getCalls()
+        .filter(call => call.args[0] === key)
+        .map(call => JSON.parse(call.args[1]));
+    }
+
+    it('should never write pcid/pcidDate to device for new users if GDPR is detected, not even before the server response', async function () {
+      mockConsentHandlers(uspData, gppData, gdprData);
+      const setLsSpy = sinon.spy(storage, 'setDataInLocalStorage');
+      try {
+        const submoduleCallback = intentIqIdSubmodule.getId(allConfigParams).callback;
+        submoduleCallback(sinon.spy());
+        await waitForClientHints();
+
+        const fpdWrites = getFirstPartyWrites(setLsSpy);
+        expect(fpdWrites).to.not.be.empty;
+        fpdWrites.forEach(written => {
+          expect(written.isOptedOut).to.be.true;
+          expect(written).to.not.have.property('pcid');
+          expect(written).to.not.have.property('pcidDate');
+        });
+      } finally {
+        setLsSpy.restore();
+      }
+    });
+
+    it('should treat new users as opted out when GDPR applies but no consent string is available yet', async function () {
+      mockConsentHandlers(uspData, gppData, { gdprApplies: true });
+      const setLsSpy = sinon.spy(storage, 'setDataInLocalStorage');
+      try {
+        const submoduleCallback = intentIqIdSubmodule.getId(allConfigParams).callback;
+        submoduleCallback(sinon.spy());
+        await waitForClientHints();
+
+        const fpdWrites = getFirstPartyWrites(setLsSpy);
+        expect(fpdWrites).to.not.be.empty;
+        fpdWrites.forEach(written => {
+          expect(written.isOptedOut).to.be.true;
+          expect(written).to.not.have.property('pcid');
+          expect(written).to.not.have.property('pcidDate');
+        });
+      } finally {
+        setLsSpy.restore();
+      }
+    });
+
+    it('should strip stored identifiers and call the server when GDPR applies and stored first-party data has no isOptedOut', async function () {
+      const now = Date.now();
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
+        pcid: 'stored-pcid',
+        pcidDate: now,
+        sCal: now,
+        uspString: uspData,
+        gppString: gppData.gppString
+      }));
+      mockConsentHandlers(uspData, gppData, { gdprApplies: true });
+
+      const submoduleCallback = intentIqIdSubmodule.getId(allConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+
+      const lsFPD = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY));
+      expect(lsFPD.isOptedOut).to.be.true;
+      expect(lsFPD).to.not.have.property('pcid');
+      expect(lsFPD).to.not.have.property('pcidDate');
+      expect(server.requests).to.have.lengthOf(1);
+    });
+
+    it('should keep isOptedOut but drop identifiers in siloed first-party data when opted out', async function () {
+      const siloKey = `${FIRST_PARTY_KEY}_p_${partner}`;
+      mockConsentHandlers(uspData, gppData, gdprData);
+      const setLsSpy = sinon.spy(storage, 'setDataInLocalStorage');
+      try {
+        intentIqIdSubmodule.getId({ params: { ...defaultConfigParams.params, siloEnabled: true } });
+        await waitForClientHints();
+
+        const fpdWrites = getFirstPartyWrites(setLsSpy, siloKey);
+        expect(fpdWrites).to.not.be.empty;
+        fpdWrites.forEach(written => {
+          expect(written.isOptedOut).to.be.true;
+          expect(written).to.not.have.property('pcid');
+          expect(written).to.not.have.property('pcidDate');
+        });
+        expect(JSON.parse(localStorage.getItem(siloKey)).isOptedOut).to.equal(true);
+      } finally {
+        setLsSpy.restore();
+      }
+    });
+
     it('should save cmpData parameters in LS data and used it request if uspData, gppData, gdprData exists', async function () {
       mockConsentHandlers(uspData, gppData, gdprData);
 
@@ -1458,7 +1494,7 @@ describe('IntentIQ tests', function () {
       intentIqIdSubmodule.getId({ ...callbackConfigParams });
       await waitForClientHints();
 
-      const request = server.requests[0];
+      const request = syncPixels()[0];
       expect(request.url).to.contain(syncTestAPILink);
     });
 
@@ -1507,25 +1543,43 @@ describe('IntentIQ tests', function () {
 
         await waitForClientHints();
 
-        const request = server.requests[0];
+        const request = syncPixels()[0];
         expect(request.url).to.contain(expected);
         expect(wasCallbackCalled).to.equal(true);
       });
     });
   });
 
-  it('should get and save client hints to storage', async () => {
-    localStorage.clear();
-    Object.defineProperty(navigator, 'userAgentData', {
-      value: { getHighEntropyValues: async () => testClientHints },
-      configurable: true
+  [false, true].forEach(wow64 => {
+    it(`should preserve the client hint encoding with wow64=${wow64}`, async () => {
+      const rawHints = { ...testClientHints, wow64, model: wow64 ? 'Test device' : '' };
+      getHighEntropyValuesStub.resolves(rawHints);
+      intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+      await waitForClientHints();
+
+      const expectedClientHints = handleClientHints(rawHints);
+      expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedClientHints);
+      expect(server.requests[0].url).to.include(`&uh=${encodeURIComponent(expectedClientHints)}`);
+      expect(getHighEntropyValuesStub.calledOnce).to.be.true;
+      expect(getHighEntropyValuesStub.firstCall.args[0]).to.have.members([
+        'architecture', 'bitness', 'brands', 'fullVersionList', 'mobile', 'model', 'platform', 'platformVersion', 'wow64'
+      ]);
     });
-    intentIqIdSubmodule.getId(defaultConfigParams);
+  });
+
+  it('should omit withheld high entropy properties from the encoded hints', async () => {
+    const rawHints = { brands: testClientHints.brands, mobile: false, platform: 'Linux' };
+    getHighEntropyValuesStub.resolves(rawHints);
+    intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
     await waitForClientHints();
 
     const savedClientHints = readData(CLIENT_HINTS_KEY, ['html5']);
-    const expectedClientHints = handleClientHints(testClientHints);
-    expect(savedClientHints).to.equal(expectedClientHints);
+    expect(JSON.parse(savedClientHints)).to.deep.equal({
+      '0': '"Not(A:Brand";v="24", "Chromium";v="122"',
+      '1': '?0',
+      '2': '"Linux"'
+    });
+    expect(server.requests[0].url).to.include(`&uh=${encodeURIComponent(savedClientHints)}`);
   });
 
   it('should add clientHints to the URL if provided', function () {
@@ -1599,10 +1653,10 @@ describe('IntentIQ tests', function () {
     expect(url).to.include('&isInTestGroup=');
   });
 
-  it('should sends uh from LS immediately and later updates LS with fresh CH', async () => {
+  it('should send uh from LS immediately and later update LS with fresh CH', async () => {
     localStorage.setItem(CLIENT_HINTS_KEY, 'OLD_CH_VALUE');
     const callBackSpy = sinon.spy();
-    const { resolve, stub } = stubCHDeferred(); // Defer CH-API resolution
+    const { resolve } = stubCHDeferred(getHighEntropyValuesStub);
 
     const cfg = { params: { ...defaultConfigParams.params, chTimeout: 300 } };
     const submoduleCallback = intentIqIdSubmodule.getId(cfg).callback;
@@ -1622,14 +1676,12 @@ describe('IntentIQ tests', function () {
     const expectedFresh = handleClientHints(testClientHints);
     expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedFresh);
     expect(server.requests.length).to.equal(1);
-
-    stub.restore();
   });
 
   it('should use cached uh immediately and clears LS on CH error (API supported)', async () => {
     const callBackSpy = sinon.spy();
     localStorage.setItem(CLIENT_HINTS_KEY, 'OLD_CH_VALUE');
-    const chStub = stubCHReject(new Error('boom')); // CH API rejects
+    getHighEntropyValuesStub.rejects(new Error('boom'));
     const cfg = { params: { ...defaultConfigParams.params, chTimeout: 200 } };
     const submoduleCallback = intentIqIdSubmodule.getId(cfg).callback;
     submoduleCallback(callBackSpy);
@@ -1645,13 +1697,10 @@ describe('IntentIQ tests', function () {
     const saved = readData(CLIENT_HINTS_KEY, ['html5']);
     expect(saved === '' || saved === null).to.be.true;
     expect(server.requests.length).to.equal(1);
-
-    chStub.restore();
   });
 
-  it('should clear CLIENT_HINTS from LS and NOT send uh when CH are not supported', async function () {
-    localStorage.setItem(CLIENT_HINTS_KEY, 'OLD_CH_VALUE');
-    const uadStub = sinon.stub(navigator, 'userAgentData').value(undefined); // no CH-API
+  it('should send without uh when client hints are unavailable and no hints are cached', async function () {
+    getHighEntropyValuesStub.callsFake(highEntropyValuesAccessor({}));
     const cbSpy = sinon.spy();
     const cfg = { params: { ...defaultConfigParams.params, chTimeout: 0 } };
 
@@ -1664,23 +1713,36 @@ describe('IntentIQ tests', function () {
     expect(req).to.exist;
     expect(req.url).to.not.include('&uh=');
     expect(saved === '' || saved === null).to.be.true;
+  });
 
-    uadStub.restore();
+  it('should clear cached hints and omit uh on subsequent requests when client hints resolve null', async () => {
+    localStorage.setItem(CLIENT_HINTS_KEY, 'OLD_CH_VALUE');
+    getHighEntropyValuesStub.resolves(null);
+
+    intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+    expect(server.requests[0].url).to.include('&uh=OLD_CH_VALUE');
+    await waitForClientHints();
+    expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(null);
+
+    intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+    await waitForClientHints();
+    expect(server.requests).to.have.lengthOf(2);
+    expect(server.requests[1].url).to.not.include('&uh=');
   });
 
   it('blacklist: should use uh from LS immediately and updates LS when CH resolves', async () => {
     localStorage.setItem(CLIENT_HINTS_KEY, 'OLD_CH_VALUE');
-    const { resolve, stub } = stubCHDeferred(); // getHighEntropyValues returns pending promise
+    const { resolve } = stubCHDeferred(getHighEntropyValuesStub);
     const blk = detectBrowser();
     const cfg = { params: { ...defaultConfigParams.params, browserBlackList: blk, chTimeout: 50 } };
 
     intentIqIdSubmodule.getId(cfg);
 
-    const firstReq = server.requests[0];
+    const firstReq = syncPixels()[0];
     expect(firstReq).to.exist;
     expect(firstReq.url).to.include('at=20');
     expect(firstReq.url).to.include('&uh=OLD_CH_VALUE');
-    expect(server.requests.length).to.equal(1);
+    expect(syncPixels().length).to.equal(1);
 
     // Now deliver fresh CH from browser and wait for background handlers
     resolve(testClientHints);
@@ -1689,18 +1751,14 @@ describe('IntentIQ tests', function () {
     // LS updated, network not re-fired
     const expectedFresh = handleClientHints(testClientHints);
     expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedFresh);
-    expect(server.requests.length).to.equal(1);
-
-    stub.restore();
+    expect(syncPixels().length).to.equal(1);
   });
 
   it('blacklist: should send sync with uh when CH supported and ready', async () => {
     localStorage.removeItem(CLIENT_HINTS_KEY);
     const expectedCH = handleClientHints(testClientHints);
 
-    let uadStub = sinon.stub(navigator, 'userAgentData').value({
-      getHighEntropyValues: async () => testClientHints
-    });
+    getHighEntropyValuesStub.resolves(testClientHints);
 
     const blk = detectBrowser();
     const cfg = {
@@ -1714,38 +1772,48 @@ describe('IntentIQ tests', function () {
     intentIqIdSubmodule.getId(cfg);
     await waitForClientHints();
 
-    const req = server.requests[0];
+    const req = syncPixels()[0];
     expect(req).to.exist;
     expect(req.url).to.include('at=20');
     expect(req.url).to.include(`&uh=${encodeURIComponent(expectedCH)}`);
     expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedCH);
-
-    uadStub.restore();
   });
 
-  it('blacklist: sends sync with uh when CH supported and ready', async () => {
+  it('blacklist: should send sync without uh on timeout and store hints when they arrive', async () => {
     const expectedCH = handleClientHints(testClientHints);
-    Object.defineProperty(navigator, 'userAgentData', {
-      value: { getHighEntropyValues: async () => testClientHints },
-      configurable: true
-    });
+    const { resolve } = stubCHDeferred(getHighEntropyValuesStub);
     const blk = detectBrowser();
     const cfg = {
       params: {
         ...defaultConfigParams.params,
         browserBlackList: blk,
-        chTimeout: 300
+        chTimeout: 10
       }
     };
 
     intentIqIdSubmodule.getId(cfg);
-    await waitForClientHints();
+    expect(server.requests).to.have.lengthOf(0);
+    await clock.tickAsync(11);
 
-    const req = server.requests[0];
+    const req = syncPixels()[0];
     expect(req).to.exist;
     expect(req.url).to.include('at=20');
-    expect(req.url).to.include(`&uh=${encodeURIComponent(expectedCH)}`);
+    expect(req.url).to.not.include('&uh=');
+
+    resolve(testClientHints);
+    await waitForClientHints();
     expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedCH);
+    expect(syncPixels().length).to.equal(1);
+  });
+
+  it('blacklist: should send the sync as a polite pixel with its default credentials instead of an XHR', async () => {
+    intentIqIdSubmodule.getId({ params: { ...defaultConfigParams.params, browserBlackList: detectBrowser() } });
+    await waitForClientHints();
+
+    expect(syncPixels().length).to.equal(1);
+    expect(syncPixels()[0].url).to.include('at=20');
+    expect(syncPixels()[0].args).to.have.length(1);
+    expect(server.requests.length).to.equal(0);
   });
 
   it('should return true if CMP strings are the same', function () {
@@ -1837,6 +1905,149 @@ describe('IntentIQ tests', function () {
     const cmpData = { gdprString: 'consent123', gppString: null, uspString: null };
 
     expect(isCMPStringTheSame(fpData, cmpData)).to.be.false;
+  });
+
+  describe('partner client id and third-party ids', function () {
+    const baseParams = { partner: 10, domainName: 'example.com' };
+    const pixelUrl = (params) => createPixelUrl({}, undefined, { ...baseParams, ...params }, {}, {});
+    const pairsFrom = (url) => {
+      const match = url.match(/&3rdpartyPairs=([^&]*)/);
+      return match ? JSON.parse(decodeURIComponent(match[1])) : null;
+    };
+
+    it('sends partnerClientId as type 0 when partnerClientIdType is omitted', function () {
+      const url = pixelUrl({ partnerClientId: 'abc' });
+      expect(url).to.include('&pcid=abc&idtype=0');
+    });
+
+    it('sends type 0 and type 1 as configured', function () {
+      expect(pixelUrl({ partnerClientId: 'abc', partnerClientIdType: 0 })).to.include('&pcid=abc&idtype=0');
+      expect(pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 1 })).to.include('&pcid=idfv&idtype=1');
+    });
+
+    it('sends type 4 as pcid without did', function () {
+      const url = pixelUrl({ partnerClientId: 'maid', partnerClientIdType: 4, partnerClientMaid: 'ignored' });
+      expect(url).to.include('&pcid=maid&idtype=4');
+      expect(url).to.not.include('&did=');
+    });
+
+    it('sends MAID as did and IDFV as pcid for type 3', function () {
+      const url = pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 3, partnerClientMaid: 'maid 1' });
+      expect(url).to.include('&did=maid%201&pcid=idfv&idtype=3');
+    });
+
+    it('sends type 3 without a MAID as IDFV (type 1)', function () {
+      const url = pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 3 });
+      expect(url).to.include('&pcid=idfv&idtype=1');
+      expect(url).to.not.include('&did=');
+    });
+
+    it('ignores partnerClientMaid for types other than 3', function () {
+      const url = pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 1, partnerClientMaid: 'maid' });
+      expect(url).to.include('&pcid=idfv&idtype=1');
+      expect(url).to.not.include('&did=');
+    });
+
+    it('accepts a numeric partnerClientId', function () {
+      expect(pixelUrl({ partnerClientId: 12345, partnerClientIdType: 0 })).to.include('&pcid=12345&idtype=0');
+    });
+
+    [2, 5, -1, 'wrong', 1.5].forEach((partnerClientIdType) => {
+      it(`does not send pcid for unsupported partnerClientIdType ${JSON.stringify(partnerClientIdType)}`, function () {
+        const url = pixelUrl({ partnerClientId: 'abc', partnerClientIdType, partnerClientMaid: 'maid' });
+        expect(url).to.not.include('&pcid=');
+        expect(url).to.not.include('&idtype=');
+        expect(url).to.not.include('&did=');
+      });
+    });
+
+    ['', '0', 0, null, undefined].forEach((partnerClientId) => {
+      it(`does not send pcid for empty or zero partnerClientId ${JSON.stringify(partnerClientId)}`, function () {
+        const url = pixelUrl({ partnerClientId, partnerClientIdType: 3, partnerClientMaid: 'maid' });
+        expect(url).to.not.include('&pcid=');
+        expect(url).to.not.include('&idtype=');
+        expect(url).to.not.include('&did=');
+      });
+    });
+
+    it('does not send idtype from the server client type on the pixel', function () {
+      const url = createPixelUrl({}, undefined, { ...baseParams, partnerClientId: 'abc', partnerClientIdType: 1 }, { clientType: 2 }, {});
+      expect(url.match(/&idtype=/g)).to.have.length(1);
+      expect(url).to.include('&idtype=1');
+    });
+
+    it('does not send idtype when only the server client type is known', function () {
+      const url = createPixelUrl({}, undefined, baseParams, { clientType: 2 }, {});
+      expect(url).to.not.include('&idtype=');
+    });
+
+    it('sends third-party ids as one JSON param, in the given order', function () {
+      const url = pixelUrl({
+        thirdPartyIds: [{ '3rddpi': 2051551071, '3rdpcid': 'abc123' }, { '3rddpi': '53', '3rdpcid': 'xyz789' }]
+      });
+      expect(url).to.include('&3rdpartyPairs=' + encodeURIComponent('[{"3rddpi":2051551071,"3rdpcid":"abc123"},{"3rddpi":53,"3rdpcid":"xyz789"}]'));
+      expect(url).to.not.match(/&3rddpi=|&3rdpcid=/);
+    });
+
+    it('skips incomplete, invalid and repeated pairs', function () {
+      const url = pixelUrl({
+        thirdPartyIds: [
+          { '3rddpi': 1, '3rdpcid': 'a' },
+          { '3rddpi': 2 },
+          { '3rdpcid': 'b' },
+          { '3rddpi': 'abc', '3rdpcid': 'c' },
+          { '3rddpi': 0, '3rdpcid': 'd' },
+          { '3rddpi': 1.5, '3rdpcid': 'e' },
+          { '3rddpi': 3, '3rdpcid': '' },
+          null,
+          'junk',
+          { '3rddpi': '1', '3rdpcid': 'a' },
+          { '3rddpi': 1, '3rdpcid': 'other' }
+        ]
+      });
+      expect(pairsFrom(url)).to.deep.equal([
+        { '3rddpi': 1, '3rdpcid': 'a' },
+        { '3rddpi': 1, '3rdpcid': 'other' }
+      ]);
+    });
+
+    it('keeps platform ids that do not fit a safe integer as text', function () {
+      const url = pixelUrl({ thirdPartyIds: [{ '3rddpi': '12345678901234567890', '3rdpcid': 'a' }] });
+      expect(pairsFrom(url)).to.deep.equal([{ '3rddpi': '12345678901234567890', '3rdpcid': 'a' }]);
+    });
+
+    it('sends every valid pair, without a count limit', function () {
+      const thirdPartyIds = Array.from({ length: 25 }, (_, i) => ({ '3rddpi': i + 1, '3rdpcid': 'u' + i }));
+      const pairs = pairsFrom(pixelUrl({ thirdPartyIds }));
+      expect(pairs).to.have.length(25);
+      expect(pairs[24]).to.deep.equal({ '3rddpi': 25, '3rdpcid': 'u24' });
+    });
+
+    it('does not send the param when no pair is valid or thirdPartyIds is not an array', function () {
+      expect(pixelUrl({ thirdPartyIds: [{ '3rddpi': 1 }] })).to.not.include('3rdpartyPairs');
+      expect(pixelUrl({ thirdPartyIds: { '3rddpi': 1, '3rdpcid': 'a' } })).to.not.include('3rdpartyPairs');
+      expect(pixelUrl({})).to.not.include('3rdpartyPairs');
+    });
+
+    it('sends type 3 ids and third-party ids in AT=39', async function () {
+      const configParams = {
+        params: {
+          ...allConfigParams.params,
+          partnerClientId: 'idfv',
+          partnerClientIdType: 3,
+          partnerClientMaid: 'maid',
+          thirdPartyIds: [{ '3rddpi': 53, '3rdpcid': 'xyz789' }]
+        }
+      };
+      const submoduleCallback = intentIqIdSubmodule.getId(configParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+
+      const request = server.requests[0];
+      expect(request.url).to.include('?at=39');
+      expect(request.url).to.include('&did=maid&pcid=idfv&idtype=3');
+      expect(pairsFrom(request.url)).to.deep.equal([{ '3rddpi': 53, '3rdpcid': 'xyz789' }]);
+    });
   });
 
   describe('appendCMPData via createPixelUrl', function () {
@@ -1964,7 +2175,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include(`fbp=${translatedMetaDataValue}`);
@@ -1975,7 +2186,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.not.include('&fbp=');
@@ -1988,21 +2199,21 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include(`&pcid=${encodeURIComponent(partnerClientId)}`);
     expect(request.url).to.include(`&idtype=${partnerClientIdType}`);
   });
 
-  it('should NOT send pcid and idtype in AT=20 if partnerClientId is NOT a string', async function () {
-    const partnerClientId = 123;
+  it('should NOT send pcid and idtype in AT=20 if partnerClientId is neither a string nor a number', async function () {
+    const partnerClientId = { id: 123 };
     const partnerClientIdType = 0;
     const configParams = { params: { ...allConfigParams.params, browserBlackList: 'chrome', partnerClientId, partnerClientIdType } };
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).not.to.include(`&pcid=`);
@@ -2016,7 +2227,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).not.to.include(`&pcid=`);
@@ -2039,8 +2250,8 @@ describe('IntentIQ tests', function () {
     expect(request.url).to.include(`&idtype=${partnerClientIdType}`);
   });
 
-  it('should NOT send partnerClientId and partnerClientIdType in AT=39 if partnerClientId is not a string', async function () {
-    const partnerClientId = 123;
+  it('should NOT send partnerClientId and partnerClientIdType in AT=39 if partnerClientId is neither a string nor a number', async function () {
+    const partnerClientId = true;
     const partnerClientIdType = 0;
     const callBackSpy = sinon.spy();
     const configParams = { params: { ...allConfigParams.params, partnerClientId, partnerClientIdType } };
@@ -2076,7 +2287,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include('&fbp=123');
@@ -2181,7 +2392,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const syncRequest = server.requests[0];
+    const syncRequest = syncPixels()[0];
 
     expect(syncRequest.url).to.include('general=Lee');
   });
@@ -2367,7 +2578,7 @@ describe('IntentIQ tests', function () {
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
 
-    const pixelRequest = server.requests[0];
+    const pixelRequest = syncPixels()[0];
     expect(pixelRequest).to.exist;
     expect(pixelRequest.url).to.include('at=20');
     expect(pixelRequest.url).to.not.include('testGroup=');
@@ -2422,5 +2633,91 @@ describe('IntentIQ tests', function () {
     const request = server.requests[0];
 
     expect(request.url).to.contain('testPercentage=100');
+  });
+
+  describe('APS shared storage', function () {
+    const partnerDataKey = FIRST_PARTY_KEY + '_' + partner;
+    const iiqEid = { source: 'intentiq.com', uids: [{ id: 'iiq-id', atype: 1 }], matcher: 'intentiq.com', mm: 5, inserter: 'pub.com' };
+    const ttdEid = { source: 'adsrvr.org', uids: [{ id: 'ttd-id', atype: 1 }], matcher: 'intentiq.com', mm: 5, inserter: 'pub.com' };
+    const readApsEids = () => {
+      const raw = localStorage.getItem(APS_EIDS_KEY);
+      return raw ? JSON.parse(decryptData(raw)).eids : null;
+    };
+    const respondWith = async (responseData, config = defaultConfigParams) => {
+      const submoduleCallback = intentIqIdSubmodule.getId(config).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(200, responseHeader, JSON.stringify(responseData));
+    };
+
+    it('should save eids from server response to APS shared storage', async function () {
+      await respondWith({ data: { eids: [iiqEid, ttdEid] }, ls: true });
+
+      expect(readApsEids()).to.deep.equal([iiqEid, ttdEid]);
+    });
+
+    it('should save eids only to cookie when partner allows only cookie storage', async function () {
+      await respondWith({ data: { eids: [iiqEid, ttdEid] }, ls: true }, { ...defaultConfigParams, enabledStorageTypes: ['cookie'] });
+
+      expect(readApsEids()).to.equal(null);
+      expect(JSON.parse(decryptData(storage.getCookie(APS_EIDS_KEY))).eids).to.deep.equal([iiqEid, ttdEid]);
+    });
+
+    it('should merge with eids already stored by another partner, incoming eid wins on source collision', async function () {
+      const otherPartnerEid = { source: 'loopme.com', uids: [{ id: 'loopme-id', atype: 1 }], inserter: 'other.com' };
+      const staleIiqEid = { ...iiqEid, uids: [{ id: 'stale-id', atype: 1 }], inserter: 'other.com' };
+      localStorage.setItem(APS_EIDS_KEY, encryptData(JSON.stringify({ eids: [otherPartnerEid, staleIiqEid] })));
+
+      await respondWith({ data: { eids: [iiqEid] }, ls: true });
+
+      expect(readApsEids()).to.deep.equal([otherPartnerEid, iiqEid]);
+    });
+
+    it('should save cached eids from partner data to APS shared storage', function () {
+      localStorage.setItem(partnerDataKey, JSON.stringify({
+        date: Date.now(),
+        cttl: 9999999999999,
+        data: encryptData(JSON.stringify({ eids: [ttdEid] }))
+      }));
+
+      intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(readApsEids()).to.deep.equal([ttdEid]);
+    });
+
+    it('should not save eids to APS shared storage when user is opted out', function () {
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ isOptedOut: true, sCal: Date.now() }));
+      localStorage.setItem(partnerDataKey, JSON.stringify({
+        date: Date.now(),
+        cttl: 9999999999999,
+        data: encryptData(JSON.stringify({ eids: [ttdEid] }))
+      }));
+
+      intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(localStorage.getItem(APS_EIDS_KEY)).to.be.null;
+    });
+
+    it('should remove APS shared storage when server responds with opt out', async function () {
+      localStorage.setItem(APS_EIDS_KEY, encryptData(JSON.stringify({ eids: [iiqEid, ttdEid] })));
+
+      await respondWith({ isOptedOut: true, tc: 41 });
+
+      expect(localStorage.getItem(APS_EIDS_KEY)).to.be.null;
+    });
+
+    it('should remove APS shared storage from cookie when partner allows only cookie and server responds with opt out', async function () {
+      storage.setCookie(APS_EIDS_KEY, encryptData(JSON.stringify({ eids: [iiqEid] })), new Date(Date.now() + 60000).toUTCString(), 'Lax');
+
+      await respondWith({ isOptedOut: true, tc: 41 }, { ...defaultConfigParams, enabledStorageTypes: ['cookie'] });
+
+      expect(storage.getCookie(APS_EIDS_KEY)).to.not.be.ok;
+    });
+
+    it('should not save eids without source to APS shared storage', async function () {
+      await respondWith({ data: { eids: ['abc'] }, ls: true });
+
+      expect(localStorage.getItem(APS_EIDS_KEY)).to.be.null;
+    });
   });
 });
