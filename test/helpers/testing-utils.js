@@ -1,5 +1,7 @@
 const { expect } = require('chai');
 const DEFAULT_TIMEOUT = 10000; // allow more time for BrowserStack sessions
+// The W3C WebDriver element reference key
+const ELEMENT_KEY = 'element-6066-11e4-a52e-4f735466cecf';
 const utils = {
   host: (process.env.TEST_SERVER_HOST) ? process.env.TEST_SERVER_HOST : 'localhost',
   protocol: (process.env.TEST_SERVER_PROTOCOL) ? 'https' : 'http',
@@ -28,7 +30,10 @@ const utils = {
   switchFrame: async function(frameRef) {
     const iframe = await $(frameRef);
     await iframe.waitForExist({ timeout: DEFAULT_TIMEOUT });
-    await browser.switchFrame(iframe);
+    // Send only the W3C element reference. `browser.switchFrame(iframe)` sends the whole element object
+    // (with `sessionId` and `elementId`), which the older Selenium servers BrowserStack runs for older
+    // browsers (Chrome 75) reject with "Unsupported frame locator: java.util.HashMap".
+    await browser.switchToFrame({ [ELEMENT_KEY]: iframe.elementId });
   },
   async loadAndWaitForElement(url, selector, pause = 5000, timeout = DEFAULT_TIMEOUT, retries = 3, attempt = 1) {
     // A previous suite's "should render GAM creative" leaves the driver inside the
