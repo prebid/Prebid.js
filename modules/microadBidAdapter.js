@@ -1,4 +1,4 @@
-import { deepAccess } from '../src/utils.js';
+import { deepAccess, isArray, isEmpty, isStr } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
@@ -22,6 +22,18 @@ const EXT_APPID_STRING = '${COMPASS_EXT_APPID}';
 const BANNER_CODE = 1;
 const NATIVE_CODE = 2;
 const VIDEO_CODE = 4;
+
+const AUDIENCE_IDS = [
+  { type: 6, source: 'intimatemerger.com' },
+  { type: 8, source: 'id5-sync.com' },
+  { type: 9, source: 'adserver.org' },
+  { type: 10, source: 'novatiq.com' },
+  { type: 12, source: 'dac.co.jp' },
+  { type: 13, source: 'liveramp.com' },
+  { type: 14, source: 'criteo.com' },
+  { type: 15, source: 'pubcid.org' },
+  { type: 17, source: 'uidapi.com' }
+];
 
 function createCBT() {
   const randomValue = Math.floor(Math.random() * Math.pow(10, 18)).toString(16);
@@ -51,6 +63,26 @@ export const spec = {
     validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
 
     const requests = [];
+    const aidsParams = [];
+    const userIdAsEids = deepAccess(validBidRequests, '0.userIdAsEids');
+
+    if (isArray(userIdAsEids)) {
+      AUDIENCE_IDS.forEach((audienceId) => {
+        const targetEid = userIdAsEids.find((eid) => eid.source === audienceId.source);
+        const uid = deepAccess(targetEid, 'uids.0');
+
+        if (!isEmpty(uid?.id) && isStr(uid.id)) {
+          const aidParam = { type: audienceId.type, id: uid.id };
+
+          if (!isEmpty(uid.ext)) {
+            aidParam.ext = uid.ext;
+          }
+
+          aidsParams.push(aidParam);
+        }
+      });
+    }
+    const idlEnv = aidsParams.find((aid) => aid.type === 13)?.id;
 
     validBidRequests.forEach(bid => {
       const bidParams = bid.params;
@@ -79,6 +111,14 @@ export const spec = {
 
       if (bidParams.appid) {
         params['appid'] = bidParams.appid.replace(EXT_APPID_STRING, '');
+      }
+
+      if (aidsParams.length > 0) {
+        params['aids'] = JSON.stringify(aidsParams);
+      }
+
+      if (idlEnv) {
+        params['idl_env'] = idlEnv;
       }
 
       const pbadslot = deepAccess(bid, 'ortb2Imp.ext.data.pbadslot');

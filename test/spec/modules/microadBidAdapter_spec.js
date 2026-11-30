@@ -284,13 +284,98 @@ describe('microadBidAdapter', () => {
       });
     });
 
-    it('should not send aids or idl_env from a raw bid.userId', () => {
+    it('should send aids from bid.userIdAsEids instead of raw bid.userId', () => {
       const bidRequestWithUserId = {
         ...bidRequestTemplate,
         userId: { imuid: 'imuid-sample', idl_env: 'idl-env-sample', pubcid: 'shared-id-sample' },
         userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: 'id5id-sample', atype: 1 }] }]
       };
       const requests = spec.buildRequests([bidRequestWithUserId], bidderRequest);
+      requests.forEach((request) => {
+        expect(request.data).to.deep.equal({
+          ...expectedResultTemplate,
+          cbt: request.data.cbt,
+          aids: JSON.stringify([{ type: 8, id: 'id5id-sample' }])
+        });
+      });
+    });
+
+    it('should send only audience IDs whose EID source is supported', () => {
+      const id5Ext = {
+        linkType: 2,
+        pba: 'pba-sample',
+        abTestingControlGroup: false
+      };
+      const bidRequestWithEids = {
+        ...bidRequestTemplate,
+        userIdAsEids: [
+          {
+            source: 'id5-sync.com',
+            uids: [{ id: 'id5id-sample', atype: 1, ext: id5Ext }]
+          },
+          {
+            source: 'intimatemerger.com',
+            uids: [{ id: 'imuid-sample', atype: 1 }]
+          },
+          {
+            source: 'ppid.intimatemerger.com',
+            uids: [{ id: 'ppid-sample', atype: 1 }]
+          },
+          {
+            source: 'adserver.org',
+            uids: [{ id: 'tdid-sample', atype: 1, ext: { rtiPartner: 'TDID' } }],
+            inserter: 'adserver.org',
+            matcher: 'adserver.org',
+            mm: 4
+          }
+        ]
+      };
+      const requests = spec.buildRequests([bidRequestWithEids], bidderRequest);
+
+      requests.forEach((request) => {
+        expect(JSON.parse(request.data.aids)).to.deep.equal([
+          { type: 6, id: 'imuid-sample' },
+          { type: 8, id: 'id5id-sample', ext: id5Ext },
+          { type: 9, id: 'tdid-sample', ext: { rtiPartner: 'TDID' } }
+        ]);
+      });
+    });
+
+    it('should send idl_env from the LiveRamp audience ID', () => {
+      const bidRequestWithLiverampEid = {
+        ...bidRequestTemplate,
+        userIdAsEids: [
+          {
+            source: 'liveramp.com',
+            uids: [{ id: 'idl-env-sample', atype: 1 }]
+          }
+        ]
+      };
+      const requests = spec.buildRequests([bidRequestWithLiverampEid], bidderRequest);
+
+      requests.forEach((request) => {
+        expect(request.data).to.deep.equal({
+          ...expectedResultTemplate,
+          cbt: request.data.cbt,
+          aids: JSON.stringify([{ type: 13, id: 'idl-env-sample' }]),
+          idl_env: 'idl-env-sample'
+        });
+      });
+    });
+
+    it('should ignore unsupported, empty, and invalid audience EIDs', () => {
+      const bidRequestWithEids = {
+        ...bidRequestTemplate,
+        userIdAsEids: [
+          { source: 'unsupported.example', uids: [{ id: 'unsupported-sample', atype: 1 }] },
+          { source: 'intimatemerger.com', uids: [] },
+          { source: 'id5-sync.com', uids: [{ id: '', atype: 1 }] },
+          { source: 'adserver.org', uids: [{ id: 123, atype: 1 }] },
+          { source: 'pubcid.org' }
+        ]
+      };
+      const requests = spec.buildRequests([bidRequestWithEids], bidderRequest);
+
       requests.forEach((request) => {
         expect(request.data).to.deep.equal({
           ...expectedResultTemplate,
