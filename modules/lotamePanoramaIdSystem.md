@@ -47,4 +47,6 @@ The module caches the ID itself, for as long as Lotame's server says it is valid
 | name | Required | String| Name of the cookie or localStorage where the user ID will be stored; *must* be `"panoramaId"` | `"panoramaId"` |
 | type | Required | String | `"cookie&html5"` (preferred)  or `"cookie"` or `"html5"` | `"cookie&html5"` |
 | expires | Required | Number | Has no effect: Lotame's server decides how long the ID is cached. Lotame recommends `7`. | `7` |
+| serverSet | Optional | Boolean | Set to `true` when a first-party server sets or renews the `_cc_id` and/or `panoramaId` cookies (for example to give them a longer expiry than browsers allow cookies written from script). The module then doesn't write those cookies again when the value it would write is the one they already hold, so the server's expiry stands; changed values are written as usual. `panoramaId_expiry` changes on every refresh, so it is always written. localStorage is not affected. | `true` |
 
+`serverSet` only takes effect when `storage` is configured. The server should set the cookies for the site's root domain (a `Domain` attribute), as the module does: on each refresh the module removes the copy of `panoramaId` that earlier versions of the User ID module stored as a host-only cookie, and a host-only cookie set by the server under that name would be removed with it.

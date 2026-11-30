@@ -1042,6 +1042,98 @@ describe('LotameId', function() {
     });
   });
 
+  describe('storage.serverSet', function () {
+    const PROFILE_ID = '4ec137245858469eb94a4e248f238694';
+    const PANO_ID = 'ca22992567e3cd4d116a5899b88a55d0d857a23610db939ae6ac13ba2335d87a';
+    const STORAGE = { name: 'panoramaId', type: 'cookie&html5', expires: 7 };
+
+    function refresh(storage, response = { profile_id: PROFILE_ID, core_id: PANO_ID, expiry_ts: 10 }) {
+      const callback = sinon.spy();
+      // storage is configured, so the module manages it through the User ID module's handle
+      const handle = { get: sinon.stub(), manage: sinon.spy(), set: sinon.spy(), touch: sinon.spy(), remove: sinon.spy() };
+      lotamePanoramaIdSubmodule.getId({ storage }, undefined, undefined, handle).callback(callback);
+      server.requests[0].respond(200, responseHeader, JSON.stringify(response));
+      sinon.assert.calledOnce(callback);
+    }
+
+    function storeCookies(profileId, panoId) {
+      getCookieStub.withArgs('_cc_id').returns(profileId);
+      getCookieStub.withArgs('panoramaId').returns(panoId);
+    }
+
+    function cookieWritesOf(key) {
+      return setCookieStub.getCalls().filter(call => call.args[0] === key);
+    }
+
+    describe('when true', function () {
+      const SERVER_SET = { ...STORAGE, serverSet: true };
+
+      it('should not rewrite _cc_id or panoramaId cookies that already hold the values', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id')).to.have.length(0);
+        expect(cookieWritesOf('panoramaId')).to.have.length(0);
+      });
+
+      it('should still write the panoramaId_expiry cookie, whose value changes on every refresh', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET);
+        sinon.assert.calledWith(setCookieStub, 'panoramaId_expiry', 10);
+      });
+
+      it('should still write localStorage', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET);
+        sinon.assert.calledWith(setLocalStorageStub, '_cc_id', PROFILE_ID);
+        sinon.assert.calledWith(setLocalStorageStub, 'panoramaId', PANO_ID);
+        sinon.assert.calledWith(setLocalStorageStub, 'panoramaId_expiry', 10);
+      });
+
+      it('should write changed values', function () {
+        storeCookies('old-profile', 'old-pano');
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
+        expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
+      });
+
+      it('should write values when no cookie is stored', function () {
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id')).to.have.length(1);
+        expect(cookieWritesOf('panoramaId')).to.have.length(1);
+      });
+
+      it('should replace a cookie that cannot be decoded', function () {
+        ['_cc_id', 'panoramaId'].forEach(key => {
+          getCookieStub.withArgs(key)
+            .onFirstCall().returns(null)
+            .onSecondCall().throws(new URIError('URI malformed'));
+        });
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
+        expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
+      });
+
+      it('should still clear the cookies on opt out', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET, { expiry_ts: 10 });
+        sinon.assert.calledWith(setCookieStub, '_cc_id', '');
+        sinon.assert.calledWith(setCookieStub, 'panoramaId', '');
+      });
+    });
+
+    [
+      ['not set', STORAGE],
+      ['not true', { ...STORAGE, serverSet: 'true' }],
+    ].forEach(([desc, storageConfig]) => {
+      it(`should rewrite unchanged cookies when ${desc}`, function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(storageConfig);
+        expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
+        expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
+      });
+    });
+  });
+
   describe('eid', () => {
     before(() => {
       attachIdSystem(lotamePanoramaIdSubmodule);
