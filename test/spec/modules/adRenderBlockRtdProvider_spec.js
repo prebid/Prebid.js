@@ -1,0 +1,146 @@
+import {
+  adRenderBlockSubmodule,
+  registerAdRestrictions,
+  getAdRestrictions,
+  resetAdRenderBlockState,
+  detectWithBait,
+  detectWithIframe,
+  detectAdRenderBlock,
+  alterBidRequests,
+  BAIT_CLASSES
+} from 'modules/adRenderBlockRtdProvider.js';
+import { expect } from 'chai';
+
+// Headless / jsdom reports 0 for every layout property, so the DOM probes are exercised against an
+// injectable fake document whose "blocked" state we control.
+function fakeDoc({ blocked }) {
+  const created = [];
+  const body = {
+    appendChild(el) { el.parentNode = body; created.push(el); },
+    removeChild(el) { el.parentNode = null; }
+  };
+  return {
+    body,
+    documentElement: body,
+    createElement() {
+      return {
+        style: {},
+        className: '',
+        parentNode: null,
+        setAttribute() {},
+        offsetParent: blocked ? null : body,
+        offsetHeight: blocked ? 0 : 1,
+        clientHeight: blocked ? 0 : 1
+      };
+    },
+    getElementById() {
+      return blocked ? null : (created[created.length - 1] || {});
+    }
+  };
+}
+
+describe('adRenderBlock RTD provider', () => {
+  beforeEach(() => {
+    resetAdRenderBlockState();
+  });
+
+  describe('submodule shape', () => {
+    it('registers under the expected name with getBidRequestData', () => {
+      expect(adRenderBlockSubmodule.name).to.equal('adRenderBlock');
+      expect(adRenderBlockSubmodule.getBidRequestData).to.be.a('function');
+      expect(adRenderBlockSubmodule.init()).to.equal(true);
+    });
+  });
+
+  describe('registerAdRestrictions / getAdRestrictions', () => {
+    it('stores a valid restriction and returns the registry size', () => {
+      expect(registerAdRestrictions({ type: 'extension', scope: 'full' })).to.equal(1);
+      expect(getAdRestrictions()).to.deep.include({ type: 'extension', scope: 'full' });
+    });
+
+    it('rejects invalid input', () => {
+      expect(registerAdRestrictions(null)).to.equal(undefined);
+      expect(registerAdRestrictions({})).to.equal(undefined);
+      expect(registerAdRestrictions({ type: 'extension' })).to.equal(undefined);
+      expect(getAdRestrictions()).to.have.length(0);
+    });
+
+    it('returns a copy, not the live array', () => {
+      registerAdRestrictions({ type: 'browser', scope: 'partial' });
+      getAdRestrictions().push({ type: 'other', scope: 'full' });
+      expect(getAdRestrictions()).to.have.length(1);
+    });
+  });
+
+  describe('detection probes', () => {
+    it('bait probe reports blocked only when the box collapses', () => {
+      expect(detectWithBait(fakeDoc({ blocked: true }))).to.equal(true);
+      expect(detectWithBait(fakeDoc({ blocked: false }))).to.equal(false);
+    });
+
+    it('iframe probe reports blocked only when the frame is removed/collapsed', () => {
+      expect(detectWithIframe(fakeDoc({ blocked: true }))).to.equal(true);
+      expect(detectWithIframe(fakeDoc({ blocked: false }))).to.equal(false);
+    });
+
+    it('bait uses EasyList-style class names', () => {
+      expect(BAIT_CLASSES).to.include('pub_300x250');
+      expect(BAIT_CLASSES).to.include('adsbox');
+    });
+
+    it('summarises tripped probes', () => {
+      const blocked = detectAdRenderBlock({}, fakeDoc({ blocked: true }));
+      expect(blocked).to.deep.equal({ blocked: true, scope: 'full', signals: ['dom', 'iframe'] });
+      const clear = detectAdRenderBlock({}, fakeDoc({ blocked: false }));
+      expect(clear).to.deep.equal({ blocked: false, scope: 'none', signals: [] });
+    });
+
+    it('honours the methods param', () => {
+      expect(detectAdRenderBlock({ methods: [] }, fakeDoc({ blocked: true }))).to.deep.equal({
+        blocked: false, scope: 'none', signals: []
+      });
+    });
+  });
+
+  describe('alterBidRequests', () => {
+    // methods:[] skips the live-document probes so these assertions are deterministic; the probe
+    // logic itself is covered above with injected documents.
+    const noProbe = { params: { methods: [] } };
+
+    it('flags device.ext.adblocked when a restriction is present', () => {
+      registerAdRestrictions({ type: 'extension', scope: 'full' });
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }] };
+      let called = false;
+      alterBidRequests(reqBids, () => { called = true; }, noProbe);
+      expect(called).to.equal(true);
+      expect(reqBids.ortb2Fragments.global.device.ext.adblocked).to.equal(1);
+      expect(reqBids.ortb2Fragments.global.device.ext.adrender.blocked).to.equal(true);
+      // default action is flag: ad units are left intact
+      expect(reqBids.adUnits).to.have.length(1);
+    });
+
+    it('cancels the auction (empties adUnits) with action=cancel', () => {
+      registerAdRestrictions({ type: 'extension', scope: 'full' });
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }, { code: 'b' }] };
+      alterBidRequests(reqBids, () => {}, { params: { methods: [], action: 'cancel' } });
+      expect(reqBids.adUnits).to.have.length(0);
+      expect(reqBids.ortb2Fragments.global.device.ext.adblocked).to.equal(1);
+    });
+
+    it('does nothing and still calls back when nothing is blocked', () => {
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }] };
+      let called = false;
+      alterBidRequests(reqBids, () => { called = true; }, noProbe);
+      expect(called).to.equal(true);
+      expect(reqBids.ortb2Fragments.global).to.deep.equal({});
+      expect(reqBids.adUnits).to.have.length(1);
+    });
+
+    it('creates ortb2Fragments.global if missing', () => {
+      registerAdRestrictions({ type: 'extension', scope: 'full' });
+      const reqBids = { adUnits: [] };
+      alterBidRequests(reqBids, () => {}, noProbe);
+      expect(reqBids.ortb2Fragments.global.device.ext.adblocked).to.equal(1);
+    });
+  });
+});
