@@ -145,8 +145,8 @@ _Note_: lockr’s AIM self-service interface empowers publishers with the abilit
 
 lockr AIM does not provide a user ID or EID of its own. It is a token writer: on each page view where it is configured, it sends the email to Identity lockr and writes the returned tokens of the activated Identity Providers (for example `_lr_env`, read by identityLink) to local storage and/or first-party cookies, which the corresponding Prebid ID modules then read. Cookies expire when the token does.
 
-- The request starts when the User ID module initializes, and lockr AIM reports completion to the User ID module once the tokens are written (or the request fails), so with an `auctionDelay` the first auction waits for it.
-- The User ID module calls every configured ID module in the same pass, so the other ID modules will usually read tokens that lockr AIM wrote on a previous page view. To pick up fresh tokens on the same page view, refresh those modules once lockr AIM has finished, e.g. `pbjs.getUserIdsAsync().then(() => pbjs.refreshUserIds({submoduleNames: ['identityLink', 'uid2']}))`.
+- The request starts when the User ID module initializes and runs in the background: auctions, including with an `auctionDelay`, do not wait for it.
+- The User ID module calls every configured ID module in the same pass, before lockr AIM's response arrives, so the other ID modules read the tokens lockr AIM wrote on a previous page view. The order of the modules in `userIds` does not change this.
 - Expired tokens are refreshed in the background while the page is open; a failed request is logged as a warning.
 
 **Troubleshooting and Error handling:**

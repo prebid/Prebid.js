@@ -53,7 +53,7 @@ export const lockrAIMSubmodule = {
    * @function
    * @param {SubmoduleConfig} [config]
    * @param {ConsentData|undefined} consentData
-   * @returns {{callback: function(function(): void): void}|undefined}
+   * @returns {undefined} the token request runs in the background; there is no ID to return
    */
   getId(config, consentData) {
     if (consentData?.gdpr?.gdprApplies === true) {
@@ -77,14 +77,9 @@ export const lockrAIMSubmodule = {
       return undefined;
     }
     const tokenGenerator = new LockrAIMApiClient(mappedConfig, _logInfo, _logWarn, storage, gppString);
-    // started here rather than in the callback so the tokens are written as early as possible
-    const request = tokenGenerator.generateToken();
-    return {
-      // lockr AIM has no ID of its own: it writes tokens for other ID modules to read
-      callback(cb) {
-        request.then(() => _logInfo('lockr AIM results generated')).finally(() => cb());
-      }
-    };
+    // lockr AIM has no ID of its own, so there is nothing for an auction to wait for
+    tokenGenerator.generateToken().then(() => _logInfo('lockr AIM results generated'));
+    return undefined;
   }
 };
 

@@ -71,8 +71,7 @@ describe('lockr AIM ID System', function () {
 
   it('posts the publisher credentials and GPP consent to the identity endpoint', function () {
     const result = lockrAIMSubmodule.getId(config, { gdpr: { gdprApplies: false }, gpp: { gppString: 'gpp-consent' } });
-    expect(result).to.have.property('callback').that.is.a('function');
-    expect(result).not.to.have.property('id');
+    expect(result).to.be.undefined;
     expect(server.requests).to.have.lengthOf(1);
     expect(server.requests[0].url).to.equal(tokenEndpoint);
     expect(JSON.parse(server.requests[0].requestBody)).to.deep.equal({
@@ -156,20 +155,26 @@ describe('lockr AIM ID System', function () {
     expect(server.requests).to.have.lengthOf(1);
   });
 
-  function runCallback(result) {
-    return new Promise(resolve => result.callback(resolve));
+  async function unhandledRejections(fn) {
+    const reasons = [];
+    const listener = event => reasons.push(event.reason);
+    window.addEventListener('unhandledrejection', listener);
+    try {
+      fn();
+      clock.restore();
+      for (let i = 0; i < 3; i++) {
+        await new Promise(resolve => setTimeout(resolve));
+      }
+    } finally {
+      window.removeEventListener('unhandledrejection', listener);
+    }
+    return reasons;
   }
 
-  it('starts the token request in getId and invokes the callback once the tokens are written', async function () {
-    const result = lockrAIMSubmodule.getId(config);
+  it('returns no id or callback, so auctions do not wait for the token request', function () {
+    expect(lockrAIMSubmodule.getId(config)).to.be.undefined;
     expect(server.requests).to.have.lengthOf(1);
-    const done = sinon.spy();
-    const finished = new Promise(resolve => result.callback((...args) => { done(...args); resolve(); }));
-    await Promise.resolve();
-    expect(done.called).to.be.false;
     respond([token('uid')]);
-    await finished;
-    expect(done.calledOnceWithExactly()).to.be.true;
     expect(localStorage.uid).to.equal('uid-token');
   });
 
@@ -181,32 +186,32 @@ describe('lockr AIM ID System', function () {
     });
   });
 
-  it('invokes the callback without rejecting on a malformed token response', async function () {
-    const result = lockrAIMSubmodule.getId(config);
-    const callbackDone = runCallback(result);
-    server.requests[0].respond(200, { 'Content-Type': 'application/json' }, 'invalid-json');
-
-    await callbackDone;
+  it('does not reject on a malformed token response', async function () {
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      server.requests[0].respond(200, { 'Content-Type': 'application/json' }, 'invalid-json');
+    });
+    expect(reasons).to.be.empty;
     expect(storage.setDataInLocalStorage.called).to.be.false;
   });
 
-  it('invokes the callback when the token request fails', async function () {
-    const result = lockrAIMSubmodule.getId(config);
-    const callbackDone = runCallback(result);
-    server.requests[0].respond(500, {}, 'server error');
-
-    await callbackDone;
+  it('does not reject when the token request fails', async function () {
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      server.requests[0].respond(500, {}, 'server error');
+    });
+    expect(reasons).to.be.empty;
     expect(storage.setDataInLocalStorage.called).to.be.false;
     expect(storage.setCookie.called).to.be.false;
   });
 
-  it('invokes the callback without writing partner cookies when the token cannot be stored', async function () {
+  it('does not reject or write partner cookies when the token cannot be stored', async function () {
     storage.setDataInLocalStorage.throws(new Error('Storage quota exceeded'));
-    const result = lockrAIMSubmodule.getId(config);
-    const callbackDone = runCallback(result);
-    respond([token('uid')]);
-
-    await callbackDone;
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      respond([token('uid')]);
+    });
+    expect(reasons).to.be.empty;
     expect(storage.setCookie.called).to.be.false;
   });
 
