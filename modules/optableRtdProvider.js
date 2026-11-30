@@ -42,6 +42,7 @@ export const parseConfig = (moduleConfig) => {
   const adserverTargeting = deepAccess(moduleConfig, 'params.adserverTargeting', true);
   const handleRtd = deepAccess(moduleConfig, 'params.handleRtd', null);
   const instance = deepAccess(moduleConfig, 'params.instance', null);
+  const withInstance = (result) => (instance !== null ? { ...result, instance } : result);
 
   // If present, trim the bundle URL
   if (typeof bundleUrl === 'string') {
@@ -51,19 +52,15 @@ export const parseConfig = (moduleConfig) => {
   // Verify that bundleUrl is a valid URL: only secure (HTTPS) URLs are allowed
   if (typeof bundleUrl === 'string' && bundleUrl.length && !bundleUrl.startsWith('https://')) {
     logError('Invalid URL format for bundleUrl in moduleConfig. Only HTTPS URLs are allowed.');
-    return { bundleUrl: null, adserverTargeting, handleRtd: null };
+    return withInstance({ bundleUrl: null, adserverTargeting, handleRtd: null });
   }
 
   if (handleRtd && typeof handleRtd !== 'function') {
     logError('handleRtd must be a function');
-    return { bundleUrl, adserverTargeting, handleRtd: null };
+    return withInstance({ bundleUrl, adserverTargeting, handleRtd: null });
   }
 
-  const result = { bundleUrl, adserverTargeting, handleRtd };
-  if (instance !== null) {
-    result.instance = instance;
-  }
-  return result;
+  return withInstance({ bundleUrl, adserverTargeting, handleRtd });
 };
 
 /**
@@ -228,7 +225,8 @@ const withoutPrivateKeys = (eid) => Object.fromEntries(Object.entries(eid).filte
 
 /**
  * Read targeting data cached by the Optable bundle on a previous page, in the
- * SDK's shape (EIDs under `user.eids`), with `_`-prefixed EID metadata stripped.
+ * SDK's shape (EIDs under `user.eids`, `user.ext.eids` or both), with `_`-prefixed
+ * EID metadata stripped.
  * @returns {Object|null} Cached ORTB2 object with at least one EID, or null
  */
 const readResolvedCache = () => {
@@ -336,7 +334,7 @@ const handleRtdWithBundle = async (reqBidsConfigObj, optableExtraData, mergeFn, 
 
   mergeFn(
     reqBidsConfigObj.ortb2Fragments.global,
-    toExtEids(targetingData.ortb2).map(cleanEid),
+    toExtEids(targetingData.ortb2),
   );
   logMessage('Prebid\'s global ORTB2 object after merge: ', reqBidsConfigObj.ortb2Fragments.global);
 };
@@ -356,7 +354,7 @@ export const defaultHandleRtd = async (reqBidsConfigObj, optableExtraData, merge
   isBundleLoaded(instance),
   readResolvedCache,
   (remaining) => handleRtdWithBundle(reqBidsConfigObj, optableExtraData, mergeFn, instance, remaining),
-  (cachedOrtb2) => mergeFn(reqBidsConfigObj.ortb2Fragments.global, toExtEids(cachedOrtb2).map(cleanEid)),
+  (cachedOrtb2) => mergeFn(reqBidsConfigObj.ortb2Fragments.global, toExtEids(cachedOrtb2)),
   timeout,
 );
 
@@ -576,21 +574,14 @@ export const toCacheFormat = (response) => {
   }
   const copy = { ...response, refs };
   if (user?.eids || user?.ext?.eids) {
-    copy.ortb2 = {
-      ...response.ortb2,
-      user: {
-        ...user,
-        ...(user?.eids ? { eids: userEids.map(cleanEid) } : {}),
-        ...(user?.ext
-          ? {
-            ext: {
-              ...user.ext,
-              ...(user?.ext?.eids ? { eids: extEids.map(cleanEid) } : {}),
-            }
-          }
-          : {}),
-      },
-    };
+    const cleanUser = { ...user };
+    if (user.eids) {
+      cleanUser.eids = userEids.map(cleanEid);
+    }
+    if (user.ext?.eids) {
+      cleanUser.ext = { ...user.ext, eids: extEids.map(cleanEid) };
+    }
+    copy.ortb2 = { ...response.ortb2, user: cleanUser };
   }
   return copy;
 };
@@ -1046,10 +1037,8 @@ export const getBidRequestData = (reqBidsConfigObj, callback, moduleConfig, user
  * @returns {Object} Targeting data
  */
 export const getTargetingData = (adUnits, moduleConfig, userConsent, auction) => {
-  // Extract targeting flag from parsed config, but read instance independently
-  // so targeting mode is not affected by bundleUrl validation.
-  const { adserverTargeting } = parseConfig(moduleConfig);
-  const instance = deepAccess(moduleConfig, 'params.instance');
+  // Extract `adserverTargeting` and `instance` from the module configuration
+  const { adserverTargeting, instance } = parseConfig(moduleConfig);
   logMessage('Ad Server targeting: ', adserverTargeting);
 
   if (!adserverTargeting) {

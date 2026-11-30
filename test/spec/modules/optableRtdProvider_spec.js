@@ -14,6 +14,7 @@ import {
   dep,
   resetTargetingRequest,
   readCachedTargeting,
+  toCacheFormat,
   OPTABLE_RESOLVED_KEY,
 } from 'modules/optableRtdProvider';
 import * as events from 'src/events.js';
@@ -82,6 +83,11 @@ describe('Optable RTD Submodule', function () {
 
     it('omits instance when not provided', function () {
       expect(parseConfig({ params: {} })).to.not.have.property('instance');
+    });
+
+    it('keeps instance when bundleUrl or handleRtd is invalid', function () {
+      expect(parseConfig({ params: { instance: 'custom', bundleUrl: 'http://cdn.optable.co/bundle.js' } }).instance).to.equal('custom');
+      expect(parseConfig({ params: { instance: 'custom', handleRtd: 'notAFunction' } }).instance).to.equal('custom');
     });
   });
 
@@ -338,6 +344,19 @@ describe('Optable RTD Submodule', function () {
       await pending;
 
       expect(mergeFn.called).to.be.false;
+    });
+
+    it('uses a cache entry whose EIDs are only under user.ext.eids', async function () {
+      const eid = { source: 'id5-sync.com', uids: [{ id: 'def' }] };
+      sandbox.stub(storage, 'getDataFromLocalStorage').returns(JSON.stringify({
+        ortb2: { user: { ext: { eids: [{ ...eid, _id5: { signature: 'sig' } }] } } }
+      }));
+
+      expect(readCachedTargeting()).to.deep.equal({ user: { ext: { eids: [eid] } } });
+
+      await defaultHandleRtd(reqBidsConfigObj, {}, mergeFn);
+      expect(mergeFn.calledOnceWith(reqBidsConfigObj.ortb2Fragments.global, { user: { ext: { eids: [eid] } } })).to.be.true;
+      expect(window.optable.cmd.length).to.equal(0);
     });
 
     it('ignores a cache entry without EIDs', function () {
@@ -625,6 +644,13 @@ describe('Optable RTD Submodule', function () {
 
     it('reads targeting from the named instance', function () {
       moduleConfig.params.instance = 'custom';
+      window.optable.custom = { targetingKeyValuesFromCache: sandbox.stub().returns({ key2: 'value2' }) };
+      expect(getTargetingData(['adUnit1'], moduleConfig, {}, {})).to.deep.equal({ adUnit1: { key2: 'value2' } });
+    });
+
+    it('reads targeting from the named instance even when bundleUrl is invalid', function () {
+      moduleConfig.params.instance = 'custom';
+      moduleConfig.params.bundleUrl = 'http://cdn.optable.co/bundle.js';
       window.optable.custom = { targetingKeyValuesFromCache: sandbox.stub().returns({ key2: 'value2' }) };
       expect(getTargetingData(['adUnit1'], moduleConfig, {}, {})).to.deep.equal({ adUnit1: { key2: 'value2' } });
     });
@@ -1014,6 +1040,36 @@ describe('Optable RTD Submodule - enableTargeting', function () {
     it('does nothing if targeting data is null', function () {
       targetingHandleRtd(reqBidsConfigObj, null, mergeFn);
       expect(mergeFn.called).to.be.false;
+    });
+  });
+
+  describe('toCacheFormat', function () {
+    it('keys refs by source and strips ref pointers for EIDs under user.ext.eids', function () {
+      const response = {
+        ortb2: {
+          user: {
+            eids: [{ source: 'optable.co', uids: [{ id: 'oid' }] }],
+            ext: { foo: 'bar', eids: [{ source: 'uidapi.com', _ref: 'legacy', uids: [{ id: 'uid2', ext: { optable: { ref: 'r1' } } }] }] }
+          }
+        },
+        refs: { r1: { refresh_token: 'refresh-token' } }
+      };
+
+      expect(toCacheFormat(response)).to.deep.equal({
+        ortb2: {
+          user: {
+            eids: [{ source: 'optable.co', uids: [{ id: 'oid' }] }],
+            ext: { foo: 'bar', eids: [{ source: 'uidapi.com', uids: [{ id: 'uid2' }] }] }
+          }
+        },
+        refs: { 'uidapi.com': { refresh_token: 'refresh-token' } }
+      });
+      expect(response.ortb2.user.ext.eids[0].uids[0].ext.optable.ref).to.equal('r1');
+    });
+
+    it('cleans user.ext.eids when there is no user.eids', function () {
+      const response = { ortb2: { user: { ext: { eids: [{ source: 'id5-sync.com', _id5: { signature: 'sig' }, uids: [{ id: 'id5' }] }] } } } };
+      expect(toCacheFormat(response).ortb2.user).to.deep.equal({ ext: { eids: [{ source: 'id5-sync.com', uids: [{ id: 'id5' }] }] } });
     });
   });
 
