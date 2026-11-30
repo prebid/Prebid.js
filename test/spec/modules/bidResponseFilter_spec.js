@@ -1110,6 +1110,45 @@ describe('bidResponseFilter', () => {
           await delay(20);
           sinon.assert.notCalled(onVideo);
         });
+
+        it('detects a video in a same-origin child frame rewritten in place via document.open()/write()/close()', async () => {
+          // The creative rewrites an already-watched same-origin frame's document in place after
+          // the watch starts. Chrome replaces documentElement without firing a new load event, so
+          // an observer attached to the old documentElement would be orphaned and miss the video.
+          const onVideo = sinon.stub();
+          const doc = makeFrame().contentDocument;
+          const child = doc.createElement('iframe');
+          doc.body.appendChild(child);
+          await delay(20);
+          watchForVideo(doc, 2000, onVideo);
+          const cdoc = child.contentDocument;
+          cdoc.open();
+          cdoc.write('<!DOCTYPE html><html><body></body></html>');
+          cdoc.close();
+          await delay(20);
+          sinon.assert.notCalled(onVideo);
+          cdoc.body.appendChild(cdoc.createElement('video'));
+          await delay(50);
+          sinon.assert.calledOnce(onVideo);
+        });
+
+        it('keeps detecting video after a frame fires load without replacing its document', async () => {
+          // Regression guard for the reverted autofix: a frame firing `load` without swapping its
+          // Document must not disconnect that document's observer, or a later-added video is missed.
+          const onVideo = sinon.stub();
+          const doc = makeFrame().contentDocument;
+          const child = doc.createElement('iframe');
+          doc.body.appendChild(child);
+          await delay(20);
+          watchForVideo(doc, 2000, onVideo);
+          const cdoc = child.contentDocument;
+          child.dispatchEvent(new Event('load'));
+          await delay(20);
+          sinon.assert.notCalled(onVideo);
+          cdoc.body.appendChild(cdoc.createElement('video'));
+          await delay(50);
+          sinon.assert.calledOnce(onVideo);
+        });
       });
     });
   });

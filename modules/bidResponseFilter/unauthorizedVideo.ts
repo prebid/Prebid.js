@@ -278,21 +278,12 @@ export function watchForVideo(doc: Document, duration: number, onVideo: () => vo
   }
 
   function watchFrame(frame: HTMLIFrameElement, depth: number) {
-    let frameCleanups: (() => void)[] = [];
-    const cleanupFrameDoc = () => {
-      frameCleanups.forEach(fn => fn());
-      frameCleanups = [];
-    };
     const onLoad = () => {
-      cleanupFrameDoc();
       const child = frameDocument(frame);
-      if (child) watchDoc(child, depth, frameCleanups);
+      if (child) watchDoc(child, depth);
     };
     frame.addEventListener('load', onLoad);
-    cleanups.push(() => {
-      frame.removeEventListener('load', onLoad);
-      cleanupFrameDoc();
-    });
+    cleanups.push(() => frame.removeEventListener('load', onLoad));
     onLoad();
   }
 
@@ -301,17 +292,13 @@ export function watchForVideo(doc: Document, duration: number, onVideo: () => vo
     root.querySelectorAll('iframe').forEach(frame => !done && watchFrame(frame, depth));
   }
 
-  function watchDoc(target: Document, depth: number, localCleanups?: (() => void)[]) {
+  function watchDoc(target: Document, depth: number) {
     if (done || watchedDocs.has(target)) return;
     watchedDocs.add(target);
     if (target.querySelector('video')) {
       finish(true);
       return;
     }
-    const registerCleanup = (fn: () => void) => {
-      cleanups.push(fn);
-      localCleanups?.push(fn);
-    };
     const view = target.defaultView as (Window & typeof globalThis) | null;
     const Observer = view?.MutationObserver ?? MutationObserver;
     const observer = new Observer((records) => {
@@ -331,8 +318,15 @@ export function watchForVideo(doc: Document, duration: number, onVideo: () => vo
         }
       }
     });
-    observer.observe(target.documentElement ?? target, { childList: true, subtree: true });
-    registerCleanup(() => observer.disconnect());
+    // Observe the Document node itself (MutationObserver accepts a Document) rather than
+    // `documentElement`. A creative can rewrite a same-origin frame in place via
+    // document.open()/write()/close() after the watch starts; Chrome then replaces
+    // `documentElement`, which would orphan an observer attached to the old element and miss any
+    // later-injected <video>. Observing the Document with subtree:true keeps the replacement
+    // covered, while still catching nodes added under the current documentElement.
+    // (This change was authored by an AI agent (Claude Code).)
+    observer.observe(target, { childList: true, subtree: true });
+    cleanups.push(() => observer.disconnect());
     watchFrames(target, depth + 1);
   }
 
