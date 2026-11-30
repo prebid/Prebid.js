@@ -302,6 +302,35 @@ describe('config API', function () {
     expect(config.getCurrentBidder()).to.be.null;
   });
 
+  it('getConfig throws on ortb2 reads, getAnyConfig does not', () => {
+    config.setConfig({ ortb2: { site: { domain: 'example.com' } } });
+    expect(() => config.getConfig('ortb2')).to.throw(/invalid access to 'ortb2'/);
+    expect(() => config.getConfig('ortb2.site')).to.throw(/invalid access to 'ortb2'/);
+    expect(config.getAnyConfig('ortb2.site.domain')).to.eql('example.com');
+  });
+
+  it('reads nested settings merged with the current bidder config', () => {
+    config.setConfig({ custom: { shared: 'global', overridden: 'global' } });
+    config.setBidderConfig({ bidders: ['mockBidder'], config: { custom: { overridden: 'bidder' }, bidderOnly: 'bidder' } });
+    config.runWithBidder('mockBidder', () => {
+      expect(config.getConfig('custom.shared')).to.eql('global');
+      expect(config.getConfig('custom.overridden')).to.eql('bidder');
+      expect(config.getConfig('bidderOnly')).to.eql('bidder');
+    });
+    expect(config.getConfig('custom.overridden')).to.eql('global');
+    expect(config.getConfig('bidderOnly')).to.be.undefined;
+  });
+
+  it('returns undefined for a nested path under a missing setting', () => {
+    expect(config.getConfig('missing.nested.setting')).to.be.undefined;
+  });
+
+  it('accepts an array path', () => {
+    config.setConfig({ custom: { nested: 'value' } });
+    expect(config.getAnyConfig(['custom', 'nested'])).to.eql('value');
+    expect(() => config.getConfig(['ortb2'])).to.throw(/invalid access to 'ortb2'/);
+  });
+
   it('sets deviceAccess', function () {
     // When the deviceAccess flag config option is not set, cookies may be read and set
     expect(getConfig('deviceAccess')).to.be.equal(true);

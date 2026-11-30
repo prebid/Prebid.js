@@ -387,34 +387,39 @@ export function newConfig() {
       const topics = new Set([...Object.keys(config), ...Object.keys(curr)]);
       const merged = {};
       for (const topic of topics) {
-        const base = config[topic];
-        const override = curr[topic];
-        merged[topic] = override === undefined ? base
-          : base === undefined ? override
-            : isPlainObject(override) ? mergeDeep({}, base, override)
-              : override;
+        merged[topic] = _getConfigValue(topic);
       }
       return merged;
     }
     return { ...config };
   }
 
-  function _getRestrictedConfig() {
+  function _getConfigValue(topic) {
+    if (currBidder && bidderConfig && isPlainObject(bidderConfig[currBidder])) {
+      const base = config[topic];
+      const override = bidderConfig[currBidder][topic];
+      return override === undefined ? base
+        : base === undefined ? override
+          : isPlainObject(override) ? mergeDeep({}, base, override)
+            : override;
+    } else {
+      return config[topic];
+    }
+  }
+
+  function _getRestrictedConfigValue(topic) {
     // This causes reading 'ortb2' to throw an error; with prebid 7, that will almost
     // always be the incorrect way to access FPD configuration (https://github.com/prebid/Prebid.js/issues/7651)
     // code that needs the ortb2 config should explicitly use `getAnyConfig`
     // TODO: this is meant as a temporary tripwire to catch inadvertent use of `getConfig('ortb')` as we transition.
     // It should be removed once the risk of that happening is low enough.
-    const conf = _getConfig();
-    Object.defineProperty(conf, 'ortb2', {
-      get: function () {
-        throw new Error('invalid access to \'ortb2\' config - use request parameters instead');
-      }
-    });
-    return conf;
+    if (topic === 'ortb2') {
+      throw new Error('invalid access to \'ortb2\' config - use request parameters instead');
+    }
+    return _getConfigValue(topic);
   }
 
-  const [getAnyConfig, getConfig]: [GetConfig, GetConfig] = [_getConfig, _getRestrictedConfig].map(accessor => {
+  const [getAnyConfig, getConfig]: [GetConfig, GetConfig] = [_getConfigValue, _getRestrictedConfigValue].map(accessor => {
     /*
      * Returns configuration object if called without parameters,
      * or single configuration property if given a string matching a configuration
@@ -426,7 +431,12 @@ export function newConfig() {
     return function getConfig(...args) {
       if (args.length <= 1 && typeof args[0] !== 'function') {
         const option = args[0];
-        return option ? deepAccess(accessor(), option) : _getConfig();
+        if (option && (isStr(option) || isArray(option))) {
+          const [topic, ...path] = isStr(option) ? option.split('.') : option;
+          const value = accessor(topic);
+          return path.length ? deepAccess(value, path) : value;
+        }
+        return _getConfig();
       }
 
       return subscribe(...args);
