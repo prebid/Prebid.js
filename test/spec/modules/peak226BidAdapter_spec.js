@@ -305,6 +305,64 @@ describe('peak226BidAdapter', function () {
       expect(requests.map((r) => r.data.imp[0].tagid)).to.have.members(['tag-a', 'tag-b']);
     });
 
+    describe('ext.ssp', function () {
+      it('carries the publisherId param', function () {
+        const bids = [bannerBid({ publisherId: 'pub-abc', placementId: 'plc-test' })];
+        const [{ data }] = spec.buildRequests(bids, bidderRequest(bids));
+        expect(data.ext.ssp).to.equal('pub-abc');
+      });
+
+      it('stringifies a numeric publisherId', function () {
+        const bids = [bannerBid({ publisherId: 123, placementId: 456 })];
+        const [{ data }] = spec.buildRequests(bids, bidderRequest(bids));
+        expect(data.ext.ssp).to.equal('123');
+      });
+
+      it('falls back to the ortb2 publisher id when no param is given', function () {
+        const bid = bannerBid(undefined, { ortb2Imp: { tagid: 'tag-fpd' } });
+        delete bid.params;
+        const breq = bidderRequest([bid], { site: { publisher: { id: 'pub-fpd' } } });
+        bid.ortb2 = breq.ortb2;
+        const [{ data }] = spec.buildRequests([bid], breq);
+        expect(data.ext.ssp).to.equal('pub-fpd');
+      });
+
+      it('prefers the param over the ortb2 publisher id', function () {
+        const bid = bannerBid({ publisherId: 'pub-param', placementId: 'plc-param' });
+        const breq = bidderRequest([bid], { site: { publisher: { id: 'pub-fpd' } } });
+        bid.ortb2 = breq.ortb2;
+        const [{ data }] = spec.buildRequests([bid], breq);
+        expect(data.ext.ssp).to.equal('pub-param');
+      });
+
+      it('is set on app and dooh requests', function () {
+        [{ app: { bundle: 'com.example.app' } }, { dooh: { venuetype: ['airport'] } }].forEach((ortb2) => {
+          const bids = [bannerBid()];
+          const breq = bidderRequest(bids);
+          breq.ortb2 = ortb2;
+          const [{ data }] = spec.buildRequests(bids, breq);
+          expect(data.ext.ssp).to.equal('pub-test');
+        });
+      });
+
+      it('is set per request when bids are split by publisher', function () {
+        const first = bannerBid({ publisherId: 'pub-a', placementId: 'plc-a' });
+        const second = bannerBid({ publisherId: 'pub-b', placementId: 'plc-b' }, { bidId: 'bid-banner-2', adUnitCode: 'div-banner-2' });
+        const bids = [first, second];
+        const requests = spec.buildRequests(bids, bidderRequest(bids));
+        expect(requests.map((r) => r.data.ext.ssp)).to.have.members(['pub-a', 'pub-b']);
+      });
+
+      it('keeps other request.ext keys', function () {
+        const bids = [bannerBid()];
+        const breq = bidderRequest(bids);
+        breq.ortb2 = { ext: { custom: 'kept' } };
+        const [{ data }] = spec.buildRequests(bids, breq);
+        expect(data.ext.custom).to.equal('kept');
+        expect(data.ext.ssp).to.equal('pub-test');
+      });
+    });
+
     it('forwards price floors in USD', function () {
       const bid = bannerBid();
       bid.getFloor = ({ currency }) => ({ floor: 1.25, currency });
