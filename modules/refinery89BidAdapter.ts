@@ -1,5 +1,6 @@
 import { type BidderSpec, type ExtendedResponse, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
+import { config } from '../src/config.js';
 import { deepClone, deepSetValue, isEmpty, logWarn, shuffle } from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
@@ -18,7 +19,8 @@ export interface Refinery89BidParams {
   adUnitId: string | number;
   /**
    * Milliseconds Prebid Server waits for its demand partners.
-   * Read from the first bid of the request; capped at the Prebid timeout minus 100ms.
+   * Overrides ortb2.tmax. Read from the first bid of the request; capped at the Prebid timeout
+   * minus 100ms, or at half of it for timeouts under 200ms.
    * @default 500
    */
   tmax?: number;
@@ -83,7 +85,9 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     }
     // params.tmax overrides the publisher's ortb2.tmax, which overrides our default
     const tmax = [params.tmax, bidderRequest.ortb2?.tmax].map(Number).find(t => t > 0) || DEFAULT_TMAX;
-    const maxTmax = Math.max((bidderRequest.timeout || DEFAULT_TIMEOUT) - TMAX_MARGIN, TMAX_MARGIN);
+    const timeout = bidderRequest.timeout || DEFAULT_TIMEOUT;
+    // with very short auctions, half the timeout, so tmax always stays below it
+    const maxTmax = Math.max(timeout - TMAX_MARGIN, Math.floor(timeout / 2));
     request.tmax = Math.min(tmax, maxTmax);
     return request;
   },
@@ -140,10 +144,14 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (!syncOptions.iframeEnabled || coppa) {
       return [];
     }
+    // bidders the publisher excluded from (iframe) syncs also apply to the PBS bidders we sync for them
+    const filter = config.getConfig('userSync.filterSettings');
+    const iframeFilter = filter?.iframe || filter?.all;
+    const excluded = iframeFilter?.filter === 'exclude' && Array.isArray(iframeFilter.bidders) ? iframeFilter.bidders : [];
     const bidders: string[] = [];
     serverResponses.forEach(({ body }) => {
       Object.keys(body?.ext?.responsetimemillis || {}).forEach(bidder => {
-        if (bidder !== PBS_CACHE_KEY && !syncedBidders[bidder] && !bidders.includes(bidder)) {
+        if (bidder !== PBS_CACHE_KEY && !excluded.includes(bidder) && !syncedBidders[bidder] && !bidders.includes(bidder)) {
           bidders.push(bidder);
         }
       });
