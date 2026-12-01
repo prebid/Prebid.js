@@ -128,20 +128,39 @@ describe('microadBidAdapter', () => {
       ]);
     });
 
-    it('uses frameLocation if there is no page', () => {
-      const bidderRequestWithoutCanonicalUrl = {
-        refererInfo: {
-          ref: 'https://example.com/from',
-          topmostLocation: 'https://topmost.example/',
-          frameLocation: 'https://example.com/'
+    const bidsWithoutTransactionId = {
+      'ortb2Imp is missing': undefined,
+      'tid is missing': {},
+      'tid is empty': {
+        ext: {
+          tid: ''
         }
-      };
-      const requests = spec.buildRequests([bidRequestTemplate], bidderRequestWithoutCanonicalUrl);
-      requests.forEach(request => {
-        expect(request.data).to.deep.equal(
-          Object.assign({}, expectedResultTemplate, {
+      }
+    };
+
+    Object.entries(bidsWithoutTransactionId).forEach(([description, ortb2Imp]) => {
+      it(`should use 0 as transaction_id when ${description}`, () => {
+        const bidRequest = { ...bidRequestTemplate, ortb2Imp };
+        const requests = spec.buildRequests([bidRequest], bidderRequest);
+
+        requests.forEach((request) => {
+          expect(request.data).to.deep.equal({
+            ...expectedResultTemplate,
             cbt: request.data.cbt,
-            url: 'https://example.com/'
+            transaction_id: 0
+          });
+        });
+      });
+    });
+
+    it('should omit unavailable refererInfo values without window.location fallbacks', () => {
+      const bidderRequestWithoutRefererInfoValues = { refererInfo: {} };
+      const requests = spec.buildRequests([bidRequestTemplate], bidderRequestWithoutRefererInfoValues);
+      requests.forEach(request => {
+        const { url, referrer, ...expectedResult } = expectedResultTemplate;
+        expect(request.data).to.deep.equal(
+          Object.assign({}, expectedResult, {
+            cbt: request.data.cbt
           })
         );
       });
