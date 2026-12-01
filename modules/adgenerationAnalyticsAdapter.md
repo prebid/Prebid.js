@@ -85,14 +85,17 @@ Events are queued and sent together:
   When it fires, every queued event is sent in one request. Later events do not
   extend the wait; the next event after sending starts a new timer.
 - If adding an event would make the body larger than 60KB, the queued events are
-  sent first.
+  sent first. An event that alone is larger than that is dropped with a warning.
+- These requests are made on the background task queue (`runBackgroundTask`),
+  off the critical path.
 - When the page becomes hidden (`visibilitychange`) or is unloaded
   (`pagehide`), the events still waiting in the analytics base and the queued
   events are sent immediately (`flushOnPageHide`).
 
-Requests are sent with `navigator.sendBeacon()`; if it is unavailable or
-returns `false`, the adapter falls back to an `ajax` POST with `keepalive`. The body is JSON sent as
-`text/plain` to avoid a CORS preflight. The send time in milliseconds is added
+Requests are `fetch` POSTs with `keepalive` and `mode: 'no-cors'`, without
+cookies: like `navigator.sendBeacon()` they outlive the page and need no CORS
+headers from the endpoint, but unlike it they send no cookies. The body is JSON
+sent as `text/plain`. The send time in milliseconds is added
 to the endpoint URL as `t` (for example `?t=1794386087018`).
 
 #### Sampling
