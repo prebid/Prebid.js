@@ -1067,6 +1067,19 @@ describe('Optable RTD Submodule - enableTargeting', function () {
       expect(response.ortb2.user.ext.eids[0].uids[0].ext.optable.ref).to.equal('r1');
     });
 
+    it('keeps a source\'s ref when a copy of that EID without a ref pointer follows it', function () {
+      const response = {
+        ortb2: {
+          user: {
+            eids: [{ source: 'uidapi.com', uids: [{ id: 'uid2', ext: { optable: { ref: 'r1' } } }] }],
+            ext: { eids: [{ source: 'uidapi.com', uids: [{ id: 'uid2' }] }] }
+          }
+        },
+        refs: { r1: { refresh_token: 'refresh-token' } }
+      };
+      expect(toCacheFormat(response).refs).to.deep.equal({ 'uidapi.com': { refresh_token: 'refresh-token' } });
+    });
+
     it('cleans user.ext.eids when there is no user.eids', function () {
       const response = { ortb2: { user: { ext: { eids: [{ source: 'id5-sync.com', _id5: { signature: 'sig' }, uids: [{ id: 'id5' }] }] } } } };
       expect(toCacheFormat(response).ortb2.user).to.deep.equal({ ext: { eids: [{ source: 'id5-sync.com', uids: [{ id: 'id5' }] }] } });

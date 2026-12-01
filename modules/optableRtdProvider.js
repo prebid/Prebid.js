@@ -567,8 +567,6 @@ export const toCacheFormat = (response) => {
       const refKey = eid?.uids?.[0]?.ext?.optable?.ref;
       if (refKey !== undefined && response.refs && Object.prototype.hasOwnProperty.call(response.refs, refKey)) {
         refs[eid.source] = response.refs[refKey];
-      } else {
-        delete refs[eid.source];
       }
     });
   }
