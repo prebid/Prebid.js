@@ -2999,6 +2999,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "stmads",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "tqblz_demo",
       "aliasOf": null,
       "gvlid": null,
@@ -5949,7 +5956,7 @@
     {
       "componentType": "rtd",
       "componentName": "panxo",
-      "gvlid": null,
+      "gvlid": 1527,
       "disclosureURL": null
     },
     {
@@ -6525,6 +6532,13 @@
     },
     {
       "componentType": "userId",
+      "componentName": "startioId",
+      "gvlid": 1216,
+      "disclosureURL": null,
+      "aliasOf": null
+    },
+    {
+      "componentType": "userId",
       "componentName": "sharedId",
       "gvlid": null,
       "disclosureURL": "local://prebid/sharedId-optout.json",
@@ -6536,13 +6550,6 @@
       "gvlid": null,
       "disclosureURL": "local://prebid/sharedId-optout.json",
       "aliasOf": "sharedId"
-    },
-    {
-      "componentType": "userId",
-      "componentName": "startioId",
-      "gvlid": 1216,
-      "disclosureURL": null,
-      "aliasOf": null
     },
     {
       "componentType": "userId",
