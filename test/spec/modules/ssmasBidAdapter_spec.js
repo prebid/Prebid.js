@@ -72,9 +72,11 @@ describe('ssmasBidAdapter', function () {
         config.resetConfig();
       });
 
+      // core sets bidderRequest.syncOptions from the userSync config before buildRequests
       const syncsAsked = (userSync, request = bidderRequest) => {
         config.setConfig({ userSync });
-        return spec.buildRequests([bid], request)[0].data.ext?.ssmas?.usersync;
+        const syncOptions = { syncEnabled: userSync.syncEnabled };
+        return spec.buildRequests([bid], { ...request, syncOptions })[0].data.ext?.ssmas?.usersync;
       };
 
       it('asks for images alone when iframes are not allowed to ssmas', function () {

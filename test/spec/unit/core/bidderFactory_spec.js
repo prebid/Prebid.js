@@ -211,9 +211,60 @@ describe('bidderFactory', () => {
                   spec.code = bidderCode;
                   const bidder = newBidder(spec);
                   bidder.callBids({ bids: [] }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
-                  sinon.assert.calledWith(spec.getUserSyncs, syncOptions);
+                  sinon.assert.calledWith(spec.getUserSyncs, sinon.match(syncOptions));
+                });
+
+                it(`should set ${JSON.stringify(syncOptions)} on ${bidderCode}'s bidderRequest.syncOptions`, () => {
+                  spec.code = bidderCode;
+                  spec.isBidRequestValid.returns(true);
+                  spec.buildRequests.returns([]);
+                  const bidderRequest = { ...MOCK_BIDS_REQUEST };
+                  newBidder(spec).callBids(bidderRequest, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+                  expect(spec.buildRequests.firstCall.args[1].syncOptions).to.include(syncOptions);
+                  // buildRequests gets a copy; the caller's bidder request is left as it was
+                  expect(bidderRequest).to.not.have.property('syncOptions');
                 });
               });
+            });
+          });
+
+          describe('with bidder-specific userSync config', () => {
+            const OVERRIDE_BIDDER = 'syncOverrideBidder';
+            const OTHER_BIDDER = 'syncPlainBidder';
+            const override = { syncsPerBidder: 1, syncEnabled: false, syncDelay: 10 };
+
+            beforeEach(() => {
+              config.setBidderConfig({ bidders: [OVERRIDE_BIDDER], config: { userSync: override } });
+            });
+
+            function globalUserSync() {
+              const { syncsPerBidder, syncEnabled, syncDelay } = config.getConfig('userSync');
+              return { syncsPerBidder, syncEnabled, syncDelay };
+            }
+
+            it('passes the bidder\'s overrides to its getUserSyncs, and not to other bidders\'', () => {
+              spec.code = OVERRIDE_BIDDER;
+              newBidder(spec).callBids({ bids: [] }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+              sinon.assert.calledWith(spec.getUserSyncs, sinon.match(override));
+
+              spec.getUserSyncs.resetHistory();
+              spec.code = OTHER_BIDDER;
+              newBidder(spec).callBids({ bids: [] }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+              sinon.assert.calledWith(spec.getUserSyncs, sinon.match(globalUserSync()));
+            });
+
+            it('sets the bidder\'s overrides on its bidderRequest.syncOptions, and not on other bidders\'', () => {
+              spec.isBidRequestValid.returns(true);
+              spec.buildRequests.returns([]);
+
+              spec.code = OVERRIDE_BIDDER;
+              newBidder(spec).callBids({ ...MOCK_BIDS_REQUEST }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+              expect(spec.buildRequests.firstCall.args[1].syncOptions).to.include(override);
+
+              spec.buildRequests.resetHistory();
+              spec.code = OTHER_BIDDER;
+              newBidder(spec).callBids({ ...MOCK_BIDS_REQUEST }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+              expect(spec.buildRequests.firstCall.args[1].syncOptions).to.include(globalUserSync());
             });
           });
         });

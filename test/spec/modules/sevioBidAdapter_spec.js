@@ -628,10 +628,7 @@ describe('sevioBidAdapter', function () {
     });
 
     it('turns syncs off without GPC when user syncs are disabled', function () {
-      sandbox.stub(config, 'getConfig').callThrough()
-        .withArgs('userSync.syncEnabled').returns(false);
-
-      const payload = spec.buildRequests(bidRequests, baseBidderRequest)[0].data;
+      const payload = spec.buildRequests(bidRequests, { ...baseBidderRequest, syncOptions: { syncEnabled: false } })[0].data;
 
       expect(payload.privacy.gpc).to.equal(0);
       expect(payload.userSyncOption).to.equal('OFF');

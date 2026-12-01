@@ -534,7 +534,7 @@ export const spec = {
     const { gpp, gpp_sid: gppSid } = bidderRequest?.ortb2?.regs || {};
     const schain = _getSchain(validBidRequests[0]);
     const eids = _getEids(validBidRequests[0]) || [];
-    const syncEnabled = config.getConfig('userSync')?.syncEnabled;
+    const syncEnabled = bidderRequest?.syncOptions?.syncEnabled;
     const canSyncWithIframe = syncEnabled && userSync.canBidderRegisterSync('iframe', 'adagio');
 
     // We don't validate the dsa object in adapter and let our server do it.

@@ -318,6 +318,15 @@ describe('resetdigitalBidAdapter', function () {
     const build = (bids, bidderRequest = {}) =>
       JSON.parse(spec.buildRequests(bids, { refererInfo: {}, ...bidderRequest }).data);
 
+    it('should send the user sync limit from syncOptions as sync_limit', function () {
+      expect(build([makeBid()], { syncOptions: { syncsPerBidder: 3 } }).sync_limit).to.equal(3);
+    });
+
+    it('should send a sync_limit of 5 when there is no limit', function () {
+      expect(build([makeBid()], { syncOptions: { syncsPerBidder: 0 } }).sync_limit).to.equal(5);
+      expect(build([makeBid()]).sync_limit).to.equal(5);
+    });
+
     it('should include gdpr and ccpa consent in the payload', function () {
       const payload = build([makeBid()], {
         gdprConsent: { gdprApplies: true, consentString: 'consent-string' },

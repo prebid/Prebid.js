@@ -256,7 +256,7 @@ export const spec = {
   },
 
   buildRequests: function (bidRequests, bidderRequest) {
-    const userSyncEnabled = config.getConfig("userSync.syncEnabled");
+    const userSyncEnabled = bidderRequest?.syncOptions?.syncEnabled;
     const currencyConfig = config.getConfig('currency');
     const currency =
       currencyConfig?.adServerCurrency ||

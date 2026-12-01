@@ -569,6 +569,16 @@ describe('SonobiBidAdapter', function () {
       expect(bidRequests.data.ius).to.equal(encodeURIComponent(1));
     });
 
+    it('should send the user sync limit from syncOptions as us', function () {
+      const bidRequests = spec.buildRequests(bidRequest, { ...bidderRequests, syncOptions: { syncsPerBidder: 3 } });
+      expect(bidRequests.data.us).to.equal('3');
+    });
+
+    it('should send us as 0 when there is no user sync limit', function () {
+      const bidRequests = spec.buildRequests(bidRequest, { ...bidderRequests, syncOptions: { syncsPerBidder: 0 } });
+      expect(bidRequests.data.us).to.equal('0');
+    });
+
     it('should return a properly formatted request with schain defined', function () {
       const bidRequests = spec.buildRequests(bidRequest, bidderRequests);
       expect(JSON.parse(decodeURIComponent(bidRequests.data.schain))).to.deep.equal(bidRequest[0].ortb2.source.ext.schain);
