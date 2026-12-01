@@ -614,6 +614,57 @@ describe('user sync', function () {
   });
 
   describe('publicAPI', function () {
+    describe('getSyncsPerBidder', function () {
+      it('returns the default limit', function () {
+        expect(newTestUserSync().getSyncsPerBidder()).to.equal(5);
+      });
+
+      it('returns a configured limit, including 0 for no limit', function () {
+        expect(newTestUserSync({ syncsPerBidder: 0 }).getSyncsPerBidder()).to.equal(0);
+        const userSync = newTestUserSync();
+        config.setConfig({ userSync: { syncsPerBidder: 2 } });
+        expect(userSync.getSyncsPerBidder()).to.equal(2);
+      });
+    });
+
+    describe('isSyncEnabled', function () {
+      it('follows userSync.syncEnabled', function () {
+        expect(newTestUserSync().isSyncEnabled()).to.equal(true);
+        expect(newTestUserSync({ syncEnabled: false }).isSyncEnabled()).to.equal(false);
+        const userSync = newTestUserSync();
+        config.setConfig({ userSync: { syncEnabled: false } });
+        expect(userSync.isSyncEnabled()).to.equal(false);
+      });
+    });
+
+    describe('getSyncDelay', function () {
+      it('returns the default and configured delay', function () {
+        expect(newTestUserSync().getSyncDelay()).to.equal(3000);
+        expect(newTestUserSync({ syncDelay: 0 }).getSyncDelay()).to.equal(0);
+        const userSync = newTestUserSync();
+        config.setConfig({ userSync: { syncDelay: 1500 } });
+        expect(userSync.getSyncDelay()).to.equal(1500);
+      });
+    });
+
+    describe('getFilterSettings', function () {
+      const filterSettings = {
+        image: { bidders: '*', filter: 'include' },
+        iframe: { bidders: ['testBidder'], filter: 'exclude' }
+      };
+
+      it('returns the configured filters', function () {
+        expect(newTestUserSync({ filterSettings }).getFilterSettings()).to.deep.equal(filterSettings);
+      });
+
+      it('returns a copy that callers cannot use to change core\'s filters', function () {
+        const userSync = newTestUserSync({ filterSettings: JSON.parse(JSON.stringify(filterSettings)) });
+        userSync.getFilterSettings().iframe.bidders.push('otherBidder');
+        expect(userSync.getFilterSettings()).to.deep.equal(filterSettings);
+        expect(userSync.canBidderRegisterSync('iframe', 'otherBidder')).to.equal(true);
+      });
+    });
+
     describe('canBidderRegisterSync', function () {
       describe('with filterSettings', function () {
         it('should return false if filter settings does not allow it', function () {

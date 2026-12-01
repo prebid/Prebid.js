@@ -18,6 +18,7 @@ import {
 } from '../src/utils.js';
 import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
+import { userSync } from '../src/userSync.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { INSTREAM, OUTSTREAM } from '../src/video.js';
@@ -859,9 +860,7 @@ function enrichRequest(r, bidderRequest, impressions, validBidRequests, userEids
     r.ext.ixdiag.tmax = tmax;
   }
 
-  if (config.getConfig('userSync')) {
-    r.ext.ixdiag.syncsPerBidder = config.getConfig('userSync').syncsPerBidder;
-  }
+  r.ext.ixdiag.syncsPerBidder = userSync.getSyncsPerBidder();
 
   // Add number of available imps to ixDiag.
   r.ext.ixdiag.imps = Object.keys(impressions).length;
@@ -1824,10 +1823,7 @@ export const spec = {
         url: IFRAME_USER_SYNC_URL
       });
     } else {
-      let publisherSyncsPerBidder = null;
-      if (config.getConfig('userSync')) {
-        publisherSyncsPerBidder = config.getConfig('userSync').syncsPerBidder;
-      }
+      let publisherSyncsPerBidder = userSync.getSyncsPerBidder();
       if (publisherSyncsPerBidder === 0) {
         publisherSyncsPerBidder = publisherSyncsPerBidderOverride;
       }

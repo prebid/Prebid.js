@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec, storage } from 'modules/widespaceBidAdapter.js';
+import { userSync } from 'src/userSync.js';
 
 describe('+widespaceAdatperTest', function () {
   // Dummy bid request
@@ -259,6 +260,38 @@ describe('+widespaceAdatperTest', function () {
 
       const userSync_test5 = spec.getUserSyncs({}, []);
       expect(Array.isArray(userSync_test5)).to.equal(true);
+    });
+  });
+
+  describe('+pixel sync limit (hb.spb)', function () {
+    let sandbox;
+    const spb = () => new URLSearchParams(spec.buildRequests(bidRequest, bidderRequest)[0].data).get('hb.spb');
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(userSync, 'getSyncsPerBidder').returns(5);
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('-sends the sync limit when image syncs are allowed', function () {
+      sandbox.stub(userSync, 'isSyncEnabled').returns(true);
+      sandbox.stub(userSync, 'canBidderRegisterSync').withArgs('image', 'widespace').returns(true);
+      expect(spb()).to.equal('5');
+    });
+
+    it('-sends -1 when user syncs are disabled', function () {
+      sandbox.stub(userSync, 'isSyncEnabled').returns(false);
+      sandbox.stub(userSync, 'canBidderRegisterSync').returns(true);
+      expect(spb()).to.equal('-1');
+    });
+
+    it('-sends -1 when image syncs are filtered out for widespace', function () {
+      sandbox.stub(userSync, 'isSyncEnabled').returns(true);
+      sandbox.stub(userSync, 'canBidderRegisterSync').withArgs('image', 'widespace').returns(false);
+      expect(spb()).to.equal('-1');
     });
   });
 });

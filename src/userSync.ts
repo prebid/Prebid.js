@@ -569,6 +569,27 @@ export function newUserSync(deps) {
     }
     return true;
   };
+
+  /**
+   * The most syncs a bidder may register per auction (`userSync.syncsPerBidder`; 0 means no limit).
+   */
+  publicApi.getSyncsPerBidder = (): number => usConfig.syncsPerBidder;
+
+  /**
+   * Whether user syncs are enabled at all (`userSync.syncEnabled`).
+   */
+  publicApi.isSyncEnabled = (): boolean => !!usConfig.syncEnabled;
+
+  /**
+   * How long after the auction syncs are run, in milliseconds (`userSync.syncDelay`).
+   */
+  publicApi.getSyncDelay = (): number => usConfig.syncDelay;
+
+  /**
+   * A copy of the sync filters (`userSync.filterSettings`), so callers can't change core's own.
+   */
+  publicApi.getFilterSettings = () => deepClone(usConfig.filterSettings);
+
   return publicApi;
 }
 

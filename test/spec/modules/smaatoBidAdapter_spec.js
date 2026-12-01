@@ -1,6 +1,7 @@
 import { spec } from 'modules/smaatoBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import { userSync } from 'src/userSync.js';
 
 // load modules that register ORTB processors
 import 'src/prebid.js';
@@ -1350,7 +1351,15 @@ describe('smaatoBidAdapterTest', () => {
   });
 
   describe('getUserSyncs', () => {
+    let getSyncsPerBidderStub;
+
+    beforeEach(() => {
+      // 0 means no limit, so no maxUrls parameter
+      getSyncsPerBidderStub = sinon.stub(userSync, 'getSyncsPerBidder').returns(0);
+    });
+
     afterEach(() => {
+      getSyncsPerBidderStub.restore();
       config.resetConfig();
     });
 
@@ -1381,7 +1390,7 @@ describe('smaatoBidAdapterTest', () => {
     });
 
     it('when iframeEnabled true and syncsPerBidder then returns iframe sync', () => {
-      config.setConfig({ userSync: { syncsPerBidder: 5 } });
+      getSyncsPerBidderStub.returns(5);
       expect(spec.getUserSyncs({ iframeEnabled: true }, null, null, null)).to.deep.equal(
         [
           {
@@ -1481,7 +1490,7 @@ describe('smaatoBidAdapterTest', () => {
     });
 
     it('when iframeEnabled true and all consent signals then returns iframe sync with all consent params', () => {
-      config.setConfig({ userSync: { syncsPerBidder: 5 } });
+      getSyncsPerBidderStub.returns(5);
       expect(spec.getUserSyncs({ iframeEnabled: true }, null, { gdprApplies: true, consentString: CONSENT_STRING }, '1YNN', { gppString: 'GPP', applicableSections: [2] }, true)).to.deep.equal(
         [
           {

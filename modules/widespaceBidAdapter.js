@@ -1,4 +1,4 @@
-import { config } from '../src/config.js';
+import { userSync } from '../src/userSync.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { deepClone, parseQueryStringParameters, parseSizesInput } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -191,8 +191,7 @@ function getData(name, remove = true) {
 }
 
 function pixelSyncPossibility() {
-  const userSync = config.getConfig('userSync');
-  return userSync && userSync.pixelEnabled && userSync.syncEnabled ? userSync.syncsPerBidder : -1;
+  return userSync.isSyncEnabled() && userSync.canBidderRegisterSync('image', BIDDER_CODE) ? userSync.getSyncsPerBidder() : -1;
 }
 
 function visibleOnLoad(element) {

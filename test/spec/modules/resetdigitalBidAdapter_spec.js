@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/resetdigitalBidAdapter.js';
+import { userSync } from 'src/userSync.js';
 
 const br = {
   body: {
@@ -317,6 +318,26 @@ describe('resetdigitalBidAdapter', function () {
     });
     const build = (bids, bidderRequest = {}) =>
       JSON.parse(spec.buildRequests(bids, { refererInfo: {}, ...bidderRequest }).data);
+
+    describe('sync_limit', function () {
+      let getSyncsPerBidderStub;
+      beforeEach(function () {
+        getSyncsPerBidderStub = sinon.stub(userSync, 'getSyncsPerBidder');
+      });
+      afterEach(function () {
+        getSyncsPerBidderStub.restore();
+      });
+
+      it('should send the user sync limit', function () {
+        getSyncsPerBidderStub.returns(3);
+        expect(build([makeBid()]).sync_limit).to.equal(3);
+      });
+
+      it('should send 5 when there is no limit', function () {
+        getSyncsPerBidderStub.returns(0);
+        expect(build([makeBid()]).sync_limit).to.equal(5);
+      });
+    });
 
     it('should include gdpr and ccpa consent in the payload', function () {
       const payload = build([makeBid()], {
