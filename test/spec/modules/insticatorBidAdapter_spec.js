@@ -12,6 +12,9 @@ const USER_ID_STUBBED = '12345678-1234-1234-1234-123456789abc';
 
 const utils = require('src/utils.js');
 
+// read before any test can set or reset the config, so it reflects what importing the adapter wrote
+const insticatorConfigAfterImport = config.getConfig('insticator');
+
 describe('InsticatorBidAdapter', function () {
   const adapter = newBidder(spec);
 
@@ -110,8 +113,7 @@ describe('InsticatorBidAdapter', function () {
     });
 
     it('should not write defaults into the global config', function () {
-      config.resetConfig();
-      expect(config.getConfig('insticator')).to.be.undefined;
+      expect(insticatorConfigAfterImport).to.be.undefined;
     });
   });
 
