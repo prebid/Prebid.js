@@ -60,6 +60,8 @@ Each request body carries page-level values once, and an `events` array:
   schema.
 - Consent data (`gdpr`, `gdprConsent`, `usPrivacy`, `gpp`, `gppSid`, `coppa`) is
   added to the top level when available.
+- `sampling` (the analytics base option, see [Sampling](#sampling)) is added to
+  the top level when the publisher sets it.
 - AdGeneration has no GVL ID. Like the bid adapter, the analytics adapter is
   registered with the Google Additional Consent provider ID `2567`, so under
   `tcfControl` it runs only when that provider has consent in `addtlConsent`.
@@ -105,9 +107,11 @@ where `fnv1a32` is FNV-1a 32bit over the UTF-8 bytes of `bidId`. The receiver ca
 reproduce the decision from the `bidId`, so the ad units that were not sent can
 also be counted.
 
-Do not use the analytics base option `sampling` (a per-session random draw) with
-this adapter; it is ignored with a warning, because it would make the decision
-impossible to reproduce from the `bidId`.
+The analytics base option `sampling` is honored: it decides per page, at
+random, whether the adapter runs at all. When it is set, the pages that run send
+it as `sampling` at the top level of the body, so the receiver can scale the
+counts back up; the `bidId` decision can then no longer tell which ad units of
+the other pages were not sent.
 
 #### Known limitations
 

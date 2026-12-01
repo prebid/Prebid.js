@@ -81,6 +81,8 @@ export const locals = {
   /** @type {Object[][]} batches waiting for the background task */
   outbox: [],
   sendScheduled: false,
+  /** @type {number|undefined} the publisher's options.sampling */
+  sampling: undefined,
   reset() {
     if (this.timer) clearTimeout(this.timer);
     this.active = false;
@@ -99,6 +101,7 @@ export const locals = {
     this.timer = null;
     this.outbox = [];
     this.sendScheduled = false;
+    this.sampling = undefined;
   },
 };
 
@@ -348,12 +351,15 @@ export function buildEvent(type, target, auctionId, adUnitCode, payload) {
 
 /** Page level values, sent once per body. */
 export function buildEnvelope() {
-  return addConsentData({
+  const envelope = {
     v: PAYLOAD_VERSION,
     analyticsVersion: ANALYTICS_VERSION,
     pbjsVersion: '$prebid.version$',
     page: getRefererInfo().page || window.location.href,
-  });
+  };
+  // the base drops whole pages at this rate, so the receiver can scale the counts back up
+  if (locals.sampling !== undefined) envelope.sampling = locals.sampling;
+  return addConsentData(envelope);
 }
 
 function addConsentData(report) {
@@ -640,15 +646,10 @@ function enableAnalyticsWrapper(config) {
     // the config file arrived while disabled; handle the held events before the base replays newer ones
     dispatchPendingEvents();
   }
-  let baseConfig = config;
-  if (options.sampling !== undefined) {
-    // a per-page random draw on top of the bidId hash would make the decision impossible to repeat
-    logWarn(`${LOG_PREFIX}options.sampling is ignored, the ratio comes from the config file`);
-    const { sampling, ...rest } = options;
-    baseConfig = { ...config, options: rest };
-  }
-  logInfo(`${LOG_PREFIX}enabled`, baseConfig);
-  adgAnalytics.originEnableAnalytics(baseConfig);
+  const sampling = parseFloat(options.sampling);
+  locals.sampling = Number.isFinite(sampling) ? sampling : undefined;
+  logInfo(`${LOG_PREFIX}enabled`, config);
+  adgAnalytics.originEnableAnalytics(config);
   scheduleOutbox();
   if (locals.queue.length && !locals.timer) {
     locals.timer = setTimeout(sendLater, locals.batchDelay);

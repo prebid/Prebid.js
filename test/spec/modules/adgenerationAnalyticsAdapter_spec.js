@@ -259,14 +259,38 @@ describe('ADG Analytics Adapter', () => {
       expect(event.ts).to.equal(startedAt);
     });
 
-    it('does not pass options.sampling to the analytics base (session sampling)', () => {
+    it('sends nothing on a page that options.sampling leaves out', () => {
       const randomStub = sandbox.stub(Math, 'random').returns(0.99);
-      enable({}, { sampling: 0.01 });
+      enable({}, { sampling: 0.5 });
       randomStub.restore();
       runAuction();
       clock.tick(BATCH_DELAY);
-      // with the base sampling, 0.99 >= 0.01 would have disabled the adapter
-      expect(sendStub.calledOnce).to.be.true;
+      expect(sendStub.called).to.be.false;
+    });
+
+    it('sends nothing with options.sampling 0', () => {
+      enable({}, { sampling: 0 });
+      runAuction();
+      clock.tick(BATCH_DELAY);
+      expect(sendStub.called).to.be.false;
+    });
+
+    it('sends options.sampling at the top level on a page that it keeps', () => {
+      const randomStub = sandbox.stub(Math, 'random').returns(0.1);
+      enable({}, { sampling: 0.5 });
+      randomStub.restore();
+      runAuction();
+      clock.tick(BATCH_DELAY);
+      const [payload] = sentBodies();
+      expect(payload.sampling).to.equal(0.5);
+      expect(payload.events[0]).to.not.have.property('sampling');
+    });
+
+    it('does not send sampling when the publisher does not set it', () => {
+      enable();
+      runAuction();
+      clock.tick(BATCH_DELAY);
+      expect(sentBodies()[0]).to.not.have.property('sampling');
     });
 
     it('validates endpoints with isAllowedEndpoint', () => {
