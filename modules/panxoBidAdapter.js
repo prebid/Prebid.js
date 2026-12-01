@@ -16,6 +16,10 @@ import {
 } from '../src/utils.js';
 import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG } from '../src/eventTrackers.js';
 import { convertCurrency } from '../libraries/currencyUtils/currency.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { ACTIVITY_TRANSMIT_UFPD } from '../src/activities/activities.js';
 
 /**
  * @typedef {import('./panxoBidAdapter.d.ts').PanxoBidderParams} PanxoBidderParams
@@ -65,7 +69,7 @@ function cloneOrtbValue(value) {
   return value;
 }
 
-// Remove known legacy identity fields; other extensions may carry identifiers.
+// Never forward raw device identifiers or IP addresses from the browser.
 const DEVICE_ID_FIELDS = new Set([
   'ifa', 'didsha1', 'didmd5', 'dpidsha1', 'dpidmd5', 'macsha1', 'macmd5',
   'ip', 'ipv6'
@@ -435,9 +439,19 @@ function convertDealFloors(imp, currency) {
 }
 
 function buildUser(bidderRequest) {
-  // Keep existing OpenRTB consent locations without forwarding the user's
-  // identity, audience memberships, history or arbitrary extension payloads.
+  // Forward consent plus the standard identity and audience fields exactly as
+  // Prebid core leaves them after the transmitEids / transmitUfpd activity
+  // checks. Other user fields and extensions are not forwarded.
   const user = { ext: {} };
+  const fpd = deepAccess(bidderRequest, 'ortb2.user');
+  if (isPlainObject(fpd)) {
+    const buyeruid = normalizeNonEmptyString(fpd.buyeruid);
+    if (buyeruid) user.buyeruid = buyeruid;
+    if (Array.isArray(fpd.eids) && fpd.eids.length > 0) user.eids = cloneOrtbValue(fpd.eids);
+    if (Array.isArray(fpd.data) && fpd.data.length > 0) user.data = cloneOrtbValue(fpd.data);
+    const extEids = deepAccess(fpd, 'ext.eids');
+    if (Array.isArray(extEids) && extEids.length > 0) user.ext.eids = cloneOrtbValue(extEids);
+  }
   const rootConsent = normalizeNonEmptyString(deepAccess(bidderRequest, 'ortb2.user.consent'));
   const legacyConsent = normalizeNonEmptyString(deepAccess(bidderRequest, 'ortb2.user.ext.consent'));
   if (rootConsent) user.consent = rootConsent;
@@ -510,6 +524,17 @@ function buildRegs(bidderRequest) {
 function buildDevice(bidderRequest) {
   const fpd = deepAccess(bidderRequest, 'ortb2.device');
   const device = cloneOrtbObjectExcept(fpd, new Set([...DEVICE_ID_FIELDS, 'ext']));
+  // device.ext carries viewport hints and the Panxo RTD session context
+  // (device.ext.panxo). Core has no redaction rule for device.ext, so the
+  // Panxo user context is gated here on the same transmitUfpd activity that
+  // core applies to user first-party data.
+  if (isPlainObject(fpd && fpd.ext)) {
+    device.ext = cloneOrtbValue(fpd.ext);
+    if (device.ext.panxo !== undefined && !isActivityAllowed(ACTIVITY_TRANSMIT_UFPD,
+      activityParams(MODULE_TYPE_BIDDER, (bidderRequest && bidderRequest.bidderCode) || BIDDER_CODE))) {
+      delete device.ext.panxo;
+    }
+  }
 
   // Prebid owns device detection and activity-control normalization.
   // Preserve publisher-supplied App/CTV values without reading browser globals.
@@ -529,8 +554,14 @@ function buildDevice(bidderRequest) {
 
 function buildSite(bidderRequest) {
   const fpd = deepAccess(bidderRequest, 'ortb2.site');
-  // Full URLs may contain publisher identity; omit both locations entirely.
   const site = cloneOrtbObjectExcept(fpd, new Set(['page', 'ref', 'ext']));
+  // Page and referrer are inventory context, as in Prebid's FPD enrichment.
+  // Prefer the normalized OpenRTB values and fall back to refererInfo.
+  ['page', 'ref'].forEach(key => {
+    const url = normalizeNonEmptyString(fpd && fpd[key]) ||
+      normalizeNonEmptyString(deepAccess(bidderRequest, `refererInfo.${key}`));
+    if (url) site[key] = url;
+  });
   const ext = cloneInventoryExt(fpd && fpd.ext);
   if (ext) site.ext = ext;
   site.domain = site.domain || deepAccess(bidderRequest, 'refererInfo.domain') || '';
@@ -638,12 +669,15 @@ export const spec = {
         imp.bidfloor = Math.max(...floors.map(floor => floor.floor));
         imp.bidfloorcur = auctionCurrency;
 
-        // Preserve impression context and deals, omitting the extension container.
+        // Preserve impression context, deals and extensions. Core has already
+        // applied activity controls (e.g. transmitTid) to ortb2Imp.ext, which
+        // carries the GPID, the transaction ID and ext.data first-party data.
         const ortb2Imp = deepAccess(bid, 'ortb2Imp');
         if (isPlainObject(ortb2Imp)) {
           Object.keys(ortb2Imp).forEach(key => {
-            if (key === 'ext') return;
-            if (key === BANNER) {
+            if (key === 'ext') {
+              if (isPlainObject(ortb2Imp.ext)) imp.ext = cloneOrtbValue(ortb2Imp.ext);
+            } else if (key === BANNER) {
               if (isPlainObject(imp.banner) && isPlainObject(ortb2Imp.banner)) {
                 imp.banner = { ...cloneOrtbValue(ortb2Imp.banner), ...imp.banner };
               }
@@ -653,6 +687,13 @@ export const spec = {
               imp[key] = cloneOrtbValue(ortb2Imp[key]);
             }
           });
+        }
+        // Like Prebid's ORTB converter, mediaTypes.banner.pos applies unless the
+        // publisher set ortb2Imp.banner.pos explicitly.
+        const bannerPos = deepAccess(bid, 'mediaTypes.banner.pos');
+        if (isPlainObject(imp.banner) && imp.banner.pos === undefined &&
+            Number.isSafeInteger(bannerPos) && bannerPos >= 0) {
+          imp.banner.pos = bannerPos;
         }
         // imp.pmp is already cloned. Reject the whole impression when a deal's
         // floor cannot be honored; removing that deal could bypass its minimum.
@@ -667,7 +708,7 @@ export const spec = {
       if (impressions.length === 0) return;
 
       // Currency and floors were read from the original inputs above. Omit
-      // request extensions; build user, device and site without removed fields.
+      // request extensions; build user, device and site from normalized FPD.
       const normalizedOrtb2 = deepAccess(bidderRequest, 'ortb2');
       const openrtbRequest = cloneOrtbObjectExcept(normalizedOrtb2, new Set(['user', 'device', 'site', 'app', 'ext']));
 

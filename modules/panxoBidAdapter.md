@@ -22,16 +22,16 @@ This documentation covers a proposed update; it is not yet a released version.
 
 **Important**: Publishers must include and enable `rtdModule` and
 `panxoRtdProvider`; no separate Panxo Signal tag is installed on the page. The
-provider loads the RTD implementation through Prebid. This candidate no longer
-reads `panxo_uid`, forwards EIDs or emits user sync. It preserves existing
-OpenRTB consent fields and continues contextual bidding without a user ID.
+provider loads the RTD implementation through Prebid. The adapter does not
+read `panxo_uid` or emit user sync. It forwards consent and the identity fields
+Prebid core leaves after activity controls (see First Party Data), and
+continues contextual bidding without a user ID.
 
 The bid adapter is tolerant of absent RTD data, but the Panxo RTD provider is a
 required publisher integration for AI classification. The provider forwards
 only the coarse AI visit flag `{ai: true}` through `site.ext.data.panxo`;
 false, missing or invalid `ai` values produce `{}`. It discards the bridge's
-legacy device/user payloads and richer site context. The bidder independently
-excludes those identity channels.
+legacy device/user payloads and richer site context.
 Use `waitForIt: true` plus an appropriate `auctionDelay` when those RTD signals
 must be present in the first auction. When the publisher supplies explicit
 `app` inventory, the adapter preserves App as the sole channel and moves this
@@ -65,9 +65,8 @@ pbjs.setConfig({
 This candidate does not support migration of path-scoped zone keys. The
 ordinary `/openrtb/2.6/bid` receiver rejects a key whose trusted zone
 configuration has a non-root `pathPrefix`, even if a caller supplies
-`site.page`. Both JS and PBS intentionally omit `site.page` and `site.ref`;
-full URLs or pathnames that may contain identifiers must not be restored as a
-workaround.
+`site.page`. The page URL is forwarded as inventory context only; it is not an
+authorization input for path-scoped keys.
 
 Before migrating an existing `propertyKey`, confirm its trusted inventory
 scope and exclude non-root zone keys from this update. An ordinary host-based
@@ -252,15 +251,23 @@ control independent requests made by the separately loaded RTD runtime.
 
 # First Party Data
 
-The candidate preserves normalized site/app context except `site.page` and
-`site.ref`, remaining root device fields, regulation and supply-chain data,
-and per-bid media, placement, PMP and floor fields. It omits top-level request
-`ext`, all `device.ext` and all `imp.ext` from the outgoing request. Page/ref
-are not restored from browser referer data. This intentionally removes GPID,
-impression transaction IDs, viewport extensions and other metadata contained
-there; it narrows the earlier passthrough behavior. Currency controls are
-consumed locally before request extensions are omitted. The PBS adapter also
-extracts its property key before omitting impression extensions.
+The adapter preserves normalized site/app context, including the full
+`site.page` and `site.ref` URLs (falling back to `refererInfo.page` and
+`refererInfo.ref`, as Prebid's first-party-data enrichment does), `site.content`,
+categories, keywords and `site.ext.data`. It also preserves remaining root
+device fields, regulation and supply-chain data, and per-bid media, placement,
+PMP and floor fields. `ortb2Imp.ext` is forwarded as `imp.ext`, so the GPID
+(`imp.ext.gpid`), `imp.ext.data` (including `pbadslot` and ad-server data) and
+the impression transaction ID reach the bidder. Transaction IDs are forwarded
+only as left by Prebid core after the `transmitTid` activity check (see
+`enableTIDs`); the adapter never substitutes `auctionId` or `transactionId`.
+`mediaTypes.banner.pos` populates `imp.banner.pos` unless
+`ortb2Imp.banner.pos` is set. `device.ext` (e.g. viewport hints) is forwarded.
+Because core has no redaction rule for `device.ext`, the adapter itself drops
+the Panxo RTD `device.ext.panxo` context when the `transmitUfpd` activity is
+denied for the bidder, and forwards it when that activity is allowed. The adapter omits top-level request
+`ext`. Currency controls are consumed locally before request extensions
+are omitted.
 
 Media objects, consent, billing and computed floors/currencies retain their
 existing behavior. Publisher inputs and other bidders are not rewritten.
@@ -268,11 +275,13 @@ The JS and Server adapters independently retain only a strict boolean `ai`
 inside `site.ext.data.panxo` or `app.ext.data.panxo`. They omit legacy IDs,
 history, memberships, links and richer data in that namespace, including
 RTD context transferred to an app request.
-The candidate retains
-only existing consent fields from `ortb2.user`. User IDs, buyer IDs, EIDs,
-audience memberships and arbitrary user extensions are omitted. Device IFA,
-hashed device identifiers, IP addresses and the legacy `device.ext.panxo`
-envelope are omitted as well. The RTD provider keeps only an own boolean
+From `ortb2.user` the adapter forwards consent, `buyeruid`, `eids`,
+`ext.eids` and `data` exactly as Prebid core leaves them: core removes EIDs
+when `transmitEids` is denied and `buyeruid`/`data` when `transmitUfpd` is
+denied, and the adapter never reads User ID module values from the bid.
+Other user fields (`id`, `yob`, `gender`, `keywords`, other extensions) are not
+forwarded. Device IFA, hashed device identifiers and IP addresses are omitted.
+The RTD provider keeps only an own boolean
 `ai: true` as `{ai: true}`, omitting `src`, `conf`, `seg`, `co`, `topics` and
 arbitrary `context`. This classifies the visit, not whether a page is public
 or about AI. Descriptor checks avoid executing getters without authenticating
