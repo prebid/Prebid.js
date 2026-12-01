@@ -7,6 +7,7 @@ import adapterManager from 'src/adapterManager.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from 'src/auctionIndex.js';
+import { setDebounceDelay } from 'libraries/analyticsAdapter/AnalyticsAdapter.js';
 import 'modules/nexx360BidAdapter.js';
 
 const events = require('src/events');
@@ -434,32 +435,19 @@ describe('Nexx360 Analytics Adapter', function () {
   });
 
   describe('late flag on bidResponse', function () {
-    // A bidResponse emitted once its auction has completed (the auction timed out before the
-    // bid was added) is flagged late: true; one emitted while the auction runs carries no flag.
-    let indexStub;
-    function stubAuctionStatus(auctionId, status) {
-      indexStub = sinon.stub(auctionManager, 'index').get(() => new AuctionIndex(() => [{
-        getAuctionId: () => auctionId,
-        getAuctionStatus: () => status,
-        getBidRequests: () => [],
-        getAdUnits: () => [],
-      }]));
-    }
-    const response = (auctionId) => ({
-      auctionId, bidderCode: 'ttd', adUnitCode: 'd', cpm: 1, currency: 'USD', requestId: 'r', timeToRespond: 815,
+    // A bidResponse emitted after its auction's AUCTION_END is flagged late: true; one emitted
+    // before it carries no flag. Decided by event order, which the analytics queue keeps, so the
+    // debounce between emission and track() can't mislabel an on-time bid.
+    const response = (auctionId, requestId = 'r') => ({
+      auctionId, bidderCode: 'ttd', adUnitCode: 'd', cpm: 1, currency: 'USD', requestId, timeToRespond: 815,
     });
+    const bidResponses = () => eventPosts().flat().filter((e) => e.eventType === 'bidResponse');
 
-    afterEach(function () {
-      indexStub.restore();
-    });
-
-    it('flags a bidResponse emitted after its auction completed', function () {
-      const auctionId = 'auction-timed-out';
-      stubAuctionStatus(auctionId, 'completed');
+    it('flags a bidResponse emitted after its auction ended', function () {
       enable();
-      events.emit(EVENTS.AUCTION_INIT, { auctionId, timeout: 800, adUnits: [] });
-      endAuction(auctionId);
-      events.emit(EVENTS.BID_RESPONSE, response(auctionId));
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a-late', timeout: 800, adUnits: [] });
+      endAuction('a-late');
+      events.emit(EVENTS.BID_RESPONSE, response('a-late'));
 
       const late = eventPosts()[1][0];
       expect(late.eventType).to.equal('bidResponse');
@@ -467,23 +455,70 @@ describe('Nexx360 Analytics Adapter', function () {
       expect(late.timeToRespond).to.equal(815);
     });
 
-    it('does not flag a bidResponse emitted while its auction is in progress', function () {
-      const auctionId = 'auction-running';
-      stubAuctionStatus(auctionId, 'inProgress');
+    it('does not flag a bidResponse emitted before its auction ended', function () {
       enable();
-      events.emit(EVENTS.AUCTION_INIT, { auctionId, timeout: 800, adUnits: [] });
-      events.emit(EVENTS.BID_RESPONSE, response(auctionId));
-      endAuction(auctionId);
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a-on-time', timeout: 800, adUnits: [] });
+      events.emit(EVENTS.BID_RESPONSE, response('a-on-time'));
+      endAuction('a-on-time');
 
-      const inTime = eventPosts()[0].find((e) => e.eventType === 'bidResponse');
-      expect(inTime).to.not.have.property('late');
+      expect(bidResponses()).to.have.length(1);
+      expect(bidResponses()[0]).to.not.have.property('late');
     });
 
-    it('does not flag a bidResponse of an auction Prebid no longer knows', function () {
-      stubAuctionStatus('another-auction', 'completed');
+    it('does not flag a bidResponse of an auction it never saw end', function () {
       enable();
-      events.emit(EVENTS.BID_RESPONSE, response('unknown-auction'));
+      events.emit(EVENTS.BID_RESPONSE, response('a-never-ended'));
       expect(eventPosts()[0][0]).to.not.have.property('late');
+    });
+
+    describe('with the production debounce', function () {
+      let previousDelay;
+      let indexStub;
+      beforeEach(function () {
+        previousDelay = setDebounceDelay(100);
+        // By the time the queue drains, Prebid reports the auction as completed.
+        indexStub = sinon.stub(auctionManager, 'index').get(() => new AuctionIndex(() => [{
+          getAuctionId: () => 'a-debounced',
+          getAuctionStatus: () => 'completed',
+          getBidRequests: () => [],
+          getAdUnits: () => [],
+        }]));
+      });
+      afterEach(function () {
+        setDebounceDelay(previousDelay);
+        indexStub.restore();
+      });
+
+      it('keeps the final on-time bid unflagged when AUCTION_END follows in the same tick', function () {
+        enable();
+        events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a-debounced', timeout: 800, adUnits: [] });
+        events.emit(EVENTS.BID_RESPONSE, response('a-debounced', 'r-on-time'));
+        events.emit(EVENTS.AUCTION_END, { auctionId: 'a-debounced' });
+        events.emit(EVENTS.BID_RESPONSE, response('a-debounced', 'r-late'));
+        clock.tick(200);
+
+        const byRequest = Object.fromEntries(bidResponses().map((e) => [e.requestId, e]));
+        expect(byRequest['r-on-time']).to.not.have.property('late');
+        expect(byRequest['r-late'].late).to.equal(true);
+      });
+    });
+
+    it('applies the same order to events replayed when analytics is enabled late', function () {
+      // Replay skips events at or below the last sequence already tracked (by earlier tests), so
+      // these sit far above the event bus counter.
+      const seq = 1e9;
+      events.getEvents.returns([
+        { eventType: EVENTS.AUCTION_INIT, args: { auctionId: 'a-replay', timeout: 800, adUnits: [] }, sequence: seq + 1 },
+        { eventType: EVENTS.BID_RESPONSE, args: response('a-replay', 'r-on-time'), sequence: seq + 2 },
+        { eventType: EVENTS.AUCTION_END, args: { auctionId: 'a-replay' }, sequence: seq + 3 },
+        { eventType: EVENTS.BID_RESPONSE, args: response('a-replay', 'r-late'), sequence: seq + 4 },
+      ]);
+      enable();
+      clock.tick(0);
+
+      const byRequest = Object.fromEntries(bidResponses().map((e) => [e.requestId, e]));
+      expect(byRequest['r-on-time']).to.not.have.property('late');
+      expect(byRequest['r-late'].late).to.equal(true);
     });
   });
 

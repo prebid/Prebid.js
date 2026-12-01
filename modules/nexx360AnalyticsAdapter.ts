@@ -4,7 +4,6 @@ import { type AnalyticsConfig } from '../libraries/analyticsAdapter/AnalyticsAda
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { auctionManager } from '../src/auctionManager.js';
-import { AUCTION_COMPLETED } from '../src/auction.js';
 import { logInfo, logError } from '../src/utils.js';
 import { Nexx360ImpressionAuction, Nexx360ServerAuction } from '../libraries/nexx360Utils/types.js';
 
@@ -370,6 +369,9 @@ let analyticsOptions: AnalyticsOptions = {
 
 // Events of auctions that have not been flushed yet, by auctionId.
 let auctionCache: Record<string, AnalyticsEvent[]> = {};
+// Auctions whose AUCTION_END was tracked: a bidResponse tracked after it is late. One short id per
+// auction for the life of the page.
+const endedAuctions = new Set<string>();
 let auctionCount = 0;
 
 // --- Helpers ---
@@ -533,11 +535,6 @@ function buildBidRequestedEvent(args: BidRequestedArgs): BidRequestedEvent {
   return event;
 }
 
-/** True when Prebid emits a bid response after its auction completed (e.g. once it timed out). */
-function isLateBidResponse(auctionId: string): boolean {
-  return auctionManager.index.getAuction({ auctionId })?.getAuctionStatus() === AUCTION_COMPLETED;
-}
-
 function buildBidResponseEvent(args: BidResponseArgs): BidResponseEvent {
   return {
     ...createBidImpressionEvent({
@@ -556,7 +553,9 @@ function buildBidResponseEvent(args: BidResponseArgs): BidResponseEvent {
     }),
     timeToRespond: args.timeToRespond,
     statusMessage: args.statusMessage,
-    ...(isLateBidResponse(args.auctionId) && { late: true }),
+    // track() runs after a debounce, when Prebid may already report the auction as completed, so
+    // lateness comes from event order: the queue keeps it, and a late bid follows AUCTION_END.
+    ...(endedAuctions.has(args.auctionId) && { late: true }),
   } as BidResponseEvent;
 }
 
@@ -748,6 +747,7 @@ export const nexx360AnalyticsAdapter = Object.assign(adapter({ analyticsType, fl
           // Prebid emits the last bidder's BIDDER_DONE after the done() call that ends the
           // auction, so it reaches us after AUCTION_END in the same tick: flush on the next one.
           const endArgs = args as { auctionId: string };
+          endedAuctions.add(endArgs.auctionId);
           setTimeout(() => flushAuctionEvents(endArgs.auctionId), 0);
           break;
         }
