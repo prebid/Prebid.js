@@ -60,6 +60,12 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
   instead: `cp -al <main checkout>/node_modules .` takes about a second and no extra disk space.
   Hard links share file contents with the main checkout, so before adding, removing or upgrading a
   dependency in a worktree, run `npm ci` first.
+- **In WebKit (Safari CI), a cookie read can show a value that was already overwritten or deleted.**
+  WebKit re-applies each `document.cookie` write a moment later, so a late copy of an older write can
+  land after a newer one. The test runner waits for this to settle between tests and hooks, but not
+  within one. So don't write a cookie in a test body and then expect the code under test to change or
+  delete it: set it up in a `beforeEach` instead. Chromium never shows this, so a passing local run
+  proves nothing about it. `test/vitest/cookies.mjs` has the details.
 - If you add tests, make sure they pass in this environment, not just in principle.
 
 ## Code Comments
@@ -133,6 +139,7 @@ Anything you post to GitHub may run under a person's account, so readers will as
 - Discourage `application/json` calls: they cause preflight `OPTIONS` calls, which add delay that `text/plain` avoids.
 - Make sure people are importing from libraries and our methods whenever possible, e.g. on viewability or accessing navigator.
 - Bidder params should always only override that information coming on the request; bidders should never make someone specify something that is generally available in an ortb2 field on the request in bidder params unless they need an override.
+- Bid adapters should not import the global `config` from `src/config.js`. For the bidder's own settings, use bid params (per ad unit) or bidder settings (`bidderSettings.get(bidderCode, key)` from `src/bidderSettings.js`, set by the publisher in `pbjs.bidderSettings`); for publisher data, read the bidder config that `setBidderConfig` merges into the request (`bidderRequest.ortb2`, `bidRequest.ortb2`). Read everything else the request already carries from the request: the timeout from `bidderRequest.timeout`, the currency with `getCurrencyFromBidderRequest`, the page from `bidderRequest.refererInfo`, and sync settings from the `syncOptions` passed to `getUserSyncs`; check debug mode with `debugTurnedOn()` from `src/utils.js`. Flag a new bidder-named `setConfig` key (e.g. `pbjs.setConfig({ mybidder: { endpoint } })`) and the `declare module '../src/config'` augmentation that types it, and any adapter that writes global config (`setConfig`, `mergeConfig`, `setDefaults`). Moving an existing adapter off a documented `setConfig` key changes what publishers configure, so keep reading the old key, with a deprecation warning, until a major release.
 - Bidders asking for storage access and setting an id in local storage redundant with the shared id is discouraged; they should document why they need to do this odious behavior.
 - A submodule of `userId`, `rtdModule`, `fpdModule` or `videoModule` must be registered under the matching key in `modules/.submodules.json`.
 - No one should be accessing navigator from vendor modules; if navigator needs to be accessed, it should be in a common method or library.
