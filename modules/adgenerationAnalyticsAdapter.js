@@ -1,8 +1,8 @@
-import { logInfo, logError, logWarn } from '../src/utils.js';
+import { logInfo, logError, logWarn, runBackgroundTask } from '../src/utils.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager, { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
-import { ajax, sendBeacon } from '../src/ajax.js';
+import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
@@ -41,6 +41,9 @@ const {
 const LOG_PREFIX = `${PROVIDER_CODE} analytics: `;
 
 /** Exported for tests. */
+export const dep = { ajax, runBackgroundTask };
+
+/** Exported for tests. */
 export const locals = {
   /** The base `enabled` flag only turns true after the replay of past events, so this is tracked separately. */
   active: false,
@@ -75,6 +78,9 @@ export const locals = {
   queueBytes: 0,
   /** @type {*} */
   timer: null,
+  /** @type {Object[][]} batches waiting for the background task */
+  outbox: [],
+  sendScheduled: false,
   reset() {
     if (this.timer) clearTimeout(this.timer);
     this.active = false;
@@ -91,6 +97,8 @@ export const locals = {
     this.queue = [];
     this.queueBytes = 0;
     this.timer = null;
+    this.outbox = [];
+    this.sendScheduled = false;
   },
 };
 
@@ -175,6 +183,11 @@ function pickBidFields(bid) {
   };
 }
 
+/** multibid renames the extra bids of a bidder (e.g. rub2) for targeting, in place. */
+function bidderOf(bid) {
+  return bid.originalBidder || bid.bidderCode || bid.bidder;
+}
+
 function getBidderEntry(auctionId, adUnitCode, bidder) {
   const auction = locals.auctions[auctionId];
   if (!auction || !adUnitCode || !bidder) return null;
@@ -185,6 +198,9 @@ function getBidderEntry(auctionId, adUnitCode, bidder) {
 
 function onAuctionInit({ auctionId, timestamp }) {
   if (!auctionId) return;
+  // An auction whose AUCTION_END the base dropped on a disable never ends here.
+  const inProgress = Object.keys(locals.auctions);
+  if (inProgress.length >= REGISTRY_MAX_AUCTIONS) delete locals.auctions[inProgress[0]];
   locals.auctions[auctionId] = {
     auctionId,
     timestamp,
@@ -217,7 +233,7 @@ function onBidRequested({ auctionId, bids = [] }) {
 }
 
 function onBidResponse(bid) {
-  const entry = getBidderEntry(bid.auctionId, bid.adUnitCode, bid.bidderCode);
+  const entry = getBidderEntry(bid.auctionId, bid.adUnitCode, bidderOf(bid));
   if (!entry) return;
   entry.status = 'bid';
   // multiformat and multibid can give several bids per bidder
@@ -241,7 +257,7 @@ function onBidTimeout(args) {
 }
 
 function onBidRejected(bid) {
-  const entry = getBidderEntry(bid.auctionId, bid.adUnitCode, bid.bidderCode || bid.bidder);
+  const entry = getBidderEntry(bid.auctionId, bid.adUnitCode, bidderOf(bid));
   if (!entry) return;
   if (entry.status !== 'bid') entry.status = 'rejected';
   (entry.rejectedBids = entry.rejectedBids || []).push({
@@ -285,7 +301,7 @@ function enqueueFollowUp(type, auctionId, adUnitCode, data) {
 
 function onBidWon(bid) {
   enqueueFollowUp('bidWon', bid.auctionId, bid.adUnitCode, {
-    bidder: bid.bidderCode,
+    bidder: bidderOf(bid),
     ...pickBidFields(bid),
   });
 }
@@ -307,7 +323,7 @@ function onAdRenderFailed(args) {
 function onBidViewable(bid) {
   enqueueFollowUp('viewable', bid.auctionId, bid.adUnitCode, {
     adId: bid.adId,
-    bidder: bid.bidderCode,
+    bidder: bidderOf(bid),
     mediaType: bid.mediaType,
   });
 }
@@ -368,31 +384,62 @@ function addConsentData(report) {
 function enqueue(event) {
   if (!locals.active || !locals.endpoint) return;
   const eventBytes = byteLength(JSON.stringify(event));
-  if (locals.queue.length) {
-    // envelope + events, the commas between the events and some room for the wrapping
-    const projected = byteLength(JSON.stringify(buildEnvelope())) + locals.queueBytes +
-      eventBytes + locals.queue.length + 20;
-    if (projected > MAX_BODY_BYTES) flush();
+  // envelope + events, the commas between the events and some room for the wrapping
+  const overhead = byteLength(JSON.stringify(buildEnvelope())) + 20;
+  if (overhead + eventBytes > MAX_BODY_BYTES) {
+    logWarn(`${LOG_PREFIX}${event.type} event is larger than ${MAX_BODY_BYTES} bytes, not sent`);
+    return;
+  }
+  if (locals.queue.length && overhead + locals.queueBytes + eventBytes + locals.queue.length > MAX_BODY_BYTES) {
+    sendLater();
   }
   locals.queue.push(event);
   locals.queueBytes += eventBytes;
   if (!locals.timer) {
-    locals.timer = setTimeout(flush, locals.batchDelay);
+    locals.timer = setTimeout(sendLater, locals.batchDelay);
   }
 }
 
-export function flush() {
+function takeQueue() {
   if (locals.timer) {
     clearTimeout(locals.timer);
     locals.timer = null;
   }
-  // while disabled the queue is kept and sent after the next enable
-  if (!locals.active || !locals.queue.length) return;
-  const events = locals.queue;
+  if (!locals.queue.length) return;
+  locals.outbox.push(locals.queue);
   locals.queue = [];
   locals.queueBytes = 0;
-  if (!locals.endpoint) return;
-  send({ ...buildEnvelope(), events });
+}
+
+/** Sends the queued events on the background task queue, off the critical path. */
+function sendLater() {
+  if (!locals.active) return;
+  takeQueue();
+  scheduleOutbox();
+}
+
+function scheduleOutbox() {
+  if (!locals.outbox.length || locals.sendScheduled) return;
+  locals.sendScheduled = true;
+  dep.runBackgroundTask(() => {
+    locals.sendScheduled = false;
+    sendOutbox();
+  });
+}
+
+/** Sends the queued events now. Used on pagehide, when a background task may never run. */
+export function flush() {
+  // while disabled the queue is kept and sent after the next enable
+  if (!locals.active) return;
+  takeQueue();
+  sendOutbox();
+}
+
+function sendOutbox() {
+  if (!locals.active || !locals.endpoint) return;
+  const batches = locals.outbox;
+  locals.outbox = [];
+  batches.forEach((events) => send({ ...buildEnvelope(), events }));
 }
 
 /** The send time lets the receiver drop automated requests to the bare endpoint. */
@@ -402,19 +449,17 @@ export function buildSendUrl(endpoint, now = Date.now()) {
   return url.toString();
 }
 
-/** JSON sent as text/plain to avoid a CORS preflight. */
+/**
+ * JSON sent as text/plain to avoid a CORS preflight. Not sendBeacon, which always sends cookies;
+ * keepalive still lets the request outlive the page.
+ */
 function send(payload) {
-  const body = JSON.stringify(payload);
-  const url = buildSendUrl(locals.endpoint);
-  if (sendBeacon(url, body)) {
-    logInfo(`${LOG_PREFIX}report sent`, payload);
-    return;
-  }
-  ajax(url, null, body, {
+  dep.ajax(buildSendUrl(locals.endpoint), null, JSON.stringify(payload), {
     contentType: 'text/plain',
     method: 'POST',
     keepalive: true,
   });
+  logInfo(`${LOG_PREFIX}report sent`, payload);
 }
 
 function handleEvent({ eventType, args }) {
@@ -604,8 +649,9 @@ function enableAnalyticsWrapper(config) {
   }
   logInfo(`${LOG_PREFIX}enabled`, baseConfig);
   adgAnalytics.originEnableAnalytics(baseConfig);
+  scheduleOutbox();
   if (locals.queue.length && !locals.timer) {
-    locals.timer = setTimeout(flush, locals.batchDelay);
+    locals.timer = setTimeout(sendLater, locals.batchDelay);
   }
 }
 

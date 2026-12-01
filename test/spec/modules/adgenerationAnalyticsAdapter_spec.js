@@ -13,6 +13,7 @@ import adgAnalyticsAdapter, {
   buildEnvelope,
   buildSendUrl,
   flush,
+  dep,
 } from '../../../modules/adgenerationAnalyticsAdapter.js';
 import { expect } from 'chai';
 import * as events from '../../../src/events.js';
@@ -85,7 +86,8 @@ const bidWon = {
 describe('ADG Analytics Adapter', () => {
   let sandbox;
   let clock;
-  let sendBeaconStub;
+  let sendStub;
+  let runBackgroundTaskStub;
 
   function configRequest(url = CONFIG_URL) {
     return server.requests.filter((r) => r.url === url).pop();
@@ -111,7 +113,7 @@ describe('ADG Analytics Adapter', () => {
   }
 
   function sentBodies() {
-    return sendBeaconStub.getCalls().map((call) => JSON.parse(call.args[1]));
+    return sendStub.getCalls().map((call) => JSON.parse(call.args[2]));
   }
 
   function sentEvents() {
@@ -130,7 +132,8 @@ describe('ADG Analytics Adapter', () => {
     sandbox = sinon.createSandbox();
     clock = sandbox.useFakeTimers();
     sandbox.stub(events, 'getEvents').returns([]);
-    sendBeaconStub = sandbox.stub(navigator, 'sendBeacon').returns(true);
+    sendStub = sandbox.stub(dep, 'ajax');
+    runBackgroundTaskStub = sandbox.stub(dep, 'runBackgroundTask').callsFake((task) => task());
     sandbox.stub(gdprDataHandler, 'getConsentData').returns(null);
     sandbox.stub(uspDataHandler, 'getConsentData').returns(null);
     sandbox.stub(gppDataHandler, 'getConsentData').returns(null);
@@ -180,7 +183,7 @@ describe('ADG Analytics Adapter', () => {
         });
       runAuction();
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       expect(endpointRequests()).to.have.lengthOf(0);
     });
 
@@ -189,7 +192,7 @@ describe('ADG Analytics Adapter', () => {
       expect(locals.configState).to.equal('failed');
       runAuction();
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('sends nothing when the config is not JSON', () => {
@@ -198,7 +201,7 @@ describe('ADG Analytics Adapter', () => {
       expect(locals.configState).to.equal('failed');
       runAuction();
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('sends nothing when the config cannot be loaded, and drops the events held for it', () => {
@@ -210,7 +213,7 @@ describe('ADG Analytics Adapter', () => {
       expect(locals.pendingEvents).to.be.empty;
       runAuction();
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('does not load a configUrl that is not https', () => {
@@ -247,7 +250,7 @@ describe('ADG Analytics Adapter', () => {
       const startedAt = Date.now();
       runAuction();
       clock.tick(500);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       respondConfig();
       clock.tick(BATCH_DELAY);
       const [event] = sentEvents();
@@ -263,7 +266,7 @@ describe('ADG Analytics Adapter', () => {
       runAuction();
       clock.tick(BATCH_DELAY);
       // with the base sampling, 0.99 >= 0.01 would have disabled the adapter
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
     });
 
     it('validates endpoints with isAllowedEndpoint', () => {
@@ -327,7 +330,7 @@ describe('ADG Analytics Adapter', () => {
       enable({ ratio: 0 });
       runAuction();
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('sends nothing for slots without an ADG bid request', () => {
@@ -339,7 +342,7 @@ describe('ADG Analytics Adapter', () => {
       });
       events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION_ID });
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('detects ADG bid requests made through an alias', () => {
@@ -388,9 +391,10 @@ describe('ADG Analytics Adapter', () => {
       runAuction();
       clock.tick(BATCH_DELAY);
 
-      expect(sendBeaconStub.calledOnce).to.be.true;
-      const [url, body] = sendBeaconStub.getCall(0).args;
+      expect(sendStub.calledOnce).to.be.true;
+      const [url, , body, options] = sendStub.getCall(0).args;
       expect(url).to.equal(`${ENDPOINT}?t=${Date.now()}`);
+      expect(options).to.deep.equal({ contentType: 'text/plain', method: 'POST', keepalive: true });
 
       const payload = JSON.parse(body);
       expect(payload.v).to.equal(1);
@@ -521,12 +525,44 @@ describe('ADG Analytics Adapter', () => {
     });
   });
 
+  describe('multibid', () => {
+    it('reports the extra bids of a bidder under the bidder, not under their targeting code', () => {
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      const first = { ...bidResponse, bidderCode: 'rubicon', adId: 'rub-1', originalBidder: 'rubicon' };
+      const second = { ...bidResponse, bidderCode: 'rub2', adId: 'rub-2', originalBidder: 'rubicon' };
+      events.emit(EVENTS.BID_RESPONSE, first);
+      events.emit(EVENTS.BID_RESPONSE, second);
+      events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION_ID });
+      events.emit(EVENTS.BID_WON, { ...bidWon, bidderCode: 'rub2', adId: 'rub-2', originalBidder: 'rubicon' });
+      clock.tick(BATCH_DELAY);
+
+      const [auctionEnd, won] = sentEvents();
+      expect(auctionEnd.auctionEnd.bidders).to.not.have.property('rub2');
+      expect(auctionEnd.auctionEnd.bidders.rubicon.bids.map((b) => b.adId)).to.deep.equal(['rub-1', 'rub-2']);
+      expect(won.bidWon.bidder).to.equal('rubicon');
+    });
+  });
+
+  describe('auctions in progress', () => {
+    it('keeps at most 50, dropping the oldest', () => {
+      enable();
+      for (let i = 0; i < 51; i++) {
+        events.emit(EVENTS.AUCTION_INIT, { auctionId: `auction-${i}`, timestamp: 0 });
+      }
+      expect(Object.keys(locals.auctions)).to.have.lengthOf(50);
+      expect(locals.auctions).to.not.have.property('auction-0');
+      expect(locals.auctions).to.have.property('auction-50');
+    });
+  });
+
   describe('follow-up events', () => {
     beforeEach(() => {
       enable();
       runAuction();
       clock.tick(BATCH_DELAY);
-      sendBeaconStub.resetHistory();
+      sendStub.resetHistory();
     });
 
     it('sends a bidWon event for a selected slot', () => {
@@ -582,7 +618,7 @@ describe('ADG Analytics Adapter', () => {
       events.emit(EVENTS.BID_WON, { ...bidWon, auctionId: 'other-auction' });
       events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'cannotFindAd', adId: 'unknown-ad' });
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('does not send AD_RENDER_SUCCEEDED', () => {
@@ -591,7 +627,7 @@ describe('ADG Analytics Adapter', () => {
         bid: { auctionId: AUCTION_ID, adUnitCode: AD_UNIT_CODE, adId: AD_ID },
       });
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('keeps at most 50 auctions for follow-up events', () => {
@@ -605,7 +641,7 @@ describe('ADG Analytics Adapter', () => {
         events.emit(EVENTS.AUCTION_END, { auctionId });
       }
       clock.tick(BATCH_DELAY);
-      sendBeaconStub.resetHistory();
+      sendStub.resetHistory();
 
       // the first auction (AUCTION_ID) has been dropped
       events.emit(EVENTS.BID_WON, bidWon);
@@ -622,10 +658,10 @@ describe('ADG Analytics Adapter', () => {
       enable();
       runAuction();
       events.emit(EVENTS.BID_WON, bidWon);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
 
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       expect(sentEvents().map((e) => e.type)).to.deep.equal(['auctionEnd', 'bidWon']);
     });
 
@@ -634,17 +670,17 @@ describe('ADG Analytics Adapter', () => {
       runAuction();
       clock.tick(800);
       events.emit(EVENTS.BID_WON, bidWon);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       // the later bidWon does not extend the delay started by the first event
       clock.tick(BATCH_DELAY - 800);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       expect(sentEvents()).to.have.lengthOf(2);
 
       events.emit(EVENTS.BID_VIEWABLE, { ...bidWon });
       clock.tick(BATCH_DELAY - 1);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       clock.tick(1);
-      expect(sendBeaconStub.calledTwice).to.be.true;
+      expect(sendStub.calledTwice).to.be.true;
       expect(sentBodies()[1].events[0].type).to.equal('viewable');
     });
 
@@ -652,9 +688,9 @@ describe('ADG Analytics Adapter', () => {
       enable({ batchDelay: 3000 });
       runAuction();
       clock.tick(2999);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       clock.tick(1);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
     });
 
     it('sends without waiting when batchDelay is 0, combining the events queued in the same task', () => {
@@ -668,14 +704,14 @@ describe('ADG Analytics Adapter', () => {
         ],
       });
       events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION_ID });
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       clock.tick(0);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       expect(sentEvents().map((e) => e.bidId)).to.deep.equal([ADG_BID_ID, ADG_BID_ID_2]);
 
       events.emit(EVENTS.BID_WON, bidWon);
       clock.tick(0);
-      expect(sendBeaconStub.calledTwice).to.be.true;
+      expect(sendStub.calledTwice).to.be.true;
     });
 
     it('splits the request before the body exceeds 60KB', () => {
@@ -692,26 +728,26 @@ describe('ADG Analytics Adapter', () => {
       });
       events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION_ID });
       // the third event would take the body over 60KB
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       expect(sentBodies()[0].events).to.have.lengthOf(2);
 
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.calledTwice).to.be.true;
+      expect(sendStub.calledTwice).to.be.true;
       expect(sentBodies()[1].events).to.have.lengthOf(1);
-      sendBeaconStub.getCalls().forEach((call) => {
-        expect(new TextEncoder().encode(call.args[1]).length).to.be.below(60 * 1024);
+      sendStub.getCalls().forEach((call) => {
+        expect(new TextEncoder().encode(call.args[2]).length).to.be.below(60 * 1024);
       });
     });
 
     it('sends pending events immediately on pagehide', () => {
       enable();
       runAuction();
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       window.dispatchEvent(new Event('pagehide'));
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       // no timer left
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
     });
 
     it('on pagehide, also sends the events the analytics base is still holding', () => {
@@ -722,7 +758,7 @@ describe('ADG Analytics Adapter', () => {
         runAuction();
         expect(locals.queue).to.have.lengthOf(0);
         window.dispatchEvent(new Event('pagehide'));
-        expect(sendBeaconStub.calledOnce).to.be.true;
+        expect(sendStub.calledOnce).to.be.true;
         expect(sentEvents()[0].type).to.equal('auctionEnd');
       } finally {
         setDebounceDelay(0);
@@ -734,7 +770,7 @@ describe('ADG Analytics Adapter', () => {
       runAuction();
       sandbox.stub(document, 'visibilityState').get(() => 'hidden');
       document.dispatchEvent(new Event('visibilitychange'));
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
     });
 
     it('does nothing on visibilitychange while the page is visible', () => {
@@ -742,22 +778,101 @@ describe('ADG Analytics Adapter', () => {
       runAuction();
       sandbox.stub(document, 'visibilityState').get(() => 'visible');
       document.dispatchEvent(new Event('visibilitychange'));
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('flush() with an empty queue sends nothing', () => {
       enable();
       flush();
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
+    });
+
+    it('drops an event larger than the body limit', () => {
+      const logWarnStub = sandbox.stub(utils, 'logWarn');
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.BID_RESPONSE, { ...bidResponse, creativeId: 'x'.repeat(61 * 1024) });
+      events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION_ID });
+      expect(locals.queue).to.have.lengthOf(0);
+      clock.tick(BATCH_DELAY);
+      expect(sendStub.called).to.be.false;
+      sinon.assert.calledWithMatch(logWarnStub, sinon.match('auctionEnd event is larger than'));
     });
   });
 
-  describe('transport fallback', () => {
-    it('falls back to ajax when sendBeacon is unavailable', () => {
+  describe('background sending', () => {
+    let tasks;
+
+    beforeEach(() => {
+      tasks = [];
+      runBackgroundTaskStub.callsFake((task) => tasks.push(task));
+    });
+
+    it('sends on the background task queue, not in the timer task', () => {
       enable();
-      sendBeaconStub.returns(false);
       runAuction();
       clock.tick(BATCH_DELAY);
+      expect(sendStub.called).to.be.false;
+      expect(tasks).to.have.lengthOf(1);
+      tasks[0]();
+      expect(sendStub.calledOnce).to.be.true;
+    });
+
+    it('sends the earlier events in the background when the body limit is reached', () => {
+      enable();
+      const big = 'x'.repeat(25 * 1024);
+      const codes = ['div-1', 'div-2', 'div-3'];
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, {
+        auctionId: AUCTION_ID,
+        bids: codes.map((code, i) => ({ adUnitCode: code, bidder: 'adgeneration', bidId: `adg-${i}` })),
+      });
+      codes.forEach((code) => {
+        events.emit(EVENTS.BID_RESPONSE, { ...bidResponse, adUnitCode: code, creativeId: big });
+      });
+      events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION_ID });
+      expect(sendStub.called).to.be.false;
+      expect(tasks).to.have.lengthOf(1);
+      tasks[0]();
+      expect(sendStub.calledOnce).to.be.true;
+      expect(sentBodies()[0].events).to.have.lengthOf(2);
+    });
+
+    it('on pagehide, sends what is waiting for the background task, which then sends nothing', () => {
+      enable();
+      runAuction();
+      clock.tick(BATCH_DELAY);
+      expect(tasks).to.have.lengthOf(1);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(sendStub.calledOnce).to.be.true;
+      tasks[0]();
+      expect(sendStub.calledOnce).to.be.true;
+    });
+
+    it('keeps what is waiting for the background task while disabled, and sends it after enable', () => {
+      enable();
+      runAuction();
+      clock.tick(BATCH_DELAY);
+      adgAnalyticsAdapter.disableAnalytics();
+      tasks[0]();
+      expect(sendStub.called).to.be.false;
+      enable();
+      expect(tasks).to.have.lengthOf(2);
+      tasks[1]();
+      expect(sendStub.calledOnce).to.be.true;
+    });
+  });
+
+  describe('transport', () => {
+    it('sends with ajax, not with sendBeacon, which always sends cookies', () => {
+      const sendBeaconStub = sandbox.stub(navigator, 'sendBeacon').returns(true);
+      sendStub.callThrough();
+      enable();
+      runAuction();
+      clock.tick(BATCH_DELAY);
+
+      expect(sendBeaconStub.called).to.be.false;
 
       expect(endpointRequests()).to.have.lengthOf(1);
       expect(endpointRequests()[0].method).to.equal('POST');
@@ -828,7 +943,7 @@ describe('ADG Analytics Adapter', () => {
       clock.tick(BATCH_DELAY * 2);
       window.dispatchEvent(new Event('pagehide'));
       flush();
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       expect(endpointRequests()).to.have.lengthOf(0);
       // kept for the next enable
       expect(locals.queue).to.have.lengthOf(1);
@@ -842,7 +957,7 @@ describe('ADG Analytics Adapter', () => {
       adgAnalyticsAdapter.track({ eventType: EVENTS.AUCTION_END, args: { auctionId: AUCTION_ID } });
       clock.tick(BATCH_DELAY);
       expect(locals.queue).to.have.lengthOf(0);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
     });
 
     it('sends events kept during a disable after re-enabling', () => {
@@ -850,13 +965,13 @@ describe('ADG Analytics Adapter', () => {
       runAuction();
       adgAnalyticsAdapter.disableAnalytics();
       clock.tick(BATCH_DELAY * 2);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
 
       enable();
       clock.tick(BATCH_DELAY - 1);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
       clock.tick(1);
-      expect(sendBeaconStub.calledOnce).to.be.true;
+      expect(sendStub.calledOnce).to.be.true;
       expect(sentEvents()[0].bidId).to.equal(ADG_BID_ID);
     });
 
@@ -883,7 +998,7 @@ describe('ADG Analytics Adapter', () => {
       expect(locals.configState).to.equal('ready');
       expect(locals.pendingEvents).to.have.lengthOf(5);
       clock.tick(BATCH_DELAY);
-      expect(sendBeaconStub.called).to.be.false;
+      expect(sendStub.called).to.be.false;
 
       enable();
       clock.tick(BATCH_DELAY);
