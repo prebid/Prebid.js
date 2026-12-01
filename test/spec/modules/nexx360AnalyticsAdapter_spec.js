@@ -1,4 +1,4 @@
-import nexx360AnalyticsAdapter from 'modules/nexx360AnalyticsAdapter.js';
+import nexx360AnalyticsAdapter, { MAX_ENDED_AUCTIONS } from 'modules/nexx360AnalyticsAdapter.js';
 import { expect } from 'chai';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
@@ -469,6 +469,46 @@ describe('Nexx360 Analytics Adapter', function () {
       enable();
       events.emit(EVENTS.BID_RESPONSE, response('a-never-ended'));
       expect(eventPosts()[0][0]).to.not.have.property('late');
+    });
+
+    it('starts afresh when a publisher reuses an auctionId', function () {
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a-reused', timeout: 800, adUnits: [] });
+      endAuction('a-reused');
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a-reused', timeout: 800, adUnits: [] });
+      events.emit(EVENTS.BID_RESPONSE, response('a-reused', 'r-on-time'));
+      endAuction('a-reused');
+      events.emit(EVENTS.BID_RESPONSE, response('a-reused', 'r-late'));
+
+      const byRequest = Object.fromEntries(bidResponses().map((e) => [e.requestId, e]));
+      expect(byRequest['r-on-time']).to.not.have.property('late');
+      expect(byRequest['r-late'].late).to.equal(true);
+    });
+
+    it('remembers only the most recent ended auctions', function () {
+      enable();
+      for (let i = 0; i <= MAX_ENDED_AUCTIONS; i++) {
+        events.emit(EVENTS.AUCTION_INIT, { auctionId: `a-${i}`, timeout: 800, adUnits: [] });
+        endAuction(`a-${i}`);
+      }
+      events.emit(EVENTS.BID_RESPONSE, response('a-0', 'r-oldest'));
+      events.emit(EVENTS.BID_RESPONSE, response(`a-${MAX_ENDED_AUCTIONS}`, 'r-newest'));
+
+      const byRequest = Object.fromEntries(bidResponses().map((e) => [e.requestId, e]));
+      expect(byRequest['r-oldest']).to.not.have.property('late');
+      expect(byRequest['r-newest'].late).to.equal(true);
+    });
+
+    it('forgets ended auctions when analytics is disabled', function () {
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a-disabled', timeout: 800, adUnits: [] });
+      endAuction('a-disabled');
+      nexx360AnalyticsAdapter.disableAnalytics();
+      enable();
+      events.emit(EVENTS.BID_RESPONSE, response('a-disabled'));
+
+      expect(bidResponses()).to.have.length(1);
+      expect(bidResponses()[0]).to.not.have.property('late');
     });
 
     describe('with the production debounce', function () {
