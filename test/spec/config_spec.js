@@ -20,9 +20,9 @@ describe('config API', function () {
 
   beforeEach(function () {
     config = newConfig();
-    getConfig = config.getAnyConfig;
+    getConfig = config.getConfig;
     setConfig = config.setConfig;
-    readConfig = config.readAnyConfig;
+    readConfig = config.readConfig;
     mergeConfig = config.mergeConfig;
     getBidderConfig = config.getBidderConfig;
     setBidderConfig = config.setBidderConfig;
@@ -302,13 +302,6 @@ describe('config API', function () {
     expect(config.getCurrentBidder()).to.be.null;
   });
 
-  it('getConfig throws on ortb2 reads, getAnyConfig does not', () => {
-    config.setConfig({ ortb2: { site: { domain: 'example.com' } } });
-    expect(() => config.getConfig('ortb2')).to.throw(/invalid access to 'ortb2'/);
-    expect(() => config.getConfig('ortb2.site')).to.throw(/invalid access to 'ortb2'/);
-    expect(config.getAnyConfig('ortb2.site.domain')).to.eql('example.com');
-  });
-
   it('reads nested settings merged with the current bidder config', () => {
     config.setConfig({ custom: { shared: 'global', overridden: 'global' } });
     config.setBidderConfig({ bidders: ['mockBidder'], config: { custom: { overridden: 'bidder' }, bidderOnly: 'bidder' } });
@@ -327,8 +320,7 @@ describe('config API', function () {
 
   it('accepts an array path', () => {
     config.setConfig({ custom: { nested: 'value' } });
-    expect(config.getAnyConfig(['custom', 'nested'])).to.eql('value');
-    expect(() => config.getConfig(['ortb2'])).to.throw(/invalid access to 'ortb2'/);
+    expect(config.getConfig(['custom', 'nested'])).to.eql('value');
   });
 
   it('sets deviceAccess', function () {

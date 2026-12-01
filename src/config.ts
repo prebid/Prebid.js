@@ -407,54 +407,38 @@ export function newConfig() {
     }
   }
 
-  function _getRestrictedConfigValue(topic) {
-    // This causes reading 'ortb2' to throw an error; with prebid 7, that will almost
-    // always be the incorrect way to access FPD configuration (https://github.com/prebid/Prebid.js/issues/7651)
-    // code that needs the ortb2 config should explicitly use `getAnyConfig`
-    // TODO: this is meant as a temporary tripwire to catch inadvertent use of `getConfig('ortb')` as we transition.
-    // It should be removed once the risk of that happening is low enough.
-    if (topic === 'ortb2') {
-      throw new Error('invalid access to \'ortb2\' config - use request parameters instead');
+  /*
+   * Returns configuration object if called without parameters,
+   * or single configuration property if given a string matching a configuration
+   * property name.  Allows deep access e.g. getConfig('currency.adServerCurrency')
+   *
+   * If called with callback parameter, or a string and a callback parameter,
+   * subscribes to configuration updates. See `subscribe` function for usage.
+   */
+  const getConfig: GetConfig = function getConfig(...args) {
+    if (args.length <= 1 && typeof args[0] !== 'function') {
+      const option = args[0];
+      if (option && (isStr(option) || isArray(option))) {
+        const [topic, ...path] = isStr(option) ? option.split('.') : option;
+        const value = _getConfigValue(topic);
+        return path.length ? deepAccess(value, path) : value;
+      }
+      return _getConfig();
     }
-    return _getConfigValue(topic);
-  }
 
-  const [getAnyConfig, getConfig]: [GetConfig, GetConfig] = [_getConfigValue, _getRestrictedConfigValue].map(accessor => {
-    /*
-     * Returns configuration object if called without parameters,
-     * or single configuration property if given a string matching a configuration
-     * property name.  Allows deep access e.g. getConfig('currency.adServerCurrency')
-     *
-     * If called with callback parameter, or a string and a callback parameter,
-     * subscribes to configuration updates. See `subscribe` function for usage.
-     */
-    return function getConfig(...args) {
-      if (args.length <= 1 && typeof args[0] !== 'function') {
-        const option = args[0];
-        if (option && (isStr(option) || isArray(option))) {
-          const [topic, ...path] = isStr(option) ? option.split('.') : option;
-          const value = accessor(topic);
-          return path.length ? deepAccess(value, path) : value;
-        }
-        return _getConfig();
-      }
+    return subscribe(...args);
+  } as any;
 
-      return subscribe(...args);
-    };
-  }) as any;
-
-  const [readConfig, readAnyConfig]: [GetConfig, GetConfig] = [getConfig, getAnyConfig].map(wrapee => {
-    /*
-     * Like getConfig, except that it returns a deepClone of the result.
-     */
-    return function readConfig(...args) {
-      let res = (wrapee as any)(...args);
-      if (res && typeof res === 'object') {
-        res = deepClone(res);
-      }
-      return res;
-    };
-  }) as any;
+  /*
+   * Like getConfig, except that it returns a deepClone of the result.
+   */
+  const readConfig: GetConfig = function readConfig(...args) {
+    let res = (getConfig as any)(...args);
+    if (res && typeof res === 'object') {
+      res = deepClone(res);
+    }
+    return res;
+  } as any;
 
   /**
    * Internal API for modules (such as prebid-server) that might need access to all bidder config
@@ -679,9 +663,7 @@ export function newConfig() {
     getCurrentBidder,
     resetBidder,
     getConfig,
-    getAnyConfig,
     readConfig,
-    readAnyConfig,
     setConfig,
     mergeConfig,
     setDefaults,
