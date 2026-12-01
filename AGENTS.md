@@ -60,6 +60,12 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
   instead: `cp -al <main checkout>/node_modules .` takes about a second and no extra disk space.
   Hard links share file contents with the main checkout, so before adding, removing or upgrading a
   dependency in a worktree, run `npm ci` first.
+- **In WebKit (Safari CI), a cookie read can show a value that was already overwritten or deleted.**
+  WebKit re-applies each `document.cookie` write a moment later, so a late copy of an older write can
+  land after a newer one. The test runner waits for this to settle between tests and hooks, but not
+  within one. So don't write a cookie in a test body and then expect the code under test to change or
+  delete it: set it up in a `beforeEach` instead. Chromium never shows this, so a passing local run
+  proves nothing about it. `test/vitest/cookies.mjs` has the details.
 - If you add tests, make sure they pass in this environment, not just in principle.
 
 ## Code Comments
