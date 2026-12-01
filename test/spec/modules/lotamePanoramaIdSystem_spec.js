@@ -1134,51 +1134,55 @@ describe('LotameId through the User ID module with storage configured', function
     init(config);
   });
 
-  it(`should use the id from Lotame's server instead of a stale stored copy, and remove that copy`, async function () {
-    seedCoreCopy(STALE_ID);
-    startUserId();
-    const ids = getGlobal().getUserIdsAsync();
-    await waitForRequest();
+  describe('with a stale copy stored by the User ID module', function () {
+    // seeded in a hook so that WebKit settles the cookie writes before the test removes them
+    beforeEach(function () {
+      seedCoreCopy(STALE_ID);
+    });
 
-    expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
-    expectCoreCopyRemoved();
-    server.requests[0].respond(200, responseHeader, JSON.stringify({
-      profile_id: 'profile',
-      core_id: NEW_ID,
-      expiry_ts: Date.now() + 60 * 60 * 1000,
-    }));
-    await ids;
+    it(`should use the id from Lotame's server instead of a stale stored copy, and remove that copy`, async function () {
+      startUserId();
+      const ids = getGlobal().getUserIdsAsync();
+      await waitForRequest();
 
-    expect(getGlobal().getUserIds().lotamePanoramaId).to.equal(NEW_ID);
-    expect(coreStorage.getDataFromLocalStorage(STORAGE_NAME)).to.equal(NEW_ID);
-    expectCoreCopyRemoved();
-  });
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+      expectCoreCopyRemoved();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({
+        profile_id: 'profile',
+        core_id: NEW_ID,
+        expiry_ts: Date.now() + 60 * 60 * 1000,
+      }));
+      await ids;
 
-  it(`should drop a stale stored copy when Lotame's server clears the id`, async function () {
-    seedCoreCopy(STALE_ID);
-    startUserId();
-    const ids = getGlobal().getUserIdsAsync();
-    await waitForRequest();
-    server.requests[0].respond(200, responseHeader, JSON.stringify({
-      profile_id: 'profile',
-      expiry_ts: Date.now() + 60 * 60 * 1000,
-    }));
-    await ids;
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.equal(NEW_ID);
+      expect(coreStorage.getDataFromLocalStorage(STORAGE_NAME)).to.equal(NEW_ID);
+      expectCoreCopyRemoved();
+    });
 
-    expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
-    expectCoreCopyRemoved();
-  });
+    it(`should drop a stale stored copy when Lotame's server clears the id`, async function () {
+      startUserId();
+      const ids = getGlobal().getUserIdsAsync();
+      await waitForRequest();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({
+        profile_id: 'profile',
+        expiry_ts: Date.now() + 60 * 60 * 1000,
+      }));
+      await ids;
 
-  it('should not serve a stale stored copy without client consent', async function () {
-    seedCoreCopy(STALE_ID);
-    coreStorage.setDataInLocalStorage('panoramaId_expiry', String(Date.now() + 60 * 60 * 1000));
-    coreStorage.setDataInLocalStorage('panoramaId_expiry_1234', String(Date.now() + 60 * 60 * 1000));
-    startUserId({ clientId: '1234' });
-    await getGlobal().getUserIdsAsync();
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+      expectCoreCopyRemoved();
+    });
 
-    expect(server.requests.length).to.equal(0);
-    expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
-    expectCoreCopyRemoved();
+    it('should not serve a stale stored copy without client consent', async function () {
+      coreStorage.setDataInLocalStorage('panoramaId_expiry', String(Date.now() + 60 * 60 * 1000));
+      coreStorage.setDataInLocalStorage('panoramaId_expiry_1234', String(Date.now() + 60 * 60 * 1000));
+      startUserId({ clientId: '1234' });
+      await getGlobal().getUserIdsAsync();
+
+      expect(server.requests.length).to.equal(0);
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+      expectCoreCopyRemoved();
+    });
   });
 
   [
@@ -1200,10 +1204,13 @@ describe('LotameId through the User ID module with storage configured', function
         removeRule = undefined;
       }
 
+      beforeEach(function () {
+        seedCoreCopy(CACHED_ID);
+      });
+
       afterEach(stopEnforcing);
 
       it('should remove the stored copy and serve its own cached id, decoded', async function () {
-        seedCoreCopy(CACHED_ID);
         coreStorage.setDataInLocalStorage('panoramaId_expiry', String(Date.now() + 60 * 60 * 1000));
         enforceDisclosures();
         startUserId();
