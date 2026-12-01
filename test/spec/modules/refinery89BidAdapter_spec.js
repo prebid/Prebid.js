@@ -267,6 +267,14 @@ describe('Refinery89 Bid Adapter', () => {
         expect(buildRequest().data.ext.prebid.cache).to.be.undefined;
       });
 
+      it('should keep the VAST cache options the publisher set in ortb2', () => {
+        const videoBid = makeBidRequest(undefined, {
+          mediaTypes: { video: { context: 'outstream', playerSize: [[640, 360]], mimes: ['video/mp4'] } }
+        });
+        const ortb2 = { ext: { prebid: { cache: { vastxml: { returnCreative: true } } } } };
+        expect(buildRequest([videoBid], { ortb2 }).data.ext.prebid.cache).to.deep.equal({ vastxml: { returnCreative: true } });
+      });
+
       it('should set the vastUrl from the PBS cache', () => {
         const videoBid = makeBidRequest(undefined, {
           mediaTypes: { video: { context: 'instream', playerSize: [[640, 360]], mimes: ['video/mp4'] } }
@@ -349,6 +357,7 @@ describe('Refinery89 Bid Adapter', () => {
       expect(search.us_privacy).to.equal('1YNN');
       expect(search.gpp).to.equal('GPP');
       expect(search.gpp_sid).to.equal('2,6');
+      expect(search.coop_sync).to.equal('0');
     });
 
     it('should not sync the same bidder twice and cap the number of bidders', () => {

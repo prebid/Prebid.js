@@ -1,7 +1,7 @@
 import { type BidderSpec, type ExtendedResponse, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
-import { deepClone, deepSetValue, isEmpty, logWarn, shuffle } from '../src/utils.js';
+import { deepAccess, deepClone, deepSetValue, isEmpty, logWarn, shuffle } from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
 
@@ -80,7 +80,8 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     // per-website settings on PBS (stored_requests/<websiteId>.json), e.g. the Refinery89 schain node
     deepSetValue(request, 'ext.prebid.storedrequest.id', String(params.websiteId));
     // Prebid needs a vastUrl for video bids, so have PBS cache the VAST (the creative is still returned)
-    if (request.imp.some(imp => imp.video)) {
+    // (keeping any cache options the publisher set in ortb2, e.g. returnCreative)
+    if (request.imp.some(imp => imp.video) && !deepAccess(request, 'ext.prebid.cache.vastxml')) {
       deepSetValue(request, 'ext.prebid.cache.vastxml', {});
     }
     // params.tmax overrides the publisher's ortb2.tmax, which overrides our default
@@ -172,7 +173,9 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       us_privacy: uspConsent,
       gpp: gppConsent?.gppString,
       gpp_sid: gppConsent?.gppString ? gppConsent.applicableSections?.toString() : undefined,
-      bidders: toSync.join(',')
+      bidders: toSync.join(','),
+      // only the bidders in this auction: no cooperative syncing of others the host PBS may enable
+      coop_sync: 0
     };
     const qs = Object.entries(params)
       .filter(([, v]) => ![null, undefined, ''].includes(v))
