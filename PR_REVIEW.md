@@ -59,6 +59,7 @@ Follow steps above for general review process. In addition, please verify the fo
 - All bidder parameter conventions must be followed:
     - Video params must be read from AdUnit.mediaTypes.video when available; however bidder config can override the ad unit. 
     - First party data must be read from the bid request object: bidrequest.ortb2
+    - Adapters should not import the global `config` (`src/config.js`). Bidder-specific settings belong in bid params or bidder settings (`bidderSettings.get(bidderCode, key)`), and publisher data in the bidder config merged into the request (`bidderRequest.ortb2`). Data the request carries comes from the request: `bidderRequest.timeout`, `getCurrencyFromBidderRequest(bidderRequest)`, `bidderRequest.refererInfo`, and the `syncOptions` passed to `getUserSyncs`; debug mode comes from `debugTurnedOn()`. Push back on new bidder-named `setConfig` keys (e.g. `pbjs.setConfig({ mybidder: { endpoint } })`), and never accept an adapter that writes global config. See "Review guidelines" in [AGENTS.md](AGENTS.md).
     - Adapters that accept a floor parameter must also support the [floors module](https://docs.prebid.org/dev-docs/modules/floors.html) -- look for a call to the `getFloor()` function.
     - Adapters cannot accept an schain parameter. Rather, they must look for the schain parameter at bidderRequest.ortb2.source.ext.schain or bidRequest.ortb2.source.ext.schain.
     - The bidderRequest.refererInfo.referer must be checked in addition to any bidder-specific parameter.
