@@ -792,13 +792,31 @@ export const requestBids = (function() {
     }
   }
 
+  /**
+   * A bidder's first party data from its `setBidderConfig`: its `ortb2`, plus the settings core maps onto the
+   * request for the global config (`coppa` to `regs.coppa`, `currency.adServerCurrency` to
+   * `ext.prebid.adServerCurrency`), so an adapter reading the request sees the values `getConfig` returns in
+   * that bidder's context. As globally, values the bidder's own `ortb2` sets win.
+   */
+  function bidderOrtb2(cfg) {
+    const bidderFpd = cfg.ortb2 != null ? deepClone(cfg.ortb2) : {};
+    if (typeof cfg.coppa === 'boolean' && bidderFpd.regs?.coppa == null) {
+      deepSetValue(bidderFpd, 'regs.coppa', cfg.coppa ? 1 : 0);
+    }
+    const adServerCurrency = cfg.currency?.adServerCurrency;
+    if (typeof adServerCurrency === 'string' && adServerCurrency !== '' && bidderFpd.ext?.prebid?.adServerCurrency == null) {
+      deepSetValue(bidderFpd, 'ext.prebid.adServerCurrency', adServerCurrency);
+    }
+    return cfg.ortb2 != null || Object.keys(bidderFpd).length > 0 ? bidderFpd : null;
+  }
+
   const delegate = hook('async', function (reqBidOptions: PrivRequestBidsOptions): void {
     let { bidsBackHandler, timeout, adUnits, adUnitCodes, labels, auctionId, ttlBuffer, ortb2, metrics, defer } = reqBidOptions ?? {};
     const cbTimeout = timeout || config.getConfig('bidderTimeout');
     ({ included: adUnits, adUnitCodes } = filterAdUnits(adUnits, adUnitCodes));
     let ortb2Fragments = {
       global: mergeDeep({}, config.getAnyConfig('ortb2') || {}, ortb2 || {}),
-      bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, deepClone(cfg.ortb2)]).filter(([_, ortb2]) => ortb2 != null))
+      bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, bidderOrtb2(cfg)]).filter(([_, ortb2]) => ortb2 != null))
     };
     ortb2Fragments = normalizeFPD(ortb2Fragments);
 
