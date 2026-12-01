@@ -21,7 +21,7 @@ in `bid.meta.demandSource`.
 | --- | --- | --- | --- | --- |
 | `websiteId` | required | Refinery89 website id, provided by your account manager | `'1'` | `string` or `number` |
 | `adUnitId` | required | Refinery89 ad unit id, provided by your account manager | `'787'` | `string` or `number` |
-| `tmax` | optional | Milliseconds Prebid Server waits for its demand partners. Defaults to 500 and never exceeds the Prebid timeout minus 100ms. Read from the first ad unit of the request, so set the same value on all of them | `400` | `number` |
+| `tmax` | optional | Milliseconds Prebid Server waits for its demand partners. Overrides `ortb2.tmax`; without either, defaults to 500. Never exceeds the Prebid timeout minus 100ms. Read from the first ad unit of the request, so set the same value on all of them | `400` | `number` |
 | `test` | optional | Returns a stored test response instead of running a real auction | `true` | `boolean` |
 
 # Notes

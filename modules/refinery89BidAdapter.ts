@@ -81,9 +81,10 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     if (request.imp.some(imp => imp.video)) {
       deepSetValue(request, 'ext.prebid.cache.vastxml', {});
     }
-    const tmax = Number(params.tmax);
+    // params.tmax overrides the publisher's ortb2.tmax, which overrides our default
+    const tmax = [params.tmax, bidderRequest.ortb2?.tmax].map(Number).find(t => t > 0) || DEFAULT_TMAX;
     const maxTmax = Math.max((bidderRequest.timeout || DEFAULT_TIMEOUT) - TMAX_MARGIN, TMAX_MARGIN);
-    request.tmax = Math.min(tmax > 0 ? tmax : DEFAULT_TMAX, maxTmax);
+    request.tmax = Math.min(tmax, maxTmax);
     return request;
   },
   overrides: {
@@ -134,8 +135,9 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     return (converter.fromORTB({ response, request: request.data }) as ExtendedResponse).bids;
   },
 
-  getUserSyncs: (syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) => {
-    if (!syncOptions.iframeEnabled) {
+  getUserSyncs: (syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) => {
+    // no cross-bidder id syncing on child-directed traffic
+    if (!syncOptions.iframeEnabled || coppa) {
       return [];
     }
     const bidders: string[] = [];

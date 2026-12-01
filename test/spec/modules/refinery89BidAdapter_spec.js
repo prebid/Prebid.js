@@ -155,6 +155,13 @@ describe('Refinery89 Bid Adapter', () => {
       expect(withTmax('abc')).to.equal(500);
     });
 
+    it('should fall back to ortb2.tmax, with params.tmax taking precedence', () => {
+      expect(buildRequest(undefined, { timeout: 1500, ortb2: { tmax: 200 } }).data.tmax).to.equal(200);
+      const bid = makeBidRequest({ websiteId: '1', adUnitId: '787', tmax: 400 });
+      expect(buildRequest([bid], { timeout: 1500, ortb2: { tmax: 200 } }).data.tmax).to.equal(400);
+      expect(buildRequest(undefined, { timeout: 1500, ortb2: { tmax: 3000 } }).data.tmax).to.equal(1400);
+    });
+
     it('should keep tmax below the Prebid timeout', () => {
       const bid = makeBidRequest({ websiteId: '1', adUnitId: '787', tmax: 2000 });
       expect(buildRequest([bid], { timeout: 1500 }).data.tmax).to.equal(1400);
@@ -284,6 +291,12 @@ describe('Refinery89 Bid Adapter', () => {
 
     it('should not sync without iframes', () => {
       expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, syncResponse(['appnexus']))).to.deep.equal([]);
+    });
+
+    it('should not sync when COPPA applies', () => {
+      expect(spec.getUserSyncs({ iframeEnabled: true }, syncResponse(['coppa_bidder']), null, null, null, true)).to.deep.equal([]);
+      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, syncResponse(['coppa_bidder']), null, null, null, false);
+      expect(parseUrl(sync.url).search.bidders).to.equal('coppa_bidder');
     });
 
     it('should not treat the PBS cache timing as a bidder', () => {
