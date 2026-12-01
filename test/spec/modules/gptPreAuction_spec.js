@@ -747,6 +747,32 @@ describe('GPT pre-auction module', () => {
       expect(getHook('requestBids').getHooks({ hook: requestBidsStub }).length).to.equal(0);
     });
 
+    it('observes removeAdUnit through a hook, and removes the hook when disabled', async () => {
+      const pbjs = getGlobal();
+      const removeAdUnitHooks = () => getHook('removeAdUnit').getHooks().length;
+      const hooksBefore = removeAdUnitHooks();
+      // a reference taken before test mode is enabled must still evict cached units
+      const savedRemoveAdUnit = pbjs.removeAdUnit;
+      const startAuctionSpy = stubStartAuction({ bids: {}, timedOut: false, auctionId: 'auc-remove-hook' });
+
+      pbjs.adUnits = [];
+      enableTestMode();
+      expect(removeAdUnitHooks()).to.equal(hooksBefore + 1);
+
+      await pbjs.requestBids({
+        adUnits: [{ code: 'div1', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [] }]
+      });
+      savedRemoveAdUnit('div1');
+
+      await window.googletag._requestHooks[0].hook({
+        slots: [makeSlot({ code: 'slotCode1', divId: 'div1' })]
+      });
+      sinon.assert.notCalled(startAuctionSpy);
+
+      config.setConfig({ gptPreAuction: { enabled: true, requestHook: { mode: 'disabled' } } });
+      expect(removeAdUnitHooks()).to.equal(hooksBefore);
+    });
+
     it('does not install requestBids stub when GPT is ready without registerRequestHook support', async () => {
       const pbjs = getGlobal();
       const warnSpy = sandbox.spy(utils, 'logWarn');

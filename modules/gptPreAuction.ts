@@ -371,23 +371,6 @@ const createInterceptStore = (): InterceptStore => {
   };
 };
 
-const patchRemoveAdUnit = (
-  pbjs: any,
-  onRemove: (adUnitCode?: string | string[]) => void
-): (() => void) => {
-  const original = pbjs.removeAdUnit;
-  const wrapped = function (this: any, ...args: any[]) {
-    onRemove(args[0]);
-    return original.apply(this, args);
-  };
-  pbjs.removeAdUnit = wrapped;
-  return () => {
-    if (pbjs.removeAdUnit === wrapped) {
-      pbjs.removeAdUnit = original;
-    }
-  };
-};
-
 const resolveStubbedRequest = (pbjs: any, reqBidOptions: any) => {
   Promise.resolve().then(() => {
     if (typeof reqBidOptions?.bidsBackHandler === 'function') {
@@ -472,10 +455,15 @@ const createRequestHookSession = (onUnsupported: () => void): RequestHookSession
     getHook('requestBids').getHooks({ hook: requestBidsStub }).remove();
   });
 
-  const pbjs: any = getGlobal();
-  if (typeof pbjs?.removeAdUnit === 'function') {
-    cleanups.push(patchRemoveAdUnit(pbjs, store.evict));
-  }
+  // forget cached request-scoped ad units when the publisher removes their codes
+  const evictRemovedAdUnits = (next, adUnitCode?: string | string[]) => {
+    store.evict(adUnitCode);
+    next(adUnitCode);
+  };
+  getHook('removeAdUnit').before(evictRemovedAdUnits);
+  cleanups.push(() => {
+    getHook('removeAdUnit').getHooks({ hook: evictRemovedAdUnits }).remove();
+  });
 
   const registerGptHook = () => {
     if (disposed || hookRegistered) {
