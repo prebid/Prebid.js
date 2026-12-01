@@ -462,6 +462,10 @@ describe('DatablocksAdapter', function() {
       expect(request.data.imp).to.be.an('array').that.is.not.empty;
     });
 
+    it('Sends the timeout of this auction', function() {
+      expect(request.data.site.ext.timeout).to.equal(bidderRequest.timeout);
+    });
+
     it('Should be a valid openRTB request', function() {
       const data = request.data;
 

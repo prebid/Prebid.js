@@ -530,7 +530,7 @@ export const spec = {
       const eventData = {
         name: EVENTS.TIMEOUT_EVENT_NAME,
         value: timeoutData.length,
-        relatedData: timeoutData[0].timeout || config.getConfig('bidderTimeout')
+        relatedData: timeoutData[0].timeout
       };
       logEvent(eventData, timeoutData);
     } catch (e) {}

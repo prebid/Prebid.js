@@ -1,7 +1,6 @@
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { deepAccess, getWinDimensions, getWindowTop, isGptPubadsDefined } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { ajax } from '../src/ajax.js';
@@ -248,7 +247,7 @@ export const spec = {
         rt: bidderRequest.refererInfo.reachedTop,
         frames: bidderRequest.refererInfo.numIframes,
         stack: bidderRequest.refererInfo.stack,
-        timeout: config.getConfig('bidderTimeout')
+        timeout: bidderRequest.timeout
       },
     };
 

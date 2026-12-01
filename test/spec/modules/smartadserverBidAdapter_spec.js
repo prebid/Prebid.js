@@ -293,6 +293,16 @@ describe('Smart bid adapter tests', function () {
     });
   });
 
+  it('Verify build request sends the timeout of this auction', function () {
+    config.setConfig({ bidderTimeout: 6000 });
+    try {
+      const request = spec.buildRequests(DEFAULT_PARAMS, { timeout: 1500 });
+      expect(JSON.parse(request[0].data)).to.have.property('timeout').and.to.equal(1500);
+    } finally {
+      config.resetConfig();
+    }
+  });
+
   it('Verify parse response with no ad', function () {
     const request = spec.buildRequests(DEFAULT_PARAMS);
     const bids = spec.interpretResponse(BID_RESPONSE_IS_NO_AD, request[0]);
