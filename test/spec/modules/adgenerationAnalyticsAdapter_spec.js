@@ -20,6 +20,8 @@ import * as utils from '../../../src/utils.js';
 import { EVENTS } from '../../../src/constants.js';
 import { server } from '../../mocks/xhr.js';
 import { setDebounceDelay } from '../../../libraries/analyticsAdapter/AnalyticsAdapter.js';
+import { GDPR_ACPIDS } from '../../../src/consentHandler.js';
+import { MODULE_TYPE_ANALYTICS } from '../../../src/activities/modules.js';
 
 const PROVIDER_CODE = 'adgeneration';
 const ENDPOINT = 'https://d.socdm.com/adgen/analytics';
@@ -780,6 +782,10 @@ describe('ADG Analytics Adapter', () => {
       expect(payload.gdprConsent).to.equal('consent-string');
       expect(payload.usPrivacy).to.equal('1YNN');
       expect(payload.events[0]).to.not.have.property('gdpr');
+    });
+
+    it('registers the Google Additional Consent provider ID of AdGeneration', () => {
+      expect(GDPR_ACPIDS.get(PROVIDER_CODE).modules[MODULE_TYPE_ANALYTICS]).to.equal(2567);
     });
 
     it('omits consent fields when no consent data is present', () => {

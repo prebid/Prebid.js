@@ -60,6 +60,9 @@ Each request body carries page-level values once, and an `events` array:
   schema.
 - Consent data (`gdpr`, `gdprConsent`, `usPrivacy`, `gpp`, `gppSid`, `coppa`) is
   added to the top level when available.
+- AdGeneration has no GVL ID. Like the bid adapter, the analytics adapter is
+  registered with the Google Additional Consent provider ID `2567`, so under
+  `tcfControl` it runs only when that provider has consent in `addtlConsent`.
 
 | `type`           | Sent on            | Data (in the key named after `type`) |
 |------------------|--------------------|--------|

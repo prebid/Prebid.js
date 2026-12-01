@@ -10,6 +10,7 @@ import { getRefererInfo } from '../src/refererDetection.js';
  */
 
 const PROVIDER_CODE = 'adgeneration';
+const ACP_ID = 2567; // Google Additional Consent provider ID, the same as the adgeneration bid adapter
 const ANALYTICS_VERSION = '2.0.0';
 const PAYLOAD_VERSION = 1;
 const ALLOWED_ENDPOINT_DOMAINS = ['socdm.com', 'scaleout.jp', 'ad-generation.jp'];
@@ -626,7 +627,7 @@ adgAnalytics.disableAnalytics = function () {
 adapterManager.registerAnalyticsAdapter({
   adapter: adgAnalytics,
   code: PROVIDER_CODE,
-  // no gvlid yet
+  acpId: ACP_ID,
 });
 
 export default adgAnalytics;
