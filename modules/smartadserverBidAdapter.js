@@ -183,8 +183,6 @@ export const spec = {
   buildRequests: function (validBidRequests, bidderRequest) {
     // use bidderRequest.bids[] to get bidder-dependent request info
     const adServerCurrency = getCurrencyFromBidderRequest(bidderRequest);
-    const sellerDefinedAudience = deepAccess(bidderRequest, 'ortb2.user.data', config.getConfig('ortb2.user.data'));
-    const sellerDefinedContext = deepAccess(bidderRequest, 'ortb2.site.content.data', config.getConfig('ortb2.site.content.data'));
 
     // pull requested transaction ID from bidderRequest.bids[].transactionId
     return validBidRequests.reduce((bidRequests, bid) => {
@@ -206,8 +204,8 @@ export const spec = {
         bidId: bid.bidId,
         prebidVersion: '$prebid.version$',
         schain: spec.serializeSupplyChain(bid?.ortb2?.source?.ext?.schain),
-        sda: sellerDefinedAudience,
-        sdc: sellerDefinedContext
+        sda: bidderRequest?.ortb2?.user?.data,
+        sdc: bidderRequest?.ortb2?.site?.content?.data
       };
 
       const gpid = deepAccess(bid, 'ortb2Imp.ext.gpid');
