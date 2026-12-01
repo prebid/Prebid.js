@@ -19,6 +19,10 @@ import { detectBrowser, detectBrowserFromUserAgent, detectBrowserFromUserAgentDa
 import { APS_EIDS_KEY, CLIENT_HINTS_KEY, FIRST_PARTY_KEY, PREBID, WITH_IIQ, WITHOUT_IIQ } from '../../../libraries/intentIqConstants/intentIqConstants.js';
 import { decryptData, encryptData } from '../../../libraries/intentIqUtils/cryptionUtils.js';
 import { highEntropyValuesAccessor } from '../../../src/fpd/sua.js';
+import { getGlobal } from '../../../src/prebidGlobal.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
+import { ACTIVITY_PARAM_COMPONENT_NAME } from '../../../src/activities/params.js';
 
 const partner = 10;
 const pai = '11';
@@ -2718,6 +2722,121 @@ describe('IntentIQ tests', function () {
       await respondWith({ data: { eids: ['abc'] }, ls: true });
 
       expect(localStorage.getItem(APS_EIDS_KEY)).to.be.null;
+    });
+  });
+
+  describe('partnerClientIdSource', function () {
+    const sharedId = 'shared id/1';
+    const sharedIdEid = { source: 'pubcid.org', uids: [{ id: sharedId, atype: 1 }] };
+    const otherEid = { source: 'other.com', uids: [{ id: 'other-id', atype: 1 }] };
+    const sourceConfig = (extra = {}) => ({ params: { partner, partnerClientIdSource: 'pubcid.org', ...extra } });
+    let pbjs, originalGetEids, currentEids, unregisterRule;
+
+    beforeEach(function () {
+      pbjs = getGlobal();
+      originalGetEids = pbjs.getUserIdsAsEids;
+      currentEids = [otherEid, sharedIdEid];
+      pbjs.getUserIdsAsEids = sinon.spy(() => currentEids);
+    });
+
+    afterEach(function () {
+      unregisterRule?.();
+      unregisterRule = undefined;
+      if (originalGetEids) {
+        pbjs.getUserIdsAsEids = originalGetEids;
+      } else {
+        delete pbjs.getUserIdsAsEids;
+      }
+    });
+
+    async function requestUrl(config) {
+      const submoduleCallback = intentIqIdSubmodule.getId(config).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      return server.requests[0].url;
+    }
+
+    it('sends the EID for that source as pcid with idtype 0 (first-party) by default', async function () {
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.include('?at=39');
+      expect(url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
+
+    it('reads the EIDs when the request is made, not when getId runs', async function () {
+      currentEids = [];
+      const submoduleCallback = intentIqIdSubmodule.getId(sourceConfig()).callback;
+      currentEids = [sharedIdEid];
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      expect(server.requests[0].url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
+
+    it('sends the source ID again when IntentIQ storage has been cleared', async function () {
+      const first = await requestUrl(sourceConfig());
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, data: { eids: ['abc'] } }));
+      await waitForClientHints();
+      localStorage.clear();
+
+      const submoduleCallback = intentIqIdSubmodule.getId(sourceConfig()).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      const second = server.requests[1].url;
+
+      const iiqpcid = (url) => new URL(url).searchParams.get('iiqpcid');
+      expect(iiqpcid(second)).to.not.equal(iiqpcid(first));
+      expect(second).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
+
+    it('uses an explicit partnerClientIdType', async function () {
+      const url = await requestUrl(sourceConfig({ partnerClientIdType: 4 }));
+      expect(url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=4`);
+    });
+
+    it('prefers an explicit partnerClientId', async function () {
+      const url = await requestUrl(sourceConfig({ partnerClientId: 'static', partnerClientIdType: 0 }));
+      expect(url).to.include('&pcid=static&idtype=0');
+      expect(url).to.not.include(encodeURIComponent(sharedId));
+      expect(pbjs.getUserIdsAsEids.called).to.be.false;
+    });
+
+    it('sends no pcid when no EID for that source is available', async function () {
+      currentEids = [otherEid];
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.not.include('&pcid=');
+      expect(url).to.not.include('&idtype=');
+    });
+
+    it('sends no pcid when the User ID module API is not available', async function () {
+      delete pbjs.getUserIdsAsEids;
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.not.include('&pcid=');
+    });
+
+    it('sends no pcid when EIDs may not be transmitted to IntentIQ', async function () {
+      unregisterRule = registerActivityControl(ACTIVITY_TRANSMIT_EIDS, 'iiq test', (params) => {
+        if (params[ACTIVITY_PARAM_COMPONENT_NAME] === 'intentIqId') return { allow: false };
+      });
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.not.include('&pcid=');
+      expect(pbjs.getUserIdsAsEids.called).to.be.false;
+    });
+
+    it('ignores a source that is not a string, with a warning', async function () {
+      const logWarnStub = sandbox.stub(utils, 'logWarn');
+      const url = await requestUrl(sourceConfig({ partnerClientIdSource: 123 }));
+      expect(url).to.not.include('&pcid=');
+      expect(logWarnStub.calledWithMatch(sinon.match('partnerClientIdSource'))).to.be.true;
+    });
+
+    it('sends the source ID in the AT=20 pixel when client hints are already stored', async function () {
+      localStorage.setItem(CLIENT_HINTS_KEY, 'STORED_CH');
+      currentEids = [];
+      intentIqIdSubmodule.getId(sourceConfig({ browserBlackList: 'chrome' }));
+      currentEids = [sharedIdEid];
+      await waitForClientHints();
+      const request = syncPixels()[0];
+      expect(request.url).to.include('?at=20');
+      expect(request.url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
     });
   });
 });

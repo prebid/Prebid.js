@@ -5,9 +5,14 @@
  * @requires module:modules/userId
  */
 
-import { isNumber, isPlainObject, isStr, logError, politeTriggerPixel } from '../src/utils.js';
+import { isNumber, isPlainObject, isStr, logError, logWarn, politeTriggerPixel } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
+import { getGlobal } from '../src/prebidGlobal.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_EIDS } from '../src/activities/activities.js';
+import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { detectBrowser } from '../libraries/intentIqUtils/detectBrowserUtils.ts';
 import { appendSPData } from '../libraries/intentIqUtils/urlUtils.ts';
 import { getHighEntropyValues } from '../src/fpd/sua.js';
@@ -162,6 +167,14 @@ export type IntentIqIdSystemParams = {
   partnerClientIdType?: IntentIqPartnerClientIdType;
 
   /**
+   * EID `source` of another User ID module (e.g. `'pubcid.org'` for SharedID) whose ID
+   * is sent as `partnerClientId`. Ignored when `partnerClientId` is set. The ID is read
+   * when the request to IntentIQ is built; if no EID for that source is available then,
+   * or EIDs may not be transmitted to IntentIQ, no partner client ID is sent.
+   */
+  partnerClientIdSource?: string;
+
+  /**
    * MAID / AAID. Used only with `partnerClientIdType: 3`.
    */
   partnerClientMaid?: string;
@@ -269,8 +282,20 @@ function toDummyId(value: unknown): number | string | null {
   return Number.isSafeInteger(num) ? num : str;
 }
 
+function partnerClientIdFromSource(source: unknown): string {
+  if (source == null) return '';
+  if (!isStr(source) || source === '') {
+    logWarn(`${MODULE_NAME}: partnerClientIdSource must be an EID source string such as 'pubcid.org'; ignoring`, source);
+    return '';
+  }
+  if (!isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_UID, MODULE_NAME))) return '';
+  // getUserIdsAsEids leaves out IDs from modules that may not enrich EIDs (consent / activity controls)
+  const eids: any[] = (getGlobal() as any).getUserIdsAsEids?.() ?? [];
+  return toIdString(eids.find((eid) => eid?.source === source)?.uids?.[0]?.id);
+}
+
 function appendPartnersFirstParty(url: string, configParams: any): string {
-  const partnerClientId = toIdString(configParams.partnerClientId);
+  const partnerClientId = toIdString(configParams.partnerClientId) || partnerClientIdFromSource(configParams.partnerClientIdSource);
   let idType = configParams.partnerClientIdType ?? PARTNER_CLIENT_ID_TYPE.FIRST_PARTY;
   if (!partnerClientId || !SUPPORTED_ID_TYPES.has(idType)) return url;
 
@@ -716,7 +741,11 @@ export const intentIqIdSubmodule = {
       logError('User ID - intentIqId submodule: browser is in blacklist! Data will be not provided.');
       if (configParams.callback) configParams.callback('');
 
-      if (clientHints) {
+      if (clientHints && configParams.partnerClientIdSource != null) {
+        // other modules' IDs only become visible once every submodule has initialised
+        const storedCH = clientHints;
+        Promise.resolve().then(() => buildAndSendPixel(storedCH));
+      } else if (clientHints) {
         buildAndSendPixel(clientHints);
       } else {
         waitOnCH(chTimeout)
@@ -739,7 +768,6 @@ export const intentIqIdSubmodule = {
     let url = `${getIiqServerAddress(configParams as any)}/profiles_engine/ProfilesEngineServlet?at=39&mi=10&dpi=${configParams.partner}&pt=17&dpn=1`;
     url += configParams.pai ? '&pai=' + encodeURIComponent(configParams.pai) : '';
     url = appendFirstPartyData(url, firstPartyData, partnerData);
-    url = appendPartnersFirstParty(url, configParams);
     url = appendThirdPartyIds(url, configParams.thirdPartyIds);
     url += (partnerData.cttl) ? '&cttl=' + encodeURIComponent(partnerData.cttl) : '';
     url += (partnerData.rrtt) ? '&rrtt=' + encodeURIComponent(partnerData.rrtt) : '';
@@ -901,6 +929,9 @@ export const intentIqIdSubmodule = {
       clearCountersAndStore(allowedStorage, partnerData);
 
       rrttStrtTime = Date.now();
+
+      // not in getId: other modules' IDs only become visible once every submodule has initialised
+      url = appendPartnersFirstParty(url, configParams);
 
       const sendAjax = (uh: string) => {
         if (uh) url += '&uh=' + encodeURIComponent(uh);
