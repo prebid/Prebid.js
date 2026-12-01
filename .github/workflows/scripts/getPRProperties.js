@@ -1,15 +1,9 @@
 const ghRequester = require('./ghRequest.js');
 const AWS = require("@aws-sdk/client-s3");
 const { coreFileMatcher } = require('./coreFiles.js');
+const { isNewBidAdapter } = require('./bidAdapterFiles.js');
 
 const isCoreFile = coreFileMatcher();
-
-// a bid adapter's entry point: modules/<name>BidAdapter.js or .ts (shared code under libraries/ doesn't count)
-const BID_ADAPTER_FILE = /^modules\/[^/]+BidAdapter\.(js|ts)$/;
-
-function isNewBidAdapter({ filename, status }) {
-  return status === 'added' && BID_ADAPTER_FILE.test(filename);
-}
 
 async function isPrebidMember(ghHandle) {
   const client = new AWS.S3({region: 'us-east-2'});
