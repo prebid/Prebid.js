@@ -396,16 +396,6 @@ describe('KubientAdapter', function () {
         consentString: consentString
       };
       const uspConsent = null;
-      config.setConfig({
-        userSync: {
-          filterSettings: {
-            image: {
-              bidders: '*',
-              filter: 'include'
-            }
-          }
-        }
-      });
       const syncs = spec.getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent);
       values['consent'] = consentString;
       expect(syncs).to.be.an('array').and.to.have.length(1);
@@ -423,16 +413,6 @@ describe('KubientAdapter', function () {
         consentString: consentString
       };
       const uspConsent = null;
-      config.setConfig({
-        userSync: {
-          filterSettings: {
-            image: {
-              bidders: '*',
-              filter: 'include'
-            }
-          }
-        }
-      });
       const syncs = spec.getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent);
       values['gdpr'] = 1;
       values['consent'] = consentString;
@@ -459,16 +439,6 @@ describe('KubientAdapter', function () {
         }
       };
       const uspConsent = null;
-      config.setConfig({
-        userSync: {
-          filterSettings: {
-            image: {
-              bidders: '*',
-              filter: 'include'
-            }
-          }
-        }
-      });
       const syncs = spec.getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent);
       values['gdpr'] = 1;
       values['consent'] = consentString;
@@ -486,22 +456,23 @@ describe('KubientAdapter', function () {
         consentString: consentString
       };
       const uspConsent = '1YNN';
-      config.setConfig({
-        userSync: {
-          filterSettings: {
-            image: {
-              bidders: '*',
-              filter: 'include'
-            }
-          }
-        }
-      });
       const syncs = spec.getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent);
       values['consent'] = consentString;
       values['usp'] = uspConsent;
       expect(syncs).to.be.an('array').and.to.have.length(1);
       expect(syncs[0].type).to.equal('image');
       expect(syncs[0].url).to.equal('https://matching.kubient.net/match/sp?' + encodeQueryData(values));
+    });
+    it('should not register a sync when core does not enable pixel syncs for kubient', function () {
+      const syncs = spec.getUserSyncs({ pixelEnabled: false }, null, { consentString: consentString }, null);
+      expect(syncs).to.be.an('array').and.to.have.length(0);
+    });
+    it('should follow the syncOptions from core rather than reading the userSync config', function () {
+      // an exclude list that doesn't name kubient allows its image syncs; core reflects that in syncOptions
+      config.setConfig({ userSync: { filterSettings: { image: { bidders: ['otherBidder'], filter: 'exclude' } } } });
+      const syncs = spec.getUserSyncs({ pixelEnabled: true }, null, { consentString: consentString }, null);
+      expect(syncs).to.be.an('array').and.to.have.length(1);
+      expect(syncs[0].type).to.equal('image');
     });
   });
 });

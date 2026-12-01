@@ -540,6 +540,26 @@ describe('Adkernel adapter', function () {
       expect(bidRequests).to.have.length(1);
       expect(bidRequests[0]).to.not.have.property('ext');
     });
+
+    it('should treat a bidder list without a filter as an include list, as core does', function() {
+      config.setConfig({
+        userSync: {
+          syncEnabled: true,
+          filterSettings: {
+            image: {
+              bidders: '*',
+              filter: 'include'
+            },
+            iframe: {
+              bidders: ['adkernel']
+            }
+          }
+        }
+      });
+      const [, bidRequests] = buildRequest([UNIT_BANNER]);
+      expect(bidRequests).to.have.length(1);
+      expect(bidRequests[0].ext).to.have.property('adk_usersync', 1);
+    });
   });
 
   describe('responses processing', function () {
