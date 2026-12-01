@@ -6,6 +6,7 @@ import sinon from 'sinon';
 import adapterManager from 'src/adapterManager.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
+import { AuctionIndex } from 'src/auctionIndex.js';
 import 'modules/nexx360BidAdapter.js';
 
 const events = require('src/events');
@@ -430,6 +431,60 @@ describe('Nexx360 Analytics Adapter', function () {
     expect(posts[1].length).to.equal(1);
     expect(posts[1][0].eventType).to.equal('bidResponse');
     expect(posts[1][0].timeToRespond).to.equal(1010);
+  });
+
+  describe('late flag on bidResponse', function () {
+    // A bidResponse emitted once its auction has completed (the auction timed out before the
+    // bid was added) is flagged late: true; one emitted while the auction runs carries no flag.
+    let indexStub;
+    function stubAuctionStatus(auctionId, status) {
+      indexStub = sinon.stub(auctionManager, 'index').get(() => new AuctionIndex(() => [{
+        getAuctionId: () => auctionId,
+        getAuctionStatus: () => status,
+        getBidRequests: () => [],
+        getAdUnits: () => [],
+      }]));
+    }
+    const response = (auctionId) => ({
+      auctionId, bidderCode: 'ttd', adUnitCode: 'd', cpm: 1, currency: 'USD', requestId: 'r', timeToRespond: 815,
+    });
+
+    afterEach(function () {
+      indexStub.restore();
+    });
+
+    it('flags a bidResponse emitted after its auction completed', function () {
+      const auctionId = 'auction-timed-out';
+      stubAuctionStatus(auctionId, 'completed');
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, { auctionId, timeout: 800, adUnits: [] });
+      endAuction(auctionId);
+      events.emit(EVENTS.BID_RESPONSE, response(auctionId));
+
+      const late = eventPosts()[1][0];
+      expect(late.eventType).to.equal('bidResponse');
+      expect(late.late).to.equal(true);
+      expect(late.timeToRespond).to.equal(815);
+    });
+
+    it('does not flag a bidResponse emitted while its auction is in progress', function () {
+      const auctionId = 'auction-running';
+      stubAuctionStatus(auctionId, 'inProgress');
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, { auctionId, timeout: 800, adUnits: [] });
+      events.emit(EVENTS.BID_RESPONSE, response(auctionId));
+      endAuction(auctionId);
+
+      const inTime = eventPosts()[0].find((e) => e.eventType === 'bidResponse');
+      expect(inTime).to.not.have.property('late');
+    });
+
+    it('does not flag a bidResponse of an auction Prebid no longer knows', function () {
+      stubAuctionStatus('another-auction', 'completed');
+      enable();
+      events.emit(EVENTS.BID_RESPONSE, response('unknown-auction'));
+      expect(eventPosts()[0][0]).to.not.have.property('late');
+    });
   });
 
   it('does not drop auctions (every auction produces output)', function () {

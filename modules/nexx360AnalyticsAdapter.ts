@@ -4,6 +4,7 @@ import { type AnalyticsConfig } from '../libraries/analyticsAdapter/AnalyticsAda
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { auctionManager } from '../src/auctionManager.js';
+import { AUCTION_COMPLETED } from '../src/auction.js';
 import { logInfo, logError } from '../src/utils.js';
 import { Nexx360ImpressionAuction, Nexx360ServerAuction } from '../libraries/nexx360Utils/types.js';
 
@@ -301,6 +302,8 @@ interface BidResponseEvent extends BaseBidImpressionEvent {
   requestId: string;
   timeToRespond: number;
   statusMessage: string;
+  /** Set when the bid reached the auction after it completed, i.e. too late to compete */
+  late?: true;
 }
 
 interface BidWonEvent extends BaseBidImpressionEvent {
@@ -530,6 +533,11 @@ function buildBidRequestedEvent(args: BidRequestedArgs): BidRequestedEvent {
   return event;
 }
 
+/** True when Prebid emits a bid response after its auction completed (e.g. once it timed out). */
+function isLateBidResponse(auctionId: string): boolean {
+  return auctionManager.index.getAuction({ auctionId })?.getAuctionStatus() === AUCTION_COMPLETED;
+}
+
 function buildBidResponseEvent(args: BidResponseArgs): BidResponseEvent {
   return {
     ...createBidImpressionEvent({
@@ -548,6 +556,7 @@ function buildBidResponseEvent(args: BidResponseArgs): BidResponseEvent {
     }),
     timeToRespond: args.timeToRespond,
     statusMessage: args.statusMessage,
+    ...(isLateBidResponse(args.auctionId) && { late: true }),
   } as BidResponseEvent;
 }
 
