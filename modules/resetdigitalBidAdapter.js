@@ -4,13 +4,18 @@ import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 
+/**
+ * @typedef {import('./resetdigitalBidAdapter.d.ts').ResetdigitalBidParams} ResetdigitalBidParams
+ */
+
 const BIDDER_CODE = 'resetdigital';
-const GVLID = 1162;
 const CURRENCY = 'USD';
+const ENDPOINT_URL = 'https://adsreq.resetdigital.co/HB';
+const ACP_ID = 3163; // Google Additional Consent provider ID (Reset Digital Europe Ltd)
 
 export const spec = {
   code: BIDDER_CODE,
-  gvlid: GVLID,
+  acpId: ACP_ID,
   supportedMediaTypes: ['banner', 'video'],
   isBidRequestValid: function (bid) {
     return !!(bid.params.pubId || bid.params.zoneId);
@@ -178,7 +183,7 @@ export const spec = {
     }
 
     const params = validBidRequests[0].params;
-    const url = params.endpoint ? params.endpoint : '//ads.resetsrv.com';
+    const url = params.endpoint ? params.endpoint : ENDPOINT_URL;
     return {
       method: 'POST',
       url: url,
