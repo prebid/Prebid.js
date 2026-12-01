@@ -6,9 +6,6 @@ import { createEidsArray } from 'modules/userId/eids.js';
 
 import { spec as adapter } from 'modules/viouslyBidAdapter';
 
-import sinon from 'sinon';
-import { config } from 'src/config.js';
-
 const CURRENCY = 'EUR';
 const TTL = 60;
 const HTTP_METHOD = 'POST';
@@ -170,12 +167,7 @@ describe('ViouslyAdapter', function () {
         expect(adapter.buildRequests([VALID_BID_VIDEO], bidderRequest)).to.deep.equal(requests);
       });
 
-      it('should return the right formatted request with the referer info from config', function() {
-        /** Mock the config.getConfig method */
-        sinon.stub(config, 'getConfig')
-          .withArgs('pageUrl')
-          .returns('https://www.example.com/page');
-
+      it('should take the page from refererInfo, which carries the publisher pageUrl setting', function() {
         const requests = mergeDeep(deepClone(VALID_REQUEST_VIDEO), {
           data: {
             domain: 'www.example.com',
@@ -183,9 +175,7 @@ describe('ViouslyAdapter', function () {
           }
         });
 
-        expect(adapter.buildRequests([VALID_BID_VIDEO])).to.deep.equal(requests);
-
-        config.getConfig.restore();
+        expect(adapter.buildRequests([VALID_BID_VIDEO], { refererInfo: { page: 'https://www.example.com/page' } })).to.deep.equal(requests);
       });
 
       it('should return the right formatted request with GDPR Consent info', function() {

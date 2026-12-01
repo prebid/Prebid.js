@@ -499,7 +499,7 @@ function buildRegs(bidderRequest) {
   const regs = {};
 
   // COPPA
-  if (config.getConfig("coppa") === true) {
+  if (bidderRequest?.ortb2?.regs?.coppa === 1) {
     regs.coppa = 1;
   }
 

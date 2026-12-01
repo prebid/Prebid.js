@@ -1,6 +1,5 @@
 import { deepAccess, logError, parseUrl, parseSizesInput, triggerPixel } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 
 /**
@@ -99,13 +98,8 @@ export const spec = {
       payload.pid = validBidRequests[0].params.pid;
     }
 
-    // Referer Info
-    if (config.getConfig('pageUrl')) {
-      const parsedUrl = parseUrl(config.getConfig('pageUrl'));
-
-      payload.domain = parsedUrl.hostname;
-      payload.page_domain = config.getConfig('pageUrl');
-    } else if (bidderRequest && bidderRequest.refererInfo) {
+    // Referer Info: refererInfo.page is the publisher's pageUrl setting when there is one
+    if (bidderRequest && bidderRequest.refererInfo) {
       const parsedUrl = parseUrl(bidderRequest.refererInfo.page);
 
       payload.domain = parsedUrl.hostname;
