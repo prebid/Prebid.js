@@ -108,6 +108,11 @@ describe('InsticatorBidAdapter', function () {
     it('should return a bidder code of insticator', function () {
       expect(spec.code).to.equal('insticator');
     });
+
+    it('should not write defaults into the global config', function () {
+      config.resetConfig();
+      expect(config.getConfig('insticator')).to.be.undefined;
+    });
   });
 
   describe('inherited functions', function () {

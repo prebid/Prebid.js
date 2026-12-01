@@ -87,13 +87,6 @@ const ORTB_SITE_FIRST_PARTY_DATA = {
 
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 
-config.setDefaults({
-  insticator: {
-    endpointUrl: ENDPOINT,
-    bidTTL: BID_TTL,
-  },
-});
-
 function getUserId() {
   let uid;
 
