@@ -88,14 +88,19 @@ export const spec = {
       const bidParams = bid.params;
       const params = {
         spot: bidParams.spot,
-        // TODO: are these the right refererInfo values - does the fallback make sense here?
-        url: bidderRequest.refererInfo.page || window.location.href,
-        referrer: bidderRequest.refererInfo.ref,
         bid_id: bid.bidId,
-        transaction_id: bid.ortb2Imp?.ext?.tid,
         media_types: convertMediaTypes(bid),
+        transaction_id: bid.ortb2Imp?.ext?.tid || 0,
         cbt: createCBT()
       };
+
+      if (bidderRequest.refererInfo.page) {
+        params['url'] = bidderRequest.refererInfo.page;
+      }
+
+      if (bidderRequest.refererInfo.ref) {
+        params['referrer'] = bidderRequest.refererInfo.ref;
+      }
 
       if (bidParams.url) {
         params['url_macro'] = bidParams.url.replace(EXT_URL_STRING, '');
