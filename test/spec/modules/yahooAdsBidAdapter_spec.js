@@ -2507,6 +2507,18 @@ describe('Yahoo Advertising Bid Adapter:', () => {
       expect(data).to.not.have.property('app');
     });
 
+    it('should send a site request without app when only app content data is provided', () => {
+      const ortb2 = {
+        app: {
+          content: { data: [{ name: 'provider-a', segment: [{ id: '1' }] }] }
+        }
+      };
+      const { validBidRequests, bidderRequest } = generateBuildRequestMock({ ortb2 });
+      const data = spec.buildRequests(validBidRequests, bidderRequest)[0].data;
+      expect(data.site.page).to.equal(bidderRequest.refererInfo.page);
+      expect(data).to.not.have.property('app');
+    });
+
     [true, undefined].forEach(singleRequestMode => {
       it(`should return no requests when every bid is filtered out by mode (singleRequestMode: ${singleRequestMode})`, () => {
         config.setConfig({ yahooAds: { singleRequestMode } });

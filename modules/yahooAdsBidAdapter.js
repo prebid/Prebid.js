@@ -477,8 +477,6 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
   const siteContentObject = deepAccess(siteObject, 'content') || undefined;
   const sitePublisherObject = deepAccess(siteObject, 'publisher') || undefined;
   const siteContentDataArray = deepAccess(siteObject, 'content.data') || undefined;
-  const appContentObject = deepAccess(ortb2Object, 'app.content') || undefined;
-  const appContentDataArray = deepAccess(ortb2Object, 'app.content.data') || undefined;
   const userObject = deepAccess(ortb2Object, 'user') || undefined;
 
   if (siteObject && isPlainObject(siteObject)) {
@@ -552,25 +550,8 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
     };
   };
 
-  if (appContentObject && isPlainObject(appContentObject) && !outBoundBidRequest.site) {
-    if (appContentDataArray && isArray(appContentDataArray)) {
-      outBoundBidRequest.app = outBoundBidRequest.app || {};
-      outBoundBidRequest.app.content = outBoundBidRequest.app.content || {};
-      if (!isArray(outBoundBidRequest.app.content.data)) {
-        outBoundBidRequest.app.content.data = [];
-      }
-      appContentDataArray.forEach(dataObject => {
-        let newDataObject = {};
-        const allowedContentDataStringKeys = ['id', 'name'];
-        const allowedContentDataArrayKeys = ['segment'];
-        const allowedContentDataObjectKeys = ['ext'];
-        newDataObject = validateAppendObject('string', allowedContentDataStringKeys, dataObject, newDataObject);
-        newDataObject = validateAppendObject('array', allowedContentDataArrayKeys, dataObject, newDataObject);
-        newDataObject = validateAppendObject('object', allowedContentDataObjectKeys, dataObject, newDataObject);
-        outBoundBidRequest.app.content.data.push(newDataObject);
-      });
-    };
-  };
+  // ortb2.app is not forwarded: generateOpenRtbObject always builds a site request, and OpenRTB
+  // allows site or app, not both. Supporting app inventory would mean building `app` instead of `site`.
 
   if (userObject && isPlainObject(userObject)) {
     const allowedUserStrings = ['id', 'buyeruid', 'gender', 'keywords', 'customdata'];
