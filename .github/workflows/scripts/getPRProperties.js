@@ -4,6 +4,13 @@ const { coreFileMatcher } = require('./coreFiles.js');
 
 const isCoreFile = coreFileMatcher();
 
+// a bid adapter's entry point: modules/<name>BidAdapter.js or .ts (shared code under libraries/ doesn't count)
+const BID_ADAPTER_FILE = /^modules\/[^/]+BidAdapter\.(js|ts)$/;
+
+function isNewBidAdapter({ filename, status }) {
+  return status === 'added' && BID_ADAPTER_FILE.test(filename);
+}
+
 async function isPrebidMember(ghHandle) {
   const client = new AWS.S3({region: 'us-east-2'});
   const res = await client.getObject({
@@ -22,6 +29,7 @@ async function getPRProperties({github, context, prNo, reviewerTeam, engTeam, au
       owner: context.repo.owner,
       repo: context.repo.repo,
       prNo,
+      per_page: 100,
     }),
     request('GET /repos/{owner}/{repo}/pulls/{prNo}', {
       owner: context.repo.owner,
@@ -42,6 +50,7 @@ async function getPRProperties({github, context, prNo, reviewerTeam, engTeam, au
   prebidEngineers = prebidEngineers.data.map(datum=> datum.login);
   authorizedReviewers = authorizedReviewers.data.map(datum=> datum.login);
   let isCoreChange = false;
+  const addsBidAdapter = files.data.some(isNewBidAdapter);
   files = files.data.map(datum => datum.filename).map(file => {
     const core = isCoreFile(file);
     if (core) isCoreChange = true;
@@ -90,6 +99,7 @@ async function getPRProperties({github, context, prNo, reviewerTeam, engTeam, au
       isPrebidMember: await isPrebidMember(author)
     },
     isCoreChange,
+    addsBidAdapter,
     files,
     prebidReviewers,
     prebidEngineers,
