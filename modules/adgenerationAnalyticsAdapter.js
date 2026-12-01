@@ -2,7 +2,7 @@ import { logInfo, logError, logWarn, runBackgroundTask } from '../src/utils.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager, { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
-import { ajax } from '../src/ajax.js';
+import { ajax, fetch } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
@@ -41,7 +41,7 @@ const {
 const LOG_PREFIX = `${PROVIDER_CODE} analytics: `;
 
 /** Exported for tests. */
-export const dep = { ajax, runBackgroundTask };
+export const dep = { fetch, runBackgroundTask };
 
 /** Exported for tests. */
 export const locals = {
@@ -456,15 +456,17 @@ export function buildSendUrl(endpoint, now = Date.now()) {
 }
 
 /**
- * JSON sent as text/plain to avoid a CORS preflight. Not sendBeacon, which always sends cookies;
- * keepalive still lets the request outlive the page.
+ * Like sendBeacon, but without cookies: a no-cors keepalive fetch, so the request outlives the page and
+ * the response, which nothing reads, needs no CORS headers. JSON goes as text/plain, allowed in no-cors.
  */
 function send(payload) {
-  dep.ajax(buildSendUrl(locals.endpoint), null, JSON.stringify(payload), {
-    contentType: 'text/plain',
+  dep.fetch(buildSendUrl(locals.endpoint), {
     method: 'POST',
+    mode: 'no-cors',
     keepalive: true,
-  });
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
   logInfo(`${LOG_PREFIX}report sent`, payload);
 }
 

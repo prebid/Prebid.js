@@ -113,7 +113,7 @@ describe('ADG Analytics Adapter', () => {
   }
 
   function sentBodies() {
-    return sendStub.getCalls().map((call) => JSON.parse(call.args[2]));
+    return sendStub.getCalls().map((call) => JSON.parse(call.args[1].body));
   }
 
   function sentEvents() {
@@ -132,7 +132,7 @@ describe('ADG Analytics Adapter', () => {
     sandbox = sinon.createSandbox();
     clock = sandbox.useFakeTimers();
     sandbox.stub(events, 'getEvents').returns([]);
-    sendStub = sandbox.stub(dep, 'ajax');
+    sendStub = sandbox.stub(dep, 'fetch').resolves();
     runBackgroundTaskStub = sandbox.stub(dep, 'runBackgroundTask').callsFake((task) => task());
     sandbox.stub(gdprDataHandler, 'getConsentData').returns(null);
     sandbox.stub(uspDataHandler, 'getConsentData').returns(null);
@@ -416,9 +416,9 @@ describe('ADG Analytics Adapter', () => {
       clock.tick(BATCH_DELAY);
 
       expect(sendStub.calledOnce).to.be.true;
-      const [url, , body, options] = sendStub.getCall(0).args;
+      const [url, { body, ...init }] = sendStub.getCall(0).args;
       expect(url).to.equal(`${ENDPOINT}?t=${Date.now()}`);
-      expect(options).to.deep.equal({ contentType: 'text/plain', method: 'POST', keepalive: true });
+      expect(init).to.deep.equal({ method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain' } });
 
       const payload = JSON.parse(body);
       expect(payload.v).to.equal(1);
@@ -759,7 +759,7 @@ describe('ADG Analytics Adapter', () => {
       expect(sendStub.calledTwice).to.be.true;
       expect(sentBodies()[1].events).to.have.lengthOf(1);
       sendStub.getCalls().forEach((call) => {
-        expect(new TextEncoder().encode(call.args[2]).length).to.be.below(60 * 1024);
+        expect(new TextEncoder().encode(call.args[1].body).length).to.be.below(60 * 1024);
       });
     });
 
@@ -889,7 +889,7 @@ describe('ADG Analytics Adapter', () => {
   });
 
   describe('transport', () => {
-    it('sends with ajax, not with sendBeacon, which always sends cookies', () => {
+    it('sends with a no-cors fetch, not with sendBeacon, which always sends cookies', () => {
       const sendBeaconStub = sandbox.stub(navigator, 'sendBeacon').returns(true);
       sendStub.callThrough();
       enable();
