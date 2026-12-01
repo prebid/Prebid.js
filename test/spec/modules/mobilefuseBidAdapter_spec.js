@@ -1,7 +1,6 @@
 import * as utils from '../../../src/utils.js';
 import { expect } from 'chai';
 import { spec } from 'modules/mobilefuseBidAdapter.js';
-import { config } from '../../../src/config.js';
 import { userSync } from '../../../src/userSync.js';
 
 const bidRequest = {
@@ -99,9 +98,7 @@ describe('mobilefuseBidAdapter', function () {
     });
 
     it('the ifsync flag should be false for user-sync iframe disabled', function () {
-      sandbox.stub(config, 'getConfig')
-        .withArgs('userSync')
-        .returns({ syncEnabled: true });
+      sandbox.stub(userSync, 'isSyncEnabled').returns(true);
 
       sandbox.stub(userSync, 'canBidderRegisterSync')
         .withArgs('iframe', 'mobilefuse')
@@ -112,10 +109,16 @@ describe('mobilefuseBidAdapter', function () {
       expect(ext.ifsync).to.equal(false);
     });
 
+    it('the ifsync flag should be false when user syncs are disabled', function () {
+      sandbox.stub(userSync, 'isSyncEnabled').returns(false);
+      sandbox.stub(userSync, 'canBidderRegisterSync').returns(true);
+
+      const request = spec.buildRequests([bidRequest], bidderRequest);
+      expect(request.data.ext.prebid.mobilefuse.ifsync).to.equal(false);
+    });
+
     it('the ifsync flag should be true for user-sync iframe enabled', function () {
-      sandbox.stub(config, 'getConfig')
-        .withArgs('userSync')
-        .returns({ syncEnabled: true });
+      sandbox.stub(userSync, 'isSyncEnabled').returns(true);
 
       sandbox.stub(userSync, 'canBidderRegisterSync')
         .withArgs('iframe', 'mobilefuse')

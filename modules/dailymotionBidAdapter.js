@@ -2,7 +2,6 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { VIDEO } from '../src/mediaTypes.js';
 import { deepAccess } from '../src/utils.js';
-import { config } from '../src/config.js';
 import { userSync } from '../src/userSync.js';
 
 /**
@@ -146,9 +145,7 @@ function getVideoMetadata(bidRequest, bidderRequest) {
  * @return boolean True if user sync is enabled
  */
 function isUserSyncEnabled() {
-  const syncEnabled = deepAccess(config.getConfig('userSync'), 'syncEnabled');
-
-  if (!syncEnabled) return false;
+  if (!userSync.isSyncEnabled()) return false;
 
   const canSyncWithIframe = userSync.canBidderRegisterSync('iframe', 'dailymotion');
   const canSyncWithPixel = userSync.canBidderRegisterSync('image', 'dailymotion');

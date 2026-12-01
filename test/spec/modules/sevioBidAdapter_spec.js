@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/sevioBidAdapter.js';
 import { config } from 'src/config.js';
+import { userSync } from 'src/userSync.js';
 import * as utils from 'src/utils.js';
 import * as deviceInfo from 'libraries/fpdUtils/deviceInfo.js';
 import * as winDimensions from 'src/utils/winDimensions.js';
@@ -628,8 +629,7 @@ describe('sevioBidAdapter', function () {
     });
 
     it('turns syncs off without GPC when user syncs are disabled', function () {
-      sandbox.stub(config, 'getConfig').callThrough()
-        .withArgs('userSync.syncEnabled').returns(false);
+      sandbox.stub(userSync, 'isSyncEnabled').returns(false);
 
       const payload = spec.buildRequests(bidRequests, baseBidderRequest)[0].data;
 

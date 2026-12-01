@@ -4,6 +4,7 @@ import { registerBidder } from "../src/adapters/bidderFactory.js";
 import { parseDomain } from "../src/refererDetection.js";
 import { BANNER, NATIVE } from "../src/mediaTypes.js";
 import { config } from "../src/config.js";
+import { userSync } from "../src/userSync.js";
 import { getDomComplexity, getPageDescription, getPageTitle } from "../libraries/fpdUtils/pageInfo.js";
 import { getBrowserLanguage } from "../libraries/fpdUtils/deviceInfo.js";
 import * as converter from '../libraries/ortbConverter/converter.js';
@@ -256,7 +257,7 @@ export const spec = {
   },
 
   buildRequests: function (bidRequests, bidderRequest) {
-    const userSyncEnabled = config.getConfig("userSync.syncEnabled");
+    const userSyncEnabled = userSync.isSyncEnabled();
     const currencyConfig = config.getConfig('currency');
     const currency =
       currencyConfig?.adServerCurrency ||
