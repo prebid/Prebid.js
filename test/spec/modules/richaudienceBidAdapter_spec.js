@@ -1389,7 +1389,6 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(0);
     });
     it('syncs under an include list that names richaudience', function () {
-      // the list is an array of bidder codes; it used to be compared to the string 'richaudience' and so always blocked
       config.setConfig({
         'userSync': { filterSettings: { iframe: { bidders: ['richaudience'], filter: 'include' } } }
       });
