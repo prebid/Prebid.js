@@ -5,6 +5,10 @@ import { ajax } from '../src/ajax.js';
 import { compressDataWithGZip, isGzipCompressionSupported, logError, logInfo } from '../src/utils.js';
 import * as events from '../src/events.js';
 
+/**
+ * @typedef {import('./id5AnalyticsAdapter.d.ts').Id5AnalyticsAdapterOptions} Id5AnalyticsAdapterOptions
+ */
+
 const {
   AUCTION_END,
   TCF2_ENFORCEMENT,
@@ -100,6 +104,9 @@ const id5Analytics = Object.assign(buildAdapter({ analyticsType: 'endpoint' }), 
   random: () => Math.random(),
 });
 
+/**
+ * @param {{options?: Id5AnalyticsAdapterOptions}} config
+ */
 const ENABLE_FUNCTION = (config) => {
   const _this = id5Analytics;
   _this.options = (config && config.options) || {};
