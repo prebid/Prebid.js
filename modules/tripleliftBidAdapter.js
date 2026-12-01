@@ -313,7 +313,7 @@ function buildRequestUrl(bidRequests, bidderRequest) {
     url = tryAppendQueryString(url, 'us_privacy', bidderRequest.uspConsent);
   }
 
-  if (config.getConfig('coppa') === true) {
+  if (bidderRequest?.ortb2?.regs?.coppa === 1) {
     url = tryAppendQueryString(url, 'coppa', true);
   }
 
