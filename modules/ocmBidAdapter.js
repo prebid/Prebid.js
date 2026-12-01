@@ -3,7 +3,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { Renderer } from '../src/Renderer.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
-import { config } from '../src/config.js';
+import { userSync } from '../src/userSync.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 import { BID_RESPONSE } from '../src/pbjsORTB.js';
 import { deepSetValue, deepAccess, mergeDeep, getUniqueIdentifierStr, isPlainObject, isStr, logMessage, logWarn, logError, replaceMacros } from '../src/utils.js';
@@ -639,7 +639,7 @@ function toPbsSyncFilter(publisherSettings, type) {
  * @returns {Object} A PBS cookie_sync `filterSettings` object keyed by sync type
  */
 function buildSyncFilterSettings(syncOptions) {
-  const publisherSettings = config.getConfig('userSync.filterSettings');
+  const publisherSettings = userSync.getFilterSettings();
   const enabled = {
     [SYNC_TYPE_IFRAME]: !!syncOptions?.iframeEnabled,
     [SYNC_TYPE_IMAGE]: !!syncOptions?.pixelEnabled

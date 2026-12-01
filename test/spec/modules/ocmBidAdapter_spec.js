@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { spec } from 'modules/ocmBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import { userSync } from 'src/userSync.js';
 import { Renderer } from 'src/Renderer.js';
 import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_WIN, TRACKER_METHOD_IMG } from 'src/eventTrackers.js';
 // Side-effect import: registers the price-floors ORTB processors the adapter relies on through
@@ -1281,6 +1282,21 @@ describe('ocmBidAdapter', function () {
     });
 
     describe('filterSettings forwarding', function () {
+      it('reads the filters from core\'s userSync', function () {
+        const getFilterSettings = sinon.stub(userSync, 'getFilterSettings').returns({
+          iframe: { bidders: ['bidderA'], filter: 'exclude' }
+        });
+        try {
+          const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, syncResponses);
+          expect(forwardedFilterSettings(syncs[0].url)).to.deep.equal({
+            iframe: { bidders: ['bidderA'], filter: 'exclude' },
+            image: { bidders: '*', filter: 'exclude' }
+          });
+        } finally {
+          getFilterSettings.restore();
+        }
+      });
+
       // A sync type Prebid did not authorise for ocm has to be blocked explicitly: PBS treats an
       // absent per-type filter as "allowed for every bidder".
       it('blocks the sync type Prebid did not authorise', function () {
