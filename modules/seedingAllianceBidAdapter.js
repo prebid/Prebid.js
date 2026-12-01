@@ -7,6 +7,7 @@ import { generateUUID, deepSetValue, isEmpty, replaceAuctionPrice } from '../src
 import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 const GVL_ID = 371;
 const BIDDER_CODE = 'seedingAlliance';
@@ -26,7 +27,7 @@ const converter = ortbConverter({
     // set basic page, this might be updated later by adunit param
     deepSetValue(request, 'site.page', bidderRequest.refererInfo.page);
     deepSetValue(request, 'regs.ext.pb_ver', '$prebid.version$');
-    deepSetValue(request, 'cur', [config.getConfig('currency.adServerCurrency') || DEFAULT_CUR]);
+    deepSetValue(request, 'cur', [getCurrencyFromBidderRequest(bidderRequest) || DEFAULT_CUR]);
 
     // As this is client side, we get needed info from headers
     delete request.device;

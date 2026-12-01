@@ -346,7 +346,7 @@ describe('alkimiBidAdapter', function () {
           }
         };
 
-        sandbox.stub(config, 'getConfig').withArgs('currency').returns({ adServerCurrency: 'EUR' });
+        requestWithFloor.ortb2 = { ext: { prebid: { adServerCurrency: 'EUR' } } };
 
         const bidderRequest = spec.buildRequests([requestWithFloor], requestData);
 
