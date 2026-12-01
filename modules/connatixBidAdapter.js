@@ -6,7 +6,6 @@ import {
 import { getViewability, isViewabilityMeasurable } from '../libraries/percentInView/percentInView.js';
 
 import { ajax } from '../src/ajax.js';
-import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 import {
   deepSetValue,
@@ -447,7 +446,7 @@ export const spec = {
       return;
     }
     const requestTimeout = connatixBidRequestTimeout.timeout;
-    const timeout = isNumber(requestTimeout) ? requestTimeout : config.getConfig('bidderTimeout');
+    const timeout = isNumber(requestTimeout) ? requestTimeout : undefined;
     spec.triggerEvent({ type: 'Timeout', timeout, context });
   },
 
