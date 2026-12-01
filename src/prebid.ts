@@ -815,7 +815,7 @@ export const requestBids = (function() {
     const cbTimeout = timeout || config.getConfig('bidderTimeout');
     ({ included: adUnits, adUnitCodes } = filterAdUnits(adUnits, adUnitCodes));
     let ortb2Fragments = {
-      global: mergeDeep({}, config.getAnyConfig('ortb2') || {}, ortb2 || {}),
+      global: mergeDeep({}, config.getConfig('ortb2') || {}, ortb2 || {}),
       bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, bidderOrtb2(cfg)]).filter(([_, ortb2]) => ortb2 != null))
     };
     ortb2Fragments = normalizeFPD(ortb2Fragments);
@@ -1253,8 +1253,8 @@ if (FEATURES.VIDEO) {
   addApiMethod('markWinningBidAsUsed', markWinningBidAsUsed);
 }
 
-addApiMethod('getConfig', config.getAnyConfig);
-addApiMethod('readConfig', config.readAnyConfig);
+addApiMethod('getConfig', config.getConfig);
+addApiMethod('readConfig', config.readConfig);
 addApiMethod('mergeConfig', config.mergeConfig);
 addApiMethod('mergeBidderConfig', config.mergeBidderConfig);
 addApiMethod('setConfig', config.setConfig);

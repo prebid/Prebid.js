@@ -1696,6 +1696,10 @@ describe('gdpr enforcement', function () {
               entry = { modules: { [MODULE_TYPE_UID]: 123, [MODULE_TYPE_ANALYTICS]: 321 } };
               expect(getGvlid(MODULE_TYPE_ANALYTICS, MOCK_MODULE, fallbackFn)).to.equal(123);
             });
+            it('handles the prototype-free modules map the registry returns', () => {
+              entry = { modules: Object.assign(Object.create(null), { [MODULE_TYPE_BIDDER]: 123, [MODULE_TYPE_UID]: 321 }) };
+              expect(getGvlid(MODULE_TYPE_UID, MOCK_MODULE, fallbackFn)).to.equal(123);
+            });
           });
         });
       });

@@ -2036,7 +2036,7 @@ describe('Unit: Prebid Module', function () {
                 ortb2Fragments.global.value = 'new';
               });
               pbjs.requestBids({ ortb2: auctionFPD });
-              expect(configObj.getAnyConfig('ortb2').value).to.eql('old');
+              expect(configObj.getConfig('ortb2').value).to.eql('old');
             });
 
             it('that cannot alter bidder config', () => {
