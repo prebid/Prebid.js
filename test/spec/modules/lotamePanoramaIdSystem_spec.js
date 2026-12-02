@@ -1047,10 +1047,10 @@ describe('LotameId', function() {
     const PROFILE_ID = '4ec137245858469eb94a4e248f238694';
     const PANO_ID = 'ca22992567e3cd4d116a5899b88a55d0d857a23610db939ae6ac13ba2335d87a';
     const STORAGE = { name: 'panoramaId', type: 'cookie&html5', expires: 7 };
-    let logWarnStub;
+    let logInfoStub;
 
     beforeEach(function () {
-      logWarnStub = sandbox.stub(utils, 'logWarn');
+      logInfoStub = sandbox.stub(utils, 'logInfo');
       resetServerSetWarning();
     });
 
@@ -1120,12 +1120,12 @@ describe('LotameId', function() {
         expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
       });
 
-      it('should warn once per page that a server must renew _cc_id', function () {
+      it('should note once per page, at info level, that a server must renew _cc_id', function () {
         refresh(SERVER_SET);
         server.requests.length = 0;
         refresh(SERVER_SET);
-        sinon.assert.calledOnce(logWarnStub);
-        sinon.assert.calledWithMatch(logWarnStub, /serverSet.*_cc_id/);
+        sinon.assert.calledOnce(logInfoStub);
+        sinon.assert.calledWithMatch(logInfoStub, /serverSet.*_cc_id/);
       });
 
       it('should still clear the cookies on opt out', function () {
@@ -1145,7 +1145,7 @@ describe('LotameId', function() {
         refresh(storageConfig);
         expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
         expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
-        sinon.assert.notCalled(logWarnStub);
+        sinon.assert.notCalled(logInfoStub);
       });
     });
   });

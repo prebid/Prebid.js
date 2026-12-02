@@ -8,7 +8,7 @@ import {
   timestamp,
   isStr,
   logError,
-  logWarn,
+  logInfo,
   isBoolean,
   buildUrl,
   isEmpty,
@@ -323,7 +323,7 @@ export const lotamePanoramaIdSubmodule = {
     const storageConfig = { ...defaultStorageConfig, ...config.storage };
     if (storageConfig.serverSet === true && !serverSetWarned) {
       serverSetWarned = true;
-      logWarn(`${MODULE_NAME}: storage.serverSet is enabled, so unchanged ${KEY_PROFILE} and ${KEY_ID} cookies are not rewritten from script. Only use it if a first-party server re-sets the ${KEY_PROFILE} cookie on your domain; otherwise Safari expires it within 7 days. See https://github.com/prebid/Prebid.js/blob/master/modules/lotamePanoramaIdSystem.md`);
+      logInfo(`${MODULE_NAME}: storage.serverSet is on; a first-party server must renew ${KEY_PROFILE} (see the module docs).`);
     }
     const localCache = getLotameLocalCache(clientId, storageConfig);
 
