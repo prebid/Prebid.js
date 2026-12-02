@@ -70,6 +70,15 @@ describe('Tunnl bid adapter', () => {
         expect(spec.isBidRequestValid(makeBidRequest({ params }))).to.be.false;
       });
     });
+
+    it('rejects an audio only ad unit', () => {
+      expect(spec.isBidRequestValid(makeBidRequest({ mediaTypes: { audio: { mimes: ['audio/mp4'] } } }))).to.be.false;
+    });
+
+    it('accepts an ad unit that has audio next to a supported media type', () => {
+      const bid = makeBidRequest({ mediaTypes: { banner: { sizes: [[300, 250]] }, audio: { mimes: ['audio/mp4'] } } });
+      expect(spec.isBidRequestValid(bid)).to.be.true;
+    });
   });
 
   describe('buildRequests', () => {
@@ -168,6 +177,16 @@ describe('Tunnl bid adapter', () => {
       const imp = buildSingle([bid]).data.imp[0];
       expect(imp.native).to.exist;
       expect(JSON.parse(imp.native.request).assets[0].title.len).to.equal(80);
+    });
+
+    it('does not send audio, from mediaTypes or ortb2Imp', () => {
+      const bid = makeBidRequest({
+        mediaTypes: { banner: { sizes: [[300, 250]] }, audio: { mimes: ['audio/mp4'], minduration: 5 } },
+        ortb2Imp: { audio: { maxduration: 30 } }
+      });
+      const imp = buildSingle([bid]).data.imp[0];
+      expect(imp.audio).to.be.undefined;
+      expect(imp.banner).to.exist;
     });
 
     it('downgrades the request to OpenRTB 2.5', () => {
@@ -351,6 +370,15 @@ describe('Tunnl bid adapter', () => {
         seatbid: [{ bid: [{ id: 'b1', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'cr1', w: 300, h: 250, mtype: 1 }] }]
       });
       expect(bids[0].currency).to.equal('EUR');
+    });
+
+    it('attributes an untyped bid on a banner and audio ad unit to banner', () => {
+      const bidRequest = makeBidRequest({ mediaTypes: { banner: { sizes: [[300, 250]] }, audio: { mimes: ['audio/mp4'] } } });
+      const bids = respond([bidRequest], {
+        id: 'resp',
+        seatbid: [{ bid: [{ id: 'b1', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'cr1', w: 300, h: 250 }] }]
+      });
+      expect(bids.map(bid => bid.mediaType)).to.deep.equal(['banner']);
     });
 
     it('drops audio bids and ambiguous multi format bids, keeping the rest', () => {

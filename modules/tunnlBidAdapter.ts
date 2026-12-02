@@ -140,6 +140,8 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     const imp = buildImp(bidRequest, context);
     // where Prebid Server sends it, and where the endpoint reads it
     deepSetValue(imp, 'ext.bidder.sid', bidRequest.params.sid);
+    // core forwards audio to every bidder, and the converter fills it from mediaTypes and ortb2Imp
+    delete imp.audio;
     return imp;
   },
 
@@ -166,6 +168,11 @@ const isBidRequestValid: BidderSpec<typeof BIDDER_CODE>['isBidRequestValid'] = (
   const sid = bid?.params?.sid;
   if (typeof sid !== 'string' || sid.trim() === '') {
     logWarn(`${BIDDER_CODE}: params.sid must be a non-empty string`, bid?.params);
+    return false;
+  }
+  const mediaTypes = bid.mediaTypes;
+  if (!mediaTypes?.banner && !mediaTypes?.video && !mediaTypes?.native) {
+    logWarn(`${BIDDER_CODE}: ad unit has no banner, video or native media type`, bid.adUnitCode);
     return false;
   }
   return true;
