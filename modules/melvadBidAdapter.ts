@@ -100,8 +100,9 @@ export function getEndpoint(bid: { params?: Partial<MelvadBidParams> } | undefin
 }
 
 /**
- * Whether a native adm is a Native 1.2 response with assets, as the converter needs it: a JSON string (the contract)
- * or an object. The converter would throw on another one and log an error; the adapter skips the bid instead.
+ * Whether a native adm is a Native 1.2 response with assets: a JSON string (the contract) or an object. This mirrors
+ * the check of libraries/ortbConverter/processors/native, which throws (and logs an error) on another one; the
+ * adapter skips the bid with a warning instead.
  */
 function isNativeMarkup(adm: unknown): boolean {
   let markup = adm;
@@ -112,7 +113,7 @@ function isNativeMarkup(adm: unknown): boolean {
       return false;
     }
   }
-  return isPlainObject(markup) && Array.isArray((markup as { assets?: unknown }).assets);
+  return isPlainObject(markup) && Array.isArray((markup as Record<string, unknown>).assets);
 }
 
 /** a malformed or unexpected bid of the SSP is skipped alone: the other bids of the response are kept */
@@ -162,11 +163,16 @@ const converter = ortbConverter({
     if (!(bid.exp > 0)) {
       return skipBid(bid, 'no exp');
     }
+    // not isStr: the native markup may come as an object, its shape is checked below
     if (bid.adm == null || bid.adm === '') {
       return skipBid(bid, 'no adm');
     }
-    if (mediaType === NATIVE ? !isNativeMarkup(bid.adm) : !isStr(bid.adm)) {
-      return skipBid(bid, mediaType === NATIVE ? 'invalid native markup' : 'adm is not a string');
+    if (mediaType === NATIVE) {
+      if (!isNativeMarkup(bid.adm)) {
+        return skipBid(bid, 'invalid native markup');
+      }
+    } else if (!isStr(bid.adm)) {
+      return skipBid(bid, 'adm is not a string');
     }
     context.mediaType = mediaType;
     // our links are called by the adapter with the price macros filled: the converter must not plant nurl as a
