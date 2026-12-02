@@ -369,6 +369,44 @@ describe('Tunnl bid adapter', () => {
       });
     }
 
+    if (FEATURES.VIDEO) {
+      const videoBidRequest = () => makeBidRequest({
+        mediaTypes: { video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }
+      });
+
+      it('keeps the win notice nurl out of vastUrl when the VAST is inline', () => {
+        const bids = respond([videoBidRequest()], {
+          id: 'resp',
+          seatbid: [{
+            bid: [{
+              id: 'b1',
+              impid: 'bid-1',
+              price: 2.5,
+              adm: '<VAST version="3.0"><Impression>https://t.example.com/i?p=${AUCTION_PRICE}</Impression></VAST>',
+              nurl: 'https://t.example.com/win?p=${AUCTION_PRICE}',
+              crid: 'cr1',
+              w: 640,
+              h: 480,
+              mtype: 2
+            }]
+          }]
+        });
+        expect(bids[0].vastUrl).to.be.undefined;
+        expect(bids[0].vastXml).to.equal('<VAST version="3.0"><Impression>https://t.example.com/i?p=2.5</Impression></VAST>');
+      });
+
+      it('uses nurl as the VAST location when there is no inline VAST', () => {
+        const bids = respond([videoBidRequest()], {
+          id: 'resp',
+          seatbid: [{
+            bid: [{ id: 'b1', impid: 'bid-1', price: 2.5, nurl: 'https://t.example.com/vast?p=${AUCTION_PRICE}', crid: 'cr1', w: 640, h: 480, mtype: 2 }]
+          }]
+        });
+        expect(bids[0].vastXml).to.be.undefined;
+        expect(bids[0].vastUrl).to.equal('https://t.example.com/vast?p=2.5');
+      });
+    }
+
     it('uses the response currency', () => {
       const bids = respond([makeBidRequest()], {
         id: 'resp',

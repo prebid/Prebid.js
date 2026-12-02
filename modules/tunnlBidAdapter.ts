@@ -6,7 +6,7 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import type { MediaType } from '../src/mediaTypes.ts';
 import type { BidResponse } from '../src/bidfactory.ts';
 import type { ORTBImp } from '../src/types/ortb/request.d.ts';
-import { deepSetValue, logWarn } from '../src/utils.js';
+import { deepSetValue, logWarn, replaceAuctionPrice } from '../src/utils.js';
 
 const BIDDER_CODE = 'tunnl';
 const GVLID = 540;
@@ -160,7 +160,17 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
       return undefined;
     }
     context.mediaType = mediaType;
-    return buildBidResponse(bid, context);
+    const bidResponse = buildBidResponse(bid, context) as any;
+    if (bidResponse.mediaType === VIDEO) {
+      if (bidResponse.vastXml) {
+        // with inline VAST, nurl is a win notice rather than the VAST location
+        delete bidResponse.vastUrl;
+        bidResponse.vastXml = replaceAuctionPrice(bidResponse.vastXml, bid.price);
+      } else if (bidResponse.vastUrl) {
+        bidResponse.vastUrl = replaceAuctionPrice(bidResponse.vastUrl, bid.price);
+      }
+    }
+    return bidResponse;
   }
 });
 
