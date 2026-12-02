@@ -581,7 +581,8 @@ describe('IntentIQ tests', function () {
       expect(server.requests.length).to.equal(1);
       expect(server.requests[0].url).to.contain('at=39');
       expect(window[globalName].wsrvcll).to.be.true;
-      expect(window[globalName].partnerData.wsrvcll).to.be.true;
+      expect(window[globalName].partnerData).to.not.have.property('wsrvcll');
+      expect(JSON.parse(localStorage.getItem('_iiq_fdata_' + partner))).to.not.have.property('wsrvcll');
     });
 
     it('should keep wsrvcll true when getId is called again on the same page without a new VR request', async function () {
@@ -593,24 +594,25 @@ describe('IntentIQ tests', function () {
         responseHeader,
         JSON.stringify({ ...testResponseWithValues, cttl: 9999999 })
       );
-      expect(window[globalName].partnerData.wsrvcll, 'wsrvcll after first VR request').to.be.true;
+      expect(window[globalName].wsrvcll, 'wsrvcll after first VR request').to.be.true;
 
       // Second getId on the same page (e.g. pbjs.refreshUserIds()): cttl is still valid, so no VR request
       const secondResult = intentIqIdSubmodule.getId(defaultConfigParams);
       await waitForClientHints();
       expect(secondResult.callback).to.be.undefined;
       expect(server.requests.length).to.equal(1);
-      expect(window[globalName].partnerData.wsrvcll, 'wsrvcll after second getId').to.be.true;
+      expect(window[globalName].wsrvcll, 'wsrvcll after second getId').to.be.true;
     });
 
-    it('should set wsrvcll to false on a new page without VR request even if LS has wsrvcll true from previous page load', function () {
+    it('should not take wsrvcll from LS on a new page without VR request, and should drop it from partnerData', function () {
       const now = Date.now();
       localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'test_pcid', pcidDate: now, sCal: now }));
       localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify({ ...testLSValueWithData, wsrvcll: true }));
       const returnedValue = intentIqIdSubmodule.getId(defaultConfigParams);
       expect(returnedValue.callback).to.be.undefined;
       expect(server.requests.length).to.equal(0);
-      expect(window[globalName].partnerData.wsrvcll).to.be.false;
+      expect(window[globalName]).to.not.have.property('wsrvcll');
+      expect(window[globalName].partnerData).to.not.have.property('wsrvcll');
     });
   });
 
@@ -1150,9 +1152,11 @@ describe('IntentIQ tests', function () {
       localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify(FPD));
       localStorage.setItem(partnerDataKey, JSON.stringify(strippedPartnerData));
 
-      intentIqIdSubmodule.getId(defaultConfigParams);
+      const result = intentIqIdSubmodule.getId(defaultConfigParams);
+      result?.callback?.(sinon.spy());
       await waitForClientHints();
 
+      expect(result?.callback, 'VR callback').to.be.undefined;
       expect(server.requests.length).to.equal(0);
     });
 

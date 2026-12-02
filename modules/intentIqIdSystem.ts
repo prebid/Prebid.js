@@ -557,7 +557,9 @@ export const intentIqIdSubmodule = {
 
     const allowedStorage: AllowedStorageType[] = defineStorageType((config as any).enabledStorageTypes);
     partnerData = tryParse(readData(PARTNER_DATA_KEY, allowedStorage) as string) || {};
-    delete partnerData.eidl; // eidl is runtime-only (global object); drop the stale value written by older versions
+    // runtime-only (global object); drop stale values written by older versions
+    delete partnerData.eidl;
+    delete partnerData.wsrvcll;
 
     let rrttStrtTime = 0;
     let shouldCallServer = false;
@@ -657,7 +659,6 @@ export const intentIqIdSubmodule = {
     if (typeof partnerData.callCount === 'number') callCount = partnerData.callCount;
     if (typeof partnerData.failCount === 'number') failCount = partnerData.failCount;
     if (typeof partnerData.noDataCounter === 'number') noDataCount = partnerData.noDataCounter;
-    partnerData.wsrvcll = (window as any)[globalName].wsrvcll === true;
 
     if (partnerData.data) {
       if (partnerData.data.length) { // encrypted data
@@ -896,8 +897,7 @@ export const intentIqIdSubmodule = {
         }
       };
 
-      (window as any)[globalName].wsrvcll = partnerData.wsrvcll = true;
-      storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+      (window as any)[globalName].wsrvcll = true;
       clearCountersAndStore(allowedStorage, partnerData);
 
       rrttStrtTime = Date.now();

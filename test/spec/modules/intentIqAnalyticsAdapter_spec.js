@@ -60,8 +60,8 @@ const defaultIdentityObject = {
     cttl: 43200000,
     date: Date.now(),
     profile: "profile",
-    wsrvcll: true,
   },
+  wsrvcll: true,
   clientHints: JSON.stringify({
     0: '"Chromium";v="142", "Google Chrome";v="142", "Not_A Brand";v="99"',
     1: "?0",

@@ -357,7 +357,7 @@ function receivePartnerData(): boolean | void {
       iiqAnalyticsAnalyticsAdapter.initOptions.eidl = (window as any)[identityGlobalName as string].eidl || -1;
       iiqAnalyticsAnalyticsAdapter.initOptions.clientType = partnerData.clientType || null;
       iiqAnalyticsAnalyticsAdapter.initOptions.siteId = partnerData.siteId || null;
-      iiqAnalyticsAnalyticsAdapter.initOptions.wsrvcll = partnerData.wsrvcll || false;
+      iiqAnalyticsAnalyticsAdapter.initOptions.wsrvcll = (window as any)[identityGlobalName as string].wsrvcll === true;
       iiqAnalyticsAnalyticsAdapter.initOptions.rrtt = (window as any)[identityGlobalName as string].rrtt;
       iiqAnalyticsAnalyticsAdapter.initOptions.eidt = (window as any)[identityGlobalName as string].eidt;
     }
