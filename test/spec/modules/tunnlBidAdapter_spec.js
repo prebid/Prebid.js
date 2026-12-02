@@ -153,31 +153,35 @@ describe('Tunnl bid adapter', () => {
       expect(request.data.imp[0].banner.format).to.deep.equal([{ w: 300, h: 250 }, { w: 728, h: 90 }]);
     });
 
-    it('builds video imps', () => {
-      const bid = makeBidRequest({
-        mediaTypes: {
-          video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'], protocols: [2, 3] }
-        }
-      });
-      const imp = buildSingle([bid]).data.imp[0];
-      expect(imp.video).to.include({ w: 640, h: 480 });
-      expect(imp.video.mimes).to.deep.equal(['video/mp4']);
-      expect(imp.banner).to.be.undefined;
-    });
-
-    it('builds native imps', () => {
-      const bid = makeBidRequest({
-        mediaTypes: {
-          native: {
-            ortb: { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] }
+    if (FEATURES.VIDEO) {
+      it('builds video imps', () => {
+        const bid = makeBidRequest({
+          mediaTypes: {
+            video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'], protocols: [2, 3] }
           }
-        },
-        nativeOrtbRequest: { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] }
+        });
+        const imp = buildSingle([bid]).data.imp[0];
+        expect(imp.video).to.include({ w: 640, h: 480 });
+        expect(imp.video.mimes).to.deep.equal(['video/mp4']);
+        expect(imp.banner).to.be.undefined;
       });
-      const imp = buildSingle([bid]).data.imp[0];
-      expect(imp.native).to.exist;
-      expect(JSON.parse(imp.native.request).assets[0].title.len).to.equal(80);
-    });
+    }
+
+    if (FEATURES.NATIVE) {
+      it('builds native imps', () => {
+        const bid = makeBidRequest({
+          mediaTypes: {
+            native: {
+              ortb: { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] }
+            }
+          },
+          nativeOrtbRequest: { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] }
+        });
+        const imp = buildSingle([bid]).data.imp[0];
+        expect(imp.native).to.exist;
+        expect(JSON.parse(imp.native.request).assets[0].title.len).to.equal(80);
+      });
+    }
 
     it('does not send audio, from mediaTypes or ortb2Imp', () => {
       const bid = makeBidRequest({
@@ -350,18 +354,20 @@ describe('Tunnl bid adapter', () => {
       expect(bids[0].meta.advertiserDomains).to.deep.equal(['advertiser.com']);
     });
 
-    it('builds a video bid from an OpenRTB 2.5 response without mtype', () => {
-      const bidRequest = makeBidRequest({
-        mediaTypes: { video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }
+    if (FEATURES.VIDEO) {
+      it('builds a video bid from an OpenRTB 2.5 response without mtype', () => {
+        const bidRequest = makeBidRequest({
+          mediaTypes: { video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }
+        });
+        const bids = respond([bidRequest], {
+          id: 'resp',
+          seatbid: [{ bid: [{ id: 'b1', impid: 'bid-1', price: 2, adm: '<VAST version="3.0"></VAST>', crid: 'cr1', w: 640, h: 480 }] }]
+        });
+        expect(bids).to.have.lengthOf(1);
+        expect(bids[0].mediaType).to.equal('video');
+        expect(bids[0].vastXml).to.equal('<VAST version="3.0"></VAST>');
       });
-      const bids = respond([bidRequest], {
-        id: 'resp',
-        seatbid: [{ bid: [{ id: 'b1', impid: 'bid-1', price: 2, adm: '<VAST version="3.0"></VAST>', crid: 'cr1', w: 640, h: 480 }] }]
-      });
-      expect(bids).to.have.lengthOf(1);
-      expect(bids[0].mediaType).to.equal('video');
-      expect(bids[0].vastXml).to.equal('<VAST version="3.0"></VAST>');
-    });
+    }
 
     it('uses the response currency', () => {
       const bids = respond([makeBidRequest()], {
@@ -381,31 +387,39 @@ describe('Tunnl bid adapter', () => {
       expect(bids.map(bid => bid.mediaType)).to.deep.equal(['banner']);
     });
 
-    it('drops audio bids and ambiguous multi format bids, keeping the rest', () => {
-      const multi = makeBidRequest({
-        bidId: 'bid-2',
-        adUnitCode: 'div-multi',
-        mediaTypes: {
-          banner: { sizes: [[300, 250]] },
-          video: { context: 'outstream', playerSize: [[640, 480]], mimes: ['video/mp4'] }
-        }
-      });
-      const bids = respond([makeBidRequest(), multi], {
+    it('drops audio bids', () => {
+      const bids = respond([makeBidRequest()], {
         id: 'resp',
         seatbid: [{
           bid: [
             { id: 'audio', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'c', w: 300, h: 250, mtype: 3 },
-            { id: 'ambiguous', impid: 'bid-2', price: 1, adm: '<div/>', crid: 'c', w: 300, h: 250 },
-            { id: 'typed', impid: 'bid-2', price: 1, adm: '<div/>', crid: 'c', w: 300, h: 250, mtype: 1 },
             { id: 'plain', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'c', w: 300, h: 250 }
           ]
         }]
       });
-      expect(bids.map(bid => [bid.requestId, bid.mediaType])).to.deep.equal([
-        ['bid-2', 'banner'],
-        ['bid-1', 'banner']
-      ]);
+      expect(bids.map(bid => [bid.requestId, bid.mediaType])).to.deep.equal([['bid-1', 'banner']]);
     });
+
+    if (FEATURES.VIDEO) {
+      it('drops a multi format bid without mtype, keeping a typed one', () => {
+        const multi = makeBidRequest({
+          mediaTypes: {
+            banner: { sizes: [[300, 250]] },
+            video: { context: 'outstream', playerSize: [[640, 480]], mimes: ['video/mp4'] }
+          }
+        });
+        const bids = respond([multi], {
+          id: 'resp',
+          seatbid: [{
+            bid: [
+              { id: 'ambiguous', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'c', w: 300, h: 250 },
+              { id: 'typed', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'c', w: 300, h: 250, mtype: 1 }
+            ]
+          }]
+        });
+        expect(bids.map(bid => [bid.requestId, bid.mediaType])).to.deep.equal([['bid-1', 'banner']]);
+      });
+    }
   });
 
   describe('getUserSyncs', () => {
