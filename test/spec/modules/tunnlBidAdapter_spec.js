@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { spec, ENDPOINTS, SYNC_URL, getMediaTypeForBid, getRegionForTimeZone } from 'modules/tunnlBidAdapter.ts';
+import { spec, ENDPOINTS, SYNC_URL, TEST_SID, getMediaTypeForBid, getRegionForTimeZone } from 'modules/tunnlBidAdapter.ts';
 import { deepClone } from 'src/utils.js';
 
 // load modules that register ORTB processors
@@ -194,6 +194,23 @@ describe('Tunnl bid adapter', () => {
 
       expect(request.device.sua).to.be.undefined;
       expect(request.device.ext.sua.platform.brand).to.equal('macOS');
+    });
+
+    it('passes the test flag from first party data', () => {
+      expect(buildSingle([makeBidRequest()]).data.test).to.equal(0);
+      expect(buildSingle([makeBidRequest()], { test: 1 }).data.test).to.equal(1);
+    });
+
+    it('flags requests for the test sid as tests', () => {
+      const bids = [
+        makeBidRequest({ bidId: 'bid-1' }),
+        makeBidRequest({ bidId: 'bid-2', params: { sid: TEST_SID } })
+      ];
+      const requests = spec.buildRequests(bids, makeBidderRequest(bids));
+      expect(requests.map(request => [request.data.imp[0].id, request.data.test])).to.deep.equal([
+        ['bid-1', 0],
+        ['bid-2', 1]
+      ]);
     });
 
     it('sends site data from first party data', () => {

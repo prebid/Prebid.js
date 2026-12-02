@@ -24,9 +24,9 @@ Tunnl uses iframe user syncs.
 
 # Bid Params
 
-| Name  | Scope    | Description    | Example       | Type     |
-|-------|----------|----------------|---------------|----------|
-| `sid` | required | Your Tunnl sid | `'tunnl_x_g'` | `string` |
+| Name  | Scope    | Description    | Example                 | Type     |
+|-------|----------|----------------|-------------------------|----------|
+| `sid` | required | Your Tunnl sid | `'test-tunnl-prebidjs'` | `string` |
 
 # Test Parameters
 
@@ -42,7 +42,7 @@ const adUnits = [
     bids: [{
       bidder: 'tunnl',
       params: {
-        sid: 'tunnl_x_g'
+        sid: 'test-tunnl-prebidjs'
       }
     }]
   },
@@ -59,7 +59,7 @@ const adUnits = [
     bids: [{
       bidder: 'tunnl',
       params: {
-        sid: 'tunnl_x_g'
+        sid: 'test-tunnl-prebidjs'
       }
     }]
   },
@@ -79,9 +79,12 @@ const adUnits = [
     bids: [{
       bidder: 'tunnl',
       params: {
-        sid: 'tunnl_x_g'
+        sid: 'test-tunnl-prebidjs'
       }
     }]
   }
 ];
 ```
+
+The `test-tunnl-prebidjs` sid always returns test bids; the adapter flags its
+requests with `test: 1`.

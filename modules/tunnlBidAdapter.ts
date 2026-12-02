@@ -22,6 +22,9 @@ const DEFAULT_REGION: Region = 'us';
 // a single sync host serves every region
 export const SYNC_URL = 'https://us1rtb-user-sync.rapidtag.net/api/v1/sync/start';
 
+// Tunnl returns test bids for this sid only when the request is flagged as a test
+export const TEST_SID = 'test-tunnl-prebidjs';
+
 const DEFAULT_CURRENCY = 'USD';
 const DEFAULT_TTL = 300;
 
@@ -142,6 +145,9 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
 
   request(buildRequest, imps, bidderRequest, context) {
     const request = buildRequest(imps, bidderRequest, context);
+    if (context.bidRequests[0]?.params?.sid === TEST_SID) {
+      request.test = 1;
+    }
     // the endpoint prefers OpenRTB 2.5
     return toOrtb25(request);
   },
