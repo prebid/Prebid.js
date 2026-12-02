@@ -66,8 +66,8 @@ syncs, and sends the auction request without browser credentials.
 
 ## SSP endpoint
 
-Requests use the fixed HTTPS QA endpoint
-`https://ssp-api.qa.web3lge.com/v1/prebid/bids`.
+Requests use the fixed HTTPS production endpoint
+`https://ssp-api.web3lina.com/v1/prebid/bids`.
 
 Requests are direct OpenRTB JSON bodies sent with `Content-Type: text/plain`.
 The adapter omits `X-App-Key` and other custom headers to keep cross-origin

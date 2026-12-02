@@ -91,13 +91,14 @@ describe('linaBidAdapter', function () {
       const getConfig = sandbox.stub(config, 'getConfig');
       [
         'https://dev-ssp.example/v1/prebid/bids',
+        'https://ssp-api.qa.web3lge.com/v1/prebid/bids',
         'http://ssp-api.qa.web3lge.com/v1/prebid/bids',
         'http://127.0.0.1:3000/v1/prebid/bids',
         '//other.example/v1/prebid/bids',
       ].forEach((endpoint) => {
         getConfig.withArgs('lina.endpoint').returns(endpoint);
         expect(spec.buildRequests([BID_REQUEST], BIDDER_REQUEST).url)
-          .to.equal('https://ssp-api.qa.web3lge.com/v1/prebid/bids');
+          .to.equal('https://ssp-api.web3lina.com/v1/prebid/bids');
       });
       expect(getConfig.calledWith('lina.endpoint')).to.equal(false);
     });
@@ -144,7 +145,7 @@ describe('linaBidAdapter', function () {
       const request = spec.buildRequests([BID_REQUEST], BIDDER_REQUEST);
 
       expect(request.method).to.equal('POST');
-      expect(request.url).to.equal('https://ssp-api.qa.web3lge.com/v1/prebid/bids');
+      expect(request.url).to.equal('https://ssp-api.web3lina.com/v1/prebid/bids');
       expect(request.data).to.include({ id: BIDDER_REQUEST.bidderRequestId, tmax: 1000 });
       expect(request.data).not.to.have.any.keys(
         'auctionId',

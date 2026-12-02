@@ -15,7 +15,7 @@ import { deepClone, isInteger, isPlainObject, isStr } from '../src/utils/objects
 import { parseUntrustedJSON } from '../src/utils/untrustedJson.js';
 
 const BIDDER_CODE = 'lina' as const;
-const ENDPOINT_URL = 'https://ssp-api.qa.web3lge.com/v1/prebid/bids';
+const ENDPOINT_URL = 'https://ssp-api.web3lina.com/v1/prebid/bids';
 
 export interface LinaBidParams {
   publisherId: string;
