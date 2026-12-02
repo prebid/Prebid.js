@@ -5,7 +5,7 @@ import * as utils from 'src/utils.js';
 
 // load modules that register ORTB processors
 import 'src/prebid.js';
-import 'modules/currency.js';
+import { setConfig as setCurrencyConfig, resetCurrency } from 'modules/currency.ts';
 
 const SID = 'tunnl_x_g';
 
@@ -247,6 +247,15 @@ describe('Tunnl bid adapter', () => {
       ]);
     });
 
+    it('requests in the ad server currency rather than a fixed USD', () => {
+      setCurrencyConfig({ adServerCurrency: 'EUR', rates: { USD: { EUR: 0.9 } } });
+      try {
+        expect(buildSingle([makeBidRequest()]).data.cur).to.deep.equal(['EUR']);
+      } finally {
+        resetCurrency();
+      }
+    });
+
     it('sends site data from first party data', () => {
       const request = buildSingle([makeBidRequest()]).data;
       expect(request.site.page).to.equal('https://publisher.example.com/article');
@@ -420,7 +429,7 @@ describe('Tunnl bid adapter', () => {
     }
 
     if (FEATURES.NATIVE) {
-      it('keeps nurl on native bids for the win notice', () => {
+      it('keeps nurl on native bids and expands price macros in the creative', () => {
         const nativeOrtb = { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] };
         const bidRequest = makeBidRequest({ mediaTypes: { native: { ortb: nativeOrtb } }, nativeOrtbRequest: nativeOrtb });
         const bids = respond([bidRequest], {
@@ -430,7 +439,12 @@ describe('Tunnl bid adapter', () => {
               id: 'b1',
               impid: 'bid-1',
               price: 1,
-              adm: JSON.stringify({ ver: '1.2', assets: [{ id: 1, title: { text: 'Hello' } }], link: { url: 'https://advertiser.example.com' } }),
+              adm: JSON.stringify({
+                ver: '1.2',
+                assets: [{ id: 1, title: { text: 'Hello' } }],
+                link: { url: 'https://advertiser.example.com/?p=${AUCTION_PRICE}' },
+                eventtrackers: [{ event: 1, method: 1, url: 'https://t.example.com/imp?p=${AUCTION_PRICE}' }]
+              }),
               nurl: 'https://t.example.com/win?p=${AUCTION_PRICE}',
               crid: 'cr1',
               mtype: 4
@@ -439,6 +453,8 @@ describe('Tunnl bid adapter', () => {
         });
         expect(bids[0].mediaType).to.equal('native');
         expect(bids[0].nurl).to.equal('https://t.example.com/win?p=${AUCTION_PRICE}');
+        expect(bids[0].native.ortb.link.url).to.equal('https://advertiser.example.com/?p=1');
+        expect(bids[0].native.ortb.eventtrackers[0].url).to.equal('https://t.example.com/imp?p=1');
       });
     }
 
@@ -451,6 +467,14 @@ describe('Tunnl bid adapter', () => {
       });
       expect(bids[0].nurl).to.be.undefined;
       expect(bids[0].ad).to.include('https://t.example.com/win');
+    });
+
+    it('treats a response without cur as USD', () => {
+      const bids = respond([makeBidRequest()], {
+        id: 'resp',
+        seatbid: [{ bid: [{ id: 'b1', impid: 'bid-1', price: 1, adm: '<div/>', crid: 'cr1', w: 300, h: 250, mtype: 1 }] }]
+      });
+      expect(bids[0].currency).to.equal('USD');
     });
 
     it('uses the response currency', () => {

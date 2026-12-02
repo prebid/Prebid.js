@@ -133,9 +133,9 @@ function getSid(bidRequest): string {
 
 const converter = ortbConverter<typeof BIDDER_CODE>({
   context: {
+    // no default currency here: it would override the Currency module's adServerCurrency and the floors currency
     netRevenue: true,
-    ttl: DEFAULT_TTL,
-    currency: DEFAULT_CURRENCY
+    ttl: DEFAULT_TTL
   },
 
   imp(buildImp, bidRequest, context) {
@@ -162,7 +162,13 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
       return undefined;
     }
     context.mediaType = mediaType;
+    if (mediaType === NATIVE && typeof bid.adm === 'string') {
+      // core expands price macros only in banner markup
+      bid = { ...bid, adm: replaceAuctionPrice(bid.adm, bid.price) };
+    }
     const bidResponse = buildBidResponse(bid, context) as any;
+    // OpenRTB: a response without cur is in USD
+    bidResponse.currency = bidResponse.currency || DEFAULT_CURRENCY;
     if (bidResponse.mediaType === VIDEO) {
       if (bidResponse.vastXml) {
         // with inline VAST, nurl is a win notice rather than the VAST location
