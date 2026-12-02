@@ -286,6 +286,26 @@ describe('ADG Analytics Adapter', () => {
       expect(payload.events[0]).to.not.have.property('sampling');
     });
 
+    it('drops what it collected when a re-enable leaves the page out of options.sampling', () => {
+      const randomStub = sandbox.stub(Math, 'random').returns(0.1);
+      enable({}, { sampling: 0.5 });
+      runAuction();
+      expect(locals.queue).to.have.lengthOf(1);
+
+      // what adapterManager.refreshAnalytics does on a consent change
+      adgAnalyticsAdapter.disableAnalytics();
+      randomStub.returns(0.99);
+      enable({}, { sampling: 0.5 });
+      randomStub.restore();
+      clock.tick(BATCH_DELAY * 2);
+      window.dispatchEvent(new Event('pagehide'));
+      flush();
+
+      expect(sendStub.called).to.be.false;
+      expect(locals.queue).to.have.lengthOf(0);
+      expect(locals.auctions).to.deep.equal({});
+    });
+
     it('does not send sampling when the publisher does not set it', () => {
       enable();
       runAuction();

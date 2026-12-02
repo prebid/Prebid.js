@@ -630,11 +630,28 @@ function resolveOptions(options) {
   }
 }
 
+/** On a re-enable that options.sampling leaves out, what an earlier enable collected is not sent either. */
+function dropCollected() {
+  if (locals.timer) {
+    clearTimeout(locals.timer);
+    locals.timer = null;
+  }
+  locals.queue = [];
+  locals.queueBytes = 0;
+  locals.outbox = [];
+  locals.pendingEvents = [];
+  locals.auctions = {};
+}
+
 /**
  * @param {{provider: string, options?: AdgenerationAnalyticsAdapterOptions}} config
  */
 function enableAnalyticsWrapper(config) {
   const options = (config && config.options) || {};
+  // The base redraws options.sampling on every enable without exposing the result, so draw here and
+  // hand it a sampling that cannot disagree.
+  const kept = options.sampling === undefined || Math.random() < parseFloat(options.sampling);
+  if (!kept) dropCollected();
   locals.active = true;
   // not loaded again on the disable / enable of a consent change
   if (locals.configState === 'none') {
@@ -651,7 +668,9 @@ function enableAnalyticsWrapper(config) {
   const sampling = parseFloat(options.sampling);
   locals.sampling = Number.isFinite(sampling) ? sampling : undefined;
   logInfo(`${LOG_PREFIX}enabled`, config);
-  adgAnalytics.originEnableAnalytics(config);
+  adgAnalytics.originEnableAnalytics(options.sampling === undefined
+    ? config
+    : { ...config, options: { ...options, sampling: kept ? 1 : 0 } });
   scheduleOutbox();
   if (locals.queue.length && !locals.timer) {
     locals.timer = setTimeout(sendLater, locals.batchDelay);

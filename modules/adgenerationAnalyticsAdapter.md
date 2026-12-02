@@ -114,7 +114,9 @@ The analytics base option `sampling` is honored: it decides per page, at
 random, whether the adapter runs at all. When it is set, the pages that run send
 it as `sampling` at the top level of the body, so the receiver can scale the
 counts back up; the `bidId` decision can then no longer tell which ad units of
-the other pages were not sent.
+the other pages were not sent. The decision is drawn again on every enable, for
+example after a consent change; when a page is left out then, what it collected
+before is dropped, not sent.
 
 #### Known limitations
 
