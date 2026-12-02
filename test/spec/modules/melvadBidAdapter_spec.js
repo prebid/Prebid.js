@@ -1,6 +1,5 @@
 import { expect } from 'chai';
-import { server } from '../../mocks/xhr.js';
-import { config } from '../../../src/config.js';
+import * as utils from '../../../src/utils.js';
 import { spec, fillPriceMacros, getEndpoint } from '../../../modules/melvadBidAdapter.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 
@@ -104,8 +103,12 @@ function sspResponse(bids, cur = 'RUB') {
 }
 
 describe('melvadBidAdapter', () => {
+  let sandbox;
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+  });
   afterEach(() => {
-    config.resetConfig();
+    sandbox.restore();
   });
 
   describe('isBidRequestValid', () => {
@@ -127,6 +130,11 @@ describe('melvadBidAdapter', () => {
     it('rejects an overlong placementId', () => {
       expect(spec.isBidRequestValid(bannerBid({ params: { placementId: 'x'.repeat(65) } }))).to.equal(false);
     });
+
+    it('does not reject a bid for its endpoint', () => {
+      expect(spec.isBidRequestValid(bannerBid({ params: { placementId: 'pl-1', endpoint: 'https://ssp.example/prebid' } }))).to.equal(true);
+      expect(spec.isBidRequestValid(bannerBid({ params: { placementId: 'pl-1', endpoint: 'not a url' } }))).to.equal(true);
+    });
   });
 
   describe('buildRequests', () => {
@@ -139,11 +147,40 @@ describe('melvadBidAdapter', () => {
       expect(request.data.id).to.be.a('string').and.not.equal('');
     });
 
-    it('uses the configured endpoint', () => {
-      config.setConfig({ melvad: { endpoint: 'https://ssp.example/prebid' } });
-      expect(getEndpoint()).to.equal('https://ssp.example/prebid');
-      const request = spec.buildRequests([bannerBid()], bidderRequest([bannerBid()]));
+    describe('getEndpoint', () => {
+      const withEndpoint = (endpoint) => bannerBid({ params: { placementId: 'pl-1', endpoint } });
+
+      it('is the production endpoint without params.endpoint', () => {
+        expect(getEndpoint(bannerBid())).to.equal(ENDPOINT);
+        expect(getEndpoint(withEndpoint('  '))).to.equal(ENDPOINT);
+        expect(getEndpoint(undefined)).to.equal(ENDPOINT);
+      });
+
+      it('takes an http(s) params.endpoint, trimmed', () => {
+        expect(getEndpoint(withEndpoint(' https://ssp.example/prebid '))).to.equal('https://ssp.example/prebid');
+        expect(getEndpoint(withEndpoint('http://127.0.0.1:8080/prebid'))).to.equal('http://127.0.0.1:8080/prebid');
+      });
+
+      it('falls back to the production endpoint with a warning for another value', () => {
+        const warn = sandbox.stub(utils, 'logWarn');
+        expect(getEndpoint(withEndpoint('ftp://ssp.example'))).to.equal(ENDPOINT);
+        expect(getEndpoint(withEndpoint(42))).to.equal(ENDPOINT);
+        expect(warn.callCount).to.equal(2);
+      });
+    });
+
+    it('sends to the production endpoint when the endpoint of the first bid is not a URL', () => {
+      sandbox.stub(utils, 'logWarn');
+      const bid = bannerBid({ params: { placementId: 'pl-banner', endpoint: 'not a url' } });
+      expect(spec.buildRequests([bid], bidderRequest([bid])).url).to.equal(ENDPOINT);
+    });
+
+    it('sends all the bids to the endpoint of the first bid', () => {
+      const first = bannerBid({ params: { placementId: 'pl-banner', endpoint: 'https://ssp.example/prebid' } });
+      const second = bannerBid({ bidId: 'bid-second', adUnitCode: 'second-div' });
+      const request = spec.buildRequests([first, second], bidderRequest([first, second]));
       expect(request.url).to.equal('https://ssp.example/prebid');
+      expect(request.data.imp.map((imp) => imp.id)).to.deep.equal(['bid-banner', 'bid-second']);
     });
 
     it('marks the request as first price with the contract version', () => {
@@ -216,6 +253,58 @@ describe('melvadBidAdapter', () => {
       return spec.interpretResponse(response, request);
     }
 
+    describe('a malformed bid', () => {
+      const requested = () => [bannerBid(), bannerBid({ bidId: 'bid-second', adUnitCode: 'second-div' })];
+      // [the reason of the warning, the fields of the bad bid]
+      const cases = [
+        ['no price', { price: 0 }],
+        ['no price', { price: undefined }],
+        ['no exp', { exp: undefined }],
+        ['no exp', { exp: 0 }],
+        ['no adm', { adm: '' }],
+        ['no adm', { adm: undefined }],
+        ['adm is not a string', { adm: { html: '<div>ad</div>' } }],
+        ['no media type', { ext: {} }],
+        ['no media type', { ext: { melvad: { mediaType: 'audio' } } }],
+        ['media type video was not requested', { ext: { melvad: { mediaType: 'video' } }, adm: '<VAST/>' }],
+      ];
+      cases.forEach(([reason, overrides]) => {
+        it(`is skipped alone with a warning: ${reason} (${JSON.stringify(overrides)})`, () => {
+          const warn = sandbox.stub(utils, 'logWarn');
+          const error = sandbox.stub(utils, 'logError');
+          const bids = interpret(sspResponse([sspBid({ id: 'aid-2', impid: 'bid-second', ...overrides }), sspBid()]), requested());
+          expect(bids.map((bid) => bid.requestId)).to.deep.equal(['bid-banner']);
+          expect(warn.calledWithMatch(`bid aid-2 is skipped: ${reason}`)).to.equal(true);
+          expect(error.called).to.equal(false);
+        });
+      });
+
+      if (FEATURES.NATIVE) {
+        it('is skipped alone with a warning: invalid native markup', () => {
+          const warn = sandbox.stub(utils, 'logWarn');
+          const error = sandbox.stub(utils, 'logError');
+          const bids = interpret(sspResponse([
+            sspBid({ id: 'aid-n', impid: 'bid-native', adm: '{not json', ext: { melvad: { mediaType: 'native' } } }),
+            sspBid({ id: 'aid-n2', impid: 'bid-native', adm: '{"ver":"1.2"}', ext: { melvad: { mediaType: 'native' } } }),
+            sspBid({ id: 'aid-n3', impid: 'bid-native', adm: { ver: '1.2' }, ext: { melvad: { mediaType: 'native' } } }),
+            sspBid(),
+          ]), [bannerBid(), nativeBid()]);
+          expect(bids.map((bid) => bid.requestId)).to.deep.equal(['bid-banner']);
+          ['aid-n', 'aid-n2', 'aid-n3'].forEach((id) => {
+            expect(warn.calledWithMatch(`bid ${id} is skipped: invalid native markup`)).to.equal(true);
+          });
+          expect(error.called).to.equal(false);
+        });
+
+        it('takes a native markup given as an object', () => {
+          const markup = { ver: '1.2', assets: [{ id: 1, title: { text: 'Melvad' } }], link: { url: 'https://pub.supplier.melvad.com/click/abc' } };
+          const bids = interpret(sspResponse([sspBid({ impid: 'bid-native', adm: markup, ext: { melvad: { mediaType: 'native' } } })]), [nativeBid()]);
+          expect(bids).to.have.lengthOf(1);
+          expect(bids[0].native.ortb.assets).to.have.lengthOf(1);
+        });
+      }
+    });
+
     it('returns no bids for an empty body (204)', () => {
       expect(interpret({ body: '', headers: { get: () => '' } })).to.deep.equal([]);
       expect(interpret({ body: undefined, headers: { get: () => '' } })).to.deep.equal([]);
@@ -244,21 +333,6 @@ describe('melvadBidAdapter', () => {
     it('caps the ttl at 300 seconds and keeps a shorter exp', () => {
       expect(interpret(sspResponse([sspBid({ exp: 3600 })]))[0].ttl).to.equal(300);
       expect(interpret(sspResponse([sspBid({ exp: 60 })]))[0].ttl).to.equal(60);
-    });
-
-    it('drops a bid without exp', () => {
-      expect(interpret(sspResponse([sspBid({ exp: undefined })]))).to.deep.equal([]);
-      expect(interpret(sspResponse([sspBid({ exp: 0 })]))).to.deep.equal([]);
-    });
-
-    it('drops a bid without a price', () => {
-      expect(interpret(sspResponse([sspBid({ price: 0 })]))).to.deep.equal([]);
-      expect(interpret(sspResponse([sspBid({ price: undefined })]))).to.deep.equal([]);
-    });
-
-    it('drops a bid without markup', () => {
-      expect(interpret(sspResponse([sspBid({ adm: '' })]))).to.deep.equal([]);
-      expect(interpret(sspResponse([sspBid({ adm: undefined })]))).to.deep.equal([]);
     });
 
     it('drops the bids of a response without a currency', () => {
@@ -301,16 +375,6 @@ describe('melvadBidAdapter', () => {
       expect(bids[0].requestId).to.equal('bid-banner');
     });
 
-    it('drops a bid of a format the impression did not ask for', () => {
-      const bids = interpret(sspResponse([sspBid({ ext: { melvad: { mediaType: 'video' } }, adm: '<VAST/>' })]));
-      expect(bids).to.deep.equal([]);
-    });
-
-    it('drops a bid without a known media type', () => {
-      expect(interpret(sspResponse([sspBid({ ext: {} })]))).to.deep.equal([]);
-      expect(interpret(sspResponse([sspBid({ ext: { melvad: { mediaType: 'audio' } } })]))).to.deep.equal([]);
-    });
-
     it('takes the ORTB mtype when the SSP names no media type', () => {
       const bids = interpret(sspResponse([sspBid({ ext: {}, mtype: 1 })]));
       expect(bids).to.have.lengthOf(1);
@@ -344,11 +408,6 @@ describe('melvadBidAdapter', () => {
       });
     }
 
-    it('drops a native bid with broken JSON', () => {
-      const bids = interpret(sspResponse([sspBid({ impid: 'bid-native', adm: '{not json', ext: { melvad: { mediaType: 'native' } } })]), [nativeBid()]);
-      expect(bids).to.deep.equal([]);
-    });
-
     if (FEATURES.VIDEO) {
       it('turns a video bid into vastXml only', () => {
         const vast = '<VAST version="3.0"><Ad id="1"><InLine></InLine></Ad></VAST>';
@@ -366,9 +425,12 @@ describe('melvadBidAdapter', () => {
   });
 
   describe('events', () => {
-    // ajax is rewritten at build time (plugins/callerContext.js) and cannot be stubbed: the requests are read from
-    // the global fetch mock
-    const notices = () => server.requests.map((req) => ({ url: req.url, method: req.method, keepalive: req.fetch.request.keepalive }));
+    let pixel;
+    beforeEach(() => {
+      pixel = sandbox.stub(utils, 'politeTriggerPixel');
+    });
+    // the notices go off the critical path, without cookies
+    const notices = () => pixel.getCalls().map((call) => call.args);
 
     const wonBid = () => ({
       cpm: 80,
@@ -378,12 +440,12 @@ describe('melvadBidAdapter', () => {
 
     it('calls the win link with the price on bidWon', () => {
       spec.onBidWon(wonBid());
-      expect(notices()).to.deep.equal([{ url: 'https://pub.supplier.melvad.com/win/abc?price=80&cur=RUB', method: 'GET', keepalive: true }]);
+      expect(notices()).to.deep.equal([['https://pub.supplier.melvad.com/win/abc?price=80&cur=RUB', 'omit']]);
     });
 
     it('calls the billing link on billable', () => {
       spec.onBidBillable(wonBid());
-      expect(notices()).to.deep.equal([{ url: 'https://pub.supplier.melvad.com/bill/abc?price=80&cur=RUB', method: 'GET', keepalive: true }]);
+      expect(notices()).to.deep.equal([['https://pub.supplier.melvad.com/bill/abc?price=80&cur=RUB', 'omit']]);
     });
 
     it('uses the original price when the currency module converted the bid', () => {
@@ -393,13 +455,13 @@ describe('melvadBidAdapter', () => {
       bid.originalCpm = 80;
       bid.originalCurrency = 'RUB';
       spec.onBidWon(bid);
-      expect(notices()).to.deep.equal([{ url: 'https://pub.supplier.melvad.com/win/abc?price=80&cur=RUB', method: 'GET', keepalive: true }]);
+      expect(notices()).to.deep.equal([['https://pub.supplier.melvad.com/win/abc?price=80&cur=RUB', 'omit']]);
     });
 
     it('calls nothing without links', () => {
       spec.onBidWon({ cpm: 1, currency: 'USD' });
       spec.onBidBillable({ cpm: 1, currency: 'USD', melvad: {} });
-      expect(server.requests).to.have.length(0);
+      expect(pixel.called).to.equal(false);
     });
 
     it('fills the macros once each', () => {

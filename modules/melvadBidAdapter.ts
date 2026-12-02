@@ -1,10 +1,9 @@
-import { deepAccess, deepSetValue, generateUUID, isPlainObject, isStr, logWarn } from '../src/utils.js';
-import { ajax } from '../src/ajax.js';
-import { config } from '../src/config.js';
+import { deepSetValue, generateUUID, isPlainObject, isStr, logWarn, politeTriggerPixel } from '../src/utils.js';
 import { registerBidder, type AdapterRequest, type BidderSpec, type ExtendedResponse, type ServerResponse } from '../src/adapters/bidderFactory.js';
 import type { BidRequest, ClientBidderRequest } from '../src/adapterManager.js';
 import type { Bid } from '../src/bidfactory.js';
 import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
+import { parseUntrustedJSON } from '../src/utils/untrustedJson.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
 
@@ -31,22 +30,13 @@ const CURRENCY_MACRO = '$' + '{AUCTION_CURRENCY}';
 export interface MelvadBidParams {
   /** the UID of the placement in the Melvad SSP */
   placementId: string;
-}
-
-export interface MelvadConfig {
-  /** the browser endpoint of the SSP; the production one by default */
+  /** the browser endpoint of the SSP, for testing; the production one by default */
   endpoint?: string;
 }
 
 declare module '../src/adUnits' {
   interface BidderParams {
     [BIDDER_CODE]: MelvadBidParams;
-  }
-}
-
-declare module '../src/config' {
-  interface Config {
-    [BIDDER_CODE]?: MelvadConfig;
   }
 }
 
@@ -93,9 +83,42 @@ export function getPlacementId(bid: { params?: Partial<MelvadBidParams> }): stri
   return isStr(value) ? value.trim() : '';
 }
 
-export function getEndpoint(): string {
-  const configured = config.getConfig(BIDDER_CODE)?.endpoint;
-  return isStr(configured) && configured.trim() !== '' ? configured.trim() : DEFAULT_ENDPOINT;
+/**
+ * The endpoint of a request: params.endpoint of its first bid when it is an http(s) URL, the production one
+ * otherwise. A value that is not a URL is not a reason to give up the bid: it falls back with a warning.
+ */
+export function getEndpoint(bid: { params?: Partial<MelvadBidParams> } | undefined): string {
+  const value = bid?.params?.endpoint;
+  if (value == null || (isStr(value) && value.trim() === '')) {
+    return DEFAULT_ENDPOINT;
+  }
+  if (!isStr(value) || !/^https?:\/\//.test(value.trim())) {
+    logWarn(`${BIDDER_CODE}: params.endpoint is not an http(s) URL, the default endpoint is used`);
+    return DEFAULT_ENDPOINT;
+  }
+  return value.trim();
+}
+
+/**
+ * Whether a native adm is a Native 1.2 response with assets, as the converter needs it: a JSON string (the contract)
+ * or an object. The converter would throw on another one and log an error; the adapter skips the bid instead.
+ */
+function isNativeMarkup(adm: unknown): boolean {
+  let markup = adm;
+  if (typeof adm === 'string') {
+    try {
+      markup = parseUntrustedJSON(adm);
+    } catch {
+      return false;
+    }
+  }
+  return isPlainObject(markup) && Array.isArray((markup as { assets?: unknown }).assets);
+}
+
+/** a malformed or unexpected bid of the SSP is skipped alone: the other bids of the response are kept */
+function skipBid(bid: { id?: string }, reason: string): null {
+  logWarn(`${BIDDER_CODE}: bid ${bid.id} is skipped: ${reason}`);
+  return null;
 }
 
 function isSupportedMediaType(value: unknown): value is MediaType {
@@ -124,23 +147,26 @@ const converter = ortbConverter({
   },
   bidResponse(buildBidResponse, bid, context) {
     // the format comes from the SSP; the ORTB 2.6 mtype of a DSP is the fallback
-    const declared = deepAccess(bid, 'ext.melvad.mediaType');
+    const declared = (bid.ext?.melvad as { mediaType?: unknown } | undefined)?.mediaType;
     const mediaType = isSupportedMediaType(declared) ? declared : mediaTypeOf(bid.mtype);
     if (mediaType == null) {
-      throw new Error(`bid ${bid.id}: no media type`);
+      return skipBid(bid, 'no media type');
     }
     const requested = context.bidRequest?.mediaTypes;
     if (requested != null && !(mediaType in requested)) {
-      throw new Error(`bid ${bid.id}: media type ${mediaType} was not requested`);
+      return skipBid(bid, `media type ${mediaType} was not requested`);
     }
     if (!(bid.price > 0)) {
-      throw new Error(`bid ${bid.id}: no price`);
+      return skipBid(bid, 'no price');
     }
     if (!(bid.exp > 0)) {
-      throw new Error(`bid ${bid.id}: no exp`);
+      return skipBid(bid, 'no exp');
     }
-    if (!isStr(bid.adm) || bid.adm === '') {
-      throw new Error(`bid ${bid.id}: no adm`);
+    if (bid.adm == null || bid.adm === '') {
+      return skipBid(bid, 'no adm');
+    }
+    if (mediaType === NATIVE ? !isNativeMarkup(bid.adm) : !isStr(bid.adm)) {
+      return skipBid(bid, mediaType === NATIVE ? 'invalid native markup' : 'adm is not a string');
     }
     context.mediaType = mediaType;
     // our links are called by the adapter with the price macros filled: the converter must not plant nurl as a
@@ -152,15 +178,12 @@ const converter = ortbConverter({
       // the VAST travels inline; nurl is our win link, not a VAST tag
       delete (bidResponse as { vastUrl?: string }).vastUrl;
     }
-    if (mediaType === NATIVE && !isPlainObject(deepAccess(bidResponse, 'native.ortb'))) {
-      throw new Error(`bid ${bid.id}: invalid native markup`);
-    }
     const data: MelvadBidData = {
       win: isStr(nurl) && nurl !== '' ? nurl : undefined,
       billing: isStr(burl) && burl !== '' ? burl : undefined,
     };
     // api of OpenRTB 2.5 (a number) or apis of 2.6 (a list)
-    const api = intList(deepAccess(bid, 'api') ?? deepAccess(bid, 'apis'));
+    const api = intList((bid as { api?: unknown }).api ?? bid.apis);
     if (api.length > 0) {
       data.api = api;
     }
@@ -168,7 +191,7 @@ const converter = ortbConverter({
     if (attr.length > 0) {
       data.attr = attr;
     }
-    const marking = markingOf(deepAccess(bid, 'ext.nroa'));
+    const marking = markingOf(bid.ext?.nroa);
     if (marking != null) {
       data.nroa = marking;
     }
@@ -176,10 +199,7 @@ const converter = ortbConverter({
     return bidResponse;
   },
   response(buildResponse, bidResponses, ortbResponse, context) {
-    if (!isStr(ortbResponse?.cur) || ortbResponse.cur === '') {
-      logWarn(`${BIDDER_CODE}: the response has no currency, its bids are dropped`);
-      return { bids: [] };
-    }
+    // interpretResponse drops a response without a currency before the conversion
     for (const bidResponse of bidResponses) {
       // a page may render the banner markup itself: our price macros in it are filled here with the
       // price of the bid in the currency of the response, before any currency conversion of Prebid
@@ -246,8 +266,8 @@ function fillMacros(text: string, cpm: unknown, currency: unknown): string {
 function callLink(bid: Bid, kind: 'win' | 'billing'): void {
   const link = (bid as MelvadBid).melvad?.[kind];
   if (isStr(link) && link !== '') {
-    // a low priority GET that must survive a navigation right after the event: fetch with keepalive, no cookies
-    ajax(fillPriceMacros(link, bid), undefined, undefined, { method: 'GET', keepalive: true, withCredentials: false });
+    // a notice off the critical path: a keepalive fetch on the background task queue, no cookies
+    politeTriggerPixel(fillPriceMacros(link, bid), 'omit');
   }
 }
 
@@ -268,7 +288,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     const data: ORTBRequest = converter.toORTB({ bidRequests, bidderRequest });
     return {
       method: 'POST',
-      url: getEndpoint(),
+      // all the bids go in one request: the endpoint is the one of the first bid
+      url: getEndpoint(bidRequests[0]),
       data,
       options: {
         // a simple request: no preflight, no cookies
