@@ -28,7 +28,6 @@ import {
 } from '../libraries/intentIqUtils/storageUtils.ts';
 import {
   CLIENT_HINTS_KEY,
-  APS_EIDS_KEY,
   FIRST_PARTY_KEY,
   GVLID,
   VERSION, INVALID_ID, SYNC_REFRESH_MILL, META_DATA_CONSTANT, PREBID,
@@ -503,29 +502,6 @@ function storeCounters(allowedStorage: any, partnerData: any): void {
   storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
 }
 
-function saveEidsToApsSharedStorage(eids: any, allowedStorage: AllowedStorageType[], firstPartyData: any): void {
-  try {
-    if (!Array.isArray(eids) || !eids.length) return;
-
-    const existingAps = readData(APS_EIDS_KEY, allowedStorage);
-    let existingEids: any[] = [];
-    if (existingAps) {
-      const parsed = tryParse(decryptData(existingAps)) as any;
-      if (Array.isArray(parsed?.eids)) existingEids = parsed.eids;
-    }
-
-    const eidsBySource: Record<string, any> = {};
-    existingEids.forEach((eid) => { if (eid?.source) eidsBySource[eid.source] = eid; });
-    eids.forEach((eid) => { if (eid?.source) eidsBySource[eid.source] = eid; });
-
-    const mergedEids = Object.keys(eidsBySource).map((source) => eidsBySource[source]);
-    if (!mergedEids.length) return;
-    storeData(APS_EIDS_KEY, encryptData(JSON.stringify({ eids: mergedEids })), allowedStorage, firstPartyData);
-  } catch (error) {
-    logError(MODULE_NAME + ': Failed to save eids to APS shared storage', error);
-  }
-}
-
 export const intentIqIdSubmodule = {
   /**
    * used to link submodule with config
@@ -754,8 +730,6 @@ export const intentIqIdSubmodule = {
       return;
     }
 
-    saveEidsToApsSharedStorage(runtimeEids?.eids, allowedStorage, firstPartyData);
-
     if (!shouldCallServer) {
       firePartnerCallback();
       updateCountersAndStore(runtimeEids, allowedStorage, partnerData);
@@ -834,7 +808,6 @@ export const intentIqIdSubmodule = {
                 // Remove client hints entirely; partner data is rewritten below with
                 // only terminationCause persisted (handled by storeData when opted out).
                 removeDataByKey(CLIENT_HINTS_KEY, allowedStorage);
-                removeDataByKey(APS_EIDS_KEY, allowedStorage);
 
                 storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
                 storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
@@ -895,7 +868,6 @@ export const intentIqIdSubmodule = {
             if (respJson.data?.eids) {
               runtimeEids = respJson.data;
               if (runtimeEids.eids.length) setEidsReadTimeOnce();
-              saveEidsToApsSharedStorage(runtimeEids.eids, allowedStorage, firstPartyData);
               callback(respJson.data.eids);
               firePartnerCallback();
               const encryptedData = encryptData(JSON.stringify(respJson.data));

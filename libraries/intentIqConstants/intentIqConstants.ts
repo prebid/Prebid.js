@@ -6,7 +6,6 @@ export const WITH_IIQ = "A";
 export const WITHOUT_IIQ = "B";
 export const DEFAULT_PERCENTAGE = 95;
 export const CLIENT_HINTS_KEY = "_iiq_ch";
-export const APS_EIDS_KEY = "_iiq_aps";
 export const EMPTY = "EMPTY";
 export const GVLID = 1323;
 export const VERSION = 0.41;
