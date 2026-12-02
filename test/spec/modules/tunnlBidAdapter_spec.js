@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
 import { spec, ENDPOINTS, SYNC_URL, TEST_SID, getMediaTypeForBid, getRegionForTimeZone } from 'modules/tunnlBidAdapter.ts';
-import { deepClone } from 'src/utils.js';
+import * as utils from 'src/utils.js';
 
 // load modules that register ORTB processors
 import 'src/prebid.js';
@@ -141,6 +141,17 @@ describe('Tunnl bid adapter', () => {
       expect(requests[0].data.imp.map(imp => imp.id)).to.have.members(['bid-1', 'bid-3']);
       expect(requests[1].url).to.equal(`${ENDPOINTS.us}?sid=other`);
       expect(requests[1].data.imp.map(imp => imp.id)).to.deep.equal(['bid-2']);
+    });
+
+    it('trims whitespace around the sid', () => {
+      const bids = [
+        makeBidRequest({ bidId: 'bid-1', params: { sid: ` ${TEST_SID} ` } }),
+        makeBidRequest({ bidId: 'bid-2', params: { sid: TEST_SID } })
+      ];
+      const request = buildSingle(bids);
+      expect(request.url).to.equal(`${ENDPOINTS.us}?sid=${TEST_SID}`);
+      expect(request.data.test).to.equal(1);
+      expect(request.data.imp.map(imp => imp.ext.bidder.sid)).to.deep.equal([TEST_SID, TEST_SID]);
     });
 
     it('passes the sid in imp.ext.bidder, the shape Prebid Server sends', () => {
@@ -393,6 +404,7 @@ describe('Tunnl bid adapter', () => {
         });
         expect(bids[0].vastUrl).to.be.undefined;
         expect(bids[0].vastXml).to.equal('<VAST version="3.0"><Impression>https://t.example.com/i?p=2.5</Impression></VAST>');
+        expect(bids[0].nurl).to.equal('https://t.example.com/win?p=${AUCTION_PRICE}');
       });
 
       it('uses nurl as the VAST location when there is no inline VAST', () => {
@@ -406,6 +418,40 @@ describe('Tunnl bid adapter', () => {
         expect(bids[0].vastUrl).to.equal('https://t.example.com/vast?p=2.5');
       });
     }
+
+    if (FEATURES.NATIVE) {
+      it('keeps nurl on native bids for the win notice', () => {
+        const nativeOrtb = { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] };
+        const bidRequest = makeBidRequest({ mediaTypes: { native: { ortb: nativeOrtb } }, nativeOrtbRequest: nativeOrtb });
+        const bids = respond([bidRequest], {
+          id: 'resp',
+          seatbid: [{
+            bid: [{
+              id: 'b1',
+              impid: 'bid-1',
+              price: 1,
+              adm: JSON.stringify({ ver: '1.2', assets: [{ id: 1, title: { text: 'Hello' } }], link: { url: 'https://advertiser.example.com' } }),
+              nurl: 'https://t.example.com/win?p=${AUCTION_PRICE}',
+              crid: 'cr1',
+              mtype: 4
+            }]
+          }]
+        });
+        expect(bids[0].mediaType).to.equal('native');
+        expect(bids[0].nurl).to.equal('https://t.example.com/win?p=${AUCTION_PRICE}');
+      });
+    }
+
+    it('leaves the banner win notice to the creative', () => {
+      const bids = respond([makeBidRequest()], {
+        id: 'resp',
+        seatbid: [{
+          bid: [{ id: 'b1', impid: 'bid-1', price: 1, adm: '<div/>', nurl: 'https://t.example.com/win', crid: 'cr1', w: 300, h: 250, mtype: 1 }]
+        }]
+      });
+      expect(bids[0].nurl).to.be.undefined;
+      expect(bids[0].ad).to.include('https://t.example.com/win');
+    });
 
     it('uses the response currency', () => {
       const bids = respond([makeBidRequest()], {
@@ -460,6 +506,40 @@ describe('Tunnl bid adapter', () => {
     }
   });
 
+  describe('onBidWon', () => {
+    let pixel;
+
+    beforeEach(() => {
+      pixel = sinon.stub(utils, 'politeTriggerPixel');
+    });
+
+    afterEach(() => {
+      pixel.restore();
+    });
+
+    it('fires nurl with the auction price filled from the original cpm', () => {
+      spec.onBidWon({ nurl: 'https://t.example.com/win?p=${AUCTION_PRICE}', originalCpm: 2.5, cpm: 3 });
+      expect(pixel.calledOnceWith('https://t.example.com/win?p=2.5')).to.be.true;
+    });
+
+    it('fills every auction price macro and leaves the bid unchanged', () => {
+      const bid = { nurl: 'https://t.example.com/win?p=${AUCTION_PRICE}&q=${AUCTION_PRICE}', originalCpm: 2.5, cpm: 3 };
+      spec.onBidWon(bid);
+      expect(pixel.calledOnceWith('https://t.example.com/win?p=2.5&q=2.5')).to.be.true;
+      expect(bid.nurl).to.equal('https://t.example.com/win?p=${AUCTION_PRICE}&q=${AUCTION_PRICE}');
+    });
+
+    it('falls back to cpm when originalCpm is missing', () => {
+      spec.onBidWon({ nurl: 'https://t.example.com/win?p=${AUCTION_PRICE}', cpm: 3 });
+      expect(pixel.calledOnceWith('https://t.example.com/win?p=3')).to.be.true;
+    });
+
+    it('does nothing without nurl', () => {
+      spec.onBidWon({ cpm: 3 });
+      expect(pixel.called).to.be.false;
+    });
+  });
+
   describe('getUserSyncs', () => {
     it('returns nothing when iframe syncs are disabled', () => {
       expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [])).to.deep.equal([]);
@@ -489,7 +569,7 @@ describe('Tunnl bid adapter', () => {
 
   it('does not mutate the bid requests it is given', () => {
     const bids = [makeBidRequest()];
-    const copy = deepClone(bids);
+    const copy = utils.deepClone(bids);
     spec.buildRequests(bids, makeBidderRequest(bids));
     expect(bids).to.deep.equal(copy);
   });

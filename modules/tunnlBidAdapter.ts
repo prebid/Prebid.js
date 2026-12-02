@@ -6,7 +6,7 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import type { MediaType } from '../src/mediaTypes.ts';
 import type { BidResponse } from '../src/bidfactory.ts';
 import type { ORTBImp } from '../src/types/ortb/request.d.ts';
-import { deepSetValue, logWarn, replaceAuctionPrice } from '../src/utils.js';
+import { deepSetValue, logWarn, politeTriggerPixel, replaceAuctionPrice } from '../src/utils.js';
 
 const BIDDER_CODE = 'tunnl';
 const GVLID = 540;
@@ -97,9 +97,7 @@ function getEndpoint(): string {
   let timeZone: string | undefined;
   try {
     timeZone = getTimeZone();
-  } catch (e) {
-    // fall through to the default region
-  }
+  } catch (e) {}
   return ENDPOINTS[getRegionForTimeZone(timeZone)];
 }
 
@@ -129,6 +127,10 @@ export function getMediaTypeForBid(bid: { id?: string; impid?: string; mtype?: n
   return undefined;
 }
 
+function getSid(bidRequest): string {
+  return bidRequest.params.sid.trim();
+}
+
 const converter = ortbConverter<typeof BIDDER_CODE>({
   context: {
     netRevenue: true,
@@ -139,7 +141,7 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
   imp(buildImp, bidRequest, context) {
     const imp = buildImp(bidRequest, context);
     // where Prebid Server sends it, and where the endpoint reads it
-    deepSetValue(imp, 'ext.bidder.sid', bidRequest.params.sid);
+    deepSetValue(imp, 'ext.bidder.sid', getSid(bidRequest));
     // core forwards audio to every bidder, and the converter fills it from mediaTypes and ortb2Imp
     delete imp.audio;
     return imp;
@@ -147,7 +149,7 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
 
   request(buildRequest, imps, bidderRequest, context) {
     const request = buildRequest(imps, bidderRequest, context);
-    if (context.bidRequests[0]?.params?.sid === TEST_SID) {
+    if (getSid(context.bidRequests[0]) === TEST_SID) {
       request.test = 1;
     }
     // the endpoint prefers OpenRTB 2.5
@@ -166,9 +168,13 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
         // with inline VAST, nurl is a win notice rather than the VAST location
         delete bidResponse.vastUrl;
         bidResponse.vastXml = replaceAuctionPrice(bidResponse.vastXml, bid.price);
+        bidResponse.nurl = bid.nurl;
       } else if (bidResponse.vastUrl) {
         bidResponse.vastUrl = replaceAuctionPrice(bidResponse.vastUrl, bid.price);
       }
+    } else if (bidResponse.mediaType === NATIVE) {
+      // the converter fires nurl for banner, but drops it for native
+      bidResponse.nurl = bid.nurl;
     }
     return bidResponse;
   }
@@ -192,7 +198,7 @@ const buildRequests: BidderSpec<typeof BIDDER_CODE>['buildRequests'] = (validBid
   // the endpoint is routed by sid
   const bySid = new Map<string, typeof validBidRequests>();
   validBidRequests.forEach(bidRequest => {
-    const sid = bidRequest.params.sid;
+    const sid = getSid(bidRequest);
     if (!bySid.has(sid)) {
       bySid.set(sid, []);
     }
@@ -243,7 +249,13 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   isBidRequestValid,
   buildRequests,
   interpretResponse,
-  getUserSyncs
+  getUserSyncs,
+  onBidWon(bid) {
+    const nurl = (bid as any).nurl;
+    if (typeof nurl === 'string' && nurl !== '') {
+      politeTriggerPixel(replaceAuctionPrice(nurl, (bid as any).originalCpm ?? bid.cpm));
+    }
+  }
 };
 
 registerBidder(spec);
