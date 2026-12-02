@@ -39,31 +39,20 @@ remain in the standard `source.tid` and `imp.ext.tid` fields when Prebid Core
 provides them; the adapter does not backfill unshared IDs.
 
 LINA SSP determines inventory authorization, pricing, supply-chain, deal,
-creative, and privacy policy. The adapter sends the Publisher floor as standard
-`imp.bidfloor` and `imp.bidfloorcur`, and a Publisher floor for each present
-media type and each `imp.banner.format` entry in the standard
-`imp.<mediatype>.ext.bidfloor` / `ext.bidfloorcur` fields when it differs from
-the impression floor. It calls `bid.getFloor()` with wildcard media type and
-size for the impression floor, and with each present media type (and each
-banner format size) for those granular floors. The only request currency is
-a single valid explicit
-`ortb2.cur`; that currency is also used for floor lookup. Without it, floor
-lookup falls back to a valid existing `imp.bidfloorcur`, then USD, without
-promoting either fallback to request `cur`. `ortb2.ext.prebid.adServerCurrency`
-is independent: the converter may preserve it in the extension, but the
-adapter never uses it for floor lookup and never synthesizes request `cur` or
-an impression-floor currency from it; it is not a clearing-currency source.
-It accepts a finite, nonnegative floor
-result, including an explicit zero. A missing floor-result currency follows
-the effective lookup currency. The adapter performs no FX conversion. Invalid
-or multiple request currencies, failed `getFloor()` calls, malformed results,
-invalid floor currencies, and currency mismatches skip the affected request
-or bid. A null or empty result is a valid "no matching rule" result: it
-preserves a static `ortb2Imp.bidfloor` / `bidfloorcur`, while a static
-granular floor supplied in `ortb2Imp.<mediatype>.ext` or
-`ortb2Imp.banner.format[].ext` is replaced, so a stale per-format floor is
-never sent without a matching lookup. Request and clearing currency
-remain subject to LINA SSP's registered-publisher currency policy.
+creative, and privacy policy. Standard floor and currency fields are populated
+by Prebid Core's `ortbConverter` processors. When the Price Floors Module is
+present, Core calls `bid.getFloor()` and maps impression, media-type, and banner
+size results to standard `bidfloor` and `ext.bidfloor` fields. Explicit
+`ortb2.cur` lists and static `ortb2Imp` floors are preserved. The Currency
+Module may populate request `cur` from `adServerCurrency`; the adapter does not
+rewrite or remove Core-generated values.
+
+The adapter does not call `getFloor()` itself, perform FX conversion, or drop a
+request because a floor lookup fails or returns a different currency. Static
+publisher floor extensions remain when Core has no new matching rule. LINA
+SSP validates that an offered currency list includes the registered publisher
+currency and that each explicit `bidfloorcur` matches it. The final effective
+floor and clearing policy remain Backend decisions.
 
 The SSP uses `max(placement floor, client floor)` as the publisher Net CPM
 floor and converts that value to DSP Gross CPM using the publisher fee. Floor
@@ -111,14 +100,15 @@ Responses use the standard OpenRTB shape:
 }
 ```
 
-The response `id` must echo the request `id`, and an explicitly supplied
-request currency must match the response currency. The converter maps `exp` to
-Prebid `ttl`, `cur` to `currency`, and `mtype` to Banner (`1`), Video (`2`), or
-Native (`4`). Standard Prebid response processing handles creative fields,
-native markup, dimensions, and no-bid/malformed shapes. SSP creative and
-advertiser-domain validation remains authoritative. Banner and Video may use
-`nurl`; Native width and height are optional. HTTP 204 and an empty `seatbid`
-are No Bid.
+The response `id` must echo the request `id`, and `cur` must be a valid ISO
+4217 code. When the request contains `cur`, the response currency must be one
+of the offered values. The converter maps `exp` to Prebid `ttl`, `cur` to
+`currency`, and `mtype` to Banner (`1`), Video (`2`), or Native (`4`). A
+configured Currency Module handles any later ad-server conversion. Standard
+Prebid response processing handles creative fields, native markup, dimensions,
+and no-bid/malformed shapes. SSP creative and advertiser-domain validation
+remains authoritative. Banner and Video may use `nurl`; Native width and
+height are optional. HTTP 204 and an empty `seatbid` are No Bid.
 
 ## Privacy
 

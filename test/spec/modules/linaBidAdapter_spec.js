@@ -475,8 +475,11 @@ describe('linaBidAdapter', function () {
       }
     });
 
-    it('keeps one multi-format imp and one wildcard client floor lookup', function () {
-      const getFloor = sandbox.stub().returns({ floor: 0, currency: 'KRW' });
+    it('keeps one multi-format imp and delegates floor lookups to Core', function () {
+      const getFloor = sandbox.stub().callsFake(({ mediaType, size }) => ({
+        floor: mediaType === '*' ? 0.5 : Array.isArray(size) ? 1.5 : 1,
+        currency: 'USD',
+      }));
       const request = spec.buildRequests([{
         ...BID_REQUEST,
         mediaTypes: {
@@ -497,26 +500,35 @@ describe('linaBidAdapter', function () {
         getFloor,
       }], {
         ...BIDDER_REQUEST,
-        ortb2: { ...BIDDER_REQUEST.ortb2, cur: ['KRW'] },
+        ortb2: { ...BIDDER_REQUEST.ortb2, cur: ['USD'] },
       });
 
       expect(getFloor.calledWithExactly({
-        currency: 'KRW',
+        currency: 'USD',
         mediaType: '*',
         size: '*',
       })).to.equal(true);
+      expect(getFloor.calledWithExactly({
+        currency: 'USD',
+        mediaType: 'banner',
+        size: [300, 250],
+      })).to.equal(true);
       expect(request.data.imp).to.have.lengthOf(1);
-      expect(request.data.imp[0].banner.format).to.deep.equal([{ w: 300, h: 250 }]);
+      expect(request.data.imp[0].banner.format).to.deep.equal([{
+        w: 300,
+        h: 250,
+        ext: { bidfloor: 1.5, bidfloorcur: 'USD' },
+      }]);
       if (FEATURES.VIDEO) {
         expect(request.data.imp[0].video).to.deep.include({ w: 640, h: 360 });
       }
       if (FEATURES.NATIVE) {
         expect(JSON.parse(request.data.imp[0].native.request)).to.deep.equal(NATIVE_REQUEST);
       }
-      expect(request.data.imp[0]).to.include({ bidfloor: 0, bidfloorcur: 'KRW' });
+      expect(request.data.imp[0]).to.include({ bidfloor: 0.5, bidfloorcur: 'USD' });
     });
 
-    it('preserves per-format and per-size publisher floors', function () {
+    it('delegates per-format and per-size floor mapping to Core', function () {
       const getFloor = sandbox.stub().callsFake(({ mediaType, size }) => {
         if (mediaType === '*') return { floor: 0.5, currency: 'USD' };
         if (mediaType === 'banner' && size === '*') return { floor: 1, currency: 'USD' };
@@ -559,31 +571,10 @@ describe('linaBidAdapter', function () {
       }
     });
 
-    it('defaults missing granular currencies to the effective currency', function () {
-      const getFloor = sandbox.stub().callsFake(({ mediaType, size }) => {
-        if (mediaType === '*') return { floor: 0.5 };
-        if (mediaType === 'banner' && size === '*') return { floor: 1 };
-        if (mediaType === 'banner' && Array.isArray(size)) return { floor: 1.5 };
-        if (mediaType === 'video') return { floor: 5 };
-        if (mediaType === 'native') return { floor: 2 };
-        return null;
-      });
+    it('keeps the bid when Core floor results omit a currency', function () {
+      const getFloor = sandbox.stub().returns({ floor: 1 });
       const request = spec.buildRequests([{
         ...BID_REQUEST,
-        mediaTypes: {
-          banner: { sizes: [[300, 250]] },
-          ...(FEATURES.VIDEO ? {
-            video: {
-              playerSize: [[640, 360]],
-              mimes: ['video/mp4'],
-            }
-          } : {}),
-          ...(FEATURES.NATIVE ? {
-            native: { title: { required: true, len: 80 } },
-          } : {}),
-        },
-        ...(FEATURES.NATIVE ? { nativeOrtbRequest: NATIVE_REQUEST } : {}),
-        sizes: undefined,
         getFloor,
       }], {
         ...BIDDER_REQUEST,
@@ -591,18 +582,14 @@ describe('linaBidAdapter', function () {
       });
 
       const imp = request.data.imp[0];
-      expect(imp).to.include({ bidfloor: 0.5, bidfloorcur: 'USD' });
-      expect(imp.banner.ext).to.deep.equal({ bidfloor: 1, bidfloorcur: 'USD' });
-      expect(imp.banner.format[0].ext).to.deep.equal({ bidfloor: 1.5, bidfloorcur: 'USD' });
-      if (FEATURES.VIDEO) {
-        expect(imp.video.ext).to.deep.equal({ bidfloor: 5, bidfloorcur: 'USD' });
-      }
-      if (FEATURES.NATIVE) {
-        expect(imp.native.ext).to.deep.equal({ bidfloor: 2, bidfloorcur: 'USD' });
-      }
+      expect(request.data.imp).to.have.lengthOf(1);
+      expect(imp).not.to.have.property('bidfloor');
+      expect(imp.banner).not.to.have.nested.property('ext.bidfloor');
+      imp.banner.format.forEach(format =>
+        expect(format).not.to.have.nested.property('ext.bidfloor'));
     });
 
-    it('drops granular floors that conflict with the request currency', function () {
+    it('passes granular floor currencies through Core without dropping the bid', function () {
       const getFloor = sandbox.stub().callsFake(({ mediaType, size }) => {
         if (mediaType === '*') return { floor: 0.5, currency: 'USD' };
         if (Array.isArray(size)) return { floor: 1.5, currency: 'EUR' };
@@ -632,18 +619,18 @@ describe('linaBidAdapter', function () {
 
       const imp = request.data.imp[0];
       expect(imp).to.include({ bidfloor: 0.5, bidfloorcur: 'USD' });
-      expect(imp.banner).not.to.have.nested.property('ext.bidfloor');
+      expect(imp.banner.ext).to.deep.equal({ bidfloor: 1, bidfloorcur: 'EUR' });
       imp.banner.format.forEach(format =>
-        expect(format).not.to.have.nested.property('ext.bidfloor'));
+        expect(format.ext).to.deep.equal({ bidfloor: 1.5, bidfloorcur: 'EUR' }));
       if (FEATURES.VIDEO) {
-        expect(imp.video).not.to.have.nested.property('ext.bidfloor');
+        expect(imp.video.ext).to.deep.equal({ bidfloor: 1, bidfloorcur: 'EUR' });
       }
       if (FEATURES.NATIVE) {
-        expect(imp.native).not.to.have.nested.property('ext.bidfloor');
+        expect(imp.native.ext).to.deep.equal({ bidfloor: 1, bidfloorcur: 'EUR' });
       }
     });
 
-    it('preserves a per-format zero floor that differs from the top-level floor', function () {
+    it('follows Core when a dynamic granular floor is zero', function () {
       const getFloor = sandbox.stub().callsFake(({ mediaType }) => {
         if (mediaType === '*') return { floor: 0.5, currency: 'USD' };
         return { floor: 0, currency: 'USD' };
@@ -672,17 +659,17 @@ describe('linaBidAdapter', function () {
 
       const imp = request.data.imp[0];
       expect(imp).to.include({ bidfloor: 0.5, bidfloorcur: 'USD' });
-      expect(imp.banner.ext).to.deep.equal({ bidfloor: 0, bidfloorcur: 'USD' });
-      expect(imp.banner.format[0].ext).to.deep.equal({ bidfloor: 0, bidfloorcur: 'USD' });
+      expect(imp.banner).not.to.have.nested.property('ext.bidfloor');
+      expect(imp.banner.format[0]).not.to.have.nested.property('ext.bidfloor');
       if (FEATURES.VIDEO) {
-        expect(imp.video.ext).to.deep.equal({ bidfloor: 0, bidfloorcur: 'USD' });
+        expect(imp.video).not.to.have.nested.property('ext.bidfloor');
       }
       if (FEATURES.NATIVE) {
-        expect(imp.native.ext).to.deep.equal({ bidfloor: 0, bidfloorcur: 'USD' });
+        expect(imp.native).not.to.have.nested.property('ext.bidfloor');
       }
     });
 
-    it('removes stale granular floors when no new match is returned', function () {
+    it('preserves publisher granular floors when Core has no new match', function () {
       const getFloor = sandbox.stub().callsFake(({ mediaType }) =>
         mediaType === '*' ? { floor: 0.5, currency: 'USD' } : null);
       const request = spec.buildRequests([{
@@ -733,20 +720,27 @@ describe('linaBidAdapter', function () {
 
       const imp = request.data.imp[0];
       expect(imp).to.include({ bidfloor: 0.5, bidfloorcur: 'USD' });
-      expect(imp.banner).not.to.have.nested.property('ext.bidfloor');
+      expect(imp.banner.ext).to.deep.equal({ bidfloor: 10, bidfloorcur: 'USD' });
       imp.banner.format.forEach(format =>
-        expect(format).not.to.have.nested.property('ext.bidfloor'));
+        expect(format.ext).to.deep.equal({ bidfloor: 20, bidfloorcur: 'USD' }));
       if (FEATURES.VIDEO) {
-        expect(imp.video).not.to.have.nested.property('ext.bidfloor');
+        expect(imp.video.ext).to.deep.equal({ bidfloor: 30, bidfloorcur: 'USD' });
       }
       if (FEATURES.NATIVE) {
-        expect(imp.native).not.to.have.nested.property('ext.bidfloor');
+        expect(imp.native.ext).to.deep.equal({ bidfloor: 40, bidfloorcur: 'USD' });
       }
     });
 
-    it('clears granular floors without mutating the ad unit ortb2Imp', function () {
-      const getFloor = sandbox.stub().callsFake(({ mediaType }) =>
-        mediaType === '*' ? { floor: 0.5, currency: 'USD' } : null);
+    it('does not mutate publisher FPD while Core adds granular floors', function () {
+      const getFloor = sandbox.stub().callsFake(({ mediaType, size }) => {
+        if (mediaType === '*') return { floor: 0.5, currency: 'USD' };
+        if (mediaType === 'banner' && Array.isArray(size)) {
+          return { floor: 21, currency: 'USD' };
+        }
+        if (mediaType === 'banner') return { floor: 11, currency: 'USD' };
+        if (mediaType === 'video') return { floor: 31, currency: 'USD' };
+        return null;
+      });
       const ortb2Imp = {
         ext: { gpid: '/1234/lina-mixed' },
         banner: {
@@ -788,15 +782,17 @@ describe('linaBidAdapter', function () {
       expect(ortb2Imp).to.deep.equal(before);
 
       const imp = request.data.imp[0];
-      expect(imp.banner.format[0]).not.to.have.nested.property('ext.bidfloor');
+      expect(imp.banner.ext).to.deep.equal({ bidfloor: 11, bidfloorcur: 'USD' });
+      expect(imp.banner.format[0].ext)
+        .to.deep.equal({ bidfloor: 21, bidfloorcur: 'USD' });
       if (FEATURES.VIDEO) {
-        expect(imp.video).not.to.have.nested.property('ext.bidfloor');
+        expect(imp.video.ext).to.deep.equal({ bidfloor: 31, bidfloorcur: 'USD' });
       }
     });
   });
 
   describe('floors and currency', function () {
-    it('does not propagate an implicit adServerCurrency into request cur', function () {
+    it('keeps the Currency Module adServerCurrency in request cur', function () {
       config.setConfig({
         currency: {
           adServerCurrency: 'JPY',
@@ -812,7 +808,7 @@ describe('linaBidAdapter', function () {
       };
       const request = spec.buildRequests([BID_REQUEST], bidderRequest);
 
-      expect(request.data).not.to.have.property('cur');
+      expect(request.data.cur).to.deep.equal(['JPY']);
       expect(request.data.ext.prebid.adServerCurrency).to.equal('JPY');
     });
 
@@ -830,39 +826,28 @@ describe('linaBidAdapter', function () {
       expect(request.data).not.to.have.property('cur');
     });
 
-    it('uses the request or bid floor currency, then USD, for a wildcard lookup', function () {
-      [
-        { requestCurrency: 'KRW', bidCurrency: 'KRW', expected: 'KRW' },
-        { requestCurrency: undefined, bidCurrency: 'EUR', expected: 'EUR' },
-        { requestCurrency: undefined, bidCurrency: undefined, expected: 'USD' },
-      ].forEach(({ requestCurrency, bidCurrency, expected }) => {
-        const getFloor = sandbox.stub().returns({ floor: 1.25 });
-        const bid = {
-          ...BID_REQUEST,
-          ortb2Imp: {
-            ...BID_REQUEST.ortb2Imp,
-            ...(bidCurrency === undefined ? {} : { bidfloorcur: bidCurrency }),
-          },
-          getFloor,
-        };
-        const bidderRequest = {
-          ...BIDDER_REQUEST,
-          ortb2: {
-            ...BIDDER_REQUEST.ortb2,
-            ...(requestCurrency === undefined ? {} : { cur: [requestCurrency] }),
-          },
-        };
-        const request = spec.buildRequests([bid], bidderRequest);
+    it('uses Core configuration as the Price Floors lookup currency', function () {
+      config.setConfig({
+        currency: {
+          adServerCurrency: 'JPY',
+          rates: { JPY: { JPY: 1 } },
+        },
+      });
+      const getFloor = sandbox.stub().callsFake(({ currency }) => ({
+        floor: 1250,
+        currency,
+      }));
+      const request = spec.buildRequests([{ ...BID_REQUEST, getFloor }], BIDDER_REQUEST);
 
-        expect(getFloor.calledWithExactly({
-          currency: expected,
-          mediaType: '*',
-          size: '*',
-        })).to.equal(true);
-        expect(request.data.imp[0]).to.include({
-          bidfloor: 1.25,
-          bidfloorcur: expected,
-        });
+      expect(getFloor.calledWithExactly({
+        currency: 'JPY',
+        mediaType: '*',
+        size: '*',
+      })).to.equal(true);
+      expect(request.data.cur).to.deep.equal(['JPY']);
+      expect(request.data.imp[0]).to.include({
+        bidfloor: 1250,
+        bidfloorcur: 'JPY',
       });
     });
 
@@ -885,33 +870,32 @@ describe('linaBidAdapter', function () {
       });
     });
 
-    it('fails closed for invalid or multiple request currencies', function () {
-      [['usd'], ['USD', 'EUR'], [], 'USD'].forEach((cur) => {
-        const getFloor = sandbox.stub().returns({ floor: 1, currency: 'USD' });
-        const request = spec.buildRequests([{ ...BID_REQUEST, getFloor }], {
-          ...BIDDER_REQUEST,
-          ortb2: { ...BIDDER_REQUEST.ortb2, cur },
-        });
-
-        expect(getFloor.called).to.equal(false);
-        expect(request).to.deep.equal([]);
+    it('forwards multiple accepted request currencies unchanged', function () {
+      const request = spec.buildRequests([BID_REQUEST], {
+        ...BIDDER_REQUEST,
+        ortb2: { ...BIDDER_REQUEST.ortb2, cur: ['USD', 'EUR'] },
       });
+
+      expect(request.data.cur).to.deep.equal(['USD', 'EUR']);
+      expect(request.data.imp).to.have.lengthOf(1);
     });
 
-    it('fails closed for unusable wildcard floor results', function () {
+    it('does not drop a bid when the floor provider fails or returns unusable data', function () {
       [
+        () => null,
+        () => ({}),
         () => ({ floor: -1, currency: 'USD' }),
         () => ({ floor: NaN, currency: 'USD' }),
         () => ({ floor: Infinity, currency: 'USD' }),
         () => ({ floor: 1, currency: 'usd' }),
         () => { throw new Error('floor unavailable'); },
       ].forEach((getFloor) => {
-        expect(spec.buildRequests([{ ...BID_REQUEST, getFloor }], BIDDER_REQUEST))
-          .to.deep.equal([]);
+        const request = spec.buildRequests([{ ...BID_REQUEST, getFloor }], BIDDER_REQUEST);
+        expect(request.data.imp).to.have.lengthOf(1);
       });
     });
 
-    it('rejects request/static and request/dynamic floor currency mismatches', function () {
+    it('does not drop requests for floor currency differences', function () {
       const staticMismatch = spec.buildRequests([{
         ...BID_REQUEST,
         ortb2Imp: {
@@ -931,69 +915,47 @@ describe('linaBidAdapter', function () {
         ortb2: { ...BIDDER_REQUEST.ortb2, cur: ['KRW'] },
       });
 
-      expect(staticMismatch).to.deep.equal([]);
-      expect(dynamicMismatch).to.deep.equal([]);
-    });
-
-    it('does not use adServerCurrency for floor lookup or wire cur', function () {
-      [
-        { adServerCurrency: 'JPY', bidfloorcur: undefined, expected: 'USD' },
-        { adServerCurrency: 'JPY', bidfloorcur: 'EUR', expected: 'EUR' },
-        { adServerCurrency: 'jpy', bidfloorcur: undefined, expected: 'USD' },
-      ].forEach(({ adServerCurrency, bidfloorcur, expected }) => {
-        const getFloor = sandbox.stub().callsFake(({ currency }) => ({
-          floor: 1.25,
-          currency,
-        }));
-        const request = spec.buildRequests([{
-          ...BID_REQUEST,
-          ortb2Imp: {
-            ...BID_REQUEST.ortb2Imp,
-            ...(bidfloorcur === undefined ? {} : { bidfloorcur }),
-          },
-          getFloor,
-        }], {
-          ...BIDDER_REQUEST,
-          ortb2: {
-            ...BIDDER_REQUEST.ortb2,
-            ext: { prebid: { adServerCurrency } },
-          },
-        });
-
-        expect(getFloor.calledWithExactly({
-          currency: expected,
-          mediaType: '*',
-          size: '*',
-        })).to.equal(true);
-        expect(request.data).not.to.have.property('cur');
-        expect(request.data.imp[0]).to.include({
-          bidfloor: 1.25,
-          bidfloorcur: expected,
-        });
-        expect(request.data.ext.prebid).to.deep.equal({ adServerCurrency });
+      expect(staticMismatch.data.cur).to.deep.equal(['KRW']);
+      expect(staticMismatch.data.imp[0]).to.include({
+        bidfloor: 1000,
+        bidfloorcur: 'USD',
+      });
+      expect(dynamicMismatch.data.cur).to.deep.equal(['KRW']);
+      expect(dynamicMismatch.data.imp[0]).to.include({
+        bidfloor: 1000,
+        bidfloorcur: 'USD',
       });
     });
 
     it('uses explicit OpenRTB currency independently of adServerCurrency with no FX', function () {
-      const getFloor = sandbox.stub().returns({ floor: 1500, currency: 'KRW' });
+      config.setConfig({
+        currency: {
+          adServerCurrency: 'USD',
+          rates: { USD: { KRW: 1500, USD: 1 } },
+        },
+      });
+      const getFloor = sandbox.stub().callsFake(({ currency }) => ({
+        floor: 1.25,
+        currency,
+      }));
       const request = spec.buildRequests([{ ...BID_REQUEST, getFloor }], {
         ...BIDDER_REQUEST,
         ortb2: {
           ...BIDDER_REQUEST.ortb2,
-          cur: ['KRW'],
           ext: { prebid: { adServerCurrency: 'USD' } },
+          cur: ['KRW'],
         },
       });
 
       expect(getFloor.calledWithExactly({
-        currency: 'KRW',
+        currency: 'USD',
         mediaType: '*',
         size: '*',
       })).to.equal(true);
       expect(request.data.cur).to.deep.equal(['KRW']);
       expect(request.data.imp[0]).to.include({
-        bidfloor: 1500,
-        bidfloorcur: 'KRW',
+        bidfloor: 1.25,
+        bidfloorcur: 'USD',
       });
       expect(request.data.ext.prebid.adServerCurrency).to.equal('USD');
     });
@@ -1272,18 +1234,22 @@ describe('linaBidAdapter', function () {
       expect(bids[0]).to.include({ cpm: 101, currency: 'JPY' });
     });
 
-    it('rejects a response currency that differs from explicit request cur', function () {
+    it('accepts only response currencies offered by the request', function () {
       const request = spec.buildRequests([BID_REQUEST], {
         ...BIDDER_REQUEST,
-        ortb2: { ...BIDDER_REQUEST.ortb2, cur: ['KRW'] },
+        ortb2: { ...BIDDER_REQUEST.ortb2, cur: ['KRW', 'EUR'] },
       });
 
+      expect(request.data.cur).to.deep.equal(['KRW', 'EUR']);
+      expect(spec.interpretResponse({
+        body: responseFor(request, [VALID_BID], { cur: 'KRW' }),
+      }, request)).to.have.lengthOf(1);
+      expect(spec.interpretResponse({
+        body: responseFor(request, [VALID_BID], { cur: 'EUR' }),
+      }, request)).to.have.lengthOf(1);
       expect(spec.interpretResponse({
         body: responseFor(request, [VALID_BID], { cur: 'USD' }),
       }, request)).to.deep.equal([]);
-      expect(spec.interpretResponse({
-        body: responseFor(request, [{ ...VALID_BID, price: 1500 }], { cur: 'KRW' }),
-      }, request)).to.have.lengthOf(1);
     });
 
     it('drops responses with missing or unknown mtype values', function () {
