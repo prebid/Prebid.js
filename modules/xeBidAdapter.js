@@ -8,9 +8,14 @@ const GVLID = 1383;
 const ENDPOINT = 'https://pbjs.xe.works';
 const EU_ENDPOINT = 'https://pbjs-eu.xe.works';
 
+// Europe, Africa and the Atlantic islands are closer to the EU endpoint; Bermuda is closer to the default one
+const EU_TIME_ZONE = /^(Europe|Africa|Atlantic)\//;
+const DEFAULT_TIME_ZONES = ['Atlantic/Bermuda'];
+
 function getEndpoint() {
   try {
-    return getTimeZone().startsWith('Europe/') ? EU_ENDPOINT : ENDPOINT;
+    const timeZone = getTimeZone();
+    return EU_TIME_ZONE.test(timeZone) && !DEFAULT_TIME_ZONES.includes(timeZone) ? EU_ENDPOINT : ENDPOINT;
   } catch (e) {
     return ENDPOINT;
   }

@@ -123,6 +123,26 @@ describe('xeBidAdapter', () => {
       }
     });
 
+    ['Africa/Lagos', 'Atlantic/Canary', 'Atlantic/Reykjavik'].forEach(timeZone => {
+      it(`should use EU endpoint for ${timeZone}`, function () {
+        const stub = stubTimeZone(timeZone);
+        try {
+          expect(spec.buildRequests([defaultRequest], {}).url).to.equal(EU_ENDPOINT + '/bid');
+        } finally {
+          stub.restore();
+        }
+      });
+    });
+
+    it('should use default endpoint for Atlantic/Bermuda', function () {
+      const stub = stubTimeZone('Atlantic/Bermuda');
+      try {
+        expect(spec.buildRequests([defaultRequest], {}).url).to.equal(ENDPOINT + '/bid');
+      } finally {
+        stub.restore();
+      }
+    });
+
     it('should use default endpoint if timezone is outside Europe', function () {
       const stub = stubTimeZone('Asia/Tokyo');
       try {
