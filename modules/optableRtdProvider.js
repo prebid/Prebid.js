@@ -42,6 +42,7 @@ export const parseConfig = (moduleConfig) => {
   const adserverTargeting = deepAccess(moduleConfig, 'params.adserverTargeting', true);
   const handleRtd = deepAccess(moduleConfig, 'params.handleRtd', null);
   const instance = deepAccess(moduleConfig, 'params.instance', null);
+  const withInstance = (result) => (instance !== null ? { ...result, instance } : result);
 
   // If present, trim the bundle URL
   if (typeof bundleUrl === 'string') {
@@ -51,19 +52,15 @@ export const parseConfig = (moduleConfig) => {
   // Verify that bundleUrl is a valid URL: only secure (HTTPS) URLs are allowed
   if (typeof bundleUrl === 'string' && bundleUrl.length && !bundleUrl.startsWith('https://')) {
     logError('Invalid URL format for bundleUrl in moduleConfig. Only HTTPS URLs are allowed.');
-    return { bundleUrl: null, adserverTargeting, handleRtd: null };
+    return withInstance({ bundleUrl: null, adserverTargeting, handleRtd: null });
   }
 
   if (handleRtd && typeof handleRtd !== 'function') {
     logError('handleRtd must be a function');
-    return { bundleUrl, adserverTargeting, handleRtd: null };
+    return withInstance({ bundleUrl, adserverTargeting, handleRtd: null });
   }
 
-  const result = { bundleUrl, adserverTargeting, handleRtd };
-  if (instance !== null) {
-    result.instance = instance;
-  }
-  return result;
+  return withInstance({ bundleUrl, adserverTargeting, handleRtd });
 };
 
 /**
@@ -228,16 +225,22 @@ const withoutPrivateKeys = (eid) => Object.fromEntries(Object.entries(eid).filte
 
 /**
  * Read targeting data cached by the Optable bundle on a previous page, in the
- * SDK's shape (EIDs under `user.eids`), with `_`-prefixed EID metadata stripped.
+ * SDK's shape (EIDs under `user.eids`, `user.ext.eids` or both), with `_`-prefixed
+ * EID metadata stripped.
  * @returns {Object|null} Cached ORTB2 object with at least one EID, or null
  */
 const readResolvedCache = () => {
   try {
     const ortb2 = JSON.parse(storage.getDataFromLocalStorage(OPTABLE_RESOLVED_KEY) || 'null')?.ortb2;
-    if (!ortb2?.user?.eids?.length) {
+    const hasUserEids = Array.isArray(ortb2?.user?.eids) && ortb2.user.eids.length > 0;
+    const hasExtEids = Array.isArray(ortb2?.user?.ext?.eids) && ortb2.user.ext.eids.length > 0;
+    if (!hasUserEids && !hasExtEids) {
       return null;
     }
-    const user = { ...ortb2.user, eids: ortb2.user.eids.map(withoutPrivateKeys) };
+    const user = { ...ortb2.user };
+    if (Array.isArray(user.eids)) {
+      user.eids = user.eids.map(withoutPrivateKeys);
+    }
     if (Array.isArray(user.ext?.eids)) {
       user.ext = { ...user.ext, eids: user.ext.eids.map(withoutPrivateKeys) };
     }
@@ -553,29 +556,30 @@ const cleanEid = (eid) => ({ ...withoutPrivateKeys(eid), uids: (eid.uids || []).
 
 export const toCacheFormat = (response) => {
   const user = response?.ortb2?.user;
-  const eids = Array.isArray(user?.eids) ? user.eids : [];
-  const wireShaped = eids.some(eid => eid?.uids?.[0]?.ext?.optable?.ref !== undefined);
+  const userEids = Array.isArray(user?.eids) ? user.eids : [];
+  const extEids = Array.isArray(user?.ext?.eids) ? user.ext.eids : [];
+  const allEids = userEids.concat(extEids);
+  const wireShaped = allEids.some(eid => eid?.uids?.[0]?.ext?.optable?.ref !== undefined);
   let refs = { ...response.refs };
   if (wireShaped) {
     refs = {};
-    eids.forEach(eid => {
+    allEids.forEach(eid => {
       const refKey = eid?.uids?.[0]?.ext?.optable?.ref;
       if (refKey !== undefined && response.refs && Object.prototype.hasOwnProperty.call(response.refs, refKey)) {
         refs[eid.source] = response.refs[refKey];
-      } else {
-        delete refs[eid.source];
       }
     });
   }
   const copy = { ...response, refs };
-  if (user?.eids) {
-    copy.ortb2 = {
-      ...response.ortb2,
-      user: {
-        ...user,
-        eids: eids.map(cleanEid),
-      },
-    };
+  if (user?.eids || user?.ext?.eids) {
+    const cleanUser = { ...user };
+    if (user.eids) {
+      cleanUser.eids = userEids.map(cleanEid);
+    }
+    if (user.ext?.eids) {
+      cleanUser.ext = { ...user.ext, eids: extEids.map(cleanEid) };
+    }
+    copy.ortb2 = { ...response.ortb2, user: cleanUser };
   }
   return copy;
 };
