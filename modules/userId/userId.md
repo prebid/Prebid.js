@@ -374,6 +374,27 @@ pbjs.setConfig({
 });
 ```
 
+Example showing `storage.serverSet`, for an ID cookie that a first-party server also sets or renews (for example to give it a longer expiry than browsers allow cookies written from script). When `getId` returns the ID the cookie already holds, the User ID module doesn't write the cookie again, so the server's expiry stands; it still writes the `_cst` and `_last` cookies. A new or changed ID, and an ID returned by `extendId`, are written as usual. It applies to cookie storage only.
+
+```
+pbjs.setConfig({
+    userSync: {
+        userIds: [{
+            name: "unifiedId",
+            params: {
+                partner: "myTtdPid"
+            },
+            storage: {
+                type: "cookie",
+                name: "pbjs-unifiedid",
+                expires: 60,
+                serverSet: true
+            }
+        }]
+    }
+});
+```
+
 Example showing how to configure a `value` object to pass directly to bid adapters
 
 ```

@@ -66,6 +66,13 @@ export interface UserIdConfig<P extends UserIdProvider> {
      * By default the ID will not be refreshed until it expires.
      */
     refreshInSeconds?: number;
+    /**
+     * Set to true when a first-party server sets or renews this ID's cookie (for example to give it a longer
+     * expiry than browsers allow cookies written from script). The User ID module then doesn't write the cookie
+     * again when getId returns the ID it already holds; it only renews the cookies that record consent and
+     * the last refresh. Applies to cookie storage only.
+     */
+    serverSet?: boolean;
   }
   /**
    * Used only if the page has a separate mechanism for storing a User ID.
