@@ -733,7 +733,11 @@ const adapterManager = {
           bidderCode,
           auctionId,
           bidderRequestId,
-          'adUnits': deepClone(adUnitsClientCopy),
+          'adUnits': adUnitsClientCopy
+            .filter(adUnit => adUnit.bids.some(bid => bid.bidder === bidderCode))
+            .map(({ bids, ...adUnit }) => Object.assign(deepClone(adUnit), {
+              bids: deepClone(bids.filter(bid => bid.bidder === bidderCode))
+            })),
           src: 'client',
           metrics,
           getTid,
