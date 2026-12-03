@@ -1,0 +1,250 @@
+/**
+ * This module, adRenderBlockRtdProvider, is an opt-in Real-Time Data submodule that detects when
+ * Prebid's creative render is likely to be blocked (ad blocker cosmetic filters, tracking
+ * protection, strict modes) and signals it to bidders on the outgoing bid request - or, optionally,
+ * short-circuits the auction.
+ *
+ * It addresses https://github.com/prebid/Prebid.js/issues/10126 : the "half-blocked" case where
+ * Prebid loads and bidder requests (and win / nurl) fire, but the render iframe is blocked so the
+ * creative never paints. Buyers count a win the publisher's ad server never records -> discrepancy.
+ *
+ * This is a publisher-opt-in measurement / addressability signal, not evasion. It is off by default,
+ * makes no new third-party network calls, and does not read, weaken, or override GPC / TCF / USP /
+ * GPP, which remain the authoritative privacy signals.
+ *
+ * @module modules/adRenderBlockRtdProvider
+ */
+import { submodule } from '../src/hook.js';
+import { mergeDeep, logError, logWarn, logMessage, isPlainObject } from '../src/utils.js';
+import type { RtdProviderSpec, RTDProviderConfig } from './rtdModule/spec.ts';
+import type { StartAuctionOptions } from '../src/prebid.ts';
+
+const REAL_TIME_MODULE = 'realTimeData';
+const MODULE_NAME = 'adRenderBlock';
+
+/** A detection probe. */
+export type DetectionMethod = 'dom' | 'iframe';
+
+/** What to do when a block is detected. */
+export type AdRenderBlockAction = 'flag' | 'cancel';
+
+/** Publisher configuration for this module (`dataProviders[].params`). */
+export interface AdRenderBlockParams {
+  /**
+   * `'flag'` (default) appends the ORTB signal; `'cancel'` also empties the auction's ad units.
+   */
+  action?: AdRenderBlockAction;
+  /**
+   * Which probes to run. Defaults to `['dom', 'iframe']`. An explicit (even empty) array selects
+   * exactly those probes.
+   */
+  methods?: DetectionMethod[];
+  /**
+   * Maximum time budget, in milliseconds, for detection. Reserved for asynchronous probes; the
+   * current probes are synchronous. Honour `realTimeData.auctionDelay` + `waitForIt` to hold the
+   * auction until detection resolves.
+   */
+  timeout?: number;
+}
+
+declare module './rtdModule/spec' {
+  interface ProviderConfig {
+    adRenderBlock: {
+      params?: AdRenderBlockParams;
+    };
+  }
+}
+
+/** Describes current ad restrictions and who is enforcing them (issue #10126 item 3). */
+export interface AdRestrictions {
+  /** who is enforcing the restriction */
+  type: 'device' | 'browser' | 'extension' | 'other';
+  /** whether all or only some ads are restricted */
+  scope: 'full' | 'partial';
+  /** entities that cannot show ads (for partial scope) */
+  blocked?: string[];
+  /** entities that can show ads (for partial scope) */
+  allowed?: string[];
+  /** which detection probes tripped (for restrictions this module raised) */
+  signals?: DetectionMethod[];
+}
+
+/** Summary of a detection run. */
+export interface DetectionResult {
+  blocked: boolean;
+  scope: 'full' | 'none';
+  signals: DetectionMethod[];
+}
+
+/**
+ * EasyList-style identifiers that cosmetic filter lists commonly hide or remove.
+ * Used as "bait" - a blocker that hides these is likely to hide Prebid's creative container too.
+ */
+export const BAIT_CLASSES: string[] = [
+  'pub_300x250', 'pub_300x250m', 'pub_728x90', 'text-ad', 'textAd', 'text_ad',
+  'text_ads', 'text-ads', 'text-ad-links', 'ad-banner', 'adsbox', 'ad-sponsor'
+];
+
+const restrictionsRegistry: AdRestrictions[] = [];
+let detectionResult: DetectionResult | undefined;
+
+/**
+ * Public, self-notify API (issue #10126 item 3): lets a cooperating browser, extension, or any other
+ * party declare that ads are restricted in this environment. The module's own detection also funnels
+ * through here so every source produces the same shape.
+ * @return the new size of the registry, or undefined if the input was rejected
+ */
+export function registerAdRestrictions(restrictions: AdRestrictions): number | undefined {
+  if (!isPlainObject(restrictions) || typeof restrictions.type !== 'string' || typeof restrictions.scope !== 'string') {
+    logWarn(`${MODULE_NAME}: ignoring invalid ad restrictions`, restrictions);
+    return;
+  }
+  restrictionsRegistry.push(restrictions);
+  return restrictionsRegistry.length;
+}
+
+/** @return a copy of all registered restrictions */
+export function getAdRestrictions(): AdRestrictions[] {
+  return restrictionsRegistry.slice();
+}
+
+/** Test / page-reset helper: clears registered restrictions and the cached detection result. */
+export function resetAdRenderBlockState(): void {
+  restrictionsRegistry.length = 0;
+  detectionResult = undefined;
+}
+
+/**
+ * DOM "bait" probe: insert an offscreen element carrying filter-list class names and check whether a
+ * cosmetic filter zeroed its box or detached it. Reading the layout property forces a reflow, so
+ * this resolves synchronously for blockers that hide via `display:none`.
+ * @return true if the bait appears blocked
+ */
+export function detectWithBait(doc: Document = document): boolean {
+  let bait: HTMLDivElement | undefined;
+  try {
+    const root = doc.body || doc.documentElement;
+    if (!root) return false;
+    bait = doc.createElement('div');
+    bait.className = BAIT_CLASSES.join(' ');
+    bait.setAttribute('aria-hidden', 'true');
+    // 1px, offscreen, inert: non-intrusive, but a real (un-blocked) box is distinguishable from a
+    // blocked one (which collapses to 0 / detaches).
+    bait.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none;';
+    root.appendChild(bait);
+    // An absolutely-positioned element has a null offsetParent only when it (or an ancestor) is
+    // display:none - which is exactly what cosmetic filter lists do. This is the dominant,
+    // synchronously-observable blocking technique; network-level blocking is covered by the iframe
+    // probe and by the optional decoy discussed in the RFC.
+    return bait.offsetParent === null;
+  } catch (e) {
+    logError(`${MODULE_NAME}: bait probe failed`, e);
+    return false;
+  } finally {
+    bait?.parentNode?.removeChild(bait);
+  }
+}
+
+/**
+ * Hidden-iframe probe: build an iframe the way a creative container looks (ad-pattern name/id) and
+ * check whether it was removed or collapsed. This mirrors the thing that actually breaks - Prebid's
+ * cross-domain render iframe (src/secureCreatives.js) - better than a generic "is a blocker present"
+ * check.
+ * @return true if the probe iframe appears blocked
+ */
+export function detectWithIframe(doc: Document = document): boolean {
+  let frame: HTMLIFrameElement | undefined;
+  try {
+    const root = doc.body || doc.documentElement;
+    if (!root) return false;
+    frame = doc.createElement('iframe');
+    frame.setAttribute('name', 'google_ads_iframe_adrenderblock_probe');
+    frame.setAttribute('id', 'ad_iframe');
+    frame.setAttribute('width', '1');
+    frame.setAttribute('height', '1');
+    frame.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;border:0;';
+    frame.src = 'about:blank';
+    root.appendChild(frame);
+    // Blocked either by being hidden (null offsetParent) or detached from the DOM entirely.
+    return frame.offsetParent === null || doc.getElementById('ad_iframe') == null;
+  } catch (e) {
+    logError(`${MODULE_NAME}: iframe probe failed`, e);
+    return false;
+  } finally {
+    frame?.parentNode?.removeChild(frame);
+  }
+}
+
+/** Run the configured probes and summarise them. */
+export function detectAdRenderBlock(params: AdRenderBlockParams = {}, doc: Document = document): DetectionResult {
+  // An explicit (even empty) array selects exactly those probes; only an absent param defaults.
+  const methods: DetectionMethod[] = Array.isArray(params.methods) ? params.methods : ['dom', 'iframe'];
+  const signals: DetectionMethod[] = [];
+  if (methods.includes('dom') && detectWithBait(doc)) signals.push('dom');
+  if (methods.includes('iframe') && detectWithIframe(doc)) signals.push('iframe');
+  const blocked = signals.length > 0;
+  return { blocked, scope: blocked ? 'full' : 'none', signals };
+}
+
+function init(): boolean {
+  // Re-detect on each page / config load.
+  resetAdRenderBlockState();
+  return true;
+}
+
+/**
+ * RTD entry point. Runs detection once (cached), records any block through the shared registry, and
+ * - action 'flag' (default): appends an ORTB signal to global FPD so every bidder sees it;
+ * - action 'cancel': additionally empties the auction's ad units so no SSP is asked to pay for an
+ *   impression that cannot render.
+ */
+export function alterBidRequests(
+  reqBidsConfigObj: StartAuctionOptions,
+  callback: () => void,
+  config?: RTDProviderConfig<typeof MODULE_NAME>
+): void {
+  try {
+    const params: AdRenderBlockParams = config?.params ?? {};
+    if (detectionResult === undefined) {
+      detectionResult = detectAdRenderBlock(params);
+      if (detectionResult.blocked) {
+        registerAdRestrictions({
+          type: 'extension',
+          scope: detectionResult.scope === 'full' ? 'full' : 'partial',
+          blocked: [],
+          allowed: [],
+          signals: detectionResult.signals
+        });
+      }
+    }
+
+    const restricted = getAdRestrictions().some(r => r.scope === 'full' || r.scope === 'partial');
+    if (restricted) {
+      const scope = detectionResult && detectionResult.blocked ? detectionResult.scope : 'full';
+      const signals = detectionResult?.signals ?? [];
+      const ortb2 = reqBidsConfigObj.ortb2Fragments = reqBidsConfigObj.ortb2Fragments ?? {};
+      ortb2.global = ortb2.global ?? {};
+      mergeDeep(ortb2.global, {
+        device: { ext: { adblocked: 1, adrender: { blocked: true, scope, signals } } }
+      });
+
+      if ((params.action ?? 'flag') === 'cancel' && Array.isArray(reqBidsConfigObj.adUnits)) {
+        logWarn(`${MODULE_NAME}: ad render appears blocked; cancelling auction (action=cancel)`);
+        reqBidsConfigObj.adUnits.length = 0;
+      } else {
+        logMessage(`${MODULE_NAME}: ad render appears blocked; flagged device.ext.adblocked`);
+      }
+    }
+  } catch (e) {
+    logError(`${MODULE_NAME}: error enriching bid request`, e);
+  }
+  callback();
+}
+
+export const adRenderBlockSubmodule: RtdProviderSpec<typeof MODULE_NAME> = {
+  name: MODULE_NAME,
+  init,
+  getBidRequestData: alterBidRequests
+};
+
+submodule(REAL_TIME_MODULE, adRenderBlockSubmodule);
