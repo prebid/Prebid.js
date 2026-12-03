@@ -163,8 +163,8 @@ const getEids = (bidRequest) => {
     eids.push(nativendoUserEid);
   }
 
-  if (bidRequest.userIdAsEids) {
-    eids.push(bidRequest.userIdAsEids);
+  if (Array.isArray(bidRequest.userIdAsEids)) {
+    eids.push(...bidRequest.userIdAsEids);
   }
 
   return eids;

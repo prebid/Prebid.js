@@ -222,16 +222,36 @@ describe('SeedingAlliance adapter', function () {
       };
       localStorageIsEnabledStub.returns(true);
 
-      const userIdEid = { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] };
+      const pubcidEid = { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] };
+      const criteoEid = { source: 'criteo.com', uids: [{ id: 'criteo-id-1', atype: 1 }] };
       const bidRequestsWithEids = [{
         bidId: 'bidId',
         params: {},
-        userIdAsEids: userIdEid
+        userIdAsEids: [pubcidEid, criteoEid]
       }];
 
       request = JSON.parse(spec.buildRequests(bidRequestsWithEids, bidderRequest).data);
 
-      expect(request.user.ext.eids).to.deep.include(userIdEid);
+      expect(request.user.ext.eids).to.deep.include(pubcidEid);
+      expect(request.user.ext.eids).to.deep.include(criteoEid);
+      expect(request.user.ext.eids.every(eid => !Array.isArray(eid))).to.equal(true);
+    });
+
+    it('should not add userIdAsEids when it is not an array', function () {
+      getGlobal().bidderSettings = {
+        seedingAlliance: { storageAllowed: false }
+      };
+      localStorageIsEnabledStub.returns(true);
+
+      const bidRequestsWithInvalidEids = [{
+        bidId: 'bidId',
+        params: {},
+        userIdAsEids: { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] }
+      }];
+
+      request = JSON.parse(spec.buildRequests(bidRequestsWithInvalidEids, bidderRequest).data);
+
+      expect(request.user.ext.eids).to.be.an('array').that.is.empty;
     });
 
     it('should generate and persist a new nativendo_id when none exists in storage', function () {
