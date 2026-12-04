@@ -2135,6 +2135,45 @@ describe('Unit: Prebid Module', function () {
               }
             }));
           });
+
+          it('mapping bidder-specific coppa and ad server currency into ortb2Fragments.bidder', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { coppa: true, currency: { adServerCurrency: 'JPY' } }
+            });
+            configObj.setBidderConfig({
+              bidders: ['bidderB'],
+              config: { coppa: false, ortb2: { k2: 'v2' } }
+            });
+            await runAuction({});
+            const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(bidder.bidderA).to.eql({ regs: { coppa: 1 }, ext: { prebid: { adServerCurrency: 'JPY' } } });
+            expect(bidder.bidderB).to.eql({ k2: 'v2', regs: { coppa: 0 } });
+          });
+
+          it('keeping a bidder\'s own ortb2 over its mapped coppa and ad server currency', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: {
+                coppa: true,
+                currency: { adServerCurrency: 'JPY' },
+                ortb2: { regs: { coppa: 0 }, ext: { prebid: { adServerCurrency: 'GBP' } } }
+              }
+            });
+            await runAuction({});
+            const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(bidder.bidderA.regs.coppa).to.equal(0);
+            expect(bidder.bidderA.ext.prebid.adServerCurrency).to.equal('GBP');
+          });
+
+          it('adding no ortb2Fragments.bidder entry for bidder config without ortb2, coppa or currency', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { someSetting: true }
+            });
+            await runAuction({});
+            expect(startAuctionStub.firstCall.args[0].ortb2Fragments.bidder).to.not.have.property('bidderA');
+          });
         });
       });
     });

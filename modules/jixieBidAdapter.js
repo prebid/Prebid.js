@@ -7,6 +7,7 @@ import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { Renderer } from '../src/Renderer.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 const ADAPTER_VERSION = '2.1.0';
 const PREBID_VERSION = '$prebid.version$';
@@ -185,8 +186,7 @@ export const spec = {
     return true;
   },
   buildRequests: function(validBidRequests, bidderRequest) {
-    const currencyObj = config.getConfig('currency');
-    const currency = (currencyObj && currencyObj.adServerCurrency) || 'USD';
+    const currency = getCurrencyFromBidderRequest(bidderRequest) || 'USD';
 
     const bids = [];
     validBidRequests.forEach(function(one) {

@@ -202,6 +202,18 @@ describe('ReadPeakAdapter', function() {
         expect(data.regs).to.be.undefined;
       });
 
+      it('should use the ad server currency from the bidder request', function() {
+        const request = spec.buildRequests([nativeBidRequest], {
+          ...bidderRequest,
+          ortb2: {
+            ...bidderRequest.ortb2,
+            ext: { prebid: { adServerCurrency: 'EUR' } }
+          }
+        });
+
+        expect(request.data.cur).to.deep.equal(['EUR']);
+      });
+
       it('should honour a publisher-supplied ortb2.id', function() {
         const requestWithId = {
           ...bidderRequest,

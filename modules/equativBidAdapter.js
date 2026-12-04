@@ -1,11 +1,11 @@
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { handleCookieSync, PID_STORAGE_NAME, prepareSplitImps } from '../libraries/equativUtils/equativUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { deepAccess, deepSetValue, logError, logWarn, mergeDeep } from '../src/utils.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
@@ -247,7 +247,7 @@ export const converter = ortbConverter({
 
   request(buildRequest, imps, bidderRequest, context) {
     const bid = context.bidRequests[0];
-    const currency = config.getConfig('currency.adServerCurrency') || 'USD';
+    const currency = getCurrencyFromBidderRequest(bidderRequest) || 'USD';
     const splitImps = prepareSplitImps(imps, bid, currency, impIdMap, 'eqtv');
 
     let req = buildRequest(splitImps, bidderRequest, context);

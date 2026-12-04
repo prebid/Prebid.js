@@ -525,27 +525,18 @@ describe('sevioBidAdapter', function () {
       }
     });
 
-    it('includes EUR currency when EUR is set in prebid config', function () {
-      config.setConfig({
-        currency: {
-          adServerCurrency: 'EUR'
-        }
-      });
+    // the currency module writes the ad server currency into the request's first party data
+    const withAdServerCurrency = (currency) => ({ ...bidderRequests, ortb2: { ext: { prebid: { adServerCurrency: currency } } } });
 
-      const req = spec.buildRequests(bidRequests, bidderRequests);
+    it('includes EUR currency when it is the ad server currency', function () {
+      const req = spec.buildRequests(bidRequests, withAdServerCurrency('EUR'));
       const payload = req[0].data;
 
       expect(payload.currency).to.equal('EUR');
     });
 
-    it('includes GBP currency when GBP is set in prebid config', function () {
-      config.setConfig({
-        currency: {
-          adServerCurrency: 'GBP'
-        }
-      });
-
-      const req = spec.buildRequests(bidRequests, bidderRequests);
+    it('includes GBP currency when it is the ad server currency', function () {
+      const req = spec.buildRequests(bidRequests, withAdServerCurrency('GBP'));
       const payload = req[0].data;
 
       expect(payload.currency).to.equal('GBP');

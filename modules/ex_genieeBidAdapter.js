@@ -1,7 +1,6 @@
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { deepAccess, deepSetValue, isArray, isStr, logError, logWarn, mergeDeep } from '../src/utils.js';
 import { ORTB_VIDEO_PARAMS } from '../src/video.js';
@@ -408,8 +407,8 @@ export const spec = {
       // Without params.currency the bid request is made in the page's
       // adServerCurrency; the Exchange only accepts JPY/USD, so anything else
       // means we cannot bid (same policy as the ssp_geniee adapter).
-      // bidderRequest is not available here, hence config access.
-      const adServerCurrency = config.getConfig('currency.adServerCurrency');
+      // bidderRequest is not available here, but each bid request carries the same ortb2.
+      const adServerCurrency = getCurrencyFromBidderRequest(bid);
       if (isStr(adServerCurrency) &&
           !ALLOWED_CURRENCIES.includes(adServerCurrency)) {
         logError(`[${BIDDER_CODE}] adServerCurrency "${
