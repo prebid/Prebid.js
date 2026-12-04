@@ -642,11 +642,6 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
 };
 
 function generateServerRequest({ payload, requestOptions, bidderRequest, bidRequest }) {
-  // `bidRequest` is the individual/representative bid and carries the per-bid params
-  // (pubId/dcn/pos, testing.e2etest) needed to pick the endpoint and e2etest behaviour.
-  // `bidderRequest` is the auction-level request kept for response matching in interpretResponse().
-  // In the per-bid path `bidRequest` is omitted and `bidderRequest` is the bid itself, so
-  // `bidRequest || bidderRequest` preserves the existing behaviour there.
   const paramSource = bidRequest || bidderRequest;
   const pubIdMode = getPubIdMode(paramSource);
   const overrideEndpoint = getConfigValue(paramSource, 'endpoint');
