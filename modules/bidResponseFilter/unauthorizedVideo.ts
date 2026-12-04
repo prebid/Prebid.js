@@ -318,7 +318,14 @@ export function watchForVideo(doc: Document, duration: number, onVideo: () => vo
         }
       }
     });
-    observer.observe(target.documentElement ?? target, { childList: true, subtree: true });
+    // Observe the Document node itself (MutationObserver accepts a Document) rather than
+    // `documentElement`. A creative can rewrite a same-origin frame in place via
+    // document.open()/write()/close() after the watch starts; Chrome then replaces
+    // `documentElement`, which would orphan an observer attached to the old element and miss any
+    // later-injected <video>. Observing the Document with subtree:true keeps the replacement
+    // covered, while still catching nodes added under the current documentElement.
+    // (This change was authored by an AI agent (Claude Code).)
+    observer.observe(target, { childList: true, subtree: true });
     cleanups.push(() => observer.disconnect());
     watchFrames(target, depth + 1);
   }
