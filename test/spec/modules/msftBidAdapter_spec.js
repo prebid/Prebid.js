@@ -1462,6 +1462,49 @@ describe('msftBidAdapter', function () {
       expect(bid.cpm).to.equal(1.5);
       expect(bid.ad).to.equal(bannerBidResponse.body.seatbid[0].bid[0].adm);
       expect(bid.meta.advertiser_id).to.equal(2529885);
+      expect(bid.meta.advertiserDomains).to.deep.equal(bannerBidResponse.body.seatbid[0].bid[0].adomain);
+      expect(bid.msft.buyerMemberId).to.equal('9325');
+      expect(bid.meta.dchain).to.deep.equal({
+        ver: '1.0',
+        complete: 0,
+        nodes: [{ bsid: '9325' }]
+      });
+    });
+
+    it('should use the enclosing seat for each bid buyer member ID and dchain', function () {
+      const response = deepClone(bannerBidResponse);
+      const secondSeat = deepClone(response.body.seatbid[0]);
+      secondSeat.seat = '13859';
+      response.body.seatbid.push(secondSeat);
+      const request = spec.buildRequests(bannerBidderRequest.bids, bannerBidderRequest)[0];
+
+      const bids = spec.interpretResponse(response, request);
+
+      expect(bids).to.have.lengthOf(2);
+      expect(bids.map(bid => bid.msft.buyerMemberId)).to.deep.equal(['9325', '13859']);
+      expect(bids.map(bid => bid.meta.dchain.nodes)).to.deep.equal([
+        [{ bsid: '9325' }],
+        [{ bsid: '13859' }]
+      ]);
+    });
+
+    [undefined, ''].forEach(seat => {
+      it(`should default the buyer member ID and omit dchain when seat is ${seat === undefined ? 'missing' : 'empty'}`, function () {
+        const response = deepClone(bannerBidResponse);
+        if (seat === undefined) {
+          delete response.body.seatbid[0].seat;
+        } else {
+          response.body.seatbid[0].seat = seat;
+        }
+        const request = spec.buildRequests(bannerBidderRequest.bids, bannerBidderRequest)[0];
+
+        const bids = spec.interpretResponse(response, request);
+
+        expect(bids).to.have.lengthOf(1);
+        expect(bids[0].msft.buyerMemberId).to.equal('');
+        expect(bids[0].meta).to.not.have.property('dchain');
+        expect(bids[0].meta.advertiser_id).to.equal(2529885);
+      });
     });
 
     if (FEATURES.VIDEO) {
