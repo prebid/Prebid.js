@@ -178,8 +178,9 @@ function attach(port, bid) {
       if (data.adId !== bid.adId) {
         logRejection('for the wrong adId', event, bid, data);
       } else {
+        const replyPort = event.ports[0] ?? port;
         getBidToRender(bid, isRenderRequest(data), (bidToRender) => {
-          processMessage(data, bidToRender, (message) => port.postMessage(JSON.stringify(message)));
+          processMessage(data, bidToRender, (message) => replyPort.postMessage(JSON.stringify(message)));
         });
       }
     }
