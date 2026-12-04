@@ -373,7 +373,8 @@ describe('AmxBidAdapter', () => {
       const base = { d: 2300, l: 2, e: true };
 
       const tests = [
-        [undefined, { ...base, t: 0 }],
+        // without filterSettings core lets every bidder sync both types, as the syncOptions of getUserSyncs say
+        [undefined, { ...base, t: 3 }],
         [
           {
             image: {
@@ -434,6 +435,20 @@ describe('AmxBidAdapter', () => {
             },
             iframe: {
               bidders: ['amx'],
+              filter: 'exclude',
+            },
+          },
+          { ...base, t: 1 },
+        ],
+        [
+          {
+            // an exclude list that doesn't name amx allows its syncs
+            image: {
+              bidders: ['other'],
+              filter: 'exclude',
+            },
+            iframe: {
+              bidders: '*',
               filter: 'exclude',
             },
           },
