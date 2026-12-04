@@ -261,6 +261,23 @@ describe('+widespaceAdatperTest', function () {
       expect(Array.isArray(userSync_test5)).to.equal(true);
     });
   });
+
+  describe('+pixel sync limit (hb.spb)', function () {
+    const spb = (syncOptions) =>
+      new URLSearchParams(spec.buildRequests(bidRequest, { ...bidderRequest, syncOptions })[0].data).get('hb.spb');
+
+    it('-sends the sync limit when syncs are enabled and image syncs are allowed', function () {
+      expect(spb({ syncEnabled: true, pixelEnabled: true, iframeEnabled: false, syncsPerBidder: 5 })).to.equal('5');
+    });
+
+    it('-sends -1 when user syncs are disabled', function () {
+      expect(spb({ syncEnabled: false, pixelEnabled: true, iframeEnabled: false, syncsPerBidder: 5 })).to.equal('-1');
+    });
+
+    it('-sends -1 when image syncs are not allowed for widespace', function () {
+      expect(spb({ syncEnabled: true, pixelEnabled: false, iframeEnabled: true, syncsPerBidder: 5 })).to.equal('-1');
+    });
+  });
 });
 
 describe('widespaceBidAdapter consent IDs', function () {

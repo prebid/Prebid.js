@@ -1,6 +1,5 @@
 import { deepAccess, deepSetValue, isEmpty, isNumber, logError, logInfo } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { NATIVE_IMAGE_TYPES } from '../src/constants.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
@@ -190,8 +189,8 @@ export const spec = {
 
       if (syncOptions.iframeEnabled) {
         let maxUrlsParam = '';
-        if (config.getConfig('userSync') && config.getConfig('userSync').syncsPerBidder) {
-          maxUrlsParam = `&maxUrls=${config.getConfig('userSync').syncsPerBidder}`;
+        if (syncOptions.syncsPerBidder) {
+          maxUrlsParam = `&maxUrls=${syncOptions.syncsPerBidder}`;
         }
 
         return [{

@@ -859,8 +859,8 @@ function enrichRequest(r, bidderRequest, impressions, validBidRequests, userEids
     r.ext.ixdiag.tmax = tmax;
   }
 
-  if (config.getConfig('userSync')) {
-    r.ext.ixdiag.syncsPerBidder = config.getConfig('userSync').syncsPerBidder;
+  if (bidderRequest?.syncOptions) {
+    r.ext.ixdiag.syncsPerBidder = bidderRequest.syncOptions.syncsPerBidder;
   }
 
   // Add number of available imps to ixDiag.
@@ -1824,10 +1824,7 @@ export const spec = {
         url: IFRAME_USER_SYNC_URL
       });
     } else {
-      let publisherSyncsPerBidder = null;
-      if (config.getConfig('userSync')) {
-        publisherSyncsPerBidder = config.getConfig('userSync').syncsPerBidder;
-      }
+      let publisherSyncsPerBidder = syncOptions.syncsPerBidder ?? null;
       if (publisherSyncsPerBidder === 0) {
         publisherSyncsPerBidder = publisherSyncsPerBidderOverride;
       }

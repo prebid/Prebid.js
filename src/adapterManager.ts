@@ -63,6 +63,7 @@ import type {
   Size, StorageDisclosure
 } from "./types/common.d.ts";
 import type { DeepPartial } from "./types/objects.d.ts";
+import type { SyncOptions } from "./adapters/bidderFactory.ts";
 import type { AnyFunction } from "./types/functions.d.ts";
 import type { ORTBRequest } from "./types/ortb/request.d.ts";
 import { mergeBidderOrtb2 } from './fpd/merge.js';
@@ -235,6 +236,10 @@ export interface S2SBidderRequest<BIDDER extends BidderCode | null> extends Base
 
 export interface ClientBidderRequest<BIDDER extends BidderCode> extends BaseBidderRequest<BIDDER> {
   src: 'client';
+  /**
+   * The user sync settings that apply to this bidder, set before `buildRequests`.
+   */
+  syncOptions?: SyncOptions;
 }
 
 export type BidderRequest<BIDDER extends BidderCode | null> = ClientBidderRequest<NonNullable<BIDDER>> | S2SBidderRequest<BIDDER>;

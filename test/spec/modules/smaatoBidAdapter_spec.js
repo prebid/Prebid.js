@@ -1381,8 +1381,7 @@ describe('smaatoBidAdapterTest', () => {
     });
 
     it('when iframeEnabled true and syncsPerBidder then returns iframe sync', () => {
-      config.setConfig({ userSync: { syncsPerBidder: 5 } });
-      expect(spec.getUserSyncs({ iframeEnabled: true }, null, null, null)).to.deep.equal(
+      expect(spec.getUserSyncs({ iframeEnabled: true, syncsPerBidder: 5 }, null, null, null)).to.deep.equal(
         [
           {
             type: 'iframe',
@@ -1481,8 +1480,7 @@ describe('smaatoBidAdapterTest', () => {
     });
 
     it('when iframeEnabled true and all consent signals then returns iframe sync with all consent params', () => {
-      config.setConfig({ userSync: { syncsPerBidder: 5 } });
-      expect(spec.getUserSyncs({ iframeEnabled: true }, null, { gdprApplies: true, consentString: CONSENT_STRING }, '1YNN', { gppString: 'GPP', applicableSections: [2] }, true)).to.deep.equal(
+      expect(spec.getUserSyncs({ iframeEnabled: true, syncsPerBidder: 5 }, null, { gdprApplies: true, consentString: CONSENT_STRING }, '1YNN', { gppString: 'GPP', applicableSections: [2] }, true)).to.deep.equal(
         [
           {
             type: 'iframe',
