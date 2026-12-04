@@ -160,6 +160,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
 
     const requests: MicroadAdapterRequest[] = [];
     const aidsParams: AidParam[] = [];
+    // Retrieve from the first element, as all bidRequests in the same auction have the same value.
     const userIdAsEids = (validBidRequests[0] as MicroadBidRequest | undefined)?.userIdAsEids;
 
     if (isArray(userIdAsEids)) {
