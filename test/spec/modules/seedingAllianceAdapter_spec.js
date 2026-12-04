@@ -294,6 +294,38 @@ describe('SeedingAlliance adapter', function () {
       assert.deepEqual(resultBanner[0].height, bidBannerRequest.bidRequests[0].sizes[1]);
     });
 
+    it('should use ext.prebid.type for an ad unit with native and banner', function () {
+      const multiFormatRequest = {
+        data: {},
+        bidRequests: [{
+          bidId: '1',
+          sizes: [300, 250],
+          nativeParams: { title: { required: true, len: 800 } }
+        }]
+      };
+      const bannerBid = { ...goodBannerResponse.body.seatbid[0].bid[0], ext: { prebid: { type: 'banner' } } };
+      const nativeBid = { ...goodNativeResponse.body.seatbid[0].bid[0], ext: { prebid: { type: 'native' } } };
+
+      const bannerResult = spec.interpretResponse({ body: { cur: 'EUR', seatbid: [{ bid: [bannerBid] }] } }, multiFormatRequest);
+      const nativeResult = spec.interpretResponse({ body: { cur: 'EUR', seatbid: [{ bid: [nativeBid] }] } }, multiFormatRequest);
+
+      assert.equal(bannerResult[0].mediaType, 'banner');
+      assert.equal(bannerResult[0].width, 300);
+      assert.ok(bannerResult[0].ad.indexOf('<iframe') === 0);
+      assert.isUndefined(bannerResult[0].native);
+
+      assert.equal(nativeResult[0].mediaType, 'native');
+      assert.equal(nativeResult[0].native.clickUrl, 'https://domain.for/ad/');
+      assert.isUndefined(nativeResult[0].ad);
+    });
+
+    it('should fall back to the request media type for an unknown ext.prebid.type', function () {
+      const bid = { ...goodBannerResponse.body.seatbid[0].bid[0], ext: { prebid: { type: 'video' } } };
+      const result = spec.interpretResponse({ body: { cur: 'EUR', seatbid: [{ bid: [bid] }] } }, bidBannerRequest);
+
+      assert.equal(result[0].mediaType, 'banner');
+    });
+
     it('should return the correct native tracking links', function () {
       const result = spec.interpretResponse(goodNativeResponse, bidNativeRequest);
       const bid = goodNativeResponse.body.seatbid[0].bid[0];

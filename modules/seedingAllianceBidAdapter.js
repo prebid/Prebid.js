@@ -88,9 +88,9 @@ export const spec = {
       .map((bidRequest) => {
         const bidId = bidRequest.bidId;
         const bidResponse = bidResponses[bidId];
-        const type = bidRequest.nativeParams ? NATIVE : BANNER;
 
         if (bidResponse) {
+          const type = getMediaType(bidResponse, bidRequest);
           const bidObject = {
             requestId: bidRequest.bidId, // TODO get this value from response?
             cpm: bidResponse.price,
@@ -123,6 +123,17 @@ export const spec = {
       .filter(Boolean);
   }
 };
+
+// the server names the type of each bid in ext.prebid.type; an ad unit with native and banner can get either
+function getMediaType(bid, bidRequest) {
+  const type = bid.ext?.prebid?.type;
+
+  if (type === NATIVE || type === BANNER) {
+    return type;
+  }
+
+  return bidRequest.nativeParams ? NATIVE : BANNER;
+}
 
 function flatten(arr) {
   return [].concat(...arr);
