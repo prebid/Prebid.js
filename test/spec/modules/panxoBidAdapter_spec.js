@@ -8,7 +8,7 @@ import { setConfig as setCurrencyConfig } from 'modules/currency.js';
 import { config } from 'src/config.js';
 import { redactor } from 'src/activities/redactor.js';
 import { activityParams } from 'src/activities/activityParams.js';
-import { ACTIVITY_TRANSMIT_TID } from 'src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_TID, ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
 import { registerActivityControl } from 'src/activities/rules.js';
 
 describe('PanxoBidAdapter', function () {
@@ -304,7 +304,7 @@ describe('PanxoBidAdapter', function () {
       expect(requests[0].data.user).to.deep.equal({ ext: {} });
     });
 
-    it('should discard a normalized buyer ID while preserving consent', function () {
+    it('should forward a normalized buyer ID while preserving consent', function () {
       const requests = spec.buildRequests(validBidRequests, {
         ...bidderRequest,
         ortb2: {
@@ -314,10 +314,10 @@ describe('PanxoBidAdapter', function () {
       });
 
       expect(requests).to.have.lengthOf(1);
-      expect(requests[0].data.user).to.deep.equal({ ext: { consent: 'legacy' } });
+      expect(requests[0].data.user).to.deep.equal({ buyeruid: 'another-buyer-id', ext: { consent: 'legacy' } });
     });
 
-    it('should discard legacy RTD device identity without changing publisher context', function () {
+    it('should forward RTD device context without changing publisher context', function () {
       const panxoDevice = { v1: 'session-token', uid: 'rtd-user-id' };
       const device = { ext: { panxo: panxoDevice, vpw: 1024 } };
       const before = JSON.stringify(device);
@@ -328,7 +328,8 @@ describe('PanxoBidAdapter', function () {
 
       expect(requests).to.have.lengthOf(1);
       expect(requests[0].data.user).to.not.have.property('buyeruid');
-      expect(requests[0].data.device).to.not.have.property('ext');
+      expect(requests[0].data.device.ext).to.deep.equal(device.ext);
+      expect(requests[0].data.device.ext).to.not.equal(device.ext);
       expect(JSON.stringify(device)).to.equal(before);
     });
 
@@ -555,7 +556,7 @@ describe('PanxoBidAdapter', function () {
       expect(requests).to.be.an('array').that.is.empty;
     });
 
-    it('should preserve impression fields and deals while omitting extensions', function () {
+    it('should preserve impression fields, deals and extensions', function () {
       const bidWithOrtb2Imp = [{
         ...validBidRequests[0],
         ortb2Imp: {
@@ -574,7 +575,47 @@ describe('PanxoBidAdapter', function () {
       expect(requests[0].data.imp[0].banner.pos).to.equal(3);
       expect(requests[0].data.imp[0].banner.format).to.have.lengthOf(2);
       expect(requests[0].data.imp[0].pmp.deals[0].id).to.equal('deal-1');
-      expect(requests[0].data.imp[0]).to.not.have.property('ext');
+      expect(requests[0].data.imp[0].ext).to.deep.equal({ data: { customField: 'value' } });
+      expect(requests[0].data.imp[0].ext).to.not.equal(bidWithOrtb2Imp[0].ortb2Imp.ext);
+    });
+
+    it('should forward GPID, ext.data and the core-normalized impression TID', function () {
+      const ortb2Imp = {
+        ext: {
+          gpid: '/1234/homepage#div-gpt-ad-top',
+          tid: 'imp-transaction-id',
+          data: { pbadslot: '/1234/homepage#div-gpt-ad-top', adserver: { name: 'gam', adslot: '/1234/homepage' } }
+        }
+      };
+      const before = JSON.stringify(ortb2Imp);
+      const [request] = spec.buildRequests([{ ...validBidRequests[0], ortb2Imp }], bidderRequest);
+
+      expect(request.data.imp[0].ext).to.deep.equal(ortb2Imp.ext);
+      expect(JSON.stringify(ortb2Imp)).to.equal(before);
+    });
+
+    it('should not synthesize an impression TID from the bid transactionId', function () {
+      const [request] = spec.buildRequests([{
+        ...validBidRequests[0],
+        transactionId: 'bid-transaction-id',
+        ortb2Imp: { ext: { gpid: 'slot-1' } }
+      }], bidderRequest);
+
+      expect(request.data.imp[0].ext).to.deep.equal({ gpid: 'slot-1' });
+    });
+
+    [
+      { name: 'mediaTypes.banner.pos', bid: { mediaTypes: { banner: { sizes: [[300, 250]], pos: 1 } } }, pos: 1 },
+      { name: 'zero mediaTypes.banner.pos', bid: { mediaTypes: { banner: { sizes: [[300, 250]], pos: 0 } } }, pos: 0 },
+      { name: 'ortb2Imp.banner.pos over mediaTypes', bid: { mediaTypes: { banner: { sizes: [[300, 250]], pos: 1 } }, ortb2Imp: { banner: { pos: 3 } } }, pos: 3 },
+      { name: 'invalid mediaTypes.banner.pos', bid: { mediaTypes: { banner: { sizes: [[300, 250]], pos: '1' } } }, pos: undefined },
+      { name: 'negative mediaTypes.banner.pos', bid: { mediaTypes: { banner: { sizes: [[300, 250]], pos: -1 } } }, pos: undefined }
+    ].forEach(({ name, bid, pos }) => {
+      it(`should set banner.pos from ${name}`, function () {
+        const [request] = spec.buildRequests([{ ...validBidRequests[0], ...bid }], bidderRequest);
+        expect(request.data.imp[0].banner.pos).to.equal(pos);
+        expect(request.data.imp[0].banner.format).to.deep.equal([{ w: 300, h: 250 }]);
+      });
     });
 
     it('should ignore a non-object ortb2Imp.ext instead of corrupting the impression', function () {
@@ -587,16 +628,15 @@ describe('PanxoBidAdapter', function () {
       expect(requests[0].data.imp[0].ext).to.be.undefined;
     });
 
-    it('should omit full page and ref URLs without restoring refererInfo URLs', function () {
+    it('should forward full page and ref URLs, including query strings', function () {
       [
-        'https://publisher.example/account/123?mode=reader#profile',
-        'https://publisher.example/article',
-        ''
+        'https://publisher.example/account/123?mode=reader&utm_source=chatgpt.com#profile',
+        'https://publisher.example/article'
       ].forEach(url => {
         const ortb2 = {
           site: {
             page: url,
-            ref: url,
+            ref: 'https://chatgpt.com/',
             domain: 'publisher.example',
             publisher: { id: 'publisher-1' },
             content: { language: 'ca' }
@@ -605,18 +645,40 @@ describe('PanxoBidAdapter', function () {
         const before = JSON.stringify(ortb2);
         const [request] = spec.buildRequests(validBidRequests, { ...bidderRequest, ortb2 });
 
-        expect(request.data.site).to.not.have.property('page');
-        expect(request.data.site).to.not.have.property('ref');
+        expect(request.data.site.page).to.equal(url);
+        expect(request.data.site.ref).to.equal('https://chatgpt.com/');
         expect(request.data.site.domain).to.equal('publisher.example');
         expect(request.data.site.publisher).to.deep.equal({ id: 'publisher-1' });
         expect(request.data.site.content).to.deep.equal({ language: 'ca' });
         expect(JSON.stringify(ortb2)).to.equal(before);
       });
-      const [fallbackRequest] = spec.buildRequests(validBidRequests, bidderRequest);
-      expect(fallbackRequest.data.site).to.deep.equal({ domain: 'example.com' });
     });
 
-    it('should omit extension containers after reading currency and standard floors', function () {
+    it('should fall back to refererInfo page and ref when OpenRTB omits them', function () {
+      const [fallbackRequest] = spec.buildRequests(validBidRequests, bidderRequest);
+      expect(fallbackRequest.data.site).to.deep.equal({
+        page: 'https://example.com/page',
+        ref: 'https://google.com',
+        domain: 'example.com'
+      });
+
+      const [emptyRequest] = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        ortb2: { site: { page: '  ', ref: '' } }
+      });
+      expect(emptyRequest.data.site.page).to.equal('https://example.com/page');
+      expect(emptyRequest.data.site.ref).to.equal('https://google.com');
+    });
+
+    it('should omit page and ref when neither OpenRTB nor refererInfo has them', function () {
+      const [request] = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        refererInfo: { domain: 'example.com', page: null, ref: null }
+      });
+      expect(request.data.site).to.deep.equal({ domain: 'example.com' });
+    });
+
+    it('should omit request extensions after reading currency and standard floors', function () {
       [0, 1.75].forEach(floor => {
         const getFloor = sandbox.stub().returns({ floor, currency: 'USD' });
         const bid = {
@@ -640,8 +702,8 @@ describe('PanxoBidAdapter', function () {
         const imp = request.data.imp[0];
 
         expect(request.data).to.not.have.property('ext');
-        expect(request.data.device).to.deep.equal({ devicetype: 3 });
-        expect(imp).to.not.have.property('ext');
+        expect(request.data.device).to.deep.equal({ devicetype: 3, ext: ortb2.device.ext });
+        expect(imp.ext).to.deep.equal(bid.ortb2Imp.ext);
         expect(request.data.cur).to.deep.equal(['USD']);
         expect(imp.bidfloor).to.equal(floor);
         expect(imp.bidfloorcur).to.equal('USD');
@@ -656,18 +718,14 @@ describe('PanxoBidAdapter', function () {
       });
     });
 
-    it('should not read removed URLs or extension payloads during cloning', function () {
+    it('should not read removed extension payloads during cloning', function () {
       const removedRead = sandbox.stub().throws(new Error('removed transport field must not be read'));
       const site = { domain: 'publisher.example' };
-      ['page', 'ref'].forEach(key => Object.defineProperty(site, key, { enumerable: true, get: removedRead }));
       const refererInfo = { domain: 'publisher.example' };
-      ['page', 'ref'].forEach(key => Object.defineProperty(refererInfo, key, { enumerable: true, get: removedRead }));
       const device = { language: 'ca' };
-      Object.defineProperty(device, 'ext', { enumerable: true, get: removedRead });
       const ext = { prebid: { adServerCurrency: 'EUR' } };
       Object.defineProperty(ext, 'data', { enumerable: true, get: removedRead });
       const ortb2Imp = { instl: 1 };
-      Object.defineProperty(ortb2Imp, 'ext', { enumerable: true, get: removedRead });
       const [request] = spec.buildRequests([{ ...validBidRequests[0], ortb2Imp }], {
         ...bidderRequest,
         refererInfo,
@@ -683,7 +741,7 @@ describe('PanxoBidAdapter', function () {
       expect(request.data.imp[0].instl).to.equal(1);
     });
 
-    it('should preserve inventory context while dropping user identity, audiences and EIDs', function () {
+    it('should preserve inventory context, page, ref, EIDs and audiences while dropping other user fields', function () {
       const eids = [{ source: 'id5-sync.com', uids: [{ id: 'id5-value', atype: 1 }] }];
       const audienceData = [{
         name: 'panxo.ai',
@@ -701,10 +759,21 @@ describe('PanxoBidAdapter', function () {
             futureSignal: { version: 1 }
           },
           site: {
-            page: 'https://publisher.example/article',
+            page: 'https://publisher.example/article?id=42',
+            ref: 'https://chatgpt.com/',
             domain: 'publisher.example',
+            cat: ['IAB19'],
+            cattax: 1,
+            keywords: 'speed,test',
             publisher: { id: 'pub-1', domain: 'publisher.example' },
-            content: { language: 'es', context: 5 },
+            content: {
+              language: 'es',
+              context: 5,
+              url: 'https://publisher.example/article?id=42',
+              cat: ['IAB19-6'],
+              cattax: 1,
+              data: [{ name: 'publisher.example', ext: { segtax: 7 }, segment: [{ id: '1001' }] }]
+            },
             ext: {
               data: {
                 documentLang: 'es-ES',
@@ -750,12 +819,21 @@ describe('PanxoBidAdapter', function () {
       expect(data.wlang).to.deep.equal(['es', 'en']);
       expect(data.bcat).to.deep.equal(['IAB7-28']);
       expect(data).to.not.have.property('ext');
-      expect(data.site).to.not.have.property('page');
-      expect(data.site).to.not.have.property('ref');
-      expect(data.user).to.deep.equal({ consent: 'root-consent', ext: { consent: 'legacy-consent' } });
+      expect(data.site.page).to.equal('https://publisher.example/article?id=42');
+      expect(data.site.ref).to.equal('https://chatgpt.com/');
+      expect(data.site.cat).to.deep.equal(['IAB19']);
+      expect(data.site.cattax).to.equal(1);
+      expect(data.site.keywords).to.equal('speed,test');
+      expect(data.user).to.deep.equal({
+        buyeruid: 'publisher-buyer',
+        eids,
+        data: audienceData,
+        consent: 'root-consent',
+        ext: { consent: 'legacy-consent', eids }
+      });
       expect(data.device.dnt).to.equal(1);
       expect(data.device.sua).to.deep.equal(contextualBidderRequest.ortb2.device.sua);
-      expect(data.device).to.not.have.property('ext');
+      expect(data.device.ext).to.deep.equal(contextualBidderRequest.ortb2.device.ext);
       expect(data.regs.ext.customRegulation).to.equal(1);
       expect(data.source.tid).to.equal('transaction-id');
       expect(data.source.ext.tidSource).to.equal('pbjs');
@@ -826,6 +904,81 @@ describe('PanxoBidAdapter', function () {
           });
           expect(JSON.stringify(ortb2)).to.equal(before);
         });
+
+        it(`preserves the core impression TID decision for ${name}`, function () {
+          config.setConfig(settings);
+          if (deny) {
+            unregister = registerActivityControl(ACTIVITY_TRANSMIT_TID, 'panxo test', () => ({ allow: false }));
+          }
+          const bid = {
+            ...validBidRequests[0],
+            ortb2Imp: { ext: { tid: 'core-imp-transaction-id', tidSource: 'pbjs', gpid: 'slot-1' } }
+          };
+          redactor(activityParams('bidder', 'panxo')).bidRequest(bid);
+          const [request] = spec.buildRequests([bid], bidderRequest);
+          const ext = request.data.imp[0].ext;
+
+          expect(ext.gpid).to.equal('slot-1');
+          expect(ext.tid).to.equal(allowed ? 'core-imp-transaction-id' : undefined);
+          expect(ext.tidSource).to.equal(allowed ? 'pbjs' : undefined);
+          expect(JSON.stringify(request.data)).to.not.include(bidderRequest.auctionId);
+        });
+      });
+    });
+
+    describe('core identity activity decisions', function () {
+      const unregisters = [];
+      const eids = [{ source: 'id5-sync.com', uids: [{ id: 'id5-value', atype: 1 }] }];
+      const audienceData = [{ name: 'publisher.example', ext: { segtax: 4 }, segment: [{ id: '42' }] }];
+      const deviceExt = { vpw: 1024, panxo: { uid: 'rtd-uid', v1: 'rtd-token' } };
+      const identityContext = () => ({
+        user: {
+          buyeruid: 'buyer-1',
+          eids: JSON.parse(JSON.stringify(eids)),
+          data: JSON.parse(JSON.stringify(audienceData)),
+          ext: { eids: JSON.parse(JSON.stringify(eids)) }
+        },
+        device: { ifa: 'synthetic-ifa', ext: JSON.parse(JSON.stringify(deviceExt)) }
+      });
+
+      afterEach(function () {
+        while (unregisters.length) unregisters.pop()();
+      });
+
+      it('gates device.ext.panxo on transmitUfpd for the requesting bidder code', function () {
+        unregisters.push(registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'panxo test',
+          ({ componentName }) => componentName === 'panxoAlias' ? { allow: false } : undefined));
+        const ortb2 = { device: { ext: { vpw: 1024, panxo: { uid: 'rtd-uid' } } } };
+        const [allowed] = spec.buildRequests(validBidRequests, { ...bidderRequest, ortb2 });
+        const [denied] = spec.buildRequests(validBidRequests, { ...bidderRequest, bidderCode: 'panxoAlias', ortb2 });
+
+        expect(allowed.data.device.ext).to.deep.equal({ vpw: 1024, panxo: { uid: 'rtd-uid' } });
+        expect(denied.data.device.ext).to.deep.equal({ vpw: 1024 });
+      });
+
+      [
+        { name: 'all activities allowed', deny: [], eids: true, ufpd: true },
+        { name: 'transmitEids denied', deny: [ACTIVITY_TRANSMIT_EIDS], eids: false, ufpd: true },
+        { name: 'transmitUfpd denied', deny: [ACTIVITY_TRANSMIT_UFPD], eids: true, ufpd: false },
+        { name: 'both denied', deny: [ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD], eids: false, ufpd: false }
+      ].forEach(({ name, deny, eids: eidsAllowed, ufpd }) => {
+        it(`forwards identity only as left by the core redactor (${name})`, function () {
+          deny.forEach(activity => {
+            unregisters.push(registerActivityControl(activity, 'panxo test', () => ({ allow: false })));
+          });
+          const ortb2 = identityContext();
+          redactor(activityParams('bidder', 'panxo')).ortb2(ortb2);
+          const [request] = spec.buildRequests(validBidRequests, { ...bidderRequest, ortb2 });
+          const { user, device } = request.data;
+
+          expect(user.eids).to.deep.equal(eidsAllowed ? eids : undefined);
+          expect(user.ext.eids).to.deep.equal(eidsAllowed ? eids : undefined);
+          expect(user.data).to.deep.equal(ufpd ? audienceData : undefined);
+          expect(user.buyeruid).to.equal(ufpd ? 'buyer-1' : undefined);
+          expect(device).to.not.have.property('ifa');
+          expect(device.ext).to.deep.equal(ufpd ? deviceExt : { vpw: 1024 });
+          expect(ortb2.device.ext).to.deep.equal(deviceExt);
+        });
       });
     });
 
@@ -848,8 +1001,14 @@ describe('PanxoBidAdapter', function () {
       expect(requests).to.have.lengthOf(1);
       expect(JSON.stringify(contextualBidderRequest.ortb2)).to.equal(before);
       expect(requests[0].data.user).to.not.equal(contextualBidderRequest.ortb2.user);
-      expect(requests[0].data.user).to.deep.equal({ ext: {} });
-      expect(requests[0].data.device).to.not.have.property('ext');
+      expect(requests[0].data.user).to.deep.equal({
+        buyeruid: 'publisher-value',
+        data: contextualBidderRequest.ortb2.user.data,
+        ext: {}
+      });
+      expect(requests[0].data.user.data).to.not.equal(contextualBidderRequest.ortb2.user.data);
+      expect(requests[0].data.device.ext).to.deep.equal({ panxo: { uid: 'psid-value' } });
+      expect(requests[0].data.device.ext).to.not.equal(contextualBidderRequest.ortb2.device.ext);
     });
 
     it('should omit malformed non-array OpenRTB user.data', function () {
@@ -885,15 +1044,13 @@ describe('PanxoBidAdapter', function () {
     it('should not read removed identity fields while copying the request', function () {
       const identityRead = sandbox.stub().throws(new Error('removed identity must not be read'));
       const user = { consent: 'synthetic-consent', ext: { consent: 'synthetic-consent' } };
-      ['id', 'buyeruid', 'data', 'eids'].forEach(key => {
+      ['id', 'yob', 'gender', 'keywords'].forEach(key => {
         Object.defineProperty(user, key, { enumerable: true, get: identityRead });
       });
-      Object.defineProperty(user.ext, 'eids', { enumerable: true, get: identityRead });
       const device = { language: 'ca', ext: { vpw: 1024 } };
       ['ifa', 'didsha1', 'didmd5', 'dpidsha1', 'dpidmd5', 'macsha1', 'macmd5', 'ip', 'ipv6'].forEach(key => {
         Object.defineProperty(device, key, { enumerable: true, get: identityRead });
       });
-      Object.defineProperty(device.ext, 'panxo', { enumerable: true, get: identityRead });
       const bid = { ...validBidRequests[0] };
       ['userId', 'userIdAsEids'].forEach(key => {
         Object.defineProperty(bid, key, { enumerable: true, get: identityRead });
@@ -903,7 +1060,7 @@ describe('PanxoBidAdapter', function () {
 
       expect(identityRead.notCalled).to.be.true;
       expect(request.data.user).to.deep.equal({ consent: 'synthetic-consent', ext: { consent: 'synthetic-consent' } });
-      expect(request.data.device).to.deep.equal({ language: 'ca', js: 1 });
+      expect(request.data.device).to.deep.equal({ language: 'ca', ext: { vpw: 1024 }, js: 1 });
       expect(request.data.imp).to.have.lengthOf(1);
     });
 
@@ -932,14 +1089,15 @@ describe('PanxoBidAdapter', function () {
         lmt: 1,
         language: 'ca',
         w: 1920,
-        h: 1080
+        h: 1080,
+        ext: device.ext
       });
-      expect(request.data.user).to.deep.equal({ ext: {} });
+      expect(request.data.user).to.deep.equal({ data: sharedContext.user.data, ext: {} });
       expect(JSON.stringify(otherBidderRequest)).to.equal(before);
       expect(otherBidderRequest.ortb2).to.equal(sharedContext);
     });
 
-    it('should let CMP consent replace normalized consent without forwarding other user fields', function () {
+    it('should let CMP consent replace normalized consent without forwarding non-standard user fields', function () {
       const context = {
         user: {
           id: 'synthetic-id',
@@ -960,7 +1118,7 @@ describe('PanxoBidAdapter', function () {
       });
 
       expect(request.data.user).to.deep.equal({
-        consent: 'synthetic-cmp-consent', ext: { consent: 'synthetic-cmp-consent' }
+        buyeruid: 'synthetic-buyer', consent: 'synthetic-cmp-consent', ext: { consent: 'synthetic-cmp-consent' }
       });
       expect(request.data.regs.gdpr).to.equal(1);
       expect(JSON.stringify(context)).to.equal(before);
