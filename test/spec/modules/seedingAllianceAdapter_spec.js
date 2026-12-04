@@ -157,33 +157,46 @@ describe('SeedingAlliance adapter', function () {
       request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
 
       expect(window.localStorage.getItem('nativendo_id')).to.equal(null);
-      expect(request.user.ext.eids.find(eid => eid.source === 'nativendo.de')).to.equal(undefined);
+      expect(request.user.ext.eids).to.equal(undefined);
     });
 
-    it('should append userIdAsEids when present on the bid request', function () {
+    it('should send the eids from ortb2.user.ext.eids as a flat list', function () {
       const pubcidEid = { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] };
       const criteoEid = { source: 'criteo.com', uids: [{ id: 'criteo-id-1', atype: 1 }] };
-      const bidRequestsWithEids = [{
-        bidId: 'bidId',
-        params: {},
-        userIdAsEids: [pubcidEid, criteoEid]
-      }];
+      const bidderRequestWithEids = {
+        ...bidderRequest,
+        ortb2: { user: { ext: { eids: [pubcidEid, criteoEid] } } }
+      };
 
-      request = JSON.parse(spec.buildRequests(bidRequestsWithEids, bidderRequest).data);
+      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequestWithEids).data);
 
       expect(request.user.ext.eids).to.deep.equal([pubcidEid, criteoEid]);
+      expect(request.user.ext.consent).to.equal('CONSENT-XYZ');
     });
 
-    it('should not add userIdAsEids when it is not an array', function () {
-      const bidRequestsWithInvalidEids = [{
-        bidId: 'bidId',
-        params: {},
-        userIdAsEids: { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] }
-      }];
+    it('should keep the other user fields from ortb2 when gdprConsent is present', function () {
+      const userData = [{ name: 'some-provider', segment: [{ id: '1' }] }];
+      const bidderRequestWithUser = {
+        ...bidderRequest,
+        ortb2: { user: { data: userData, ext: { eids: [] } } }
+      };
 
-      request = JSON.parse(spec.buildRequests(bidRequestsWithInvalidEids, bidderRequest).data);
+      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequestWithUser).data);
 
-      expect(request.user.ext.eids).to.be.an('array').that.is.empty;
+      expect(request.user.data).to.deep.equal(userData);
+      expect(request.user.ext.consent).to.equal('CONSENT-XYZ');
+    });
+
+    it('should send the eids from ortb2 without gdprConsent', function () {
+      const pubcidEid = { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] };
+      const bidderRequestWithoutConsent = {
+        refererInfo: { referer: 'page' },
+        ortb2: { user: { ext: { eids: [pubcidEid] } } }
+      };
+
+      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequestWithoutConsent).data);
+
+      expect(request.user.ext.eids).to.deep.equal([pubcidEid]);
     });
   });
 

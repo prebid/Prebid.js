@@ -48,8 +48,8 @@ export const spec = {
   },
 
   buildRequests: (validBidRequests = [], bidderRequest) => {
+    // user (consent, eids from the userId module, ...) comes from bidderRequest.ortb2 via the converter
     const oRtbRequest = converter.toORTB({ bidRequests: validBidRequests, bidderRequest });
-    const eids = getEids(validBidRequests[0]);
 
     // check for url in params and set in site object
     validBidRequests.forEach(bidRequest => {
@@ -59,11 +59,8 @@ export const spec = {
     });
 
     if (bidderRequest.gdprConsent) {
-      oRtbRequest.user = {};
-
       deepSetValue(oRtbRequest, 'user.ext.consent', bidderRequest.gdprConsent.consentString);
       deepSetValue(oRtbRequest, 'regs.ext.gdpr', (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean' && bidderRequest.gdprConsent.gdprApplies) ? 1 : 0);
-      deepSetValue(oRtbRequest, 'user.ext.eids', eids);
     }
 
     const endpoint = config.getConfig('seedingAlliance.endpoint') || ENDPOINT_URL;
@@ -125,16 +122,6 @@ export const spec = {
       })
       .filter(Boolean);
   }
-};
-
-const getEids = (bidRequest) => {
-  const eids = [];
-
-  if (Array.isArray(bidRequest.userIdAsEids)) {
-    eids.push(...bidRequest.userIdAsEids);
-  }
-
-  return eids;
 };
 
 function flatten(arr) {
