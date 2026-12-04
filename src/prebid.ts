@@ -659,7 +659,7 @@ addApiMethod('renderAd', renderAd);
  * @param adUnitCode the adUnitCode(s) to remove
  * @alias module:pbjs.removeAdUnit
  */
-function removeAdUnit(adUnitCode?: AdUnitCode) {
+const removeAdUnit = hook('sync', function removeAdUnit(adUnitCode?: AdUnitCode) {
   if (!adUnitCode) {
     pbjsInstance.adUnits = [];
     return;
@@ -680,7 +680,7 @@ function removeAdUnit(adUnitCode?: AdUnitCode) {
       }
     }
   });
-}
+}, 'removeAdUnit');
 addApiMethod('removeAdUnit', removeAdUnit);
 
 export type RequestBidsOptions<B extends BidderCode = BidderCode> = {
