@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { spec, resetRediadsState, getDebugOptions } from '../../../modules/rediadsBidAdapter.js';
 import { config } from '../../../src/config.js';
-import sinon from 'sinon';
+import { getGlobal } from '../../../src/prebidGlobal.js';
 
 describe('rediads Bid Adapter', function () {
   const BIDDER_CODE = 'rediads';
@@ -166,9 +166,11 @@ describe('rediads Bid Adapter: enrichment, user sync, gzip and debug', function 
   beforeEach(function () {
     resetRediadsState();
     config.resetConfig();
+    getGlobal().bidderSettings = {};
   });
   afterEach(function () {
     config.resetConfig();
+    getGlobal().bidderSettings = {};
   });
 
   describe('isBidRequestValid', function () {
@@ -205,6 +207,29 @@ describe('rediads Bid Adapter: enrichment, user sync, gzip and debug', function 
       document.title = old;
     });
 
+    it('uses the canonical URL from refererInfo, not from the page', function () {
+      const link = document.createElement('link');
+      link.rel = 'canonical';
+      link.href = 'https://example.com/real-address';
+      document.head.appendChild(link);
+      try {
+        const br = bidderRequest();
+        br.refererInfo.canonicalUrl = 'https://example.com/masked';
+        let [req] = spec.buildRequests([bannerReq()], br);
+        expect(req.data.site.content.url).to.equal('https://example.com/masked');
+        [req] = spec.buildRequests([bannerReq()], bidderRequest());
+        expect(req.data.site.content?.url).to.equal(undefined);
+      } finally {
+        document.head.removeChild(link);
+      }
+    });
+
+    it('keeps a refresh_count the publisher sent', function () {
+      const r = bannerReq({ ortb2Imp: { ext: { data: { refresh_count: 9 } } } });
+      const [req] = spec.buildRequests([r], bidderRequest());
+      expect(req.data.imp[0].ext.data.refresh_count).to.equal(9);
+    });
+
     it('sets device.js and counts refreshes per ad unit', function () {
       let [req] = spec.buildRequests([bannerReq()], bidderRequest());
       expect(req.data.device.js).to.equal(1);
@@ -234,10 +259,10 @@ describe('rediads Bid Adapter: enrichment, user sync, gzip and debug', function 
       document.body.removeChild(div);
     });
 
-    it('gzip is off by default and on with setConfig rediads.gzipEnabled', function () {
+    it('gzip is off by default and on with bidderSettings.rediads.gzipEnabled', function () {
       let [req] = spec.buildRequests([bannerReq()], bidderRequest());
       expect(req.options.endpointCompression).to.equal(false);
-      config.setConfig({ rediads: { gzipEnabled: true } });
+      getGlobal().bidderSettings = { rediads: { gzipEnabled: true } };
       [req] = spec.buildRequests([bannerReq()], bidderRequest());
       expect(req.options.endpointCompression).to.equal(true);
     });
@@ -245,6 +270,8 @@ describe('rediads Bid Adapter: enrichment, user sync, gzip and debug', function 
     it('uses a valid endpoint sub-domain and ignores an invalid one', function () {
       let [req] = spec.buildRequests([bannerReq({ params: { account_id: '1', endpoint: 'usbidding' } })], bidderRequest());
       expect(req.url).to.equal('https://usbidding.rediads.com/openrtb2/auction');
+      [req] = spec.buildRequests([bannerReq({ params: { account_id: '1', endpoint: 'eu.bidding' } })], bidderRequest());
+      expect(req.url).to.equal('https://eu.bidding.rediads.com/openrtb2/auction');
       [req] = spec.buildRequests([bannerReq({ params: { account_id: '1', endpoint: 'evil.com/x?' } })], bidderRequest());
       expect(req.url).to.equal('https://bidding.rediads.com/openrtb2/auction');
     });
@@ -257,8 +284,8 @@ describe('rediads Bid Adapter: enrichment, user sync, gzip and debug', function 
 
     it('reads options in a fixed order, expands all, ignores unknown words', function () {
       expect(getDebugOptions('')).to.deep.equal([]);
-      expect(getDebugOptions('#rediads_debug=log,raw,bogus')).to.deep.equal(['raw', 'log']);
-      expect(getDebugOptions('#rediads_debug=all')).to.deep.equal(['staging', 'test', 'raw', 'log']);
+      expect(getDebugOptions('#rediads_debug=log,raw,bogus')).to.deep.equal(['raw']);
+      expect(getDebugOptions('#rediads_debug=all')).to.deep.equal(['staging', 'test', 'raw']);
       expect(getDebugOptions('#foo#rediads_debug=RAW')).to.deep.equal(['raw']);
     });
 
@@ -283,24 +310,11 @@ describe('rediads Bid Adapter: enrichment, user sync, gzip and debug', function 
     });
 
     it('raw turns gzip off even when gzipEnabled is true', function () {
-      config.setConfig({ rediads: { gzipEnabled: true } });
+      getGlobal().bidderSettings = { rediads: { gzipEnabled: true } };
       window.location.hash = '#rediads_debug=raw';
       const [req] = spec.buildRequests([bannerReq()], bidderRequest());
       expect(req.options.endpointCompression).to.equal(false);
       expect(req.url).to.equal('https://bidding.rediads.com/openrtb2/auction');
-    });
-
-    it('log prints the request and the response to the console', function () {
-      const stub = sinon.stub(console, 'log');
-      try {
-        window.location.hash = '#rediads_debug=log';
-        const [req] = spec.buildRequests([bannerReq()], bidderRequest());
-        spec.interpretResponse({ body: { seatbid: [] } }, req);
-        const calls = stub.getCalls().filter((c) => c.args[0] === '[rediads]').map((c) => c.args[1]);
-        expect(calls).to.deep.equal(['request', 'response']);
-      } finally {
-        stub.restore();
-      }
     });
   });
 

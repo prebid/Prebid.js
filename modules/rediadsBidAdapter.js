@@ -2,15 +2,17 @@
  * RediAds bid adapter.
  *
  * Debug switch for testing on a live page, in the URL hash: #rediads_debug=<options>,
- * comma separated (staging, test, raw, log, all). See modules/rediadsBidAdapter.md.
+ * comma separated (staging, test, raw, all). See modules/rediadsBidAdapter.md.
+ *
+ * @typedef {import('./rediadsBidAdapter.d.ts').RediadsBidderParams} RediadsBidderParams
  */
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
+import { bidderSettings } from '../src/bidderSettings.js';
 import { deepSetValue, getWinDimensions, logWarn, logError } from '../src/utils.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
-import { percentInView } from '../libraries/percentInView/percentInView.js';
+import { getViewportOffset, percentInView } from '../libraries/percentInView/percentInView.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 
 const BIDDER_CODE = 'rediads';
@@ -21,11 +23,12 @@ const USER_SYNC_URL = 'https://cdn.rediads.com/cookie.html';
 const DEFAULT_CURRENCY = 'USD';
 const DEFAULT_GZIP_ENABLED = false;
 const LOG_PREFIX = 'Rediads: ';
-const DEBUG_OPTIONS = ['staging', 'test', 'raw', 'log'];
+const DEBUG_OPTIONS = ['staging', 'test', 'raw'];
 const DEBUG_HASH_RE = /rediads_debug=([a-z,]*)/i;
 const MAX_TITLE = 300;
 const MAX_DESCRIPTION = 500;
-const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+// One or more host labels, e.g. 'bidding2' or 'eu.bidding'. Anything else (paths, ports, URLs) is ignored.
+const ENDPOINT_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 
 const MTYPE = { [BANNER]: 1, [VIDEO]: 2, [NATIVE]: 4 };
 
@@ -55,19 +58,14 @@ export function getDebugOptions(hash) {
   return DEBUG_OPTIONS.filter((o) => on[o]);
 }
 
-// Prebid's logWarn / logInfo print only in pbjs_debug mode; the "log" option must print without it.
-function debugLog(...args) {
-  // eslint-disable-next-line no-console
-  if (typeof console !== 'undefined' && typeof console.log === 'function') console.log('[rediads]', ...args);
-}
-
 function isValidAccountId(v) {
   return (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && isFinite(v));
 }
 
+// Publisher opt-in: pbjs.bidderSettings = { rediads: { gzipEnabled: true } }
 function isGzipEnabled() {
-  const v = config.getConfig('rediads.gzipEnabled');
-  return v === undefined ? DEFAULT_GZIP_ENABLED : String(v).toLowerCase() === 'true';
+  const v = bidderSettings.get(BIDDER_CODE, 'gzipEnabled');
+  return v === undefined ? DEFAULT_GZIP_ENABLED : v === true || v === 'true';
 }
 
 function clip(text, max) {
@@ -93,9 +91,6 @@ function getPageMeta() {
       metaContent('meta[name="description"]') || metaContent('meta[property="og:description"]'),
       MAX_DESCRIPTION
     );
-    const canonical = document.querySelector('link[rel="canonical"]');
-    const href = canonical && canonical.href;
-    if (href && /^https?:\/\//i.test(href)) meta.canonical = href;
   } catch (e) {
     // not in a normal document; send nothing
   }
@@ -126,7 +121,9 @@ function getSlotGeometry(adUnitCode, size) {
     if (!w || !h) return null;
     const inView = Math.round(percentInView(el, { w, h }));
     const scrollY = win.scrollY || (win.document && win.document.documentElement.scrollTop) || 0;
-    const atf = r.top + scrollY < vh;
+    // r is relative to the ad's own frame; add the frame's offset in the top window.
+    const offset = getViewportOffset(el.ownerDocument && el.ownerDocument.defaultView);
+    const atf = r.top + offset.y + scrollY < vh;
     return { inView: Math.max(0, Math.min(100, inView)), atf };
   } catch (e) {
     return null;
@@ -160,7 +157,9 @@ const converter = ortbConverter({
     const code = bidRequest.adUnitCode;
     if (code) {
       refreshCounts[code] = (refreshCounts[code] || 0) + 1;
-      deepSetValue(imp, 'ext.data.refresh_count', refreshCounts[code] - 1);
+      if (imp.ext?.data?.refresh_count === undefined) {
+        deepSetValue(imp, 'ext.data.refresh_count', refreshCounts[code] - 1);
+      }
     }
 
     const size = bidRequest.mediaTypes?.banner?.sizes?.[0] ||
@@ -183,8 +182,10 @@ const converter = ortbConverter({
     if (meta.title && !request.site?.content?.title) {
       deepSetValue(request, 'site.content.title', meta.title);
     }
-    if (meta.canonical && !request.site?.content?.url) {
-      deepSetValue(request, 'site.content.url', meta.canonical);
+    // Use the canonical URL Prebid resolved (it honours the publisher's pageUrl override).
+    const canonical = bidderRequest?.refererInfo?.canonicalUrl;
+    if (canonical && /^https?:\/\//i.test(canonical) && !request.site?.content?.url) {
+      deepSetValue(request, 'site.content.url', canonical);
     }
     if (meta.description && !request.site?.ext?.data?.description) {
       deepSetValue(request, 'site.ext.data.description', meta.description);
@@ -251,7 +252,7 @@ export const spec = {
     if (debug.indexOf('staging') !== -1) {
       url = STAGING_ENDPOINT_URL;
     } else if (commonParams.endpoint) {
-      if (SUBDOMAIN_RE.test(String(commonParams.endpoint))) {
+      if (ENDPOINT_RE.test(String(commonParams.endpoint))) {
         const u = new URL(ENDPOINT_URL);
         const hostParts = u.hostname.split('.');
         hostParts[0] = String(commonParams.endpoint);
@@ -280,9 +281,6 @@ export const spec = {
       logWarn(`${LOG_PREFIX}debug options on from the page URL: ${debug.join(', ')}`);
     }
     const gzip = isGzipEnabled() && debug.indexOf('raw') === -1;
-    if (debug.indexOf('log') !== -1) {
-      debugLog('request', { url, gzip, body: data });
-    }
 
     return [{
       method: 'POST',
@@ -293,10 +291,6 @@ export const spec = {
   },
 
   interpretResponse(response, request) {
-    const debug = request?.data?.ext?.rediads?.debug;
-    if (Array.isArray(debug) && debug.indexOf('log') !== -1) {
-      debugLog('response', response && response.body);
-    }
     if (!response || !response.body) return [];
     try {
       return converter.fromORTB({ response: response.body, request: request.data }).bids;
