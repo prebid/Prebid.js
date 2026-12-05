@@ -90,6 +90,7 @@ pbjs.setConfig({
 
 | Parameter | Type | Description | Default |
 |-----------|------|-------------|---------|
+| `allowModelDownload` | Boolean | Let the module make the browser download a model it needs. With `false`, every feature uses only models already on the device, see [Model downloads and user activation](#model-downloads-and-user-activation) | `true` |
 | `languageDetector.enabled` | Boolean | Detect the page language | `true` |
 | `languageDetector.confidence` | Number | Minimum confidence of the detected language (0 - 1) | `0.8` |
 | `languageDetector.ortb2Path` | String | Where to write the language | `'site.content.language'` |
@@ -134,6 +135,8 @@ The main content is the JSON-LD `articleBody` if it has at least 200 characters.
 ### Model downloads and user activation
 
 Chrome only downloads a model when the page has transient user activation. When the API a feature would use reports `downloadable` or `downloading` and the user hasn't interacted with the page, the feature waits for the next click, key press or tap and tries again. Language detection keeps its original behaviour and doesn't wait.
+
+**Model downloads use your visitors' bandwidth and disk.** With the default `allowModelDownload: true`, enabling a feature can make a visitor's browser download its model in the background: the Decisions API's model is about 163 MB, and Gemini Nano, for the Prompt API, about 3.5 GB. Any click or key press on the page is enough to start it. To use only models already on the visitor's device, set `allowModelDownload: false`: every feature, language detection included, then uses an API only when it reports `available`, and skips enrichment when it reports `downloadable` or `downloading`, without starting a download or waiting for user activation.
 
 ### Model selection
 
