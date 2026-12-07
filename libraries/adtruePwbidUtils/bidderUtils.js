@@ -2,6 +2,8 @@
 import { isArray, isBoolean, isNumber, isStr, inIframe } from '../../src/utils.js';
 import { BANNER, NATIVE } from '../../src/mediaTypes.js';
 
+export { parseNativeAdm } from '../parseNativeAdm/parseNativeAdm.js';
+
 export const DATA_TYPES = {
   'NUMBER': 'number',
   'STRING': 'string',

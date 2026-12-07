@@ -1,5 +1,4 @@
-import { VIDEO_CUSTOM_PARAMS, parseBannerSizes, createBannerRequest, createVideoRequest, parseNativeAssets, getResponseMeta, getDomainFromURL } from '../libraries/adtruePwbidUtils/bidderUtils.js';
-import { parseNativeAdm } from '../libraries/parseNativeAdm/parseNativeAdm.js';
+import { VIDEO_CUSTOM_PARAMS, parseBannerSizes, createBannerRequest, createVideoRequest, parseNativeAssets, getResponseMeta, getDomainFromURL, parseNativeAdm } from '../libraries/adtruePwbidUtils/bidderUtils.js';
 import { logWarn, isArray, inIframe, isStr, deepClone, deepSetValue, logError } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
