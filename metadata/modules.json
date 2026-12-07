@@ -4066,13 +4066,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "adtrue",
-      "aliasOf": null,
-      "gvlid": null,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "advangelists",
       "aliasOf": null,
       "gvlid": null,
