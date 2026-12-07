@@ -4,7 +4,7 @@ import {
   spec,
   getDefaultParams,
   mergeParams,
-  paramsToQueryString, setCurrentURL, getCurrentURL
+  paramsToQueryString, getCurrentURL
 } from 'modules/ampliffyBidAdapter.js';
 import { expect } from 'chai';
 import { BANNER, VIDEO } from 'src/mediaTypes';
