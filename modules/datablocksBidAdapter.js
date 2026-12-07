@@ -1,7 +1,6 @@
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { deepAccess, getWinDimensions, getWindowTop, isGptPubadsDefined, inIframe } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { ajax } from '../src/ajax.js';
@@ -13,10 +12,13 @@ import { coppaDataHandler } from '../src/consentHandler.js';
 
 export const storage = getStorageManager({ bidderCode: 'datablocks' });
 
+const ACP_ID = 3172; // Google Additional Consent provider ID
+
 // DEFINE THE PREBID BIDDER SPEC
 export const spec = {
   supportedMediaTypes: [BANNER, NATIVE],
   code: 'datablocks',
+  acpId: ACP_ID,
 
   // DATABLOCKS SCOPED OBJECT
   db_obj: { metrics_host: 'prebid.dblks.net', metrics: [], metrics_timer: null, metrics_queue_time: 1000, vis_optout: false, source_id: 0 },
@@ -245,7 +247,7 @@ export const spec = {
         rt: bidderRequest.refererInfo.reachedTop,
         frames: bidderRequest.refererInfo.numIframes,
         stack: bidderRequest.refererInfo.stack,
-        timeout: config.getConfig('bidderTimeout')
+        timeout: bidderRequest.timeout
       },
     };
 

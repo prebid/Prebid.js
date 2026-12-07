@@ -1,6 +1,5 @@
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER } from '../src/mediaTypes.js';
 import {
   _each,
@@ -140,7 +139,7 @@ export const spec = {
       // TODO: please do not send internal data structures over the network
       refererInfo: deepAccess(bidderRequest, 'refererInfo.legacy'),
       currencyCode: getCurrencyFromBidderRequest(bidderRequest),
-      timeout: config.getConfig('bidderTimeout'),
+      timeout: bidderRequest?.timeout,
       bids,
     };
 
