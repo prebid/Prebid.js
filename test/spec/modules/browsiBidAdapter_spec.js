@@ -81,6 +81,7 @@ describe('browsi Bid Adapter Test', function () {
       ];
       bidderRequest = {
         'bidderRequestId': 'bidderRequestId1',
+        'timeout': 3000,
         'refererInfo': {
           'canonicalUrl': null,
           'page': 'https://browsi.com',
@@ -134,10 +135,10 @@ describe('browsi Bid Adapter Test', function () {
       const requests = spec.buildRequests(bidRequest, bidderRequest);
       expect(requests[0].data.timeout).to.equal(8000);
     });
-    it('should pass timeout in config', function() {
+    it('should prefer the auction timeout over the bidderTimeout config', function() {
       config.setConfig({ 'bidderTimeout': 6000 });
-      const requests = spec.buildRequests(bidRequest, bidderRequest);
-      expect(requests[0].data.timeout).to.equal(6000);
+      const requests = spec.buildRequests(bidRequest, { ...bidderRequest, timeout: 1500 });
+      expect(requests[0].data.timeout).to.equal(1500);
     });
   });
 
