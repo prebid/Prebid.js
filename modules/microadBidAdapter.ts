@@ -71,6 +71,7 @@ type MicroadRequestParams = {
   bid_id: string;
   media_types: number;
   transaction_id: string | number;
+  ver: string;
   cbt: string;
 };
 
@@ -189,6 +190,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         bid_id: bid.bidId,
         media_types: convertMediaTypes(bid),
         transaction_id: ortbExt?.tid || 0,
+        ver: JSON.stringify(['prebid.js.v$prebid.version$']),
         cbt: createCBT()
       };
 

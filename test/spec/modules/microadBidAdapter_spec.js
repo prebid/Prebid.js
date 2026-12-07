@@ -75,6 +75,7 @@ describe('microadBidAdapter', () => {
       referrer: 'https://example.com/from',
       bid_id: 'bid-id',
       transaction_id: 'transaction-id',
+      ver: JSON.stringify(['prebid.js.v$prebid.version$']),
       media_types: 1
     };
 
