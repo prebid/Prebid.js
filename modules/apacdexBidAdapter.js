@@ -265,7 +265,7 @@ function _getBiggestSize(sizes) {
  * @returns {string}
  */
 function _extractTopWindowUrlFromBidderRequest(bidderRequest) {
-  return bidderRequest?.refererInfo?.page;
+  return bidderRequest?.refererInfo?.page || '';
 }
 
 /**
@@ -275,7 +275,7 @@ function _extractTopWindowUrlFromBidderRequest(bidderRequest) {
  * @returns {string}
  */
 function _extractTopWindowReferrerFromBidderRequest(bidderRequest) {
-  return bidderRequest?.refererInfo?.ref;
+  return bidderRequest?.refererInfo?.ref || '';
 }
 
 /**

@@ -151,11 +151,11 @@ export const spec = {
 registerBidder(spec);
 
 function buildSite(bidderRequest) {
-  const domain = bidderRequest?.refererInfo?.domain;
+  // TODO: should name/domain be the domain?
   const site = {
-    name: domain,
+    name: window.location.hostname,
     publisher: {
-      domain: domain,
+      domain: window.location.hostname,
     }
   };
 

@@ -161,7 +161,7 @@ describe('BeachfrontAdapter', function () {
         const data = requests[0].data;
         expect(data.isPrebid).to.equal(true);
         expect(data.appId).to.equal(bidRequest.params.appId);
-        expect(data.domain).to.equal(topLocation.hostname);
+        expect(data.domain).to.equal(document.location.hostname);
         expect(data.id).to.be.a('string');
         expect(data.imp[0].video).to.deep.contain({ w: width, h: height, mimes: DEFAULT_MIMES });
         expect(data.imp[0].bidfloor).to.equal(bidRequest.params.bidfloor);

@@ -248,7 +248,7 @@ function createVideoRequestData(bid, bidderRequest) {
   const payload = {
     isPrebid: true,
     appId: appId,
-    domain: topLocation.hostname,
+    domain: document.location.hostname,
     id: getUniqueIdentifierStr(),
     imp: [{
       video: Object.assign({

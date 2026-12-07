@@ -54,8 +54,8 @@ function _isConnectedTV() {
 
 function _initConf(refererInfo) {
   return {
-    pageURL: refererInfo?.page,
-    refURL: refererInfo?.ref
+    pageURL: refererInfo?.page || '',
+    refURL: refererInfo?.ref || ''
   };
 }
 
