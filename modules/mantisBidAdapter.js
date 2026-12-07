@@ -170,9 +170,10 @@ function buildMantisUrl(path, data, domain) {
   }
   if (!inIframe()) {
     try {
-      params.title = getWindowTop().document.title;
-      params.referrer = getWindowTop().document.referrer;
-      params.url = getWindowTop().document.location.href;
+      const topWindow = getWindowTop();
+      params.title = topWindow.document.title;
+      params.referrer = topWindow.document.referrer;
+      params.url = topWindow.document.location.href;
     } catch (ex) {
     }
   } else {

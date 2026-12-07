@@ -352,8 +352,9 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
+  const topWindow = getWindowTop();
   const loc = encodeURIComponentIncludeSingleQuotation(
-    getWindowTop() === window.self ? location.href : getWindowTop().document.referrer
+    topWindow === window.self ? location.href : topWindow.document.referrer
   );
   const beacon = !bid.ib
     ? ''

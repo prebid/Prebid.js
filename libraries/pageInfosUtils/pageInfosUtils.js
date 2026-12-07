@@ -26,8 +26,9 @@ export function getReferrerInfo(bidderRequest) {
  */
 export function getPageTitle(win = window) {
   try {
-    const ogTitle = getWindowTop(win).document.querySelector('meta[property="og:title"]');
-    return getWindowTop(win).document.title || (ogTitle && ogTitle.content) || '';
+    const topWindow = getWindowTop(win);
+    const ogTitle = topWindow.document.querySelector('meta[property="og:title"]');
+    return topWindow.document.title || (ogTitle && ogTitle.content) || '';
   } catch (e) {
     const ogTitle = win.document.querySelector('meta[property="og:title"]');
     return win.document.title || (ogTitle && ogTitle.content) || '';
@@ -45,8 +46,9 @@ export function getPageTitle(win = window) {
  */
 export function getPageDescription(win = window) {
   try {
-    const element = getWindowTop(win).document.querySelector('meta[name="description"]') ||
-        getWindowTop(win).document.querySelector('meta[property="og:description"]');
+    const topWindow = getWindowTop(win);
+    const element = topWindow.document.querySelector('meta[name="description"]') ||
+        topWindow.document.querySelector('meta[property="og:description"]');
     return (element && element.content) || '';
   } catch (e) {
     const element = win.document.querySelector('meta[name="description"]') ||
