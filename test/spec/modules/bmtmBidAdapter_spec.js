@@ -148,6 +148,23 @@ describe('brightMountainMediaBidAdapter_spec', function () {
       expect(data.id).to.be.a('string');
     });
 
+    it('Reads site name, domain, page and ref from bidderRequest.refererInfo', function () {
+      const serverRequest = spec.buildRequests([bidBanner], {
+        ...bidderRequest,
+        refererInfo: {
+          reachedTop: true,
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: 'https://video-referrer.example/search?q=clip'
+        }
+      })[0];
+      const site = JSON.parse(serverRequest.data).site;
+      expect(site.name).to.equal('video-publisher.example');
+      expect(site.publisher.domain).to.equal('video-publisher.example');
+      expect(site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(site.ref).to.equal('https://video-referrer.example/search?q=clip');
+    });
+
     it('Sends bidfloor param if present', function () {
       expect(data.imp[0].bidfloor).to.equal(0.5);
     });

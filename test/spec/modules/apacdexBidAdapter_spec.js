@@ -255,6 +255,20 @@ describe('ApacdexBidAdapter', function () {
       uspConsent: 'someCCPAString'
     };
 
+    it('should read site page, hostname and referrer from bidderRequest.refererInfo', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: 'https://video-referrer.example/search?q=clip'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(bidRequests.data.site.hostname).to.equal('video-publisher.example');
+      expect(bidRequests.data.site.referrer).to.equal('https://video-referrer.example/search?q=clip');
+    });
+
     it('should return a properly formatted request', function () {
       const bidRequests = spec.buildRequests(bidRequest, bidderRequests);
       expect(bidRequests.url).to.equal('https://useast.quantumdex.io/auction/pbjs');

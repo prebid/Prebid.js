@@ -112,6 +112,23 @@ describe('AdmixerAdapter', function () {
       expect(payload.imps[0]).to.deep.equal(validRequest[0]);
     });
 
+    it('should read the page and document referrer from bidderRequest.refererInfo', function () {
+      const request = spec.buildRequests(validRequest, {
+        bidderCode: BIDDER_CODE,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          ref: 'https://video-referrer.example/search?q=clip',
+        },
+      });
+      expect(request.data.referrer).to.equal(encodeURIComponent('https://video-publisher.example/watch/123'));
+      expect(request.data.docReferrer).to.equal('https://video-referrer.example/search?q=clip');
+    });
+
+    it('should send an empty document referrer when refererInfo has none', function () {
+      const request = spec.buildRequests(validRequest, bidderRequest);
+      expect(request.data.docReferrer).to.equal('');
+    });
+
     it('sends bid request to ENDPOINT via GET', function () {
       const request = spec.buildRequests(validRequest, bidderRequest);
       expect(request.url).to.equal(ENDPOINT_URL);

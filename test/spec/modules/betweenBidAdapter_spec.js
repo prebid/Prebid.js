@@ -207,6 +207,32 @@ describe('betweenBidAdapterTests', function () {
 
     expect(req_data['pubside_macro[param]']).to.equal('%26test%3Dtset');
   });
+  describe('rr (referrer)', function () {
+    const bidRequestData = [{
+      bidId: 'bid1234',
+      bidder: 'between',
+      params: { w: 240, h: 400, s: 1112 },
+      sizes: [[240, 400]]
+    }];
+    function getRr(refererInfo) {
+      const request = spec.buildRequests(bidRequestData, { refererInfo });
+      return JSON.parse(request.data)[0].data.rr;
+    }
+
+    it('should send the encoded referrer from bidderRequest.refererInfo', function () {
+      expect(getRr({ reachedTop: true, ref: 'https://video-referrer.example/search?q=clip' }))
+        .to.equal(encodeURIComponent('https://video-referrer.example/search?q=clip'));
+    });
+
+    it('should send "direct" when the top was reached and there is no referrer', function () {
+      expect(getRr({ reachedTop: true, ref: null })).to.equal('direct');
+    });
+
+    it('should send false when the top could not be reached', function () {
+      expect(getRr({ reachedTop: false, ref: null })).to.equal(false);
+    });
+  });
+
   it('validate gdprConsent', function() {
     const bidRequestData = [{
       bidId: 'bid1234',

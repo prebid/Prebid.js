@@ -111,13 +111,13 @@ function tryParse(data) {
 function getOpenRTBSiteObject(bidderRequest) {
   const refererInfo = (bidderRequest && bidderRequest.refererInfo) || null;
 
-  const domain = refererInfo ? refererInfo.domain : window.location.hostname;
+  const domain = refererInfo?.domain;
   const publisherId = config.getConfig('adot.publisherId');
 
   if (!domain) return null;
 
   return {
-    page: refererInfo ? refererInfo.page : window.location.href,
+    page: refererInfo.page,
     domain: domain,
     name: domain,
     publisher: {
