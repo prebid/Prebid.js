@@ -10,6 +10,7 @@ import { NATIVE_ASSET_TYPES, NATIVE_IMAGE_TYPES, PREBID_NATIVE_DATA_KEYS_TO_ORTB
 import { addDealCustomTargetings, addPMPDeals } from '../libraries/dealUtils/dealUtils.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { parseNativeAdm } from '../libraries/parseNativeAdm/parseNativeAdm.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -153,7 +154,7 @@ const converter = ortbConverter({
     }
     if (mediaType === NATIVE && bid.adm) {
       try {
-        const adm = JSON.parse(bid.adm.replace(/\\/g, ''));
+        const adm = parseNativeAdm(bid.adm);
         bidResponse.native = { ortb: { ...adm.native } };
       } catch (ex) {
         logWarn(`${LOG_WARN_PREFIX}Error: Cannot parse native response for ad response: ${bid.adm}`);
