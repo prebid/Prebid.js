@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/betweenBidAdapter.js';
+import * as utils from 'src/utils.js';
 
 describe('betweenBidAdapterTests', function () {
   it('validate_pub_params', function () {
@@ -224,12 +225,24 @@ describe('betweenBidAdapterTests', function () {
         .to.equal(encodeURIComponent('https://video-referrer.example/search?q=clip'));
     });
 
-    it('should send "direct" when the top was reached and there is no referrer', function () {
-      expect(getRr({ reachedTop: true, ref: null })).to.equal('direct');
-    });
+    describe('without a referrer', function () {
+      let sandbox;
+      beforeEach(function () {
+        sandbox = sinon.createSandbox();
+      });
+      afterEach(function () {
+        sandbox.restore();
+      });
 
-    it('should send false when the top could not be reached', function () {
-      expect(getRr({ reachedTop: false, ref: null })).to.equal(false);
+      it('should send "direct" when the top window is accessible', function () {
+        sandbox.stub(utils, 'canAccessWindowTop').returns(true);
+        expect(getRr({ reachedTop: true, ref: null })).to.equal('direct');
+      });
+
+      it('should send false when the top window is not accessible, even if the top URL was found', function () {
+        sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+        expect(getRr({ reachedTop: true, ref: null })).to.equal(false);
+      });
     });
   });
 

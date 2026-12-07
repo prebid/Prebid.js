@@ -320,6 +320,7 @@ describe('Ampliffy bid adapter Test', function () {
       expect(requests[0].data.url).to.equal('https://video-publisher.example/watch/123');
       expect(requests[0].data.description_url).to.equal('https://video-publisher.example/watch/123');
       expect(getCurrentURL()).to.equal('https://video-publisher.example/watch/123');
+      expect(requests[0].pageUrl).to.equal('https://video-publisher.example/watch/123');
     });
   });
   describe('Interpret response', function () {
@@ -553,7 +554,7 @@ describe('Ampliffy bid adapter Test', function () {
       const serverResponse = {
         'body': xmlStr,
       };
-      setCurrentURL('https://www.sports.com');
+      bidRequest.pageUrl = 'https://www.sports.com';
       const bidResponses = spec.interpretResponse(serverResponse, bidRequest);
       expect(bidResponses.length).greaterThan(0);
       expect(bidResponses[0].mediaType).to.be.equal(BANNER);
@@ -563,7 +564,7 @@ describe('Ampliffy bid adapter Test', function () {
       const serverResponse = {
         'body': xmlStr,
       };
-      setCurrentURL('https://www.sports.com');
+      bidRequest.pageUrl = 'https://www.sports.com';
       bidRequest.bidRequest.mediaTypes = {
         video: {
           sizes: [

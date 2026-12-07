@@ -1,5 +1,5 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { parseSizesInput } from '../src/utils.js';
+import { parseSizesInput, canAccessWindowTop } from '../src/utils.js';
 
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 
@@ -193,7 +193,8 @@ function getRr(refInfo) {
   if (refInfo?.ref) {
     return encodeURIComponent(refInfo.ref);
   }
-  return refInfo?.reachedTop ? 'direct' : false;
+  // refererInfo.ref is null both for an empty referrer and when the top document can't be read
+  return canAccessWindowTop() ? 'direct' : false;
 }
 
 function getTz() {
