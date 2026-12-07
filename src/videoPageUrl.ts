@@ -67,7 +67,8 @@ export function shouldReducePageUrl(mediaTypes: Array<object | null | undefined>
 }
 
 export function useGamVideoHomePage(mediaTypes: object | null | undefined): boolean {
-  return config.getConfig('videoPageUrl')?.gamVideo === true && isVideoOnly(mediaTypes);
+  const { scope, gamVideo } = config.getConfig('videoPageUrl') ?? {} as Partial<VideoPageUrlConfig>;
+  return gamVideo === true && SCOPES.includes(scope) && isVideoOnly(mediaTypes);
 }
 
 /**

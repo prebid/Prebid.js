@@ -124,6 +124,15 @@ describe('The DFP video support module', function () {
       expect(prm.url).to.eql(encodeURIComponent(location.href));
     });
 
+    [undefined, 'video'].forEach(scope => {
+      it(`does not change url or description_url when scope is ${scope}`, () => {
+        config.setConfig({ videoPageUrl: { scope, gamVideo: true } });
+        const prm = getQueryParams();
+        expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+        expect(prm.url).to.eql(encodeURIComponent(location.href));
+      });
+    });
+
     it('uses the home page for url and description_url of video-only ad units', () => {
       config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
       const prm = getQueryParams();
