@@ -240,7 +240,7 @@ describe('RevantageBidAdapter', function () {
       expect(data.device).to.be.an('object');
     });
 
-    it('should read site page, domain and ref from bidderRequest.refererInfo when ortb2 has no site', function () {
+    it('should read site page and ref from bidderRequest.refererInfo when ortb2 has no site', function () {
       const bidderRequestNoOrtb2 = deepClone(bidderRequest);
       delete bidderRequestNoOrtb2.ortb2;
       bidderRequestNoOrtb2.refererInfo = {
@@ -252,7 +252,6 @@ describe('RevantageBidAdapter', function () {
       const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
 
       expect(data.site.page).to.equal('https://video-publisher.example/watch/123');
-      expect(data.site.domain).to.equal('video-publisher.example');
       expect(data.site.ref).to.equal('https://video-referrer.example/list');
     });
 

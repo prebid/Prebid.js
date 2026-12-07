@@ -184,7 +184,7 @@ function onTimeout(timeoutData) {
   // timeout monitoring has to report the page request() sent, so it resolves it the same way
   const refererPage = getRefererInfo().page;
   const ortb2Page = deepAccess(timeoutData[0], 'ortb2.site.page');
-  const page = resolveSitePage(ortb2Page, refererPage) || refererPage;
+  const page = resolveSitePage(ortb2Page, refererPage) || refererPage || '';
   ajax(`${TIMEOUT_MONITORING_HOST}/bid_timeout`, null, JSON.stringify({ ...timeoutData[0], location: page }), {
     method: 'POST',
     contentType: 'application/json'

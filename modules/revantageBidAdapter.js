@@ -235,7 +235,7 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
 
   const ortb2 = bidderRequest.ortb2 || {};
   const site = {
-    domain: bidderRequest.refererInfo?.domain || '',
+    domain: typeof window !== 'undefined' ? window.location.hostname : '',
     page: bidderRequest.refererInfo?.page || '',
     ref: bidderRequest.refererInfo?.ref || ''
   };

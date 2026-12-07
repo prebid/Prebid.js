@@ -127,8 +127,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     options: {
       withCredentials: true
     },
-    data: data,
-    ref: bidderRequest.refererInfo.page
+    data: data
   };
 }
 
@@ -150,7 +149,6 @@ function interpretResponse(serverResponse, bidRequest) {
       currency: res.currency,
       creativeId: res.creativeId,
       playerUrl: playerUrl,
-      ref: bidRequest.ref,
       dealId: body.dealId || '',
       ttl: body.ttl || DEFAULT_TTL,
       netRevenue: true,
@@ -201,7 +199,7 @@ function onBidWon(bid) {
     bid_id: deepAccess(bid, 'requestId'),
     ad_id: deepAccess(bid, 'adId'),
     ad_unit_code: deepAccess(bid, 'adUnitCode'),
-    ref: bid?.ref || '',
+    ref: window.location.href,
   }).replace(/&$/, '');
   const bidDomain = deepAccess(bid, 'params.0.domain') || BIDDER_DOMAIN;
   const burl = `https://${bidDomain}/tr/v1/prebid/win.gif?${query}`;

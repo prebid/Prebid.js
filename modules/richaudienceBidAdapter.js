@@ -4,14 +4,13 @@ import { config } from '../src/config.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
  * @typedef {import('./richaudienceBidAdapter.d.ts').RichaudienceBidParams} RichaudienceBidParams
  */
 
 const BIDDER_CODE = 'richaudience';
-// encoded page URL of the latest bidderRequest.refererInfo, reused by getUserSyncs
-let syncReferer = null;
 
 export const spec = {
   code: BIDDER_CODE,
@@ -36,7 +35,6 @@ export const spec = {
    */
   buildRequests: function (validBidRequests, bidderRequest) {
     const referer = raiGetReferer(bidderRequest.refererInfo);
-    syncReferer = referer;
 
     return validBidRequests.map(bid => {
       const floor = raiGetFloor(bid, bidderRequest);
@@ -199,7 +197,7 @@ export const spec = {
       });
     }
 
-    const referer = syncReferer;
+    const referer = raiGetReferer(getRefererInfo());
 
     if (syncOptions.pixelEnabled && referer != null && syncs.length === 0 && raiSync.raiImage !== 'exclude') {
       let syncUrl = `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=${referer}`;
@@ -350,7 +348,9 @@ function raiGetTimeoutURL(data) {
 
   url = url.replace('[timeout_publisher]', timeout);
   url = url.replace('[placement_hash]', params[0].pid);
-  url = url.replace('[domain]', data[0].ortb2?.site?.domain || '');
+  if (document.location.host != null) {
+    url = url.replace('[domain]', document.location.host);
+  }
   return url;
 }
 

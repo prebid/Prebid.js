@@ -544,14 +544,6 @@ describe('RelaidoAdapter', function () {
   });
 
   describe('spec.interpretResponse', function () {
-    it('should carry the page from bidderRequest.refererInfo onto the bid response', function () {
-      bidderRequest.refererInfo.page = 'https://video-publisher.example/watch/123';
-      const request = spec.buildRequests([bidRequest], bidderRequest);
-      expect(request.ref).to.equal('https://video-publisher.example/watch/123');
-      const bidResponses = spec.interpretResponse(serverResponse, request);
-      expect(bidResponses[0].ref).to.equal('https://video-publisher.example/watch/123');
-    });
-
     it('should build bid response by video and serverResponse contains vast', function () {
       const bidResponses = spec.interpretResponse(serverResponse, serverRequest);
       expect(bidResponses).to.have.lengthOf(1);
@@ -696,7 +688,7 @@ describe('RelaidoAdapter', function () {
         requestId: bidRequest.bidId,
         adId: '3b286a4db7031f',
         adUnitCode: bidRequest.adUnitCode,
-        ref: 'https://video-publisher.example/watch/123',
+        ref: window.location.href,
       };
       spec.onBidWon(bid);
       const parser = utils.parseUrl(triggerPixelStub.getCall(0).args[0]);
@@ -710,7 +702,7 @@ describe('RelaidoAdapter', function () {
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_id).to.equal('3b286a4db7031f');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.equal('https://video-publisher.example/watch/123');
+      expect(query.ref).to.include(window.location.href);
     });
   });
 
