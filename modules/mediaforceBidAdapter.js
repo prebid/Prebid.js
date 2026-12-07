@@ -109,8 +109,7 @@ export const spec = {
         request = {
           id: Math.round(Math.random() * 1e16).toString(16),
           site: {
-            // TODO: this should probably look at refererInfo
-            page: window.location.href,
+            page: bidderRequest?.refererInfo?.page,
             ref: referer,
             id: bid.params.publisher_id,
             publisher: {

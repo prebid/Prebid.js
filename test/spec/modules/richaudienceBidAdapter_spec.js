@@ -5,7 +5,6 @@ import {
 } from 'modules/richaudienceBidAdapter.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
-import * as refererDetection from 'src/refererDetection.js';
 import sinon from 'sinon';
 
 describe('Richaudience adapter tests', function () {
@@ -157,6 +156,11 @@ describe('Richaudience adapter tests', function () {
       pid: 'ADb1f40rmi',
       supplyType: 'site'
     }],
+    ortb2: {
+      site: {
+        domain: 'video-publisher.example'
+      }
+    },
     timeout: 3000,
     auctionId: '0cb3144c-d084-4686-b0d6-f5dbe917c563',
     bidRequestsCount: 1,
@@ -1326,7 +1330,7 @@ describe('Richaudience adapter tests', function () {
     it('should send timeouts', function () {
       spec.onTimeout(DEFAULT_PARAMS_VIDEO_TIMEOUT);
       expect(utils.triggerPixel.called).to.equal(true);
-      expect(utils.triggerPixel.firstCall.args[0]).to.equal('https://s.richaudience.com/err/?ec=6&ev=3000&pla=ADb1f40rmi&int=PREBID&pltfm=&node=&dm=' + window.location.host);
+      expect(utils.triggerPixel.firstCall.args[0]).to.equal('https://s.richaudience.com/err/?ec=6&ev=3000&pla=ADb1f40rmi&int=PREBID&pltfm=&node=&dm=video-publisher.example');
     });
   });
 
@@ -1334,6 +1338,8 @@ describe('Richaudience adapter tests', function () {
     let sandbox;
     beforeEach(function () {
       sandbox = sinon.createSandbox();
+      // the image sync URL carries the page from the latest bidderRequest.refererInfo
+      spec.buildRequests(DEFAULT_PARAMS_NEW_SIZES, DEFAULT_PARAMS_GDPR);
     });
     afterEach(function () {
       sandbox.restore();
@@ -1729,16 +1735,18 @@ describe('Richaudience adapter tests', function () {
     });
 
     it('Verifies user syncs URL image include with GPP', function () {
-      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'http://domain.com' });
+      spec.buildRequests(DEFAULT_PARAMS_NEW_SIZES, {
+        ...DEFAULT_PARAMS_GDPR,
+        refererInfo: { page: 'https://video-publisher.example/watch/123', numIframes: 0 }
+      });
       const gppConsent = {
         gppString: 'DBACMYA~CP5P4cAP5P4cAPoABAESAlEAAAAAAAAAAAAAA2QAQA2ADZABADYAAAAA.QA2QAQA2AAAA.IA2QAQA2AAAA~BP5P4cAP5P4cAPoABABGBACAAAAAAAAAAAAAAAAAAA.YAAAAAAAAAA',
         applicableSections: [0]
       };
       const result = spec.getUserSyncs({ pixelEnabled: true }, undefined, undefined, undefined, gppConsent);
-      refererStub.restore();
       expect(result).to.deep.equal([{
         type: 'image',
-        url: `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=http%3A%2F%2Fdomain.com&gpp=DBACMYA~CP5P4cAP5P4cAPoABAESAlEAAAAAAAAAAAAAA2QAQA2ADZABADYAAAAA.QA2QAQA2AAAA.IA2QAQA2AAAA~BP5P4cAP5P4cAPoABABGBACAAAAAAAAAAAAAAAAAAA.YAAAAAAAAAA&gpp_sid=0`
+        url: `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=https%3A%2F%2Fvideo-publisher.example%2Fwatch%2F123&gpp=DBACMYA~CP5P4cAP5P4cAPoABAESAlEAAAAAAAAAAAAAA2QAQA2ADZABADYAAAAA.QA2QAQA2AAAA.IA2QAQA2AAAA~BP5P4cAP5P4cAPoABABGBACAAAAAAAAAAAAAAAAAAA.YAAAAAAAAAA&gpp_sid=0`
       }]);
     });
 
@@ -1747,12 +1755,11 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { image: { bidders: '*', filter: 'include' } } }
       });
 
-      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: null });
+      spec.buildRequests(DEFAULT_PARAMS_NEW_SIZES, { ...DEFAULT_PARAMS_GDPR, refererInfo: { page: null } });
       const syncs = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [BID_RESPONSE], {
         consentString: '',
         gdprApplies: false
       });
-      refererStub.restore();
       expect(syncs).to.have.lengthOf(0);
     });
   });

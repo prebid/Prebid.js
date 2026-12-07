@@ -772,7 +772,7 @@ function fulfillInventoryInfo(payload, bidRequest, bidderRequest) {
   }
   // Fulfill key parameters.
   info.id = String(deepAccess(bidRequest, 'params.publisherId'));
-  info.domain = info.domain || bidderRequest?.refererInfo?.domain || window.location.host;
+  info.domain = info.domain || bidderRequest?.refererInfo?.domain;
   if (key === 'site') {
     info.ref = info.ref || bidderRequest?.refererInfo?.ref || '';
     info.page = info.page || bidderRequest?.refererInfo?.page;

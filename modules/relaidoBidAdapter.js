@@ -127,7 +127,8 @@ function buildRequests(validBidRequests, bidderRequest) {
     options: {
       withCredentials: true
     },
-    data: data
+    data: data,
+    ref: bidderRequest.refererInfo.page
   };
 }
 
@@ -149,6 +150,7 @@ function interpretResponse(serverResponse, bidRequest) {
       currency: res.currency,
       creativeId: res.creativeId,
       playerUrl: playerUrl,
+      ref: bidRequest.ref,
       dealId: body.dealId || '',
       ttl: body.ttl || DEFAULT_TTL,
       netRevenue: true,
@@ -199,7 +201,7 @@ function onBidWon(bid) {
     bid_id: deepAccess(bid, 'requestId'),
     ad_id: deepAccess(bid, 'adId'),
     ad_unit_code: deepAccess(bid, 'adUnitCode'),
-    ref: window.location.href,
+    ref: bid?.ref || '',
   }).replace(/&$/, '');
   const bidDomain = deepAccess(bid, 'params.0.domain') || BIDDER_DOMAIN;
   const burl = `https://${bidDomain}/tr/v1/prebid/win.gif?${query}`;
@@ -214,7 +216,7 @@ function onTimeout(data) {
     bid_id: deepAccess(data, '0.bidId'),
     ad_unit_code: deepAccess(data, '0.adUnitCode'),
     version: ADAPTER_VERSION,
-    ref: window.location.href,
+    ref: data?.[0]?.ortb2?.site?.page || '',
   }).replace(/&$/, '');
   const bidDomain = deepAccess(data, '0.params.0.domain') || BIDDER_DOMAIN;
   const timeoutUrl = `https://${bidDomain}/tr/v1/prebid/timeout.gif?${query}`;

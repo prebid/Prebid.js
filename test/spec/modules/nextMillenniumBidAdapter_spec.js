@@ -937,6 +937,25 @@ describe('nextMillenniumBidAdapterTests', () => {
     };
   });
 
+  describe('page data from bidderRequest.refererInfo', function() {
+    it('should use bidderRequest.refererInfo for site and the group_id placement host', () => {
+      const bidderRequest = {
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          ref: 'https://video-referrer.example/list',
+          domain: 'video-publisher.example',
+        },
+      };
+
+      const request = spec.buildRequests([bidRequestDataGI[2]], bidderRequest);
+      const requestData = JSON.parse(request[0].data);
+      expect(requestData.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(requestData.site.ref).to.equal('https://video-referrer.example/list');
+      expect(requestData.site.domain).to.equal('video-publisher.example');
+      expect(requestData.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;640x480;video-publisher.example');
+    });
+  });
+
   describe('Check ext.next_mil_imps', function() {
     const expectedNextMilImps = [
       {

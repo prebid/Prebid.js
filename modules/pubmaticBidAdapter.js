@@ -801,10 +801,10 @@ export const spec = {
     blockedIabCategories = [];
     allowedIabCategories = [];
     conf = {
-      pageURL: page || window.location.href,
-      refURL: ref || window.document.referrer,
+      pageURL: page,
+      refURL: ref || '',
       pubId,
-      kadpageurl: page || window.location.href,
+      kadpageurl: page,
       profId: profId,
       verId: verId
     };

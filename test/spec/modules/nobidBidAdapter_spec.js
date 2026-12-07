@@ -267,6 +267,23 @@ describe('Nobid Adapter', function () {
       expect(payload.gdpr).to.exist;
     });
 
+    it('should read the page and referrer from bidderRequest.refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://video-publisher.example/watch/123', ref: 'https://video-referrer.example/list' },
+        bidderCode: BIDDER_CODE
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.l).to.equal(encodeURIComponent('https://video-publisher.example/watch/123'));
+      expect(payload.ref).to.equal('https://video-referrer.example/list');
+    });
+
+    it('should send empty page and referrer when refererInfo has none', function () {
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: null, ref: null }, bidderCode: BIDDER_CODE });
+      const payload = JSON.parse(request.data);
+      expect(payload.l).to.equal('');
+      expect(payload.ref).to.equal('');
+    });
+
     it('sends bid request to ad size', function () {
       const request = spec.buildRequests(bidRequests);
       const payload = JSON.parse(request.data);
