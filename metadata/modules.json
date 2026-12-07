@@ -5402,13 +5402,6 @@
     },
     {
       "componentType": "userId",
-      "componentName": "anonymisedId",
-      "gvlid": 1116,
-      "disclosureURL": null,
-      "aliasOf": null
-    },
-    {
-      "componentType": "userId",
       "componentName": "connectId",
       "gvlid": 25,
       "disclosureURL": null,
