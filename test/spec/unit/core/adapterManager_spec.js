@@ -43,6 +43,8 @@ import {
 } from '../../../../src/eventTrackers.js';
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
+import { getRefererInfo } from '../../../../src/refererDetection.js';
+import { getHomePage } from '../../../../src/videoPageUrl.js';
 
 var events = require('../../../../src/events.js');
 
@@ -2605,6 +2607,235 @@ describe('adapterManager tests', function () {
           p1: 'adUnit',
           p2: 'one',
           p3: 'bidderA'
+        });
+      });
+    });
+
+    describe('videoPageUrl', () => {
+      const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
+      const BANNER = { banner: { sizes: [[300, 250]] } };
+      const PAGE = 'https://example.com/news/story?id=1';
+      const FULL_SITE = {
+        page: PAGE,
+        ref: 'https://referrer.example/search?q=story',
+        domain: 'example.com',
+        publisher: { id: 'pub' },
+        keywords: 'news,story',
+        kwarray: ['news', 'story'],
+        content: {
+          url: 'https://example.com/videos/1',
+          title: 'Story title',
+          keywords: 'story',
+          kwarray: ['story'],
+          language: 'en'
+        }
+      };
+      const REDUCED_SITE = {
+        page: 'https://example.com/',
+        domain: 'example.com',
+        publisher: { id: 'pub' },
+        content: { language: 'en' }
+      };
+
+      function adUnit(code, mediaTypes, bidders) {
+        return { code, transactionId: code, mediaTypes, bids: bidders.map(bidder => ({ bidder, params: {} })) };
+      }
+
+      function fragments() {
+        return {
+          global: { site: utils.deepClone(FULL_SITE) },
+          bidder: { rubicon: { site: { content: { title: 'Bidder title' } } } }
+        };
+      }
+
+      function requests(adUnits) {
+        return Object.fromEntries(
+          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], fragments())
+            .map(req => [`${req.bidderCode}:${req.src}`, req])
+        );
+      }
+
+      // appnexus gets a video-only and a banner unit; rubicon gets only the banner unit
+      function mixedAdUnits() {
+        return [
+          adUnit('video', VIDEO, ['appnexus']),
+          adUnit('banner', BANNER, ['appnexus', 'rubicon']),
+        ];
+      }
+
+      function expectReduced(req) {
+        expect(req.ortb2.site).to.eql(REDUCED_SITE);
+        expect(Object.isFrozen(req.ortb2)).to.be.true;
+        req.bids.forEach(bid => expect(bid.ortb2).to.equal(req.ortb2));
+        const home = getHomePage(getRefererInfo().page);
+        expect(req.refererInfo).to.not.equal(getRefererInfo());
+        expect(req.refererInfo).to.include({ page: home, ref: null });
+        ['topmostLocation', 'location', 'canonicalUrl'].forEach(field => {
+          expect([null, home]).to.include(req.refererInfo[field]);
+        });
+        req.refererInfo.stack.concat(req.refererInfo.legacy.stack).forEach(url => {
+          expect([null, home]).to.include(url);
+        });
+        expect([null, home]).to.include(req.refererInfo.legacy.referer);
+      }
+
+      function expectFull(req) {
+        expect(req.ortb2.site.page).to.equal(PAGE);
+        expect(req.ortb2.site.ref).to.equal(FULL_SITE.ref);
+        expect(req.ortb2.site.content.url).to.equal(FULL_SITE.content.url);
+        expect(req.refererInfo).to.equal(getRefererInfo());
+      }
+
+      let refererInfo;
+      beforeEach(() => {
+        refererInfo = utils.deepClone(getRefererInfo());
+      });
+
+      afterEach(() => {
+        expect(getRefererInfo()).to.eql(refererInfo);
+        config.setConfig({ s2sConfig: { enabled: false } });
+        config.resetConfig();
+      });
+
+      it('leaves requests untouched when not configured', () => {
+        const reqs = requests([adUnit('video', VIDEO, ['appnexus', 'rubicon'])]);
+        expectFull(reqs['appnexus:client']);
+        expectFull(reqs['rubicon:client']);
+        expect(reqs['rubicon:client'].ortb2.site.content.title).to.equal('Bidder title');
+      });
+
+      it('leaves requests untouched when the scope is not valid', () => {
+        config.setConfig({ videoPageUrl: { scope: 'video' } });
+        expectFull(requests([adUnit('video', VIDEO, ['appnexus'])])['appnexus:client']);
+      });
+
+      describe('with scope "anyVideoOnly"', () => {
+        beforeEach(() => {
+          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+        });
+
+        it('reduces requests that include a video-only ad unit, including their display units', () => {
+          const reqs = requests(mixedAdUnits());
+          expectReduced(reqs['appnexus:client']);
+          expect(reqs['appnexus:client'].bids.map(bid => bid.adUnitCode)).to.eql(['video', 'banner']);
+          expectFull(reqs['rubicon:client']);
+        });
+
+        it('does not treat multi-format ad units as video-only', () => {
+          const reqs = requests([adUnit('multi', { ...VIDEO, ...BANNER }, ['appnexus'])]);
+          expectFull(reqs['appnexus:client']);
+        });
+
+        it('removes content fields from bidder-specific FPD', () => {
+          const reqs = requests([adUnit('video', VIDEO, ['rubicon'])]);
+          expectReduced(reqs['rubicon:client']);
+        });
+      });
+
+      describe('with scope "allVideoOnly"', () => {
+        beforeEach(() => {
+          config.setConfig({ videoPageUrl: { scope: 'allVideoOnly' } });
+        });
+
+        it('does not reduce requests that also include other ad units', () => {
+          const reqs = requests(mixedAdUnits());
+          expectFull(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+
+        it('reduces requests where every ad unit is video-only', () => {
+          const reqs = requests([
+            adUnit('video1', VIDEO, ['appnexus', 'rubicon']),
+            adUnit('video2', VIDEO, ['appnexus']),
+            adUnit('banner', BANNER, ['rubicon'])
+          ]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+      });
+
+      describe('with Prebid Server', () => {
+        beforeEach(() => {
+          config.setConfig({
+            s2sConfig: {
+              enabled: true,
+              adapter: 'mockS2S',
+              bidders: ['appnexus', 'rubicon']
+            }
+          });
+        });
+
+        it('applies "anyVideoOnly" over all the ad units in the PBS request', () => {
+          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+          const reqs = requests([
+            adUnit('video', VIDEO, ['rubicon']),
+            adUnit('banner', BANNER, ['appnexus']),
+          ]);
+          expectReduced(reqs['appnexus:s2s']);
+          expectReduced(reqs['rubicon:s2s']);
+        });
+
+        it('applies "allVideoOnly" over all the ad units in the PBS request', () => {
+          config.setConfig({ videoPageUrl: { scope: 'allVideoOnly' } });
+          let reqs = requests([
+            adUnit('video', VIDEO, ['rubicon']),
+            adUnit('banner', BANNER, ['appnexus']),
+          ]);
+          expectFull(reqs['appnexus:s2s']);
+          expectFull(reqs['rubicon:s2s']);
+          reqs = requests([
+            adUnit('video', VIDEO, ['rubicon', 'appnexus']),
+          ]);
+          expectReduced(reqs['appnexus:s2s']);
+          expectReduced(reqs['rubicon:s2s']);
+        });
+      });
+
+      describe('when calling the s2s adapter', () => {
+        beforeEach(() => {
+          config.setConfig({
+            s2sConfig: {
+              enabled: true,
+              adapter: 'mockS2S',
+              bidders: ['appnexus']
+            }
+          });
+          adapterManager.bidderRegistry.mockS2S = {
+            callBids: sinon.stub()
+          };
+        });
+        afterEach(() => {
+          delete adapterManager.bidderRegistry.mockS2S;
+        });
+
+        function callS2S(mediaTypes) {
+          const ortb2Fragments = fragments();
+          const req = {
+            bidderCode: 'appnexus',
+            src: S2S.SRC,
+            refererInfo: { page: PAGE },
+            adUnitsS2SCopy: [adUnit('au', mediaTypes, ['appnexus'])],
+            bids: [{
+              bidder: 'appnexus',
+              src: S2S.SRC
+            }]
+          };
+          adapterManager.callBids([], [req], sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
+          return [ortb2Fragments, adapterManager.bidderRegistry.mockS2S.callBids.args[0][0].ortb2Fragments];
+        }
+
+        it('passes reduced FPD for video-only requests', () => {
+          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+          const [original, sent] = callS2S(VIDEO);
+          expect(sent.global.site).to.eql(REDUCED_SITE);
+          expect(sent.bidder.rubicon.site).to.eql({ content: {} });
+          expect(original).to.eql(fragments());
+        });
+
+        it('passes FPD as is for other requests', () => {
+          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+          const [original, sent] = callS2S(BANNER);
+          expect(sent).to.equal(original);
         });
       });
     });

@@ -105,6 +105,53 @@ describe('The DFP video support module', function () {
     });
   });
 
+  describe('videoPageUrl.gamVideo', () => {
+    const PAGE = 'https://example.com/news/story?id=1';
+    const HOME = encodeURIComponent('https://example.com/');
+
+    beforeEach(() => {
+      sandbox.stub(dep, 'ri').callsFake(() => ({ page: PAGE }));
+    });
+
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    it('does not change url or description_url by default', () => {
+      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+      const prm = getQueryParams();
+      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    });
+
+    it('uses the home page for url and description_url of video-only ad units', () => {
+      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
+      const prm = getQueryParams();
+      expect(prm.description_url).to.eql(HOME);
+      expect(prm.url).to.eql(HOME);
+    });
+
+    it('uses the home page for description_url when given an ad server url', () => {
+      config.setConfig({ videoPageUrl: { scope: 'allVideoOnly', gamVideo: true } });
+      const prm = getQueryParams({ params: undefined, url: 'https://some-example-url.com' });
+      expect(prm.description_url).to.eql(HOME);
+    });
+
+    it('keeps a publisher-supplied description_url', () => {
+      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
+      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page' } });
+      expect(prm.description_url).to.eql('https://example.com/video-page');
+    });
+
+    it('does not change ad units that are not video-only', () => {
+      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
+      adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
+      const prm = getQueryParams();
+      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    });
+  });
+
   it('should make a legal request URL when given the required params', function () {
     const url = getURL({
       params: {
