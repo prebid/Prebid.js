@@ -279,8 +279,8 @@ describe("IntentIQ tests all", function () {
     getWindowLocationStub = sinon
       .stub(utils, "getWindowLocation")
       .returns({ href: "http://example.com" });
-    // the test runs in a frame, so vrref is the top page's URL (getCurrentUrl), not the stubbed location
-    const expectedVrref = getWindowTop().location.origin;
+    // getWindowTop() is the spec's own frame (test/helpers/windowTop.js), so getCurrentUrl() reads the stubbed location
+    const expectedVrref = "http://example.com";
     events.emit(EVENTS.BID_WON, getWonRequest());
 
     expect(server.requests.length).to.be.above(0);
