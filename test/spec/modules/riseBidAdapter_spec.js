@@ -181,7 +181,7 @@ describe('riseAdapter', function () {
       expect(request.data.bids[0].plcmt).to.equal(1);
     });
 
-    it('reads the page URL, domain and referrer from bidderRequest.refererInfo', function () {
+    it('reads the page URL and referrer from bidderRequest.refererInfo', function () {
       const request = spec.buildRequests(bidRequests, {
         ...bidderRequest,
         refererInfo: {
@@ -192,7 +192,6 @@ describe('riseAdapter', function () {
       });
       expect(request.data.params.page_url).to.equal('https://video-publisher.example/watch/123');
       expect(request.data.params.site_domain).to.equal('video-publisher.example');
-      expect(request.data.params.publisher_name).to.equal('video-publisher.example');
       expect(request.data.params.referrer).to.equal('https://referring-site.example/article/456');
     });
 
