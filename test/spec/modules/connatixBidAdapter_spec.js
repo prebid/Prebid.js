@@ -85,7 +85,6 @@ describe('connatixBidAdapter', function () {
 
   describe('detectViewability', () => {
     let element;
-    let topDocument;
     let getBoundingClientRectStub;
     let topWinMock;
     let querySelectorStub;
@@ -94,15 +93,12 @@ describe('connatixBidAdapter', function () {
 
     beforeEach(() => {
       sandbox = sinon.createSandbox();
-      // An element of the top document, which the tests treat as the page (inIframe() is false): one of the test
-      // frame's document would be offset and clipped by that frame, which on a phone isn't at the top left.
-      topDocument = utils.getWindowTop().document;
-      element = topDocument.createElement('div');
-      // Attached, as percentInView treats detached elements as out of view. Fixed, so that none of the top page's
-      // ancestors clip it: its root is overflow: hidden and as large as the real viewport, which on a phone is
-      // smaller than the stubbed one.
+      // The spec frame is the page here: test/helpers/windowTop.js stops getWindowTop() and frame walks at it.
+      element = document.createElement('div');
+      // Attached, as percentInView treats detached elements as out of view. Fixed, so that no ancestor clips it
+      // against the stubbed viewport.
       element.style.position = 'fixed';
-      topDocument.body.appendChild(element);
+      document.body.appendChild(element);
       getBoundingClientRectStub = sandbox.stub(element, 'getBoundingClientRect');
 
       topWinMock = {
