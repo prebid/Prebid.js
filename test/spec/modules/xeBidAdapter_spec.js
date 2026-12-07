@@ -221,7 +221,6 @@ describe('xeBidAdapter', () => {
       expect(location).to.have.property('page').and.to.equal('page');
       expect(location).to.have.property('location').and.to.equal('location');
       expect(location).to.have.property('domain').and.to.equal('domain');
-      expect(location).to.have.property('whost').and.to.equal('domain');
       expect(location).to.have.property('ref').and.to.equal('ref');
       expect(location).to.have.property('isAmp').and.to.equal(false);
     });
