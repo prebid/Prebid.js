@@ -260,10 +260,4 @@ describe('Truvid Bid Adapter', function () {
       expect(server.requests[0].url).to.equal('https://us-e.tru-bid.com/win?p=0.9');
     });
   });
-
-  describe('onTimeout', function () {
-    it('does not throw', function () {
-      expect(() => spec.onTimeout([{ bidder: 'truvid', timeout: 1000 }])).to.not.throw();
-    });
-  });
 });

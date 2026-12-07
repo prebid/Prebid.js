@@ -3,7 +3,7 @@
 ```
 Module Name: Truvid Bidder Adapter
 Module Type: Bidder Adapter
-Maintainer: prebid@truvid.com
+Maintainer: support@onebidtech.com
 ```
 
 # Description

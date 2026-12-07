@@ -1,7 +1,7 @@
 import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import type { Bid } from '../src/bidfactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { isStr, logError, logWarn, replaceAuctionPrice } from '../src/utils.js';
+import { isStr, logWarn, replaceAuctionPrice } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { buildRequests, interpretResponse } from '../libraries/onebidtechUtils/utils.js';
 import type { OneBidTechBidderParams } from '../libraries/onebidtechUtils/onebidtechTypes.ts';
@@ -51,10 +51,6 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       const winUrl = replaceAuctionPrice(nurl, bid.originalCpm || bid.cpm);
       ajax(winUrl, null, null, { method: 'GET', withCredentials: false, keepalive: true });
     }
-  },
-
-  onTimeout(timeoutData) {
-    logError(`${BIDDER_CODE}: bid timed out`, timeoutData);
   }
 };
 
