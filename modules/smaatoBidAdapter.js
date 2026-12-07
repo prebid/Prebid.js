@@ -246,16 +246,16 @@ const converter = ortbConverter({
     }
 
     if (request.site) {
-      request.site.id = window.location.hostname;
+      request.site.id = bidderRequest.refererInfo.domain;
       setPublisherId(request.site);
     } else if (request.dooh) {
-      request.dooh.id = window.location.hostname;
+      request.dooh.id = bidderRequest.refererInfo.domain;
       setPublisherId(request.dooh);
     } else {
       request.site = {
-        id: window.location.hostname,
-        domain: bidderRequest.refererInfo.domain || window.location.hostname,
-        page: bidderRequest.refererInfo.page || window.location.href,
+        id: bidderRequest.refererInfo.domain,
+        domain: bidderRequest.refererInfo.domain,
+        page: bidderRequest.refererInfo.page,
         ref: bidderRequest.refererInfo.ref,
         content: null
       };

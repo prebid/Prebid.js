@@ -55,7 +55,7 @@ export function buildRequests(validBidRequests, bidderRequest, endpoint) {
       page: refererInfo.page,
       location: refererInfo.location,
       domain: refererInfo.domain,
-      whost: window.location.host,
+      whost: refererInfo.domain,
       ref: refererInfo.ref,
       isAmp: refererInfo.isAmp
     };

@@ -367,7 +367,7 @@ export function buildBidMeta(adUnit) {
 }
 
 export function generateGeneralParams(generalObject, bidderRequest, adapterVersion) {
-  const domain = window.location.hostname;
+  const domain = bidderRequest?.refererInfo?.domain;
   const { syncEnabled, filterSettings } = config.getConfig('userSync') || {};
   const { bidderCode } = bidderRequest;
   const generalBidParams = generalObject.params;
@@ -447,8 +447,8 @@ export function generateGeneralParams(generalObject, bidderRequest, adapterVersi
 
   if (bidderRequest && bidderRequest.refererInfo) {
     generalParams.referrer = deepAccess(bidderRequest, 'refererInfo.ref');
-    generalParams.page_url = deepAccess(bidderRequest, 'refererInfo.page') || deepAccess(window, 'location.href');
-    generalParams.site_domain = deepAccess(bidderRequest, 'refererInfo.domain') || deepAccess(window, 'location.hostname');
+    generalParams.page_url = deepAccess(bidderRequest, 'refererInfo.page');
+    generalParams.site_domain = deepAccess(bidderRequest, 'refererInfo.domain');
   }
 
   return generalParams;

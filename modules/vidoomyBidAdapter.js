@@ -126,7 +126,7 @@ const buildRequests = (validBidRequests, bidderRequest) => {
     const heights = parsedSizes.length ? parsedSizes.map(size => size[1]).join(',') : '0';
 
     // TODO: is 'domain' the right value here?
-    const hostname = bidderRequest.refererInfo.domain || window.location.hostname;
+    const hostname = bidderRequest.refererInfo.domain || '';
 
     const videoContext = deepAccess(bid, 'mediaTypes.video.context');
     const bidfloor = deepAccess(bid, `params.bidfloor`, 0);

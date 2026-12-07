@@ -416,6 +416,19 @@ describe('YieldmoAdapter', function () {
         localWindow.document.title = originalTitle;
       });
 
+      it('should send the referrer from bidderRequest.refererInfo', function () {
+        const request = spec.buildRequests(
+          [mockBannerBid()],
+          mockBidderRequest({
+            refererInfo: {
+              page: 'https://video-publisher.example/watch/123',
+              ref: 'https://referring-site.example/article/456',
+            },
+          })
+        )[0];
+        expect(request.data.pr).to.equal('https://referring-site.example/article/456');
+      });
+
       it('should add ats_envelope to banner bid request', function() {
         const envelope = 'test_envelope';
         const requests = build([mockBannerBid({}, { lr_env: envelope })]);
