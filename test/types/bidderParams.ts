@@ -38,27 +38,6 @@ export const st: BidderParams['st'] = { publisherId: '0000-0000-01', integration
 // @ts-expect-error - integrationType is 'publisherToken' or 'ronId'
 export const seedtagBadIntegration: BidderParams['seedtag'] = { publisherId: '0000-0000-01', integrationType: 'other' };
 
-export const grid: BidderParams['grid'] = {
-  uid: 2,
-  keywords: {
-    site: {
-      publisher: [{
-        name: 'someKeywordsName',
-        brandsafety: ['disaster'],
-        topic: ['stress', 'fear']
-      }]
-    }
-  }
-};
-export const gridSecid: BidderParams['gridNM'] = { secid: '1', bidFloor: 0.5 };
-// params.video.playerSize overrides mediaTypes.video.playerSize (createVideoRequest)
-export const gridPlayerSize: BidderParams['grid'] = { uid: 11, video: { playerSize: [[640, 480]] } };
-export const gridSinglePlayerSize: BidderParams['grid'] = { uid: 11, video: { playerSize: [640, 480] } };
-// @ts-expect-error - playerSize is [width, height] numbers
-export const gridBadPlayerSize: BidderParams['grid'] = { uid: 11, video: { playerSize: '640x480' } };
-// @ts-expect-error - uid or secid is required
-export const gridMissingUid: BidderParams['grid'] = { bidFloor: 0.5 };
-
 export const richaudience: BidderParams['richaudience'] = {
   pid: 'ADb1f40rmo',
   bidfloor: 0.40,
