@@ -114,8 +114,12 @@ auction tested, not a compliance certification.
   `slots` via `getSlotElementId()`, `getAdUnitPath()`, or
   `config.customGptSlotMatching`, running `await pbjs.requestBids`, and calling
   `pbjs.setTargetingForGPTAsync`) and `googletag.setConfig({
-  requestHookTimeoutMs })` set to `"auto"` or a positive millisecond value
-  slightly above `bidderTimeout` / the `requestBids({ timeout })` override.
+  requestHookTimeoutMs })` set to a millisecond value above the Prebid auction
+  timeout (`bidderTimeout` or the `requestBids({ timeout })` override) plus a
+  small buffer, so GPT, as the outer layer, waits for the whole auction. Flag
+  `"auto"` or an unset value unless the auction timeout is comfortably below
+  GPT's automatic hook timeout (currently about 1000 ms): otherwise GPT sends
+  the ad request before slower bids arrive and their targeting is lost.
 - Compare Prebid `events` (`auctionInit`, `auctionEnd`, `setTargeting`) against
   outbound GPT ad requests (`gampad/ads` and their `prev_scp` / `scp` targeting
   parameters) across initial load and any lazy loads or refreshes (`refresh()`,
@@ -123,7 +127,9 @@ auction tested, not a compliance certification.
   - Every `gampad/ads` request for Prebid-configured slots, including
     GPT-initiated lazy loads and refreshes, must fire **after** an
     `auctionInit` -> `auctionEnd` -> `setTargeting` sequence covering those
-    slots (unless the auction exceeded the hook or failsafe timeout).
+    slots. A request that leaves while the auction is still running because
+    the GPT hook or failsafe timeout is shorter than the auction timeout is
+    not coordinated; the timeouts need aligning.
   - Whenever `setTargeting` emitted `hb_*` keys for a slot, the outbound
     `gampad/ads` `prev_scp` / `scp` parameter must match that payload (with
     `config.useBidCache`, `setTargeting` may legitimately pick an eligible
@@ -136,8 +142,9 @@ auction tested, not a compliance certification.
   no unhooked GPT-initiated requests occur (recommending `registerRequestHook`,
   currently experimental, as the preferred modern option for GPT + Prebid.js
   integration). Report **racing or unhooked refresh**
-  when a `gampad/ads` request fires before `setTargeting` completes (within
-  timeout), a GPT-initiated request fires without an auction, or `prev_scp` /
+  when a `gampad/ads` request fires before `setTargeting` completes (including
+  when a GPT hook or failsafe timeout shorter than the auction timeout cut the
+  auction off), a GPT-initiated request fires without an auction, or `prev_scp` /
   `scp` carries stale `hb_*` keys that do not match the preceding
   `setTargeting` payload.
 
@@ -148,10 +155,13 @@ consent integration; add a positive floor rule through `priceFloors` or an
 ad unit's floor data; or coordinate GPT ad requests (for example, via
 `googletag.pubads().registerRequestHook` as shown in
 `integrationExamples/gpt/hello_world_request_hook.html`, with
-`requestHookTimeoutMs` set to `"auto"` or slightly above `bidderTimeout` / the
-`requestBids` `timeout`) so initial `display()`, lazy loading, and refreshes
-await a fresh Prebid auction and `setTargetingForGPTAsync`. Suggest a follow-up
-auction to verify the change.
+`requestHookTimeoutMs` set above `bidderTimeout` / the `requestBids` `timeout`
+plus a small buffer) so initial `display()`, lazy loading, and refreshes
+await a fresh Prebid auction and `setTargetingForGPTAsync`. When the GPT
+timeout is shorter than the auction timeout, recommend aligning the two
+(raise the GPT timeout, or lower the Prebid timeout if it is longer than the
+publisher wants to wait) rather than leaving GPT on `"auto"`. Suggest a
+follow-up auction to verify the change.
 
 ## Report
 
