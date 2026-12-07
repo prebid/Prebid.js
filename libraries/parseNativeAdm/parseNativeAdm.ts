@@ -1,4 +1,4 @@
-export function parseNativeAdm(adm) {
+export function parseNativeAdm(adm: string): any {
   try {
     return JSON.parse(adm);
   } catch (e) {
