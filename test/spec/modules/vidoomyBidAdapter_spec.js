@@ -158,6 +158,11 @@ describe('vidoomyBidAdapter', function() {
       expect('' + request[1].data.pid).to.equal('456456');
     });
 
+    it('should send the domain from bidderRequest.refererInfo', function () {
+      const req = spec.buildRequests(bidRequests, { refererInfo: { domain: 'player.video-publisher.example', page: 'https://player.video-publisher.example/watch/123' } });
+      expect(req[0].data.d).to.equal('video-publisher.example');
+    });
+
     it('should send multiBidsSupport parameters', function () {
       expect('' + request[0].data.multiBidsSupport).to.equal('1');
       expect('' + request[1].data.multiBidsSupport).to.equal('1');

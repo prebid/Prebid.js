@@ -181,6 +181,20 @@ describe('riseAdapter', function () {
       expect(request.data.bids[0].plcmt).to.equal(1);
     });
 
+    it('reads the page URL and referrer from bidderRequest.refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: 'https://referring-site.example/article/456'
+        }
+      });
+      expect(request.data.params.page_url).to.equal('https://video-publisher.example/watch/123');
+      expect(request.data.params.site_domain).to.equal('video-publisher.example');
+      expect(request.data.params.referrer).to.equal('https://referring-site.example/article/456');
+    });
+
     it('sends the is_wrapper parameter to ENDPOINT via POST', function() {
       const request = spec.buildRequests(bidRequests, bidderRequest);
       expect(request.data.params).to.be.an('object');

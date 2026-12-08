@@ -30,6 +30,8 @@ const defaultBidderRequest = {
   },
   uspConsent: 'uspConsentString',
   refererInfo: {
+    domain: 'video-publisher.example',
+    page: 'https://video-publisher.example/watch/123',
     ref: REFERRER,
   },
   timeout: 1200,
@@ -297,8 +299,8 @@ describe('smaatoBidAdapterTest', () => {
 
         const req = extractPayloadOfFirstAndOnlyRequest(reqs);
         expect(req.site.id).to.exist.and.to.be.a('string');
-        expect(req.site.domain).to.exist.and.to.be.a('string');
-        expect(req.site.page).to.exist.and.to.be.a('string');
+        expect(req.site.domain).to.equal('video-publisher.example');
+        expect(req.site.page).to.equal('https://video-publisher.example/watch/123');
         expect(req.site.ref).to.equal(REFERRER);
         expect(req.site.publisher.id).to.equal('publisherId');
       });
