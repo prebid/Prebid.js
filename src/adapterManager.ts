@@ -1086,11 +1086,16 @@ const adapterManager = {
   getAnalyticsAdapter(code) {
     return _analyticsRegistry[code];
   },
-  callTimedOutBidders(adUnits, timedOutBidders, cbTimeout) {
+  callTimedOutBidders(adUnits, timedOutBidders, cbTimeout, bidderRequests = []) {
+    const refererInfo = Object.fromEntries(bidderRequests.map(br => [br.bidderRequestId, br.refererInfo]));
     timedOutBidders = timedOutBidders.map((timedOutBidder) => {
       // Adding user configured params & timeout to timeout event data
       timedOutBidder.params = getUserConfiguredParams(adUnits, timedOutBidder.adUnitCode, timedOutBidder.bidder);
       timedOutBidder.timeout = cbTimeout;
+      // the refererInfo of the request, so that onTimeout reports the same (possibly reduced) page the request did
+      if (refererInfo[timedOutBidder.bidderRequestId] != null) {
+        timedOutBidder.refererInfo = refererInfo[timedOutBidder.bidderRequestId];
+      }
       return timedOutBidder;
     });
     timedOutBidders = groupBy(timedOutBidders, 'bidder');

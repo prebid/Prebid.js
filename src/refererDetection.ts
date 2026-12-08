@@ -241,10 +241,30 @@ export function detectReferer(win) {
 
     let frameLocation: string;
     let frameRef: string;
+    let frameBaseUrl: string;
+    let ampContextLocation: string;
     try {
       frameLocation = win.location.href;
       frameRef = win.document.referrer;
+      frameBaseUrl = win.document.baseURI;
+      ampContextLocation = win.context?.location?.href;
     } catch (e) {}
+
+    // referrer of the topmost window whose document can be read, walking up from this one
+    let topmostFrameRef: string;
+    let topReadable = false;
+    try {
+      topReadable = top.document != null;
+    } catch (e) {}
+    let w;
+    do {
+      w = w ? getParentWindow(w) : win;
+      try {
+        topmostFrameRef = w.document.referrer;
+      } catch (e) {
+        break;
+      }
+    } while (w !== top);
 
     return {
       /**
@@ -294,6 +314,24 @@ export function detectReferer(win) {
        * this is usually the embedding page's URL when Prebid runs in an iframe.
        */
       frameRef: frameRef || null,
+      /**
+       * the base URL of the window Prebid runs in (`document.baseURI`), which relative URLs resolve against.
+       * It differs from `frameLocation` when the page has a `<base href>`, and in `about:srcdoc` / `about:blank` iframes.
+       */
+      frameBaseUrl: frameBaseUrl || null,
+      /**
+       * the referrer (`document.referrer`) of the topmost window whose document Prebid can read, walking up from its
+       * own window: the same as `ref` when the top window is readable, otherwise the referrer of the highest readable frame.
+       */
+      topmostFrameRef: topmostFrameRef || null,
+      /**
+       * true if the top window's document can be read. When true, `ref` is the top window's referrer (null if empty).
+       */
+      topReadable,
+      /**
+       * in an AMP ad iframe, the location AMP reports in `window.context.location`; null otherwise.
+       */
+      ampContextLocation: ampContextLocation || null,
       /**
        * true when the publisher limited the page URL for this request (see the `videoPageUrl` setting):
        * the URLs in this object have been replaced with the site's home page and the referrers removed.

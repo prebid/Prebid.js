@@ -416,6 +416,34 @@ describe('Referer detection', () => {
       });
     });
 
+    Object.entries({
+      'on the top window': [['https://example.com/page'], 'https://othersite.com/', true],
+      'in friendly iframes': [['https://example.com/page', 'https://example.com/frame1', 'https://example.com/frame2'], 'https://othersite.com/', true],
+      'in a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad'], 'https://example.com/page', false],
+      'in a friendly iframe inside a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad', 'https://safe.frame/inner'], 'https://example.com/page', false],
+    }).forEach(([t, [urls, topmostFrameRef, topReadable]]) => {
+      it(`should set topmostFrameRef and topReadable ${t}`, () => {
+        const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
+        expect(result.topmostFrameRef).to.equal(topmostFrameRef);
+        expect(result.topReadable).to.equal(topReadable);
+      });
+    });
+
+    it('should set frameBaseUrl and ampContextLocation from the own window', () => {
+      const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad']);
+      win.document.baseURI = 'https://example.com/base/';
+      win.context = { location: { href: 'https://amp.example/article' } };
+      const result = detectReferer(win)();
+      expect(result.frameBaseUrl).to.equal('https://example.com/base/');
+      expect(result.ampContextLocation).to.equal('https://amp.example/article');
+    });
+
+    it('should set frameBaseUrl and ampContextLocation to null when not available', () => {
+      const result = detectReferer(buildWindowTree(['https://example.com/page']))();
+      expect(result.frameBaseUrl).to.be.null;
+      expect(result.ampContextLocation).to.be.null;
+    });
+
     it('should be null when the referrer is empty', () => {
       const result = detectReferer(buildWindowTree(['https://example.com/some/page'], ''))();
       expect(result.frameRef).to.be.null;

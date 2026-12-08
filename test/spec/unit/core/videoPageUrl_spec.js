@@ -48,6 +48,10 @@ describe('videoPageUrl', () => {
       ref: 'https://search.example/?q=story',
       frameLocation: 'https://frame.example/ad?slot=1',
       frameRef: 'https://example.com/story',
+      frameBaseUrl: 'https://frame.example/base/',
+      topmostFrameRef: 'https://search.example/?q=story',
+      topReadable: true,
+      ampContextLocation: null,
       pageUrlReduced: false,
       legacy: {
         reachedTop: true,
@@ -75,6 +79,10 @@ describe('videoPageUrl', () => {
         ref: null,
         frameLocation: home,
         frameRef: null,
+        frameBaseUrl: home,
+        topmostFrameRef: null,
+        topReadable: true,
+        ampContextLocation: null,
         pageUrlReduced: true,
         legacy: {
           reachedTop: true,

@@ -156,7 +156,7 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
   onSetTargeting?: (bid: Bid) => void;
   onAdRenderSucceeded?: (bid: Bid) => void;
   onDataDeletionRequest?: (bidderRequests: BidderRequest<BIDDER>[], cmpRegisterDeletionResponse: any) => void;
-  onTimeout?: (bidRequests: (BidRequest<BIDDER> & { timeout: number })[]) => void;
+  onTimeout?: (bidRequests: (BidRequest<BIDDER> & { timeout: number; refererInfo?: BidderRequest<BIDDER>['refererInfo'] })[]) => void;
   getUserSyncs?: (
     syncOptions: {
       iframeEnabled: boolean;

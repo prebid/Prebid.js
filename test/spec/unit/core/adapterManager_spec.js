@@ -410,6 +410,19 @@ describe('adapterManager tests', function () {
       adapterManager.callTimedOutBidders(adUnits, timedOutBidders, CONFIG.timeout);
       sinon.assert.called(criteoSpec.onTimeout);
     });
+    it('should pass each timed-out bid the refererInfo of its bidder request', function () {
+      const adUnits = [{ code: 'adUnit-code', bids: [{ bidder: 'criteo', params: {} }] }];
+      const refererInfo = { page: 'https://example.com/', pageUrlReduced: true };
+      const timedOutBidders = [
+        { bidId: 'b1', bidderRequestId: 'r1', bidder: 'criteo', adUnitCode: 'adUnit-code' },
+        { bidId: 'b2', bidderRequestId: 'other', bidder: 'criteo', adUnitCode: 'adUnit-code' }
+      ];
+      criteoSpec.onTimeout.resetHistory();
+      adapterManager.callTimedOutBidders(adUnits, timedOutBidders, CONFIG.timeout, [{ bidderRequestId: 'r1', refererInfo }]);
+      const [data] = criteoSpec.onTimeout.lastCall.args;
+      expect(data[0].refererInfo).to.equal(refererInfo);
+      expect(data[1]).to.not.have.property('refererInfo');
+    });
   }); // end callTimedOutBidders
 
   describe('bidder spec methods', () => {
