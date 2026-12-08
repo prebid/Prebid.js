@@ -1,5 +1,12 @@
 import { expect } from 'chai';
+import sinon from 'sinon';
+import * as utils from 'src/utils.js';
+import adapterManager from 'src/adapterManager.js';
 import { ALIASES, BIDDER_CODE, spec } from 'modules/riptideBidAdapter.js';
+
+// Video and native tests exist only in builds with those features.
+const itIf = (enabled) => (enabled ? it : () => {});
+const describeIf = (enabled) => (enabled ? describe : () => {});
 
 // SHARED_* mirror examples/headerbidding/testdata in the Riptide repository (bid_requests.json,
 // ortb_request.json, ortb_response.json), the request and response its server-side adapters and
@@ -177,17 +184,28 @@ describe('riptideBidAdapter', function () {
     it('rejects a bid without params', function () {
       expect(spec.isBidRequestValid({})).to.equal(false);
     });
+
+    it('takes the ids from the ORTB data when params leave them out', function () {
+      const ortb2Imp = { tagid: 't' };
+      expect(spec.isBidRequestValid({ params: {}, ortb2: { site: { publisher: { id: 'p' } } }, ortb2Imp })).to.equal(true);
+      expect(spec.isBidRequestValid({ params: {}, ortb2: { app: { publisher: { id: 'p' } } }, ortb2Imp })).to.equal(true);
+      expect(spec.isBidRequestValid({ ortb2: { site: { publisher: { id: 'p' } } }, ortb2Imp })).to.equal(true);
+      expect(spec.isBidRequestValid({ params: {}, ortb2: { site: { publisher: { id: 'p' } } } })).to.equal(false);
+      expect(spec.isBidRequestValid({ params: {}, ortb2Imp })).to.equal(false);
+    });
   });
 
   describe('buildRequests', function () {
-    it('builds the shared OpenRTB 2.6 request, with consent and the supply chain at their 2.6 locations', function () {
-      const requests = spec.buildRequests(sharedBids(), sharedBidderRequest());
-      expect(requests).to.have.lengthOf(1);
-      expect(requests[0].method).to.equal('POST');
-      expect(requests[0].url).to.equal('https://serve.riptideads.com/ortb');
-      expect(requests[0].options).to.deep.equal({ contentType: 'text/plain', withCredentials: false });
-      expect(requests[0].data).to.deep.equal(SHARED_ORTB_REQUEST);
-    });
+    if (FEATURES.VIDEO) {
+      it('builds the shared OpenRTB 2.6 request, with consent and the supply chain at their 2.6 locations', function () {
+        const requests = spec.buildRequests(sharedBids(), sharedBidderRequest());
+        expect(requests).to.have.lengthOf(1);
+        expect(requests[0].method).to.equal('POST');
+        expect(requests[0].url).to.equal('https://serve.riptideads.com/ortb');
+        expect(requests[0].options).to.deep.equal({ contentType: 'text/plain', withCredentials: false });
+        expect(requests[0].data).to.deep.equal(SHARED_ORTB_REQUEST);
+      });
+    }
 
     const credentialCases = [
       ['no consent data', undefined, true],
@@ -211,17 +229,31 @@ describe('riptideBidAdapter', function () {
       expect(data.imp[0].video).to.equal(undefined);
     });
 
-    it('builds a native imp from the native ORTB 1.2 request', function () {
-      const [{ data }] = build([nativeBid()]);
-      expect(data.imp[0].native).to.deep.equal({ request: JSON.stringify(NATIVE_REQUEST), ver: '1.2' });
-      expect(data.imp[0].tagid).to.equal('tag-native');
-    });
+    if (FEATURES.NATIVE) {
+      it('builds a native imp from the native ORTB 1.2 request', function () {
+        const [{ data }] = build([nativeBid()]);
+        expect(data.imp[0].native).to.deep.equal({ request: JSON.stringify(NATIVE_REQUEST), ver: '1.2' });
+        expect(data.imp[0].tagid).to.equal('tag-native');
+      });
+    }
 
-    it('sends a multi-format ad unit as one imp carrying banner and video', function () {
-      const [{ data }] = build([banner({ mediaTypes: { banner: { sizes: [[300, 250]] }, video: { context: 'outstream', playerSize: [[640, 360]], mimes: ['video/mp4'] } } })]);
-      expect(data.imp).to.have.lengthOf(1);
-      expect(data.imp[0].banner.format).to.deep.equal([{ w: 300, h: 250 }]);
-      expect(data.imp[0].video).to.deep.include({ w: 640, h: 360, mimes: ['video/mp4'], plcmt: 4 });
+    if (FEATURES.VIDEO) {
+      it('sends a multi-format ad unit as one imp carrying banner and video', function () {
+        const [{ data }] = build([banner({ mediaTypes: { banner: { sizes: [[300, 250]] }, video: { context: 'outstream', playerSize: [[640, 360]], mimes: ['video/mp4'] } } })]);
+        expect(data.imp).to.have.lengthOf(1);
+        expect(data.imp[0].banner.format).to.deep.equal([{ w: 300, h: 250 }]);
+        expect(data.imp[0].video).to.deep.include({ w: 640, h: 360, mimes: ['video/mp4'], plcmt: 4 });
+      });
+    }
+
+    it('takes the publisher and placement ids from the ORTB data when params leave them out', function () {
+      const bid = { bidId: 'b1', params: {}, ortb2: { site: { publisher: { id: 'pub-ortb' } } }, ortb2Imp: { tagid: 'tag-ortb' }, mediaTypes: { banner: { sizes: [[300, 250]] } } };
+      const other = banner({ bidId: 'b2' });
+      const requests = build([bid, other], bidderRequest({ ortb2: { site: { publisher: { id: 'pub-ortb' } } } }));
+      expect(requests.map((r) => [r.data.site.publisher.id, r.data.imp.map((i) => [i.id, i.tagid])])).to.deep.equal([
+        ['pub-ortb', [['b1', 'tag-ortb']]],
+        ['pub1', [['b2', 'tag-banner']]],
+      ]);
     });
 
     it('forwards ortb2Imp: gpid, instl and rwdd', function () {
@@ -318,9 +350,19 @@ describe('riptideBidAdapter', function () {
       expect(build([banner()], bidderRequest({ bidderCode: 'unlisted' }))).to.deep.equal([]);
       expect(build([])).to.deep.equal([]);
     });
+
+    it("sends a publisher's own alias (pbjs.aliasBidder) to the host of the code it was made from", function () {
+      adapterManager.aliasRegistry.riptide_2 = 'riptide';
+      try {
+        const [request] = build([banner()], bidderRequest({ bidderCode: 'riptide_2' }));
+        expect(request.url).to.equal('https://serve.riptideads.com/ortb');
+      } finally {
+        delete adapterManager.aliasRegistry.riptide_2;
+      }
+    });
   });
 
-  describe('video', function () {
+  describeIf(FEATURES.VIDEO)('video', function () {
     it('sends an outstream ad unit as plcmt 4 and an instream one as plcmt 1', function () {
       const instream = outstream({ bidId: 'i1', mediaTypes: { video: { context: 'instream', playerSize: [[640, 360]], mimes: ['video/mp4'] } } });
       const [request] = build([outstream(), instream]);
@@ -347,7 +389,7 @@ describe('riptideBidAdapter', function () {
   });
 
   describe('interpretResponse', function () {
-    it('parses the shared response: video by mtype, VAST markup, nurl and burl passed through', function () {
+    itIf(FEATURES.VIDEO)('parses the shared response: video by mtype, VAST markup, nurl and burl passed through', function () {
       const [request] = spec.buildRequests(sharedBids(), sharedBidderRequest());
       const out = respond(request, SHARED_ORTB_RESPONSE);
       expect(out).to.have.lengthOf(1);
@@ -371,7 +413,7 @@ describe('riptideBidAdapter', function () {
       expect(bid.vastUrl).to.equal(undefined);
     });
 
-    it('parses a banner bid, firing nurl as a pixel ahead of the markup, with its deal id', function () {
+    it('parses a banner bid with its deal id, keeping nurl out of the markup', function () {
       const [request] = build([banner()]);
       const [bid] = respond(request, seat({ id: 'x', impid: 'b1', price: 1.5, adm: '<div>ad</div>', mtype: 1, w: 300, h: 250, crid: 'c1', dealid: 'deal-1', nurl: 'https://n.example/w', exp: 60, adomain: ['brand.example'] }));
       expect(bid.mediaType).to.equal('banner');
@@ -384,11 +426,10 @@ describe('riptideBidAdapter', function () {
       expect(bid.ttl).to.equal(60);
       expect(bid.nurl).to.equal('https://n.example/w');
       expect(bid.meta.advertiserDomains).to.deep.equal(['brand.example']);
-      expect(bid.ad).to.contain('<img src="https://n.example/w">');
-      expect(bid.ad.endsWith('<div>ad</div>')).to.equal(true);
+      expect(bid.ad).to.equal('<div>ad</div>');
     });
 
-    it('parses a native bid into its ORTB native response', function () {
+    itIf(FEATURES.NATIVE)('parses a native bid into its ORTB native response', function () {
       const [request] = build([nativeBid()]);
       const adm = { ver: '1.2', assets: [{ id: 1, title: { text: 'Hello' } }, { id: 2, img: { url: 'https://cdn.example/i.png', w: 1200, h: 627 } }], link: { url: 'https://click.example' } };
       const [bid] = respond(request, seat({ id: 'x', impid: 'n1', price: 2, adm: JSON.stringify(adm), mtype: 4, crid: 'c2' }));
@@ -396,7 +437,7 @@ describe('riptideBidAdapter', function () {
       expect(bid.native).to.deep.equal({ ortb: adm });
     });
 
-    it('types a bid without mtype by its single-format imp and drops it for a multi-format imp', function () {
+    itIf(FEATURES.VIDEO)('types a bid without mtype by its single-format imp and drops it for a multi-format imp', function () {
       const multi = banner({ bidId: 'm1', mediaTypes: { banner: { sizes: [[300, 250]] }, video: { playerSize: [640, 480], mimes: ['video/mp4'] } } });
       const [request] = build([banner(), multi]);
       const out = respond(request, seat(
@@ -406,7 +447,7 @@ describe('riptideBidAdapter', function () {
       expect(out.map((b) => [b.requestId, b.mediaType])).to.deep.equal([['b1', 'banner']]);
     });
 
-    it('types a multi-format bid by its mtype', function () {
+    itIf(FEATURES.VIDEO)('types a multi-format bid by its mtype', function () {
       const multi = banner({ bidId: 'm1', mediaTypes: { banner: { sizes: [[300, 250]] }, video: { playerSize: [640, 480], mimes: ['video/mp4'] } } });
       const [request] = build([multi]);
       const [bid] = respond(request, seat({ id: 'y', impid: 'm1', price: 1, adm: '<VAST/>', mtype: 2, crid: 'c' }));
@@ -414,7 +455,7 @@ describe('riptideBidAdapter', function () {
       expect(bid.vastXml).to.equal('<VAST/>');
     });
 
-    it('drops a bid for an unknown imp and a native bid without assets', function () {
+    itIf(FEATURES.NATIVE)('drops a bid for an unknown imp and a native bid without assets', function () {
       const [request] = build([banner(), nativeBid()]);
       expect(respond(request, seat(
         { id: 'u', impid: 'nope', price: 1, adm: '<div/>', mtype: 1, crid: 'c' },
@@ -428,6 +469,32 @@ describe('riptideBidAdapter', function () {
       expect(spec.interpretResponse({ body: '' }, request)).to.deep.equal([]);
       expect(spec.interpretResponse(undefined, request)).to.deep.equal([]);
       expect(respond(request, { id: 'req-1', nbr: 2 })).to.deep.equal([]);
+    });
+  });
+
+  describe('win and billing notices', function () {
+    let pixel;
+    beforeEach(function () {
+      pixel = sinon.stub(utils, 'triggerPixel');
+    });
+    afterEach(function () {
+      pixel.restore();
+    });
+
+    it('sends nurl once when the bid wins', function () {
+      spec.onBidWon({ nurl: 'https://n.example/w' });
+      expect(pixel.args).to.deep.equal([['https://n.example/w']]);
+    });
+
+    it('sends burl once when Prebid bills the bid', function () {
+      spec.onBidBillable({ burl: 'https://n.example/b' });
+      expect(pixel.args).to.deep.equal([['https://n.example/b']]);
+    });
+
+    it('sends nothing for a bid without the URL', function () {
+      spec.onBidWon({});
+      spec.onBidBillable({});
+      expect(pixel.called).to.equal(false);
     });
   });
 

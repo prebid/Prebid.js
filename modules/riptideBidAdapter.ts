@@ -2,6 +2,8 @@ import { registerBidder, type AdapterRequest, type BidderSpec, type ExtendedResp
 import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
+import { triggerPixel } from '../src/utils.js';
+import adapterManager from '../src/adapterManager.js';
 import type { BidRequest, ClientBidderRequest } from '../src/adapterManager.js';
 import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
 
@@ -14,11 +16,11 @@ import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
 export const BIDDER_CODE = 'riptide';
 const CURRENCY = 'USD';
 
-type RiptideBidParams = {
-  /** The publisher's public id in Riptide (`site.publisher.id` / `app.publisher.id`). */
-  publisherId: string;
-  /** The placement's public id (`imp.tagid`). */
-  placementId: string;
+export type RiptideBidParams = {
+  /** The publisher's public id in Riptide; defaults to `ortb2.site.publisher.id` or `ortb2.app.publisher.id`. */
+  publisherId?: string;
+  /** The placement's public id; defaults to `ortb2Imp.tagid`. */
+  placementId?: string;
   /** Floor, USD CPM; the price floors module's floor takes precedence. */
   bidfloor?: number;
 };
@@ -40,6 +42,21 @@ export const ALIASES: Record<string, AliasRow> = {
 };
 
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+
+// The ids a bid uses: its params, else the ids already on the request's ORTB data.
+function publisherIdOf(bid: BidRequest<typeof BIDDER_CODE>): string | undefined {
+  return [bid.params?.publisherId, bid.ortb2?.site?.publisher?.id, bid.ortb2?.app?.publisher?.id].find(isNonEmptyString);
+}
+
+function placementIdOf(bid: BidRequest<typeof BIDDER_CODE>): string | undefined {
+  return [bid.params?.placementId, bid.ortb2Imp?.tagid].find(isNonEmptyString);
+}
+
+// The ALIASES row of a bidder code, or of the code a publisher alias (`pbjs.aliasBidder`) was made from.
+function aliasRow(code: string | undefined): AliasRow | undefined {
+  if (!code) return undefined;
+  return ALIASES[code] ?? ALIASES[adapterManager.aliasRegistry[code]];
+}
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'object' && Object.keys(v).length === 0);
 
 // imp.video.plcmt for the ad unit's video context when the ad unit sets none.
@@ -93,7 +110,7 @@ const converter = ortbConverter({
   context: { netRevenue: true, ttl: 300, currency: CURRENCY },
   imp(buildImp, bidRequest: BidRequest<typeof BIDDER_CODE>, context) {
     const imp = buildImp(bidRequest, context);
-    imp.tagid = bidRequest.params.placementId;
+    imp.tagid = placementIdOf(bidRequest);
     const plcmt = PLCMT_BY_CONTEXT[bidRequest.mediaTypes?.video?.context as keyof typeof PLCMT_BY_CONTEXT];
     if (imp.video && imp.video.plcmt == null && plcmt !== undefined) imp.video.plcmt = plcmt;
     const floor = floorOf(bidRequest);
@@ -108,16 +125,17 @@ const converter = ortbConverter({
     request.id = bidderRequest.bidderRequestId;
     request.cur = [CURRENCY];
     const inventory = (['app', 'dooh'] as const).find((key) => request[key]) || 'site';
-    const publisherId = context.bidRequests[0].params.publisherId;
+    const publisherId = publisherIdOf(context.bidRequests[0]);
     request[inventory] = { ...request[inventory], publisher: { ...request[inventory]?.publisher, id: publisherId } };
     toOpenRTB26(request, bidderRequest as ClientBidderRequest<typeof BIDDER_CODE>);
     return request;
   },
   bidResponse(buildBidResponse, bid, context) {
-    const bidResponse = buildBidResponse(bid, bid.mtype != null ? context : { ...context, mediaType: impMediaType(context.imp) });
-    // Riptide's nurl is a win notice, never a VAST document.
-    if (bidResponse.mediaType === VIDEO && bid.adm) delete bidResponse.vastUrl;
-    if (bid.nurl) Object.assign(bidResponse, { nurl: bid.nurl });
+    // Riptide's nurl is a win notice, sent from onBidWon; kept from the converter so it is never
+    // drawn into the banner markup or taken as a VAST URL.
+    const { nurl, ...markup } = bid;
+    const bidResponse = buildBidResponse(markup, bid.mtype != null ? context : { ...context, mediaType: impMediaType(context.imp) });
+    if (nurl) Object.assign(bidResponse, { nurl });
     return bidResponse;
   },
 });
@@ -145,19 +163,20 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   isBidRequestValid(bid) {
-    const p = bid?.params;
-    return !!p && isNonEmptyString(p.publisherId) && isNonEmptyString(p.placementId) &&
+    const p = bid?.params || {};
+    return isNonEmptyString(publisherIdOf(bid)) && isNonEmptyString(placementIdOf(bid)) &&
       (p.bidfloor === undefined || (typeof p.bidfloor === 'number' && p.bidfloor >= 0));
   },
 
   // One request per publisher. Cookies (the id a user sync set on the code's own domain) go only
   // when device access is permitted: TCF purpose 1 where GDPR applies.
   buildRequests(validBidRequests, bidderRequest) {
-    const row = ALIASES[bidderRequest.bidderCode];
+    const row = aliasRow(bidderRequest.bidderCode);
     if (!row || !validBidRequests.length) return [];
-    const byPublisher = new Map<string, BidRequest<typeof BIDDER_CODE>[]>();
+    const byPublisher = new Map<string | undefined, BidRequest<typeof BIDDER_CODE>[]>();
     for (const bid of validBidRequests) {
-      byPublisher.set(bid.params.publisherId, [...(byPublisher.get(bid.params.publisherId) || []), bid]);
+      const publisherId = publisherIdOf(bid);
+      byPublisher.set(publisherId, [...(byPublisher.get(publisherId) || []), bid]);
     }
     return [...byPublisher.values()].map((bidRequests): AdapterRequest => ({
       method: 'POST',
@@ -176,11 +195,22 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   // `this.code` is the syncing code: the alias's (with `userSync.aliasSyncEnabled`) or the parent's.
   // An image sync unless only iframes are allowed.
   getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) {
-    const row = ALIASES[this?.code] || ALIASES[BIDDER_CODE];
+    const row = aliasRow(this?.code) || ALIASES[BIDDER_CODE];
     const type = syncOptions.pixelEnabled ? 'image' : (syncOptions.iframeEnabled ? 'iframe' : undefined);
     if (!type) return [];
     const query = syncQuery(gdprConsent, uspConsent, gppConsent);
     return [{ type, url: `https://${row.syncHost}/usersync${query ? `?${query}` : ''}` }];
+  },
+
+  // The win notice, once, after the bid wins; never on the rendering path.
+  onBidWon(bid) {
+    const { nurl } = (bid || {}) as { nurl?: unknown };
+    if (isNonEmptyString(nurl)) triggerPixel(nurl);
+  },
+
+  // The billing notice, when Prebid bills the bid.
+  onBidBillable(bid) {
+    if (isNonEmptyString(bid?.burl)) triggerPixel(bid.burl);
   },
 };
 
