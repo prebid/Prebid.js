@@ -31,7 +31,7 @@ const AUDIENCE_IDS: AudienceId[] = [
   { type: 8, source: 'id5-sync.com' },
   { type: 9, source: 'adserver.org' },
   { type: 10, source: 'novatiq.com' },
-  { type: 12, source: 'dac.co.jp' },
+  { type: 12, source: 'impact-ad.jp' },
   { type: 13, source: 'liveramp.com' },
   { type: 14, source: 'criteo.com' },
   { type: 15, source: 'pubcid.org' },
