@@ -444,6 +444,23 @@ describe('Referer detection', () => {
       expect(result.ampContextLocation).to.be.null;
     });
 
+    it('should set frameTitle and topTitle when the top window is readable', () => {
+      const win = buildWindowTree(['https://example.com/page', 'https://example.com/frame']);
+      win.document.title = 'Frame title';
+      win.top.document.title = 'Top title';
+      const result = detectReferer(win)();
+      expect(result.frameTitle).to.equal('Frame title');
+      expect(result.topTitle).to.equal('Top title');
+    });
+
+    it('should set topTitle to null when the top window is not readable', () => {
+      const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad']);
+      win.document.title = 'Frame title';
+      const result = detectReferer(win)();
+      expect(result.frameTitle).to.equal('Frame title');
+      expect(result.topTitle).to.be.null;
+    });
+
     it('should be null when the referrer is empty', () => {
       const result = detectReferer(buildWindowTree(['https://example.com/some/page'], ''))();
       expect(result.frameRef).to.be.null;
@@ -584,6 +601,15 @@ describe('cacheWithLocation', () => {
       cached();
       expect(cached()).to.eql(RESULT);
       canonical = 'bar';
+      expect(cached()).to.eql(RESULT);
+      expect(fn.callCount).to.eql(2);
+    });
+
+    it('should not cache when the document title changes', () => {
+      win.document.title = 'first';
+      cached();
+      expect(cached()).to.eql(RESULT);
+      win.document.title = 'second';
       expect(cached()).to.eql(RESULT);
       expect(fn.callCount).to.eql(2);
     });

@@ -243,18 +243,22 @@ export function detectReferer(win) {
     let frameRef: string;
     let frameBaseUrl: string;
     let ampContextLocation: string;
+    let frameTitle: string;
     try {
       frameLocation = win.location.href;
       frameRef = win.document.referrer;
       frameBaseUrl = win.document.baseURI;
       ampContextLocation = win.context?.location?.href;
+      frameTitle = win.document.title;
     } catch (e) {}
 
     // referrer of the topmost window whose document can be read, walking up from this one
     let topmostFrameRef: string;
     let topReadable = false;
+    let topTitle: string;
     try {
       topReadable = top.document != null;
+      topTitle = top.document.title;
     } catch (e) {}
     let w;
     do {
@@ -333,6 +337,14 @@ export function detectReferer(win) {
        */
       ampContextLocation: ampContextLocation || null,
       /**
+       * the title (`document.title`) of the window Prebid runs in, or null if empty.
+       */
+      frameTitle: frameTitle || null,
+      /**
+       * the title (`document.title`) of the top window, or null if empty or the top window can't be read.
+       */
+      topTitle: topTitle || null,
+      /**
        * true when the publisher limited the page URL for this request (see the `videoPageUrl` setting):
        * the URLs in this object have been replaced with the site's home page and the referrers removed.
        * Adapters should not try to recover the page URL in other ways when this is set.
@@ -356,16 +368,18 @@ export function detectReferer(win) {
 
 // cache result of fn (= referer info) as long as:
 // - we are the top window
-// - canonical URL tag and window location have not changed
+// - canonical URL tag, window location and document title have not changed
 export function cacheWithLocation(fn, win = window) {
   if (getWindowTop(win) !== win) return fn;
-  let canonical, href, value;
+  let canonical, href, title, value;
   return function () {
     const newCanonical = getCanonicalUrl(win.document);
     const newHref = win.location.href;
-    if (canonical !== newCanonical || newHref !== href) {
+    const newTitle = win.document.title;
+    if (canonical !== newCanonical || newHref !== href || newTitle !== title) {
       canonical = newCanonical;
       href = newHref;
+      title = newTitle;
       value = fn();
     }
     return value;
