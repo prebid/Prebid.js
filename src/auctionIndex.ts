@@ -19,7 +19,7 @@ type IndexQuery = {
   bidderRequestId?: Identifier;
 };
 
-type RequestQuery = Pick<IndexQuery, 'requestId' | 'originalRequestId'>;
+type RequestQuery = Pick<IndexQuery, 'auctionId' | 'requestId' | 'originalRequestId'>;
 
 function resolveRequestId({ requestId, originalRequestId }: RequestQuery): Identifier | undefined {
   return originalRequestId ?? requestId;
@@ -67,7 +67,7 @@ export class AuctionIndex {
     const { adUnitId } = query;
     const requestId = resolveRequestId(query);
     if (requestId != null) {
-      const req = this.getBidRequest({ requestId });
+      const req = this.getBidRequest({ requestId, auctionId: query.auctionId });
       if (req != null && (adUnitId == null || req.adUnitId === adUnitId)) {
         return req.mediaTypes;
       }
@@ -87,15 +87,17 @@ export class AuctionIndex {
     const { bidderRequestId } = query;
     const requestId = resolveRequestId(query);
     if (requestId != null || bidderRequestId != null) {
-      let bers = this.#getAuctions().flatMap(a => a.getBidRequests());
-      if (bidderRequestId != null) {
-        bers = bers.filter(ber => ber.bidderRequestId === bidderRequestId);
-      }
-      if (requestId == null) {
-        return bers[0];
-      } else {
-        return bers.find(ber => ber.bids && ber.bids.find(br => br.bidId === requestId) != null);
-      }
+      return this.#findInAuctions(query, auctions => {
+        let bers = auctions.flatMap(a => a.getBidRequests());
+        if (bidderRequestId != null) {
+          bers = bers.filter(ber => ber.bidderRequestId === bidderRequestId);
+        }
+        if (requestId == null) {
+          return bers[0];
+        } else {
+          return bers.find(ber => ber.bids && ber.bids.find(br => br.bidId === requestId) != null);
+        }
+      });
     }
   }
 
@@ -106,10 +108,10 @@ export class AuctionIndex {
   getBidRequest(query: RequestQuery): AuctionBidRequest | undefined {
     const requestId = resolveRequestId(query);
     if (requestId != null) {
-      return this.#getAuctions()
+      return this.#findInAuctions(query, auctions => auctions
         .flatMap(a => a.getBidRequests())
         .flatMap(ber => ber.bids)
-        .find(br => br && br.bidId === requestId);
+        .find(br => br && br.bidId === requestId));
     }
   }
 
@@ -118,5 +120,15 @@ export class AuctionIndex {
    */
   getOrtb2(bid: Pick<IndexQuery, 'bidderRequestId' | 'auctionId'> & RequestQuery): ORTBFragments['global'] | undefined {
     return this.getBidderRequest(bid)?.ortb2 || this.getAuction(bid)?.getFPD()?.global;
+  }
+
+  /**
+   * Looks for a request in the query's own auction first, then in every auction.
+   * Lookups run several times per bid response, and auctions are kept in memory for minutes:
+   * scanning all of them each time grows with the number of auctions on the page.
+   */
+  #findInAuctions<T>(query: Pick<IndexQuery, 'auctionId'>, find: (auctions: Auction[]) => T | undefined): T | undefined {
+    const auction = this.getAuction(query);
+    return (auction == null ? undefined : find([auction])) ?? find(this.#getAuctions());
   }
 }

@@ -40,7 +40,7 @@
       "componentType": "bidder",
       "componentName": "adbutler",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 977,
       "disclosureURL": null
     },
     {
@@ -404,14 +404,14 @@
       "componentType": "bidder",
       "componentName": "automatad",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1464,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "atd",
       "aliasOf": "automatad",
-      "gvlid": null,
+      "gvlid": 1464,
       "disclosureURL": null
     },
     {
@@ -446,14 +446,14 @@
       "componentType": "bidder",
       "componentName": "bliink",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 658,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "bk",
       "aliasOf": "bliink",
-      "gvlid": null,
+      "gvlid": 658,
       "disclosureURL": null
     },
     {
@@ -565,7 +565,7 @@
       "componentType": "bidder",
       "componentName": "consumable",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 591,
       "disclosureURL": null
     },
     {
@@ -614,14 +614,14 @@
       "componentType": "bidder",
       "componentName": "epom_dsp",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 849,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "epomdsp",
       "aliasOf": "epom_dsp",
-      "gvlid": null,
+      "gvlid": 849,
       "disclosureURL": null
     },
     {
@@ -810,14 +810,14 @@
       "componentType": "bidder",
       "componentName": "lifestreet",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 67,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "lsm",
       "aliasOf": "lifestreet",
-      "gvlid": null,
+      "gvlid": 67,
       "disclosureURL": null
     },
     {
@@ -1055,21 +1055,21 @@
       "componentType": "bidder",
       "componentName": "pxyz",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 490,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "playgroundxyz",
       "aliasOf": "pxyz",
-      "gvlid": null,
+      "gvlid": 490,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "qwarry",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 912,
       "disclosureURL": null
     },
     {
@@ -1300,7 +1300,7 @@
       "componentType": "bidder",
       "componentName": "waardex",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1592,
       "disclosureURL": null
     },
     {
@@ -1391,7 +1391,7 @@
       "componentType": "bidder",
       "componentName": "zmaticoo",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 803,
       "disclosureURL": null
     },
     {
@@ -1664,7 +1664,7 @@
       "componentType": "bidder",
       "componentName": "blasto",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1381,
       "disclosureURL": null
     },
     {
@@ -1693,13 +1693,6 @@
       "componentName": "brainx",
       "aliasOf": null,
       "gvlid": null,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
-      "componentName": "clickio",
-      "aliasOf": null,
-      "gvlid": 1500,
       "disclosureURL": null
     },
     {
@@ -2019,13 +2012,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "luponmedia",
-      "aliasOf": null,
-      "gvlid": 1132,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "mabidder",
       "aliasOf": null,
       "gvlid": null,
@@ -2035,7 +2021,7 @@
       "componentType": "bidder",
       "componentName": "madsense",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1659,
       "disclosureURL": null
     },
     {
@@ -2385,21 +2371,21 @@
       "componentType": "bidder",
       "componentName": "trustx",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1624,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "viant",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1542,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "viantortb",
       "aliasOf": "viant",
-      "gvlid": null,
+      "gvlid": 1542,
       "disclosureURL": null
     },
     {
@@ -2644,14 +2630,14 @@
       "componentType": "bidder",
       "componentName": "anzuSSP",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 733,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "appMonstaMedia",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1283,
       "disclosureURL": null
     },
     {
@@ -2756,7 +2742,7 @@
       "componentType": "bidder",
       "componentName": "iqzone",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1577,
       "disclosureURL": null
     },
     {
@@ -2770,7 +2756,7 @@
       "componentType": "bidder",
       "componentName": "krushmedia",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1315,
       "disclosureURL": null
     },
     {
@@ -2805,7 +2791,7 @@
       "componentType": "bidder",
       "componentName": "mobfoxpb",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 311,
       "disclosureURL": null
     },
     {
@@ -2833,7 +2819,7 @@
       "componentType": "bidder",
       "componentName": "pgamssp",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1353,
       "disclosureURL": null
     },
     {
@@ -3001,12 +2987,19 @@
       "componentType": "bidder",
       "componentName": "smb",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1597,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "smoot",
+      "aliasOf": null,
+      "gvlid": 1481,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "stmads",
       "aliasOf": null,
       "gvlid": null,
       "disclosureURL": null
@@ -3078,14 +3071,14 @@
       "componentType": "bidder",
       "componentName": "adWMG",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 959,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "wmg",
       "aliasOf": "adWMG",
-      "gvlid": null,
+      "gvlid": 959,
       "disclosureURL": null
     },
     {
@@ -3585,14 +3578,14 @@
       "componentType": "bidder",
       "componentName": "anyclip",
       "aliasOf": "anyclip",
-      "gvlid": null,
+      "gvlid": 1400,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "anzuDSP",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 733,
       "disclosureURL": null
     },
     {
@@ -3606,7 +3599,7 @@
       "componentType": "bidder",
       "componentName": "iqx",
       "aliasOf": "iqx",
-      "gvlid": null,
+      "gvlid": 1577,
       "disclosureURL": null
     },
     {
@@ -3648,21 +3641,21 @@
       "componentType": "bidder",
       "componentName": "robustApps",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1484,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "xe",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1383,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "xeworks",
       "aliasOf": "xe",
-      "gvlid": null,
+      "gvlid": 1383,
       "disclosureURL": null
     },
     {
@@ -3961,6 +3954,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "clickio",
+      "aliasOf": null,
+      "gvlid": 1500,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "dianomi",
       "aliasOf": null,
       "gvlid": 885,
@@ -4068,7 +4068,7 @@
       "componentType": "bidder",
       "componentName": "logan",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1518,
       "disclosureURL": null
     },
     {
@@ -4180,7 +4180,7 @@
       "componentType": "bidder",
       "componentName": "tagoras",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1450,
       "disclosureURL": null
     },
     {
@@ -4208,7 +4208,7 @@
       "componentType": "bidder",
       "componentName": "brave",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 869,
       "disclosureURL": null
     },
     {
@@ -4236,7 +4236,7 @@
       "componentType": "bidder",
       "componentName": "adprime",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 623,
       "disclosureURL": null
     },
     {
@@ -4257,14 +4257,14 @@
       "componentType": "bidder",
       "componentName": "das",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1021,
       "disclosureURL": null
     },
     {
       "componentType": "bidder",
       "componentName": "ringieraxelspringer",
       "aliasOf": "das",
-      "gvlid": null,
+      "gvlid": 1021,
       "disclosureURL": null
     },
     {
@@ -4509,7 +4509,7 @@
       "componentType": "bidder",
       "componentName": "displayio",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1618,
       "disclosureURL": null
     },
     {
@@ -4565,7 +4565,7 @@
       "componentType": "bidder",
       "componentName": "lemmadigital",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1329,
       "disclosureURL": null
     },
     {
@@ -4600,7 +4600,7 @@
       "componentType": "bidder",
       "componentName": "mile",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1464,
       "disclosureURL": null
     },
     {
@@ -4824,7 +4824,7 @@
       "componentType": "bidder",
       "componentName": "exco",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 444,
       "disclosureURL": null
     },
     {
@@ -4832,6 +4832,13 @@
       "componentName": "loopme",
       "aliasOf": null,
       "gvlid": 109,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "luponmedia",
+      "aliasOf": null,
+      "gvlid": 1132,
       "disclosureURL": null
     },
     {
@@ -5160,7 +5167,7 @@
       "componentType": "bidder",
       "componentName": "nexverse",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1665,
       "disclosureURL": null
     },
     {
@@ -5265,7 +5272,7 @@
       "componentType": "bidder",
       "componentName": "vistars",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 1433,
       "disclosureURL": null
     },
     {
@@ -5321,7 +5328,7 @@
       "componentType": "bidder",
       "componentName": "eplanning",
       "aliasOf": null,
-      "gvlid": null,
+      "gvlid": 90,
       "disclosureURL": null
     },
     {
@@ -5655,6 +5662,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "splash",
+      "aliasOf": null,
+      "gvlid": 1490,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "ttd",
       "aliasOf": null,
       "gvlid": 21,
@@ -5942,7 +5956,7 @@
     {
       "componentType": "rtd",
       "componentName": "panxo",
-      "gvlid": null,
+      "gvlid": 1527,
       "disclosureURL": null
     },
     {
@@ -5992,12 +6006,6 @@
       "componentName": "SirdataRTDModule",
       "gvlid": 53,
       "disclosureURL": null
-    },
-    {
-      "componentType": "rtd",
-      "componentName": "stackupRtd",
-      "gvlid": null,
-      "disclosureURL": "local://modules/stackupRtdProvider.json"
     },
     {
       "componentType": "rtd",
@@ -6106,6 +6114,12 @@
       "componentName": "pubmatic",
       "gvlid": null,
       "disclosureURL": null
+    },
+    {
+      "componentType": "rtd",
+      "componentName": "stackupRtd",
+      "gvlid": null,
+      "disclosureURL": "local://modules/stackupRtdProvider.json"
     },
     {
       "componentType": "userId",
@@ -6518,6 +6532,13 @@
     },
     {
       "componentType": "userId",
+      "componentName": "startioId",
+      "gvlid": 1216,
+      "disclosureURL": null,
+      "aliasOf": null
+    },
+    {
+      "componentType": "userId",
       "componentName": "sharedId",
       "gvlid": null,
       "disclosureURL": "local://prebid/sharedId-optout.json",
@@ -6529,13 +6550,6 @@
       "gvlid": null,
       "disclosureURL": "local://prebid/sharedId-optout.json",
       "aliasOf": "sharedId"
-    },
-    {
-      "componentType": "userId",
-      "componentName": "startioId",
-      "gvlid": 1216,
-      "disclosureURL": null,
-      "aliasOf": null
     },
     {
       "componentType": "userId",
@@ -6896,7 +6910,8 @@
     {
       "componentType": "analytics",
       "componentName": "xe",
-      "gvlid": 1383
+      "gvlid": null,
+      "disclosureURL": "https://xe.works/tcf.json"
     },
     {
       "componentType": "analytics",

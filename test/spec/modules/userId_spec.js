@@ -1870,6 +1870,21 @@ describe('User ID', function () {
           allConsent.reset();
           gdprDataHandler.enable();
         });
+        it('finishes pending ID initialization with the replacement consent', async () => {
+          mockIdCallback.callsFake(cb => cb(MOCK_ID));
+          startInit();
+          const ids = getGlobal().getUserIdsAsync();
+          await clearStack();
+          sinon.assert.notCalled(mockIdSystem.getId);
+          gdprDataHandler.reset();
+          gdprDataHandler.enable();
+          gdprDataHandler.setConsentData({ consentString: 'replacement' });
+          expect(await ids).to.deep.equal(getGlobal().getUserIds());
+          sinon.assert.calledWith(mockIdSystem.getId, sinon.match.any, sinon.match({
+            gdpr: { consentString: 'replacement' }
+          }));
+        });
+
         it('should not trigger if consent changes before first init', async () => {
           gdprDataHandler.setConsentData({ 'consentString': 'first' });
           startInit();
@@ -1905,6 +1920,95 @@ describe('User ID', function () {
           expect(resolvedUserIds).to.eql({
             mid: 'second'
           });
+        });
+      });
+
+      describe('when storage access changes after init', () => {
+        let allowStorage, unregisterRule;
+        beforeEach(() => {
+          unregisterRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'testStorageAccess', (params) => {
+            if (params[ACTIVITY_PARAM_COMPONENT_TYPE] === MODULE_TYPE_UID && !allowStorage) {
+              return { allow: false };
+            }
+          });
+          mockIdCallback.callsFake((cb) => cb(MOCK_ID));
+        });
+        afterEach(() => {
+          unregisterRule();
+        });
+
+        function expectNoId() {
+          sinon.assert.notCalled(mockIdSystem.getId);
+          expect(getGlobal().getUserIds()).to.eql({});
+        }
+
+        function expectId() {
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(mockIdSystem.getId.getCall(0).args[0].enabledStorageTypes).to.eql(['cookie']);
+          expect(getGlobal().getUserIds()).to.eql({ mid: '1111' });
+          expect(coreStorage.getCookie('MOCKID')).to.include('1111');
+        }
+
+        it('should fetch IDs on refreshUserIds once access is granted', async () => {
+          allowStorage = false;
+          startInit();
+          await clearStack();
+          expectNoId();
+          allowStorage = true;
+          await getGlobal().refreshUserIds();
+          expectId();
+        });
+
+        it('should fetch IDs on a consent change that grants access', async () => {
+          consentSandbox.restore();
+          allConsent.reset();
+          gdprDataHandler.enable();
+          allowStorage = false;
+          gdprDataHandler.setConsentData({ consentString: 'denied' });
+          startInit();
+          await clearStack();
+          expectNoId();
+          allowStorage = true;
+          gdprDataHandler.setConsentData({ consentString: 'granted' });
+          await clearStack();
+          expectId();
+        });
+
+        it('should drop IDs, and leave storage alone, on a refresh after access is revoked', async () => {
+          allowStorage = true;
+          startInit();
+          await clearStack();
+          expectId();
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(getGlobal().getUserIds()).to.eql({});
+          allowStorage = true;
+          expect(coreStorage.getCookie('MOCKID')).to.include('1111');
+        });
+
+        it('should still delete stored IDs on requestDataDeletion after access is revoked', async () => {
+          allowStorage = true;
+          startInit();
+          await clearStack();
+          expectId();
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          requestDataDeletion(sinon.stub());
+          expect(coreStorage.getCookie('MOCKID')).to.not.exist;
+        });
+
+        it('should ignore a callback that completes after access is revoked', async () => {
+          allowStorage = true;
+          mockIdCallback.reset();
+          startInit();
+          await clearStack();
+          sinon.assert.calledOnce(mockIdCallback);
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          mockIdCallback.callArg(0, MOCK_ID);
+          await clearStack();
+          expect(getGlobal().getUserIds()).to.eql({});
         });
       });
 

@@ -12,7 +12,7 @@ const CODE = 'xe';
 const GVLID = 1383;
 const ENDPOINT = 'https://pbjs.xe.works/analytics';
 // Prebid Direct domains of the XE family exchanges, kept in line with XE_BIDDERS
-const XE_HOSTS = ['pbjs.xe.works', 'prebid.adipolo.live', 'prebid-eu.adipolo.live', 'prebid.anyclip.com', 'pbjs.anzu-rtb.live', 'pbjs.driftpixel.live', 'pbjs.iqzonertb.live', 'pbjs.league-m.media', 'pbjs.kiviads.live', 'pbjs.bematterfull.com', 'pbjs.revealonmedia.live', 'pbjs.rbstsystems.live'];
+const XE_HOSTS = ['pbjs.xe.works', 'pbjs-eu.xe.works', 'prebid.adipolo.live', 'prebid-eu.adipolo.live', 'prebid.anyclip.com', 'pbjs.anzu-rtb.live', 'pbjs.driftpixel.live', 'pbjs.iqzonertb.live', 'pbjs.league-m.media', 'pbjs.kiviads.live', 'pbjs.bematterfull.com', 'pbjs.revealonmedia.live', 'pbjs.rbstsystems.live'];
 // Bid adapters of the XE family (libraries/xeUtils): their params carry the XE placement id
 const XE_BIDDERS = ['xe', 'xeworks', 'adipolo', 'anyclip', 'anzuDSP', 'driftpixel', 'iqx', 'leagueM', 'lm_kiviads', 'kivi', 'matterfull', 'revealon', 'robustApps'];
 const AUCTION_DELAY = 3000;

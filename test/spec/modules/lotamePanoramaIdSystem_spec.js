@@ -1,12 +1,40 @@
 import {
   lotamePanoramaIdSubmodule,
   storage,
+  resetServerSetWarning,
 } from 'modules/lotamePanoramaIdSystem.js';
 import * as utils from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
 import sinon from 'sinon';
-import { attachIdSystem } from '../../../modules/userId/index.js';
+import {
+  attachIdSystem,
+  COOKIE_SUFFIXES,
+  coreStorage,
+  getConsentHash,
+  HTML5_SUFFIXES,
+  init,
+  setSubmoduleRegistry
+} from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
+import { config } from 'src/config.js';
+import { hook } from 'src/hook.js';
+import { getGlobal } from 'src/prebidGlobal.js';
+import { allConsent } from 'src/consentHandler.js';
+import 'src/prebid.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_ACCESS_DEVICE } from 'src/activities/activities.js';
+import {
+  deactivate as deactivateStorageControl,
+  ENFORCE_STRICT,
+  storageControlRule
+} from 'modules/storageControl.js';
+// storage disclosures, as a build with these modules includes them
+import 'metadata/modules/prebid-core.js';
+import 'metadata/modules/userId.js';
+import 'metadata/modules/lotamePanoramaIdSystem.js';
+
+// importing storageControl turns it on for every suite that runs with this one; the tests below enable it themselves
+deactivateStorageControl();
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -830,6 +858,298 @@ describe('LotameId', function() {
       });
     });
   });
+
+  describe('storage handle', function () {
+    const CACHED_ID = 'ca22992567e3cd4d116a5899b88a55d0d857a23610db939ae6ac13ba2335d87c';
+    const NEW_ID = 'ca22992567e3cd4d116a5899b88a55d0d857a23610db939ae6ac13ba2335d87f';
+    const STORAGE = { name: 'panoramaId', type: 'cookie&html5', expires: 7 };
+    let handle;
+
+    beforeEach(function () {
+      handle = {
+        get: sinon.stub(),
+        manage: sinon.spy(),
+        set: sinon.spy(),
+        touch: sinon.spy(),
+        remove: sinon.spy(),
+      };
+    });
+
+    function handleWasUsed() {
+      return ['get', 'manage', 'set', 'touch', 'remove'].some(method => handle[method].called);
+    }
+
+    function freshCache() {
+      getCookieStub.withArgs('panoramaId_expiry').returns(String(Date.now() + 100000));
+      getCookieStub.withArgs('panoramaId').returns(CACHED_ID);
+    }
+
+    function callbackResult(method, config, body) {
+      const callback = sinon.spy();
+      lotamePanoramaIdSubmodule[method](config, undefined, undefined, handle).callback(callback);
+      server.requests[0].respond(200, responseHeader, body == null ? '' : JSON.stringify(body));
+      sinon.assert.calledOnce(callback);
+      return callback.args[0][0];
+    }
+
+    ['getId', 'extendId'].forEach(method => {
+      describe(method, function () {
+        [
+          ['without storage', {}, false],
+          ['with storage', { storage: STORAGE }, true],
+        ].forEach(([desc, config, managed]) => {
+          describe(desc, function () {
+            it(`should ${managed ? '' : 'not '}manage storage`, function () {
+              freshCache();
+              lotamePanoramaIdSubmodule[method](config, undefined, undefined, handle);
+              expect(handle.manage.called).to.equal(managed);
+              if (!managed) {
+                expect(handleWasUsed()).to.be.false;
+              }
+            });
+
+            it('should return the cached id while it is fresh', function () {
+              freshCache();
+              expect(lotamePanoramaIdSubmodule[method](config, undefined, undefined, handle)).to.eql({ id: CACHED_ID });
+            });
+
+            it('should return no id when the client has not consented', function () {
+              getCookieStub.withArgs('panoramaId_expiry_1234').returns(String(Date.now() + 100000));
+              freshCache();
+              expect(lotamePanoramaIdSubmodule[method]({ ...config, params: { clientId: '1234' } }, undefined, undefined, handle))
+                .to.eql({ id: undefined, reason: 'NO_CLIENT_CONSENT' });
+            });
+
+            it('should call back with the id the server returns', function () {
+              expect(callbackResult(method, config, { profile_id: 'profile', core_id: NEW_ID, expiry_ts: 10 })).to.equal(NEW_ID);
+            });
+
+            it('should call back with no id when the server clears it', function () {
+              expect(callbackResult(method, config, { profile_id: 'profile', expiry_ts: 10 })).to.be.undefined;
+              sinon.assert.calledWith(setCookieStub, 'panoramaId', '');
+            });
+
+            it('should call back with no id when the response is empty', function () {
+              expect(callbackResult(method, config)).to.be.undefined;
+            });
+
+            it('should not write through the handle', function () {
+              callbackResult(method, config, { profile_id: 'profile', core_id: NEW_ID, expiry_ts: 10 });
+              sinon.assert.notCalled(handle.set);
+              sinon.assert.notCalled(handle.touch);
+              // only to remove a copy stored by the User ID module, before reading its own cache
+              expect(handle.remove.callCount).to.equal(managed ? 1 : 0);
+            });
+          });
+        });
+
+        describe('with storage and a copy stored by the User ID module', function () {
+          it('should remove it', function () {
+            lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+            sinon.assert.callOrder(handle.manage, handle.remove);
+          });
+
+          it('should remove it before reading its own cache', function () {
+            freshCache();
+            lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+            sinon.assert.callOrder(handle.remove, getCookieStub.withArgs('panoramaId'));
+          });
+
+          it('should keep its own localStorage panoramaId, which remove() deletes', function () {
+            getLocalStorageStub.withArgs('panoramaId').returns(CACHED_ID);
+            lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+            sinon.assert.callOrder(handle.remove, setLocalStorageStub.withArgs('panoramaId', CACHED_ID));
+          });
+
+          it('should remove it without reading keys Lotame does not disclose', function () {
+            lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+            sinon.assert.calledOnce(handle.remove);
+            sinon.assert.neverCalledWith(getCookieStub, 'panoramaId_cst');
+            sinon.assert.neverCalledWith(getLocalStorageStub, 'panoramaId_cst');
+          });
+
+          it('should keep its localStorage panoramaId decoded, as the User ID module stored it URI-encoded', function () {
+            getLocalStorageStub.withArgs('panoramaId').returns(encodeURIComponent('a+b/c='));
+            getLocalStorageStub.withArgs('panoramaId_exp').returns(new Date(Date.now() + 100000).toUTCString());
+            lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+            sinon.assert.callOrder(handle.remove, setLocalStorageStub.withArgs('panoramaId', 'a+b/c='));
+            sinon.assert.neverCalledWith(setLocalStorageStub, 'panoramaId', encodeURIComponent('a+b/c='));
+          });
+
+          it('should drop a localStorage panoramaId it stored that cannot be decoded', function () {
+            getLocalStorageStub.withArgs('panoramaId').returns('a%');
+            getLocalStorageStub.withArgs('panoramaId_exp').returns(new Date(Date.now() + 100000).toUTCString());
+            lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+            sinon.assert.calledOnce(handle.remove);
+            sinon.assert.neverCalledWith(setLocalStorageStub, 'panoramaId', sinon.match.any);
+          });
+        });
+
+        it('should keep its own localStorage panoramaId as it is', function () {
+          getLocalStorageStub.withArgs('panoramaId').returns('a+b%2F');
+          lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+          sinon.assert.callOrder(handle.remove, setLocalStorageStub.withArgs('panoramaId', 'a+b%2F'));
+        });
+
+        it('should not write a localStorage panoramaId when there is none', function () {
+          freshCache();
+          lotamePanoramaIdSubmodule[method]({ storage: STORAGE }, undefined, undefined, handle);
+          sinon.assert.neverCalledWith(setLocalStorageStub, 'panoramaId', sinon.match.any);
+        });
+
+        it('should not use the handle when the storage name is wrong', function () {
+          lotamePanoramaIdSubmodule[method]({ storage: { ...STORAGE, name: 'other' } }, undefined, undefined, handle);
+          expect(handleWasUsed()).to.be.false;
+        });
+      });
+    });
+
+    it('should only log an invalid storage type', function () {
+      freshCache();
+      expect(lotamePanoramaIdSubmodule.getId({ storage: { ...STORAGE, type: 'other' } }, undefined, undefined, handle))
+        .to.eql({ id: CACHED_ID });
+      sinon.assert.calledOnce(utils.logError);
+    });
+
+    it('should not log a missing storage type', function () {
+      freshCache();
+      lotamePanoramaIdSubmodule.getId({ storage: { name: 'panoramaId' } }, undefined, undefined, handle);
+      sinon.assert.notCalled(utils.logError);
+    });
+  });
+
+  describe('onDataDeletionRequest', function () {
+    beforeEach(function () {
+      sandbox.stub(lotamePanoramaIdSubmodule, 'findRootDomain').returns('example.com');
+    });
+
+    function clearedKeys() {
+      const cookies = setCookieStub.args
+        .filter(([, value, expires, , domain]) => value === '' && new Date(expires).getTime() === 0 && domain === 'example.com')
+        .map(([key]) => key);
+      const localStorage = removeFromLocalStorageStub.args.map(([key]) => key);
+      expect(cookies).to.have.members(localStorage);
+      return localStorage;
+    }
+
+    it('should clear its own keys', function () {
+      lotamePanoramaIdSubmodule.onDataDeletionRequest({ name: 'lotamePanoramaId' });
+      expect(clearedKeys()).to.have.members(['panoramaId', 'panoramaId_expiry', '_cc_id']);
+    });
+
+    it('should clear the client expiry', function () {
+      lotamePanoramaIdSubmodule.onDataDeletionRequest({ name: 'lotamePanoramaId', params: { clientId: '1234' } });
+      expect(clearedKeys()).to.have.members(['panoramaId', 'panoramaId_expiry', '_cc_id', 'panoramaId_expiry_1234']);
+    });
+  });
+
+  describe('storage.serverSet', function () {
+    const PROFILE_ID = '4ec137245858469eb94a4e248f238694';
+    const PANO_ID = 'ca22992567e3cd4d116a5899b88a55d0d857a23610db939ae6ac13ba2335d87a';
+    const STORAGE = { name: 'panoramaId', type: 'cookie&html5', expires: 7 };
+    let logInfoStub;
+
+    beforeEach(function () {
+      logInfoStub = sandbox.stub(utils, 'logInfo');
+      resetServerSetWarning();
+    });
+
+    function refresh(storage, response = { profile_id: PROFILE_ID, core_id: PANO_ID, expiry_ts: 10 }) {
+      const callback = sinon.spy();
+      // storage is configured, so the module manages it through the User ID module's handle
+      const handle = { get: sinon.stub(), manage: sinon.spy(), set: sinon.spy(), touch: sinon.spy(), remove: sinon.spy() };
+      lotamePanoramaIdSubmodule.getId({ storage }, undefined, undefined, handle).callback(callback);
+      server.requests[0].respond(200, responseHeader, JSON.stringify(response));
+      sinon.assert.calledOnce(callback);
+    }
+
+    function storeCookies(profileId, panoId) {
+      getCookieStub.withArgs('_cc_id').returns(profileId);
+      getCookieStub.withArgs('panoramaId').returns(panoId);
+    }
+
+    function cookieWritesOf(key) {
+      return setCookieStub.getCalls().filter(call => call.args[0] === key);
+    }
+
+    describe('when true', function () {
+      const SERVER_SET = { ...STORAGE, serverSet: true };
+
+      it('should not rewrite _cc_id or panoramaId cookies that already hold the values', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id')).to.have.length(0);
+        expect(cookieWritesOf('panoramaId')).to.have.length(0);
+      });
+
+      it('should still write the panoramaId_expiry cookie, whose value changes on every refresh', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET);
+        sinon.assert.calledWith(setCookieStub, 'panoramaId_expiry', 10);
+      });
+
+      it('should still write localStorage', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET);
+        sinon.assert.calledWith(setLocalStorageStub, '_cc_id', PROFILE_ID);
+        sinon.assert.calledWith(setLocalStorageStub, 'panoramaId', PANO_ID);
+        sinon.assert.calledWith(setLocalStorageStub, 'panoramaId_expiry', 10);
+      });
+
+      it('should write changed values', function () {
+        storeCookies('old-profile', 'old-pano');
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
+        expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
+      });
+
+      it('should write values when no cookie is stored', function () {
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id')).to.have.length(1);
+        expect(cookieWritesOf('panoramaId')).to.have.length(1);
+      });
+
+      it('should replace a cookie that cannot be decoded', function () {
+        ['_cc_id', 'panoramaId'].forEach(key => {
+          getCookieStub.withArgs(key)
+            .onFirstCall().returns(null)
+            .onSecondCall().throws(new URIError('URI malformed'));
+        });
+        refresh(SERVER_SET);
+        expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
+        expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
+      });
+
+      it('should note once per page, at info level, that a server must renew _cc_id', function () {
+        refresh(SERVER_SET);
+        server.requests.length = 0;
+        refresh(SERVER_SET);
+        sinon.assert.calledOnce(logInfoStub);
+        sinon.assert.calledWithMatch(logInfoStub, /serverSet.*_cc_id/);
+      });
+
+      it('should still clear the cookies on opt out', function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(SERVER_SET, { expiry_ts: 10 });
+        sinon.assert.calledWith(setCookieStub, '_cc_id', '');
+        sinon.assert.calledWith(setCookieStub, 'panoramaId', '');
+      });
+    });
+
+    [
+      ['not set', STORAGE],
+      ['not true', { ...STORAGE, serverSet: 'true' }],
+    ].forEach(([desc, storageConfig]) => {
+      it(`should rewrite unchanged cookies when ${desc}`, function () {
+        storeCookies(PROFILE_ID, PANO_ID);
+        refresh(storageConfig);
+        expect(cookieWritesOf('_cc_id').map(call => call.args[1])).to.eql([PROFILE_ID]);
+        expect(cookieWritesOf('panoramaId').map(call => call.args[1])).to.eql([PANO_ID]);
+        sinon.assert.notCalled(logInfoStub);
+      });
+    });
+  });
+
   describe('eid', () => {
     before(() => {
       attachIdSystem(lotamePanoramaIdSubmodule);
@@ -843,6 +1163,173 @@ describe('LotameId', function() {
       expect(newEids[0]).to.deep.equal({
         source: 'crwdcntrl.net',
         uids: [{ id: 'some-random-id-value', atype: 1 }],
+      });
+    });
+  });
+});
+
+describe('LotameId through the User ID module with storage configured', function () {
+  const STALE_ID = 'stale-panorama-id';
+  const NEW_ID = 'new-panorama-id';
+  const STORAGE_NAME = 'panoramaId';
+  const EXPIRED = new Date(0).toUTCString();
+  const LOTAME_KEYS = ['panoramaId_expiry', 'panoramaId_expiry_1234', '_cc_id'];
+  let sandbox;
+
+  function clearStorage() {
+    COOKIE_SUFFIXES.forEach(suffix => coreStorage.setCookie(STORAGE_NAME + suffix, '', EXPIRED));
+    HTML5_SUFFIXES.forEach(suffix => coreStorage.removeDataFromLocalStorage(STORAGE_NAME + suffix));
+    LOTAME_KEYS.forEach(key => {
+      coreStorage.setCookie(key, '', EXPIRED);
+      coreStorage.removeDataFromLocalStorage(key);
+    });
+  }
+
+  function seedCoreCopy(id) {
+    const future = new Date(Date.now() + 60 * 60 * 1000).toUTCString();
+    coreStorage.setCookie(STORAGE_NAME, id, future);
+    coreStorage.setCookie(`${STORAGE_NAME}_cst`, getConsentHash(), future);
+    // as the User ID module stores it in localStorage
+    coreStorage.setDataInLocalStorage(STORAGE_NAME, encodeURIComponent(id));
+    coreStorage.setDataInLocalStorage(`${STORAGE_NAME}_exp`, future);
+    coreStorage.setDataInLocalStorage(`${STORAGE_NAME}_cst`, getConsentHash());
+  }
+
+  function startUserId(params) {
+    init(config);
+    setSubmoduleRegistry([lotamePanoramaIdSubmodule]);
+    config.setConfig({
+      userSync: {
+        syncDelay: 0,
+        auctionDelay: 100,
+        userIds: [{
+          name: 'lotamePanoramaId',
+          params,
+          storage: { name: STORAGE_NAME, type: 'cookie&html5', expires: 7 }
+        }]
+      }
+    });
+  }
+
+  async function waitForRequest() {
+    for (let i = 0; i < 20 && server.requests.length === 0; i++) {
+      await new Promise(resolve => setTimeout(resolve));
+    }
+  }
+
+  function expectCoreCopyRemoved(id = STALE_ID) {
+    expect(coreStorage.getCookie(`${STORAGE_NAME}_cst`)).to.not.be.ok;
+    expect(coreStorage.getDataFromLocalStorage(`${STORAGE_NAME}_cst`)).to.not.be.ok;
+    expect(coreStorage.getDataFromLocalStorage(`${STORAGE_NAME}_exp`)).to.not.be.ok;
+    expect(coreStorage.getCookie(STORAGE_NAME)).to.not.equal(id);
+  }
+
+  before(function () {
+    hook.ready();
+  });
+
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    sandbox.stub(utils, 'logInfo');
+    allConsent.reset();
+    clearStorage();
+  });
+
+  afterEach(function () {
+    sandbox.restore();
+    clearStorage();
+    config.resetConfig();
+    init(config);
+  });
+
+  describe('with a stale copy stored by the User ID module', function () {
+    // seeded in a hook so that WebKit settles the cookie writes before the test removes them
+    beforeEach(function () {
+      seedCoreCopy(STALE_ID);
+    });
+
+    it(`should use the id from Lotame's server instead of a stale stored copy, and remove that copy`, async function () {
+      startUserId();
+      const ids = getGlobal().getUserIdsAsync();
+      await waitForRequest();
+
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+      expectCoreCopyRemoved();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({
+        profile_id: 'profile',
+        core_id: NEW_ID,
+        expiry_ts: Date.now() + 60 * 60 * 1000,
+      }));
+      await ids;
+
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.equal(NEW_ID);
+      expect(coreStorage.getDataFromLocalStorage(STORAGE_NAME)).to.equal(NEW_ID);
+      expectCoreCopyRemoved();
+    });
+
+    it(`should drop a stale stored copy when Lotame's server clears the id`, async function () {
+      startUserId();
+      const ids = getGlobal().getUserIdsAsync();
+      await waitForRequest();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({
+        profile_id: 'profile',
+        expiry_ts: Date.now() + 60 * 60 * 1000,
+      }));
+      await ids;
+
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+      expectCoreCopyRemoved();
+    });
+
+    it('should not serve a stale stored copy without client consent', async function () {
+      coreStorage.setDataInLocalStorage('panoramaId_expiry', String(Date.now() + 60 * 60 * 1000));
+      coreStorage.setDataInLocalStorage('panoramaId_expiry_1234', String(Date.now() + 60 * 60 * 1000));
+      startUserId({ clientId: '1234' });
+      await getGlobal().getUserIdsAsync();
+
+      expect(server.requests.length).to.equal(0);
+      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+      expectCoreCopyRemoved();
+    });
+  });
+
+  [
+    ['without storageControl', false],
+    ['with storageControl enforcing disclosures strictly', true],
+  ].forEach(([desc, strict]) => {
+    describe(desc, function () {
+      const CACHED_ID = 'a+b/c=';
+      let removeRule;
+
+      function enforceDisclosures() {
+        if (strict) {
+          removeRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'test-storageControl', storageControlRule(() => ENFORCE_STRICT));
+        }
+      }
+
+      function stopEnforcing() {
+        removeRule?.();
+        removeRule = undefined;
+      }
+
+      beforeEach(function () {
+        seedCoreCopy(CACHED_ID);
+      });
+
+      afterEach(stopEnforcing);
+
+      it('should remove the stored copy and serve its own cached id, decoded', async function () {
+        coreStorage.setDataInLocalStorage('panoramaId_expiry', String(Date.now() + 60 * 60 * 1000));
+        enforceDisclosures();
+        startUserId();
+        await getGlobal().getUserIdsAsync();
+        // what is left in storage, whoever may read it
+        stopEnforcing();
+
+        expect(server.requests.length).to.equal(0);
+        expect(getGlobal().getUserIds().lotamePanoramaId).to.equal(CACHED_ID);
+        expect(coreStorage.getDataFromLocalStorage(STORAGE_NAME)).to.equal(CACHED_ID);
+        expectCoreCopyRemoved(CACHED_ID);
       });
     });
   });
