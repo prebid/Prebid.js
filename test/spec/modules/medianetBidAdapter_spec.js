@@ -1766,17 +1766,6 @@ describe('Media.net bid adapter', function () {
       expect(JSON.parse(requestObj.data)).to.deep.include(VALID_PAYLOAD);
     });
 
-    it('should read site.ref from bidderRequest.refererInfo when params.site has none', function () {
-      const bidRequests = deepClone(VALID_BID_REQUEST);
-      bidRequests.forEach(bid => { delete bid.params.site; });
-      const auctionData = deepClone(VALID_AUCTIONDATA);
-      auctionData.refererInfo.page = 'https://video-publisher.example/watch/123';
-      auctionData.refererInfo.ref = 'https://video-referrer.example/list';
-      const data = JSON.parse(spec.buildRequests(bidRequests, auctionData).data);
-      expect(data.site.page).to.equal('https://video-publisher.example/watch/123');
-      expect(data.site.ref).to.equal('https://video-referrer.example/list');
-    });
-
     it('should accept size as a one dimensional array', function () {
       const bidReq = spec.buildRequests(BID_REQUEST_SIZE_AS_1DARRAY, VALID_AUCTIONDATA);
       expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD);

@@ -100,7 +100,13 @@ function nobidBuildRequests(bids, bidderRequest) {
       return null;
     };
     var topLocation = function(bidderRequest) {
-      const ret = bidderRequest?.refererInfo?.page || '';
+      let ret;
+      if (bidderRequest?.refererInfo?.page) {
+        ret = bidderRequest.refererInfo.page;
+      } else {
+        // TODO: does this fallback make sense here?
+        ret = (window.context && window.context.location && window.context.location.href) ? window.context.location.href : document.location.href;
+      }
       return encodeURIComponent(ret.replace(/%/g, ''));
     };
     var timestamp = function() {
@@ -151,7 +157,7 @@ function nobidBuildRequests(bids, bidderRequest) {
     state['tz'] = Math.round(new Date().getTimezoneOffset());
     state['r'] = clientDim();
     state['lang'] = (navigator.languages && navigator.languages[0]) || navigator.language || navigator.userLanguage;
-    state['ref'] = bidderRequest?.refererInfo?.ref || '';
+    state['ref'] = document.referrer;
     state['gdpr'] = gdprConsent(bidderRequest);
     state['usp'] = uspConsent(bidderRequest);
     state['pjbdr'] = (bidderRequest && bidderRequest.bidderCode) ? bidderRequest.bidderCode : 'nobid';

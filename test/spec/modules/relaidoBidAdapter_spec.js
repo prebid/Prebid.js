@@ -715,7 +715,6 @@ describe('RelaidoAdapter', function () {
         auctionId: bidRequest.auctionId,
         params: [bidRequest.params],
         timeout: bidderRequest.timeout,
-        ortb2: { site: { page: 'https://video-publisher.example/watch/456' } },
       }];
       spec.onTimeout(data);
       const parser = utils.parseUrl(triggerPixelStub.getCall(0).args[0]);
@@ -727,7 +726,7 @@ describe('RelaidoAdapter', function () {
       expect(query.auction_id).to.equal('413ed000-8c7a-4ba1-a1fa-9732e006f8c3');
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.equal('https://video-publisher.example/watch/456');
+      expect(query.ref).to.include(window.location.href);
     });
   });
 

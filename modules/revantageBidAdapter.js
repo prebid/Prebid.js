@@ -236,8 +236,8 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
   const ortb2 = bidderRequest.ortb2 || {};
   const site = {
     domain: typeof window !== 'undefined' ? window.location.hostname : '',
-    page: bidderRequest.refererInfo?.page || '',
-    ref: bidderRequest.refererInfo?.ref || ''
+    page: typeof window !== 'undefined' ? window.location.href : '',
+    ref: typeof document !== 'undefined' ? document.referrer : ''
   };
 
   // Merge ortb2 site data
