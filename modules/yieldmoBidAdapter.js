@@ -111,7 +111,7 @@ export const spec = {
         serverRequest.gpc = gpc;
       }
       if (canAccessTopWindow()) {
-        serverRequest.pr = bidderRequest?.refererInfo?.ref || '';
+        serverRequest.pr = (LOCAL_WINDOW.document && LOCAL_WINDOW.document.referrer) || '';
         serverRequest.title = LOCAL_WINDOW.document.title || '';
         serverRequest.w = getWinDimensions().innerWidth;
         serverRequest.h = getWinDimensions().innerHeight;

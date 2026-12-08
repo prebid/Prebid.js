@@ -1,6 +1,6 @@
 'use strict';
 
-import { logWarn, deepAccess, isFn, isPlainObject, isBoolean, isNumber, isStr, isArray } from '../src/utils.js';
+import { logWarn, deepAccess, isFn, isPlainObject, isBoolean, isNumber, isStr, isArray, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
@@ -278,15 +278,19 @@ function buildOneRequest(validBidRequests, bidderRequest) {
     const bundle = _extractPageUrl(validBidRequests, bidderRequest);
     const site = deepAccess(validBidRequests, 'params.site') || {};
     site.name = bundle;
-    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || bundle;
+    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || window.location.href || bundle;
     site.domain = bundle;
-    site.ref = bidderRequest?.refererInfo?.ref || '';
+    try {
+      site.ref = bidderRequest?.refererInfo?.ref || getWindowTop().document.referrer || '';
+    } catch (e) {
+      site.ref = bidderRequest?.refererInfo?.ref || window.document.referrer || '';
+    }
     site.ext = {};
     site.ext.is_amp = bidderRequest?.refererInfo?.isAmp || 0;
     site.ext.page_da = deepAccess(validBidRequests, 'params.site.page') || '-';
     site.ext.page_rip = bidderRequest?.refererInfo?.page || '-';
     site.ext.page_rit = bidderRequest?.refererInfo?.topmostLocation || '-';
-    site.ext.page_wlh = bidderRequest?.refererInfo?.topmostLocation || '-';
+    site.ext.page_wlh = window.location.href || '-';
     publisher.name = bundle;
     publisher.domain = bundle;
     const sitename = document.getElementsByTagName('meta')['title'];

@@ -338,25 +338,12 @@ describe('teadsBidAdapter', () => {
       }
     });
 
-    it('should add pageReferrer info to payload from bidderRequest.refererInfo', function () {
-      const bidderRequest = {
-        ...bidderRequestDefault,
-        refererInfo: {
-          page: 'https://video-publisher.example/watch/123',
-          ref: 'https://referring-site.example/article/456'
-        }
-      };
-      const request = spec.buildRequests(bidRequests, bidderRequest);
+    it('should add pageReferrer info to payload', function () {
+      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
 
-      expect(payload.pageReferrer).to.equal('https://referring-site.example/article/456');
-    });
-
-    it('should send an empty pageReferrer when refererInfo.ref is not available', function () {
-      const request = spec.buildRequests(bidRequests, { ...bidderRequestDefault, refererInfo: { ref: null } });
-      const payload = JSON.parse(request.data);
-
-      expect(payload.pageReferrer).to.equal('');
+      expect(payload.pageReferrer).to.exist;
+      expect(payload.pageReferrer).to.deep.equal(document.referrer);
     });
 
     it('should add width info to payload', function () {

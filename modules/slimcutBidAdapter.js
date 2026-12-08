@@ -119,7 +119,11 @@ function buildRequestObject(bid) {
   return reqObj;
 }
 function getReferrerInfo(bidderRequest) {
-  return bidderRequest?.refererInfo?.page;
+  let ref = window.location.href;
+  if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
+    ref = bidderRequest.refererInfo.page;
+  }
+  return ref;
 }
 
 registerBidder(spec);

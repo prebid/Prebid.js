@@ -255,7 +255,7 @@ const converter = ortbConverter({
       request.site = {
         id: window.location.hostname,
         domain: bidderRequest.refererInfo.domain || window.location.hostname,
-        page: bidderRequest.refererInfo.page,
+        page: bidderRequest.refererInfo.page || window.location.href,
         ref: bidderRequest.refererInfo.ref,
         content: null
       };
