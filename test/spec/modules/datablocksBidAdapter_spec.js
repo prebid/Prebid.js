@@ -462,6 +462,10 @@ describe('DatablocksAdapter', function() {
       expect(request.data.imp).to.be.an('array').that.is.not.empty;
     });
 
+    it('Sends the timeout of this auction', function() {
+      expect(request.data.site.ext.timeout).to.equal(bidderRequest.timeout);
+    });
+
     it('Should be a valid openRTB request', function() {
       const data = request.data;
 
@@ -528,5 +532,12 @@ describe('DatablocksAdapter', function() {
       const serverResponses = spec.interpretResponse('invalid_response');
       expect(serverResponses).to.be.an('array').that.is.empty;
     });
+  });
+});
+
+describe('datablocksBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(3172);
+    expect(spec.gvlid).to.be.undefined;
   });
 });

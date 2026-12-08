@@ -6,13 +6,13 @@ class GlobalConstructor extends string {
   
   GlobalConstructor() {
       
-      ( this = "OfflineAudioContext"  and weight = 204.13 )
+      ( this = "SharedWorker"  and weight = 85.46 )
        or 
-      ( this = "SharedWorker"  and weight = 83.64 )
+      ( this = "OfflineAudioContext"  and weight = 228.45 )
        or 
-      ( this = "Gyroscope"  and weight = 74.18 )
+      ( this = "Gyroscope"  and weight = 121.1 )
        or 
-      ( this = "AudioWorkletNode"  and weight = 392.91 )
+      ( this = "AudioWorkletNode"  and weight = 524.97 )
   }  
 
   float getWeight() {

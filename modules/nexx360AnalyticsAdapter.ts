@@ -301,6 +301,8 @@ interface BidResponseEvent extends BaseBidImpressionEvent {
   requestId: string;
   timeToRespond: number;
   statusMessage: string;
+  /** Set when the bid reached the auction after it completed, i.e. too late to compete */
+  late?: true;
 }
 
 interface BidWonEvent extends BaseBidImpressionEvent {
@@ -367,6 +369,10 @@ let analyticsOptions: AnalyticsOptions = {
 
 // Events of auctions that have not been flushed yet, by auctionId.
 let auctionCache: Record<string, AnalyticsEvent[]> = {};
+// Auctions whose AUCTION_END was tracked: a bidResponse tracked after it is late. A late bid comes
+// seconds after its auction, so only the most recent ones are kept (a Set iterates oldest first).
+export const MAX_ENDED_AUCTIONS = 100;
+const endedAuctions = new Set<string>();
 let auctionCount = 0;
 
 // --- Helpers ---
@@ -548,6 +554,9 @@ function buildBidResponseEvent(args: BidResponseArgs): BidResponseEvent {
     }),
     timeToRespond: args.timeToRespond,
     statusMessage: args.statusMessage,
+    // track() runs after a debounce, when Prebid may already report the auction as completed, so
+    // lateness comes from event order: the queue keeps it, and a late bid follows AUCTION_END.
+    ...(endedAuctions.has(args.auctionId) && { late: true }),
   } as BidResponseEvent;
 }
 
@@ -706,6 +715,8 @@ export const nexx360AnalyticsAdapter = Object.assign(adapter({ analyticsType, fl
         case AUCTION_INIT: {
           const initArgs = args as AuctionInitArgs;
           auctionCache[initArgs.auctionId] = [buildAuctionInitEvent(initArgs)];
+          // A publisher may reuse an auctionId (requestBids({auctionId})): it is a new auction.
+          endedAuctions.delete(initArgs.auctionId);
           break;
         }
 
@@ -739,6 +750,10 @@ export const nexx360AnalyticsAdapter = Object.assign(adapter({ analyticsType, fl
           // Prebid emits the last bidder's BIDDER_DONE after the done() call that ends the
           // auction, so it reaches us after AUCTION_END in the same tick: flush on the next one.
           const endArgs = args as { auctionId: string };
+          endedAuctions.add(endArgs.auctionId);
+          if (endedAuctions.size > MAX_ENDED_AUCTIONS) {
+            endedAuctions.delete(endedAuctions.values().next().value);
+          }
           setTimeout(() => flushAuctionEvents(endArgs.auctionId), 0);
           break;
         }
@@ -786,6 +801,14 @@ nexx360AnalyticsAdapter.enableAnalytics = function(config: { options?: Partial<N
   logInfo(`Nexx360 Analytics: enabled with publisherId ${analyticsOptions.publisherId}`);
 
   originEnableAnalytics.call(this, config as AnalyticsConfig<'nexx360'>);
+};
+
+const originDisableAnalytics = nexx360AnalyticsAdapter.disableAnalytics;
+
+nexx360AnalyticsAdapter.disableAnalytics = function() {
+  auctionCache = {};
+  endedAuctions.clear();
+  originDisableAnalytics.call(this);
 };
 
 adapterManager.registerAnalyticsAdapter({

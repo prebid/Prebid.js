@@ -1,4 +1,4 @@
-import { isEmpty, parseSizesInput, isGptPubadsDefined, getWinDimensions } from '../src/utils.js';
+import { isEmpty, parseSizesInput, isGptPubadsDefined, getWinDimensions, getWindowTop } from '../src/utils.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -12,6 +12,7 @@ import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingC
  */
 
 const BIDDER_CODE = 'eplanning';
+const GVLID = 90;
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 const rnd = Math.random();
 const DEFAULT_SV = 'pbjs.e-planning.net';
@@ -35,6 +36,7 @@ const MAX_LEN_URL = 255;
 
 export const spec = {
   code: BIDDER_CODE,
+  gvlid: GVLID,
   supportedMediaTypes: [BANNER, VIDEO],
 
   isBidRequestValid: function(bid) {
@@ -352,7 +354,7 @@ function getViewabilityData(bid) {
 
 function getCharset() {
   try {
-    return window.top.document.charset || window.top.document.characterSet;
+    return getWindowTop().document.charset || getWindowTop().document.characterSet;
   } catch (e) {
     return document.charset || document.characterSet;
   }

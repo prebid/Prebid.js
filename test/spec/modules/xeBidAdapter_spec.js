@@ -3,8 +3,10 @@ import { config } from 'src/config.js';
 import { spec } from 'modules/xeBidAdapter.js';
 import { deepClone } from 'src/utils';
 import { getBidFloor } from '../../../libraries/xeUtils/bidderUtils.js';
+import sinon from 'sinon';
 
-const ENDPOINT = 'https://pbjs.xe.works/bid';
+const ENDPOINT = 'https://pbjs.xe.works';
+const EU_ENDPOINT = 'https://pbjs-eu.xe.works';
 
 const defaultRequest = {
   tmax: 0,
@@ -93,12 +95,70 @@ describe('xeBidAdapter', () => {
       config.resetConfig();
     });
 
+    function stubTimeZone(timeZone) {
+      return sinon.stub(Intl, 'DateTimeFormat').returns({
+        resolvedOptions: () => ({ timeZone })
+      });
+    }
+
     it('should send request with correct structure', function () {
-      const request = spec.buildRequests([defaultRequest], {});
-      expect(request.method).to.equal('POST');
-      expect(request.url).to.equal(ENDPOINT + '/bid');
-      expect(request.options).to.have.property('contentType').and.to.equal('application/json');
-      expect(request).to.have.property('data');
+      const stub = stubTimeZone('America/New_York');
+      try {
+        const request = spec.buildRequests([defaultRequest], {});
+        expect(request.method).to.equal('POST');
+        expect(request.url).to.equal(ENDPOINT + '/bid');
+        expect(request.options?.contentType).to.be.undefined;
+        expect(request).to.have.property('data');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should use EU endpoint if timezone is in Europe', function () {
+      const stub = stubTimeZone('Europe/Berlin');
+      try {
+        expect(spec.buildRequests([defaultRequest], {}).url).to.equal(EU_ENDPOINT + '/bid');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    ['Africa/Lagos', 'Atlantic/Canary', 'Atlantic/Reykjavik'].forEach(timeZone => {
+      it(`should use EU endpoint for ${timeZone}`, function () {
+        const stub = stubTimeZone(timeZone);
+        try {
+          expect(spec.buildRequests([defaultRequest], {}).url).to.equal(EU_ENDPOINT + '/bid');
+        } finally {
+          stub.restore();
+        }
+      });
+    });
+
+    it('should use default endpoint for Atlantic/Bermuda', function () {
+      const stub = stubTimeZone('Atlantic/Bermuda');
+      try {
+        expect(spec.buildRequests([defaultRequest], {}).url).to.equal(ENDPOINT + '/bid');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should use default endpoint if timezone is outside Europe', function () {
+      const stub = stubTimeZone('Asia/Tokyo');
+      try {
+        expect(spec.buildRequests([defaultRequest], {}).url).to.equal(ENDPOINT + '/bid');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should fall back to default endpoint if timezone cannot be resolved', function () {
+      const stub = sinon.stub(Intl, 'DateTimeFormat').throws(new Error('Timezone error'));
+      try {
+        expect(spec.buildRequests([defaultRequest], {}).url).to.equal(ENDPOINT + '/bid');
+      } finally {
+        stub.restore();
+      }
     });
 
     it('should build basic request structure', function () {
@@ -445,5 +505,15 @@ describe('xeBidAdapter', () => {
       const result = getBidFloor(bid);
       expect(result).to.equal(5);
     });
+  });
+});
+
+describe('xeBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(1383);
+  });
+
+  it('declares the same GVL ID on its aliases', function () {
+    expect(spec.aliases.find(alias => alias.code === 'xeworks')).to.have.property('gvlid', 1383);
   });
 });

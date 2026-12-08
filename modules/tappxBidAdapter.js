@@ -278,19 +278,15 @@ function buildOneRequest(validBidRequests, bidderRequest) {
     const bundle = _extractPageUrl(validBidRequests, bidderRequest);
     const site = deepAccess(validBidRequests, 'params.site') || {};
     site.name = bundle;
-    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || window.location.href || bundle;
+    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || bundle;
     site.domain = bundle;
-    try {
-      site.ref = bidderRequest?.refererInfo?.ref || window.top.document.referrer || '';
-    } catch (e) {
-      site.ref = bidderRequest?.refererInfo?.ref || window.document.referrer || '';
-    }
+    site.ref = bidderRequest?.refererInfo?.ref || '';
     site.ext = {};
     site.ext.is_amp = bidderRequest?.refererInfo?.isAmp || 0;
     site.ext.page_da = deepAccess(validBidRequests, 'params.site.page') || '-';
     site.ext.page_rip = bidderRequest?.refererInfo?.page || '-';
     site.ext.page_rit = bidderRequest?.refererInfo?.topmostLocation || '-';
-    site.ext.page_wlh = window.location.href || '-';
+    site.ext.page_wlh = bidderRequest?.refererInfo?.topmostLocation || '-';
     publisher.name = bundle;
     publisher.domain = bundle;
     const sitename = document.getElementsByTagName('meta')['title'];

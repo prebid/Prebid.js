@@ -6,6 +6,7 @@ import { buildUrl, logError, logWarn, parseUrl } from './utils.js';
 import type { ModuleType } from "./activities/modules.ts";
 
 export const dep = {
+  // eslint-disable-next-line no-restricted-properties
   fetch: window.fetch.bind(window),
   makeRequest: (r, o?) => new Request(r, o),
   timeout(timeout, resource) {
@@ -143,11 +144,11 @@ export function fetcherFactory(timeout = 3000, { request, done }: any = {}, modu
   };
 };
 
-function fetcherFactoryImpl(context, timeout = 3000, { request, done }: any = {}, moduleType?: string, moduleName?: string): typeof window.fetch {
+function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, moduleType?: string, moduleName?: string) {
   if (moduleName && moduleType) {
     context = fixedCallerContext(moduleType, moduleName);
   }
-  let fetcher = (resource, options) => {
+  let start = (resource, options?) => {
     // special treatment for keepalive - because of inconsistent browser behavior,
     // start with keepalive: false when possible and flip it as a last step
     // Updating request options with new Request(oldRequest, newOptions):
@@ -155,93 +156,112 @@ function fetcherFactoryImpl(context, timeout = 3000, { request, done }: any = {}
     //  on Safari, will not allow keepalive = true to become = false
     const keepalive = options?.keepalive ?? resource?._keepalive ?? resource?.keepalive;
     let to;
-    if (timeout != null && options?.signal == null && !config.getConfig('disableAjaxTimeout')) {
-      to = dep.timeout(timeout, resource);
-      options = Object.assign({ signal: to.signal }, options);
-    }
-    const isKeepaliveRequest = resource instanceof Request && resource.keepalive === true;
-    let request = dep.makeRequest(resource, {
-      ...options,
-      keepalive: isKeepaliveRequest
-    });
-
-    if (
-      request.credentials === 'include' && (
-        context.getCallers().length === 0 ||
-        context.getCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, activityParams(moduleType, moduleName)))
-      )
-    ) {
-      request = dep.makeRequest(request, {
-        credentials: 'same-origin'
+    try {
+      if (timeout != null && options?.signal == null && !config.getConfig('disableAjaxTimeout')) {
+        to = dep.timeout(timeout, resource);
+        options = Object.assign({ signal: to.signal }, options);
+      }
+      const isKeepaliveRequest = resource instanceof Request && resource.keepalive === true;
+      let request = dep.makeRequest(resource, {
+        ...options,
+        keepalive: isKeepaliveRequest
       });
-    }
-    // Reuse the caller's body only when it is a string. Other bodies are buffered from `request`:
-    // serializing e.g. FormData again would generate a new multipart boundary that no longer matches
-    // the Content-Type header copied from `request`.
-    const stringBody = typeof options?.body === 'string' ? options.body : undefined;
-    const sendWithoutKeepalive = (body: Blob | string = stringBody) => {
-      if (!request.keepalive) return dep.fetch(request);
-      // Firefox may not expose Request.body even when blob() can read a payload.
-      // Only GET and HEAD are guaranteed not to have a body.
-      if (body == null && request.method !== GET && request.method !== 'HEAD') {
-        return request.clone().blob().then(sendWithoutKeepalive);
+
+      if (
+        request.credentials === 'include' && (
+          context.getCallers().length === 0 ||
+          context.getCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, activityParams(moduleType, moduleName)))
+        )
+      ) {
+        request = dep.makeRequest(request, {
+          credentials: 'same-origin'
+        });
       }
-      // Safari cannot clear keepalive by copying a Request. Rebuild from its URL,
-      // using a buffered body so that this also works without streaming uploads.
-      const { url, method, headers, credentials, mode, cache, redirect, referrer, referrerPolicy, integrity, signal } = request;
-      return dep.fetch(dep.makeRequest(url, {
-        method,
-        headers,
-        credentials,
-        mode,
-        cache,
-        redirect,
-        referrer,
-        referrerPolicy,
-        integrity,
-        signal,
-        body,
-        keepalive: false
-      }));
-    };
-    let pm;
-    if (keepalive) {
-      const send = (size: number, body?: Blob | string) => {
-        if (size > KEEPALIVE_MAX_BODY_SIZE) {
-          logWarn(`Ignoring keepalive: request body exceeds ${KEEPALIVE_MAX_BODY_SIZE} bytes`, request);
-          return sendWithoutKeepalive(body);
-        } else {
-          request = dep.makeRequest(request, {
-            keepalive: true
-          });
+      // Reuse the caller's body only when it is a string. Other bodies are buffered from `request`:
+      // serializing e.g. FormData again would generate a new multipart boundary that no longer matches
+      // the Content-Type header copied from `request`.
+      const stringBody = typeof options?.body === 'string' ? options.body : undefined;
+      const sendWithoutKeepalive = (body: Blob | string = stringBody) => {
+        if (!request.keepalive) return dep.fetch(request);
+        // Firefox may not expose Request.body even when blob() can read a payload.
+        // Only GET and HEAD are guaranteed not to have a body.
+        if (body == null && request.method !== GET && request.method !== 'HEAD') {
+          return request.clone().blob().then(sendWithoutKeepalive);
         }
-        return dep.fetch(request);
+        // Safari cannot clear keepalive by copying a Request. Rebuild from its URL,
+        // using a buffered body so that this also works without streaming uploads.
+        const { url, method, headers, credentials, mode, cache, redirect, referrer, referrerPolicy, integrity, signal } = request;
+        return dep.fetch(dep.makeRequest(url, {
+          method,
+          headers,
+          credentials,
+          mode,
+          cache,
+          redirect,
+          referrer,
+          referrerPolicy,
+          integrity,
+          signal,
+          body,
+          keepalive: false
+        }));
       };
-      const size = knownBodySize(resource, options);
-      if (size != null) {
-        // start the request synchronously: keepalive requests are often sent as the page is being unloaded
-        // (e.g. on pagehide), and some browsers (Firefox) drop requests started after the handler returns
-        pm = new Promise(resolve => resolve(send(size)));
+      let pm;
+      if (keepalive) {
+        const send = (size: number, body?: Blob | string) => {
+          if (size > KEEPALIVE_MAX_BODY_SIZE) {
+            logWarn(`Ignoring keepalive: request body exceeds ${KEEPALIVE_MAX_BODY_SIZE} bytes`, request);
+            return sendWithoutKeepalive(body);
+          } else {
+            request = dep.makeRequest(request, {
+              keepalive: true
+            });
+          }
+          return dep.fetch(request);
+        };
+        const size = knownBodySize(resource, options);
+        if (size != null) {
+          // start the request synchronously: keepalive requests are often sent as the page is being unloaded
+          // (e.g. on pagehide), and some browsers (Firefox) drop requests started after the handler returns
+          pm = new Promise(resolve => resolve(send(size)));
+        } else {
+          // requests can be "used" only once - and blob() counts as usage, so clone the request
+          pm = request.clone().blob().then(blob => send(blob.size, blob));
+        }
       } else {
-        // requests can be "used" only once - and blob() counts as usage, so clone the request
-        pm = request.clone().blob().then(blob => send(blob.size, blob));
+        pm = sendWithoutKeepalive();
       }
-    } else {
-      pm = sendWithoutKeepalive();
+      if (to?.done != null) pm = pm.finally(to.done);
+      return pm;
+    } catch (e) {
+      to?.done?.();
+      throw e;
     }
-    if (to?.done != null) pm = pm.finally(to.done);
-    return pm;
   };
 
   if (request != null || done != null) {
-    fetcher = ((fetch) => function (resource, options) {
+    start = ((fetch) => function (resource, options) {
       const origin = new URL(resource?.url == null ? resource : resource.url, document.location as unknown as string).origin;
       let req = fetch(resource, options);
       request && request(origin);
       if (done) req = req.finally(() => done(origin));
       return req;
-    })(fetcher);
+    })(start);
   }
+  return { start, context };
+}
+
+function fetcherFactoryImpl(context, timeout = 3000, { request, done }: any = {}, moduleType?: string, moduleName?: string): typeof window.fetch {
+  let start;
+  ({ start, context } = throwingFetcher(context, timeout, { request, done }, moduleType, moduleName));
+  // native fetch never throws synchronously
+  const fetcher = (resource, options) => {
+    try {
+      return start(resource, options);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  };
   (fetcher as any).withCallers = (callers) => context.attach(fetcher, callers);
   return fetcher;
 }
@@ -321,9 +341,9 @@ export function ajaxBuilder(timeout = 3000, { request, done } = {} as any, modul
 };
 
 function ajaxBuilderImpl(context, timeout = 3000, { request, done } = {} as any, moduleType?: string, moduleName?: string) {
-  const fetcher = fetcherFactoryImpl(context, timeout, { request, done }, moduleType, moduleName);
+  const { start } = throwingFetcher(context, timeout, { request, done }, moduleType, moduleName);
   function ajax(url: string, callback?: AjaxCallback, data?: unknown, options: AjaxOptions = {}) {
-    attachCallbacks(fetcher(toFetchRequest(url, data, options)), callback);
+    attachCallbacks(start(toFetchRequest(url, data, options)), callback);
   }
   (ajax as any).withCallers = (callers) => context.attach(ajax, callers);
   return ajax;

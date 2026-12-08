@@ -1,5 +1,5 @@
 import * as utils from '../src/utils.js';
-import { isPlainObject } from '../src/utils.js';
+import { isPlainObject, getWindowTop, getParentWindow } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
@@ -157,8 +157,7 @@ export const getUidFromEids = (eids, source) => {
  * location `user.ext.eids`. Read them from `bid.ortb2` (where core FPD and the
  * userId module write eids) so ids still come through even when the userId
  * module is not in the build, or when an RTD module / the publisher injects
- * eids straight into ortb2. Fall back to the `bid.userIdAsEids` alias, then to
- * the legacy `bid.userId` shape for Prebid <= 9 builds.
+ * eids straight into ortb2. Fall back to the `bid.userIdAsEids` alias.
  * @param {Object} bid
  * @returns {Array|undefined}
  */
@@ -171,8 +170,8 @@ const getBidEids = (bid) => utils.deepAccess(bid, 'ortb2.user.ext.eids') || bid.
 export const getExtuidIds = (bid) => {
   const eids = getBidEids(bid);
   return {
-    id5: getUidFromEids(eids, EID_SOURCE_ID5) || utils.deepAccess(bid, 'userId.id5id.uid'),
-    imuId: getUidFromEids(eids, EID_SOURCE_IMUID) || utils.deepAccess(bid, 'userId.imuid'),
+    id5: getUidFromEids(eids, EID_SOURCE_ID5),
+    imuId: getUidFromEids(eids, EID_SOURCE_IMUID),
   };
 };
 
@@ -211,7 +210,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
       ? encodeURIComponentIncludeSingleQuotation(geparameter[GEPARAMS_KEY.GENIEE_CT0])
       : '',
     referer: refererInfo?.ref || encodeURIComponentIncludeSingleQuotation(geparameter[GEPARAMS_KEY.REFERRER]) || '',
-    topframe: window.parent === window.self ? 1 : 0,
+    topframe: getParentWindow(window) === window.self ? 1 : 0,
     cur: currency,
     requestid: bid.bidId,
     ua: navigator.userAgent,
@@ -228,7 +227,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
   }
 
   try {
-    if (window.self.toString() !== '[object Window]' || window.parent.toString() !== '[object Window]') {
+    if (window.self.toString() !== '[object Window]' || getParentWindow(window).toString() !== '[object Window]') {
       data.err = '1';
     }
   } catch (e) {}
@@ -352,8 +351,9 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
+  const topWindow = getWindowTop();
   const loc = encodeURIComponentIncludeSingleQuotation(
-    window.top === window.self ? location.href : window.top.document.referrer
+    topWindow === window.self ? location.href : topWindow.document.referrer
   );
   const beacon = !bid.ib
     ? ''

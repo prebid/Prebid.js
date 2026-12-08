@@ -5,6 +5,10 @@ import { config } from '../src/config.js';
 import { Renderer } from '../src/Renderer.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 
+/**
+ * @typedef {import('./yahooAdsBidAdapter.d.ts').YahooAdsBidParams} YahooAdsBidParams
+ */
+
 const INTEGRATION_METHOD = 'prebid.js';
 const BIDDER_CODE = 'yahooAds';
 const GVLID = 25;
@@ -77,30 +81,26 @@ function transformSizes(sizes) {
 }
 
 function extractUserSyncUrls(syncOptions, pixels) {
-  const itemsRegExp = /(img|iframe)[\s\S]*?src\s*=\s*("|')(.*?)\2/gi;
-  const tagNameRegExp = /\w*(?=\s)/;
-  const srcRegExp = /src=("|')(.*?)\1/;
+  const itemsRegExp = /<(img|iframe)\b[^>]*?\ssrc\s*=\s*("|')(.*?)\2/gi;
   const userSyncObjects = [];
 
   if (pixels) {
-    const matchedItems = pixels.match(itemsRegExp);
-    if (matchedItems) {
-      matchedItems.forEach(item => {
-        const tagName = item.match(tagNameRegExp)[0];
-        const url = item.match(srcRegExp)[2];
+    let match;
+    while ((match = itemsRegExp.exec(pixels)) !== null) {
+      const tagName = match[1];
+      const url = match[3];
 
-        if (tagName && url) {
-          const tagType = tagName.toLowerCase() === 'img' ? 'image' : 'iframe';
-          if ((!syncOptions.iframeEnabled && tagType === 'iframe') ||
-                (!syncOptions.pixelEnabled && tagType === 'image')) {
-            return;
-          }
-          userSyncObjects.push({
-            type: tagType,
-            url: url
-          });
+      if (tagName && url) {
+        const tagType = tagName.toLowerCase() === 'img' ? 'image' : 'iframe';
+        if ((!syncOptions.iframeEnabled && tagType === 'iframe') ||
+              (!syncOptions.pixelEnabled && tagType === 'image')) {
+          continue;
         }
-      });
+        userSyncObjects.push({
+          type: tagType,
+          url: url
+        });
+      }
     }
   }
 
@@ -273,9 +273,10 @@ function isNotEmptyStr(value) {
 
 function generateOpenRtbObject(bidderRequest, bid) {
   if (bidderRequest) {
+    const floorData = getFloorModuleData(bid);
     let outBoundBidRequest = {
       id: generateUUID(),
-      cur: [getFloorModuleData(bidderRequest).currency || deepAccess(bid, 'params.bidOverride.cur') || DEFAULT_CURRENCY],
+      cur: [floorData?.currency || deepAccess(bid, 'params.bidOverride.cur') || DEFAULT_CURRENCY],
       cattax: bidderRequest.ortb2?.cattax || 1,
       ...(bidderRequest.ortb2?.wlangb && { wlangb: bidderRequest.ortb2.wlangb }),
       imp: [],
@@ -338,7 +339,7 @@ function generateOpenRtbObject(bidderRequest, bid) {
 
     if (bidderRequest.ortb2?.regs?.gpp || bidderRequest.ortb2?.regs?.ext?.gpp) {
       outBoundBidRequest.regs.gpp = bidderRequest.ortb2.regs.gpp || bidderRequest.ortb2.regs.ext.gpp;
-      outBoundBidRequest.regs.gpp_sid = bidderRequest.ortb2.regs.gpp_sid || bidderRequest.ortb2.regs.ext.gpp_sid;
+      outBoundBidRequest.regs.gpp_sid = bidderRequest.ortb2.regs.gpp_sid || bidderRequest.ortb2.regs?.ext?.gpp_sid || [];
     };
 
     // Backward compat: allow ortb2.regs.gdpr (2.6) or ortb2.regs.ext.gdpr (2.5) to override
@@ -480,8 +481,6 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
   const siteContentObject = deepAccess(siteObject, 'content') || undefined;
   const sitePublisherObject = deepAccess(siteObject, 'publisher') || undefined;
   const siteContentDataArray = deepAccess(siteObject, 'content.data') || undefined;
-  const appContentObject = deepAccess(ortb2Object, 'app.content') || undefined;
-  const appContentDataArray = deepAccess(ortb2Object, 'app.content.data') || undefined;
   const userObject = deepAccess(ortb2Object, 'user') || undefined;
 
   if (siteObject && isPlainObject(siteObject)) {
@@ -539,6 +538,9 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
     }
 
     if (siteContentDataArray && isArray(siteContentDataArray)) {
+      if (!isArray(outBoundBidRequest.site.content.data)) {
+        outBoundBidRequest.site.content.data = [];
+      }
       siteContentDataArray.forEach(dataObject => {
         let newDataObject = {};
         const allowedContentDataStringKeys = ['id', 'name'];
@@ -547,31 +549,13 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
         newDataObject = validateAppendObject('string', allowedContentDataStringKeys, dataObject, newDataObject);
         newDataObject = validateAppendObject('array', allowedContentDataArrayKeys, dataObject, newDataObject);
         newDataObject = validateAppendObject('object', allowedContentDataObjectKeys, dataObject, newDataObject);
-        outBoundBidRequest.site.content.data = [];
         outBoundBidRequest.site.content.data.push(newDataObject);
       });
     };
   };
 
-  if (appContentObject && isPlainObject(appContentObject)) {
-    if (appContentDataArray && isArray(appContentDataArray)) {
-      appContentDataArray.forEach(dataObject => {
-        let newDataObject = {};
-        const allowedContentDataStringKeys = ['id', 'name'];
-        const allowedContentDataArrayKeys = ['segment'];
-        const allowedContentDataObjectKeys = ['ext'];
-        newDataObject = validateAppendObject('string', allowedContentDataStringKeys, dataObject, newDataObject);
-        newDataObject = validateAppendObject('array', allowedContentDataArrayKeys, dataObject, newDataObject);
-        newDataObject = validateAppendObject('object', allowedContentDataObjectKeys, dataObject, newDataObject);
-        outBoundBidRequest.app = {
-          content: {
-            data: []
-          }
-        };
-        outBoundBidRequest.app.content.data.push(newDataObject);
-      });
-    };
-  };
+  // ortb2.app is not forwarded: generateOpenRtbObject always builds a site request, and OpenRTB
+  // allows site or app, not both. Supporting app inventory would mean building `app` instead of `site`.
 
   if (userObject && isPlainObject(userObject)) {
     const allowedUserStrings = ['id', 'buyeruid', 'gender', 'keywords', 'customdata'];
@@ -632,23 +616,23 @@ function appendFirstPartyData(outBoundBidRequest, bid) {
   return outBoundBidRequest;
 };
 
-function generateServerRequest({ payload, requestOptions, bidderRequest }) {
-  const pubIdMode = getPubIdMode(bidderRequest);
-  const overrideEndpoint = getConfigValue(bidderRequest, 'endpoint');
+function generateServerRequest({ payload, requestOptions, bidderRequest, bid = bidderRequest }) {
+  const pubIdMode = getPubIdMode(bid);
+  const overrideEndpoint = getConfigValue(bid, 'endpoint');
   let sspEndpoint = overrideEndpoint || SSP_ENDPOINT_DCN_POS;
 
   if (pubIdMode === true) {
     sspEndpoint = overrideEndpoint || SSP_ENDPOINT_PUBID;
   };
 
-  if (deepAccess(bidderRequest, 'params.testing.e2etest') === true) {
+  if (deepAccess(bid, 'params.testing.e2etest') === true) {
     logInfo('Adapter e2etest mode is active');
     requestOptions.withCredentials = false;
 
     if (pubIdMode === true) {
       payload.site.id = TEST_MODE_PUBID_DCN;
     } else {
-      const mediaTypeMode = getAdapterMode(bidderRequest);
+      const mediaTypeMode = getAdapterMode(bid);
       payload.site.id = TEST_MODE_DCN;
       payload.imp.forEach(impObject => {
         impObject.ext.e2eTestMode = true;
@@ -657,7 +641,7 @@ function generateServerRequest({ payload, requestOptions, bidderRequest }) {
         } else if (mediaTypeMode === VIDEO) {
           impObject.tagid = TEST_MODE_VIDEO_POS; // video passback
         } else {
-          const bidderCode = bidderRequest.bidderCode;
+          const bidderCode = bid.bidder || bid.bidderCode;
           logWarn(`e2etest mode does not support ${bidderCode}.mode="all". \n Please specify either "banner" or "video"`);
           logWarn(`Adapter e2etest mode: Please make sure your adUnit matches the ${bidderCode}.mode video or banner`);
         }
@@ -731,12 +715,18 @@ export const spec = {
 
     const filteredBidRequests = filterBidRequestByMode(validBidRequests);
 
+    if (isEmpty(filteredBidRequests)) {
+      logWarn('buildRequests: all bids were filtered out by mode; returning no requests');
+      return [];
+    }
+
     if (getConfigValue(bidderRequest, 'singleRequestMode') === true) {
-      const payload = generateOpenRtbObject(bidderRequest, filteredBidRequests[0]);
+      const singleRequestBid = filteredBidRequests[0];
+      const payload = generateOpenRtbObject(bidderRequest, singleRequestBid);
       filteredBidRequests.forEach(bid => {
         appendImpObject(bid, payload);
       });
-      return [generateServerRequest({ payload, requestOptions, bidderRequest })];
+      return [generateServerRequest({ payload, requestOptions, bidderRequest, bid: singleRequestBid })];
     }
 
     return filteredBidRequests.map(bid => {
@@ -752,52 +742,62 @@ export const spec = {
       return response;
     }
     const seatbids = serverResponse.body.seatbid;
+    const usedAdIds = new Set();
     seatbids.forEach(seatbid => {
-      let bid;
-
-      try {
-        bid = seatbid.bid[0];
-      } catch (e) {
-        return response;
+      // skip malformed seats and bids without losing the valid ones
+      if (!Array.isArray(seatbid?.bid)) {
+        return;
       }
 
-      const cpm = (bid.ext && bid.ext.encp) ? bid.ext.encp : bid.price;
-      // In singleRequestMode the server request carries the whole bidder request, not this bid's own request;
-      // per-bid settings (params.ttl, the ad unit's video context and renderer) come from the bid request it answers.
-      const bidRequest = getBidRequestForResponse(bidderRequest, bid.impid);
-
-      const bidResponse = {
-        adId: deepAccess(bid, 'adId') ? bid.adId : bid.impid || bid.crid,
-        requestId: bid.impid,
-        cpm: cpm,
-        width: bid.w,
-        height: bid.h,
-        creativeId: bid.crid || 0,
-        currency: bid.cur || DEFAULT_CURRENCY,
-        dealId: bid.dealid ? bid.dealid : null,
-        netRevenue: true,
-        ttl: getTtl(bidRequest),
-        meta: {
-          advertiserDomains: bid.adomain,
+      seatbid.bid.forEach(bid => {
+        if (!isPlainObject(bid)) {
+          return;
         }
-      };
+        const cpm = (bid.ext && bid.ext.encp) ? bid.ext.encp : bid.price;
+        // In singleRequestMode the server request carries the whole bidder request, not this bid's own request;
+        // per-bid settings (params.ttl, the ad unit's video context and renderer) come from the bid request it answers.
+        const bidRequest = getBidRequestForResponse(bidderRequest, bid.impid);
 
-      const responseAdmFormat = getResponseFormat(bid);
-      if (responseAdmFormat === BANNER) {
-        bidResponse.mediaType = BANNER;
-        bidResponse.ad = bid.adm;
-        bidResponse.meta.mediaType = BANNER;
-      } else if (responseAdmFormat === VIDEO) {
-        bidResponse.mediaType = VIDEO;
-        bidResponse.meta.mediaType = VIDEO;
-        bidResponse.vastXml = bid.adm;
-      }
+        const bidResponse = {
+          requestId: bid.impid,
+          cpm: cpm,
+          width: bid.w,
+          height: bid.h,
+          creativeId: bid.crid || 0,
+          currency: bid.cur || DEFAULT_CURRENCY,
+          dealId: bid.dealid ? bid.dealid : null,
+          netRevenue: true,
+          ttl: getTtl(bidRequest),
+          meta: {
+            advertiserDomains: bid.adomain,
+          }
+        };
 
-      if (deepAccess(bidRequest, 'mediaTypes.video.context') === 'outstream' && !bidRequest.renderer && bidResponse.mediaType === VIDEO) {
-        bidResponse.renderer = createRenderer(bidRequest, bidResponse) || undefined;
-      }
+        // adId falls back to impid, which repeats when the server answers one imp with several bids;
+        // on a repeat, leave adId unset so Prebid assigns a unique one and each bid stays renderable.
+        const adId = bid.adId || bid.impid || bid.crid;
+        if (!usedAdIds.has(adId)) {
+          usedAdIds.add(adId);
+          bidResponse.adId = adId;
+        }
 
-      response.push(bidResponse);
+        const responseAdmFormat = getResponseFormat(bid);
+        if (responseAdmFormat === BANNER) {
+          bidResponse.mediaType = BANNER;
+          bidResponse.ad = bid.adm;
+          bidResponse.meta.mediaType = BANNER;
+        } else if (responseAdmFormat === VIDEO) {
+          bidResponse.mediaType = VIDEO;
+          bidResponse.meta.mediaType = VIDEO;
+          bidResponse.vastXml = bid.adm;
+        }
+
+        if (deepAccess(bidRequest, 'mediaTypes.video.context') === 'outstream' && !bidRequest.renderer && bidResponse.mediaType === VIDEO) {
+          bidResponse.renderer = createRenderer(bidRequest, bidResponse) || undefined;
+        }
+
+        response.push(bidResponse);
+      });
     });
 
     return response;
