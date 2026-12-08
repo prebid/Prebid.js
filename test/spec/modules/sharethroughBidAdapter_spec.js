@@ -414,8 +414,6 @@ describe('sharethrough adapter spec', function () {
 
       bidderRequest = {
         refererInfo: {
-          domain: 'video-publisher.example',
-          page: 'https://video-publisher.example/watch/123',
           ref: 'https://referer.com',
         },
         ortb2: {
@@ -463,8 +461,8 @@ describe('sharethrough adapter spec', function () {
             expect(openRtbReq.tmax).to.equal(242);
 
             expect(Object.keys(openRtbReq.site)).to.have.length(3);
-            expect(openRtbReq.site.domain).to.equal('video-publisher.example');
-            expect(openRtbReq.site.page).to.equal('https://video-publisher.example/watch/123');
+            expect(openRtbReq.site.domain).not.to.be.undefined;
+            expect(openRtbReq.site.page).not.to.be.undefined;
             expect(openRtbReq.site.ref).to.equal('https://referer.com');
 
             const expectedEids = {

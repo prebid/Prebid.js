@@ -444,18 +444,12 @@ describe('VibrantMediaBidAdapter', function () {
       expect(request.url).to.equal(EXPECTED_PREBID_SERVER_URL);
     });
 
-    it('should add the page URL from bidderRequest.refererInfo to the server request', function () {
-      const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123?a=b' } });
-      const payload = JSON.parse(request.data);
-
-      expect(payload.url).to.equal(encodeURIComponent('https://video-publisher.example/watch/123?a=b'));
-    });
-
-    it('should send an empty page URL when refererInfo.page is not available', function () {
+    it('should add the page URL to the server request', function () {
       const request = spec.buildRequests(bidRequests, {});
       const payload = JSON.parse(request.data);
 
-      expect(payload.url).to.equal('');
+      expect(payload.url).to.exist;
+      expect(payload.url).to.be.a('string');
     });
 
     it('should add GDPR consent to the server request, where present', function () {

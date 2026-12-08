@@ -91,7 +91,7 @@ export const spec = {
   },
 
   buildRequests: function (validBidRequests, bidderRequest) {
-    const referer = bidderRequest?.refererInfo?.page;
+    const referer = bidderRequest?.refererInfo?.page || window.location.href;
 
     const auId = getAliasUserId();
 
