@@ -1092,9 +1092,15 @@ const adapterManager = {
       // Adding user configured params & timeout to timeout event data
       timedOutBidder.params = getUserConfiguredParams(adUnits, timedOutBidder.adUnitCode, timedOutBidder.bidder);
       timedOutBidder.timeout = cbTimeout;
-      // the refererInfo of the request, so that onTimeout reports the same (possibly reduced) page the request did
+      // the refererInfo of the request, so that onTimeout reports the same (possibly reduced) page the request did.
+      // Not enumerable: many adapters send the timeout data as is, and must not start sending the page with it.
       if (refererInfo[timedOutBidder.bidderRequestId] != null) {
-        timedOutBidder.refererInfo = refererInfo[timedOutBidder.bidderRequestId];
+        Object.defineProperty(timedOutBidder, 'refererInfo', {
+          value: refererInfo[timedOutBidder.bidderRequestId],
+          enumerable: false,
+          configurable: true,
+          writable: true
+        });
       }
       return timedOutBidder;
     });
