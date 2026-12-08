@@ -1,8 +1,8 @@
-import { isArray, isEmpty, isStr } from '../src/utils.js';
+import { isArray, isEmpty } from '../src/utils.js';
 import { type AdapterRequest, type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
-import type { BidRequest } from '../src/adapterManager.js';
+import type { BidderRequest, BidRequest } from '../src/adapterManager.js';
 import type { BidResponse } from '../src/bidfactory.js';
 import type { UserSync } from '../src/userSync.js';
 
@@ -14,6 +14,29 @@ const ENDPOINT_URLS = {
   'test': 'https://rtbtest.send.microad.jp/prebid'
 };
 export const ENVIRONMENT = 'production';
+
+/* eslint-disable no-template-curly-in-string */
+const EXT_URL_STRING = '${COMPASS_EXT_URL}';
+const EXT_REF_STRING = '${COMPASS_EXT_REF}';
+const EXT_IFA_STRING = '${COMPASS_EXT_IFA}';
+const EXT_APPID_STRING = '${COMPASS_EXT_APPID}';
+/* eslint-enable no-template-curly-in-string */
+
+const BANNER_CODE = 1;
+const NATIVE_CODE = 2;
+const VIDEO_CODE = 4;
+
+const AUDIENCE_IDS: AudienceId[] = [
+  { type: 6, source: 'intimatemerger.com' },
+  { type: 8, source: 'id5-sync.com' },
+  { type: 9, source: 'adserver.org' },
+  { type: 10, source: 'novatiq.com' },
+  { type: 12, source: 'dac.co.jp' },
+  { type: 13, source: 'liveramp.com' },
+  { type: 14, source: 'criteo.com' },
+  { type: 15, source: 'pubcid.org' },
+  { type: 17, source: 'uidapi.com' }
+];
 
 export interface MicroadBidParams {
   spot: string;
@@ -28,17 +51,6 @@ declare module '../src/adUnits' {
     [BIDDER_CODE]: MicroadBidParams;
   }
 }
-
-/* eslint-disable no-template-curly-in-string */
-const EXT_URL_STRING = '${COMPASS_EXT_URL}';
-const EXT_REF_STRING = '${COMPASS_EXT_REF}';
-const EXT_IFA_STRING = '${COMPASS_EXT_IFA}';
-const EXT_APPID_STRING = '${COMPASS_EXT_APPID}';
-/* eslint-enable no-template-curly-in-string */
-
-const BANNER_CODE = 1;
-const NATIVE_CODE = 2;
-const VIDEO_CODE = 4;
 
 type AudienceId = {
   type: number;
@@ -120,18 +132,6 @@ type MicroadSyncResponse = {
   };
 };
 
-const AUDIENCE_IDS: AudienceId[] = [
-  { type: 6, source: 'intimatemerger.com' },
-  { type: 8, source: 'id5-sync.com' },
-  { type: 9, source: 'adserver.org' },
-  { type: 10, source: 'novatiq.com' },
-  { type: 12, source: 'dac.co.jp' },
-  { type: 13, source: 'liveramp.com' },
-  { type: 14, source: 'criteo.com' },
-  { type: 15, source: 'pubcid.org' },
-  { type: 17, source: 'uidapi.com' }
-];
-
 function createCBT(): string {
   const randomValue = Math.floor(Math.random() * Math.pow(10, 18)).toString(16);
   const date = new Date().getTime().toString(16);
@@ -148,112 +148,134 @@ function convertMediaTypes(bid: BidRequest<typeof BIDDER_CODE>): number {
     createBitSequenceFromMediaType(bid.mediaTypes.video, VIDEO_CODE);
 }
 
+function getAidParams(userIdAsEids: unknown): AidParam[] {
+  if (!isArray(userIdAsEids)) {
+    return [];
+  }
+  const eids = userIdAsEids as Eid[];
+
+  return AUDIENCE_IDS.reduce<AidParam[]>((aids, audienceId) => {
+    const targetEid = eids.find((eid) => eid.source === audienceId.source);
+    const uid = targetEid?.uids?.[0];
+    const id = uid?.id;
+
+    if (!isEmpty(id) && typeof id === 'string') {
+      const aid: AidParam = { type: audienceId.type, id };
+
+      if (!isEmpty(uid.ext)) {
+        aid.ext = uid.ext;
+      }
+
+      aids.push(aid);
+    }
+
+    return aids;
+  }, []);
+}
+
+function buildRequestParams(
+  bid: BidRequest<typeof BIDDER_CODE>,
+  bidderRequest: BidderRequest<typeof BIDDER_CODE>,
+  aidsParams: AidParam[],
+  idlEnv: string | undefined
+): MicroadRequestParams {
+  const bidParams = bid.params;
+  const ortbExt = bid.ortb2Imp?.ext as MicroadOrtbExt | undefined;
+  const params: MicroadRequestParams = {
+    spot: bidParams.spot,
+    bid_id: bid.bidId,
+    media_types: convertMediaTypes(bid),
+    transaction_id: ortbExt?.tid || 0,
+    ver: JSON.stringify(['prebid.js.v$prebid.version$']),
+    cbt: createCBT()
+  };
+
+  if (bidderRequest.refererInfo.page) {
+    params['url'] = bidderRequest.refererInfo.page;
+  }
+
+  if (bidderRequest.refererInfo.ref) {
+    params['referrer'] = bidderRequest.refererInfo.ref;
+  }
+
+  if (bidParams.url) {
+    params['url_macro'] = bidParams.url.replace(EXT_URL_STRING, '');
+  }
+
+  if (bidParams.referrer) {
+    params['referrer_macro'] = bidParams.referrer.replace(EXT_REF_STRING, '');
+  }
+
+  if (bidParams.ifa) {
+    params['ifa'] = bidParams.ifa.replace(EXT_IFA_STRING, '');
+  }
+
+  if (bidParams.appid) {
+    params['appid'] = bidParams.appid.replace(EXT_APPID_STRING, '');
+  }
+
+  if (aidsParams.length > 0) {
+    params['aids'] = JSON.stringify(aidsParams);
+  }
+
+  if (idlEnv) {
+    params['idl_env'] = idlEnv;
+  }
+
+  const pbadslot = ortbExt?.data?.pbadslot;
+  const gpid = ortbExt?.gpid;
+  if (gpid) {
+    params['gpid'] = gpid;
+  }
+
+  if (pbadslot) {
+    params['pbadslot'] = pbadslot;
+  }
+
+  const adserver = ortbExt?.data?.adserver;
+  const adservname = adserver?.name;
+  if (adservname) {
+    params['adservname'] = adservname;
+  }
+
+  const adservadslot = adserver?.adslot;
+  if (adservadslot) {
+    params['adservadslot'] = adservadslot;
+  }
+
+  return params;
+}
+
+function buildUserSyncs(urls: string[] | undefined, type: UserSync['type']): UserSync[] {
+  return urls?.map(url => ({ type, url })) ?? [];
+}
+
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
   code: BIDDER_CODE,
   acpId: ACP_ID,
   supportedMediaTypes: [BANNER],
   isBidRequestValid: function(bid) {
-    return !!(bid && bid.params && bid.params.spot && bid.mediaTypes && (bid.mediaTypes.banner || bid.mediaTypes.native || bid.mediaTypes.video));
+    if (!bid?.params?.spot || !bid.mediaTypes) {
+      return false;
+    }
+
+    return Boolean(bid.mediaTypes.banner || bid.mediaTypes.native || bid.mediaTypes.video);
   },
   buildRequests: function(validBidRequests, bidderRequest) {
     // convert Native ORTB definition to old-style prebid native definition
     validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
 
-    const requests: MicroadAdapterRequest[] = [];
-    const aidsParams: AidParam[] = [];
     // Retrieve from the first element, as all bidRequests in the same auction have the same value.
     const userIdAsEids = (validBidRequests[0] as MicroadBidRequest | undefined)?.userIdAsEids;
-
-    if (isArray(userIdAsEids)) {
-      AUDIENCE_IDS.forEach((audienceId) => {
-        const targetEid = userIdAsEids.find((eid) => eid.source === audienceId.source);
-        const uid = targetEid?.uids?.[0];
-
-        if (!isEmpty(uid?.id) && isStr(uid.id)) {
-          const aidParam: AidParam = { type: audienceId.type, id: uid.id };
-
-          if (!isEmpty(uid.ext)) {
-            aidParam.ext = uid.ext;
-          }
-
-          aidsParams.push(aidParam);
-        }
-      });
-    }
+    const aidsParams = getAidParams(userIdAsEids);
     const idlEnv = aidsParams.find((aid) => aid.type === 13)?.id;
 
-    validBidRequests.forEach(bid => {
-      const bidParams = bid.params;
-      const ortbExt = bid.ortb2Imp?.ext as MicroadOrtbExt | undefined;
-      const params: MicroadRequestParams = {
-        spot: bidParams.spot,
-        bid_id: bid.bidId,
-        media_types: convertMediaTypes(bid),
-        transaction_id: ortbExt?.tid || 0,
-        ver: JSON.stringify(['prebid.js.v$prebid.version$']),
-        cbt: createCBT()
-      };
-
-      if (bidderRequest.refererInfo.page) {
-        params['url'] = bidderRequest.refererInfo.page;
-      }
-
-      if (bidderRequest.refererInfo.ref) {
-        params['referrer'] = bidderRequest.refererInfo.ref;
-      }
-
-      if (bidParams.url) {
-        params['url_macro'] = bidParams.url.replace(EXT_URL_STRING, '');
-      }
-
-      if (bidParams.referrer) {
-        params['referrer_macro'] = bidParams.referrer.replace(EXT_REF_STRING, '');
-      }
-
-      if (bidParams.ifa) {
-        params['ifa'] = bidParams.ifa.replace(EXT_IFA_STRING, '');
-      }
-
-      if (bidParams.appid) {
-        params['appid'] = bidParams.appid.replace(EXT_APPID_STRING, '');
-      }
-
-      if (aidsParams.length > 0) {
-        params['aids'] = JSON.stringify(aidsParams);
-      }
-
-      if (idlEnv) {
-        params['idl_env'] = idlEnv;
-      }
-
-      const pbadslot = ortbExt?.data?.pbadslot;
-      const gpid = ortbExt?.gpid;
-      if (gpid) {
-        params['gpid'] = gpid;
-      }
-
-      if (pbadslot) {
-        params['pbadslot'] = pbadslot;
-      }
-
-      const adservname = ortbExt?.data?.adserver?.name;
-      if (adservname) {
-        params['adservname'] = adservname;
-      }
-
-      const adservadslot = ortbExt?.data?.adserver?.adslot;
-      if (adservadslot) {
-        params['adservadslot'] = adservadslot;
-      }
-
-      requests.push({
-        method: 'GET',
-        url: ENDPOINT_URLS[ENVIRONMENT],
-        data: params,
-        options: { Accept: 'application/json' }
-      });
-    });
-    return requests;
+    return validBidRequests.map((bid): MicroadAdapterRequest => ({
+      method: 'GET',
+      url: ENDPOINT_URLS[ENVIRONMENT],
+      data: buildRequestParams(bid, bidderRequest, aidsParams, idlEnv),
+      options: { Accept: 'application/json' }
+    }));
   },
   interpretResponse: function(serverResponse) {
     const body = (serverResponse as MicroadServerResponse).body;
@@ -283,30 +305,17 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     return bidResponses as BidResponse[];
   },
   getUserSyncs: function(syncOptions, serverResponses) {
-    const syncs: UserSync[] = [];
-
     if (!syncOptions.iframeEnabled && !syncOptions.pixelEnabled) {
-      return syncs;
+      return [];
     }
 
+    const syncs: UserSync[] = [];
     (serverResponses as MicroadSyncResponse[]).forEach(resp => {
-      const syncIframeUrls = resp.body.syncUrls.iframe;
-      const syncImageUrls = resp.body.syncUrls.image;
-      if (syncOptions.iframeEnabled && syncIframeUrls) {
-        syncIframeUrls.forEach(syncIframeUrl => {
-          syncs.push({
-            type: 'iframe',
-            url: syncIframeUrl
-          });
-        });
+      if (syncOptions.iframeEnabled) {
+        syncs.push(...buildUserSyncs(resp.body.syncUrls.iframe, 'iframe'));
       }
-      if (syncOptions.pixelEnabled && syncImageUrls) {
-        syncImageUrls.forEach(syncImageUrl => {
-          syncs.push({
-            type: 'image',
-            url: syncImageUrl
-          });
-        });
+      if (syncOptions.pixelEnabled) {
+        syncs.push(...buildUserSyncs(resp.body.syncUrls.image, 'image'));
       }
     });
 
