@@ -334,7 +334,7 @@ describe('microadBidAdapter', () => {
             uids: [{ id: 'novatiq-sample', atype: 1 }]
           },
           {
-            source: 'dac.co.jp',
+            source: 'impact-ad.jp',
             uids: [{ id: 'dac-sample', atype: 1 }]
           },
           {
