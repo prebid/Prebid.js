@@ -107,6 +107,7 @@ export const spec = {
     payload.site = {};
     payload.site.page = pageUrl;
     payload.site.referrer = _extractTopWindowReferrerFromBidderRequest(bidderRequest);
+    // TODO: does it make sense to fall back to window.location for the domain?
     payload.site.hostname = bidderRequest.refererInfo?.domain || parseDomain(pageUrl);
 
     // Apply GDPR parameters to request.
@@ -259,23 +260,25 @@ function _getBiggestSize(sizes) {
 }
 
 /**
- * Extracts the page url from given bid request
+ * Extracts the page url from given bid request or use the (top) window location as fallback
  *
  * @param {*} bidderRequest
  * @returns {string}
  */
 function _extractTopWindowUrlFromBidderRequest(bidderRequest) {
-  return bidderRequest?.refererInfo?.page || '';
+  // TODO: does it make sense to fall back to window.location?
+  return bidderRequest?.refererInfo?.page || window.location.href;
 }
 
 /**
- * Extracts the referrer from given bid request
+ * Extracts the referrer from given bid request or use the (top) document referrer as fallback
  *
  * @param {*} bidderRequest
  * @returns {string}
  */
 function _extractTopWindowReferrerFromBidderRequest(bidderRequest) {
-  return bidderRequest?.refererInfo?.ref || '';
+  // TODO: does it make sense to fall back to window.document.referrer?
+  return bidderRequest?.refererInfo?.ref || window.document.referrer;
 }
 
 /**

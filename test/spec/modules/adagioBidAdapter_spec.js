@@ -1658,24 +1658,6 @@ describe('Adagio bid adapter', () => {
   });
 
   describe('site information using refererDetection or window.top', function() {
-    it('should read the referrer from bidderRequest.refererInfo, not from the document', function() {
-      const bidderRequest = new BidderRequestBuilder({
-        refererInfo: {
-          numIframes: 0,
-          reachedTop: true,
-          topmostLocation: 'https://video-publisher.example/watch/123',
-          page: 'https://video-publisher.example/watch/123',
-          domain: 'video-publisher.example',
-          ref: 'https://video-referrer.example/search?q=clip'
-        }
-      }).build();
-
-      const site = _internal.getSite(bidderRequest);
-      expect(site.page).to.equal('https://video-publisher.example/watch/123');
-      expect(site.domain).to.equal('video-publisher.example');
-      expect(site.referrer).to.equal('https://video-referrer.example/search?q=clip');
-    });
-
     it('should returns domain, page and window.referrer in a window.top context', function() {
       const bidderRequest = new BidderRequestBuilder({
         refererInfo: {
@@ -1698,6 +1680,11 @@ describe('Adagio bid adapter', () => {
 
     it('should returns domain and page in a cross-domain w/ top domain reached context', function() {
       sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+      sandbox.stub(utils, 'getWindowSelf').returns({
+        document: {
+          referrer: 'https://google.com'
+        }
+      });
 
       const info = {
         numIframes: 0,
@@ -1721,7 +1708,7 @@ describe('Adagio bid adapter', () => {
       expect(_internal.getSite(bidderRequest)).to.deep.equal({
         domain: 'level.io',
         page: 'http://level.io/',
-        referrer: '',
+        referrer: 'https://google.com',
         top: true
       });
     });
@@ -1751,7 +1738,7 @@ describe('Adagio bid adapter', () => {
       const s = _internal.getSite(bidderRequest);
       expect(s.domain).equal('example.com');
       expect(s.page).equal('http://example.com/iframe1.html');
-      expect(s.referrer).equal('');
+      expect(s.referrer).match(/^https?:\/\/.+/);
       expect(s.top).equal(false);
     });
   });

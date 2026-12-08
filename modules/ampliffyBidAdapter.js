@@ -1,5 +1,5 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { logError, logInfo, triggerPixel } from '../src/utils.js';
+import { logError, logInfo, triggerPixel, getWindowTop } from '../src/utils.js';
 
 const BIDDER_CODE = 'ampliffy';
 const DEFAULT_ENDPOINT = 'bidder.ampliffy.com';
@@ -42,8 +42,6 @@ function manageConsentArguments(bidderRequest) {
 }
 
 function buildRequests(validBidRequests, bidderRequest) {
-  const pageUrl = bidderRequest?.refererInfo?.page;
-  setCurrentURL(pageUrl);
   const bidRequests = [];
   for (const bidRequest of validBidRequests) {
     for (const sizes of bidRequest.sizes) {
@@ -58,7 +56,6 @@ function buildRequests(validBidRequests, bidderRequest) {
         url: serverURL,
         data: extraParams,
         bidRequest,
-        pageUrl,
       });
     }
     logInfo(LOG_PREFIX + 'Building request from: ' + bidderRequest.url + ': ' + JSON.stringify(bidRequests), bidRequest.adUnitCode);
@@ -90,10 +87,11 @@ export function paramsToQueryString(params) {
 }
 const getCacheBuster = () => Math.floor(Math.random() * (9999999999 - 1000000000));
 
-// Page URL of the current auction, set from bidderRequest.refererInfo in buildRequests
+// For testing purposes
 let currentUrl = null;
 export function getCurrentURL() {
-  return currentUrl || '';
+  if (!currentUrl) currentUrl = getWindowTop().location.href;
+  return currentUrl;
 }
 export function setCurrentURL(url) {
   currentUrl = url;
@@ -134,8 +132,6 @@ function interpretResponse(serverResponse, bidRequest) {
   };
   const xmlStr = serverResponse.body;
   const xml = new window.DOMParser().parseFromString(xmlStr, 'text/xml');
-  // parseXML reads the page URL of the auction this response belongs to
-  setCurrentURL(bidRequest.pageUrl);
   const xmlData = parseXML(xml, bidResponse);
   logInfo(LOG_PREFIX + 'Response from: ' + bidRequest.url + ': ' + JSON.stringify(xmlData), bidRequest.bidRequest.adUnitCode);
   if (xmlData.cpm < 0 || !xmlData.creativeURL || !xmlData.bidUp) {

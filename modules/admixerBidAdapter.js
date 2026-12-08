@@ -1,4 +1,4 @@
-import { isStr, logError, isFn } from '../src/utils.js';
+import { isStr, logError, isFn, getParentWindow, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
@@ -42,10 +42,20 @@ export const spec = {
     // convert Native ORTB definition to old-style prebid native definition
     validRequest = convertOrtbRequestToProprietaryNative(validRequest);
 
+    let w;
+    let docRef;
+    do {
+      w = w ? getParentWindow(w) : window;
+      try {
+        docRef = w.document.referrer;
+      } catch (e) {
+        break;
+      }
+    } while (w !== getWindowTop());
     const payload = {
       imps: [],
       ortb2: bidderRequest.ortb2,
-      docReferrer: bidderRequest.refererInfo?.ref || ''
+      docReferrer: docRef
     };
     let endpointUrl;
     if (bidderRequest) {

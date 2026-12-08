@@ -4,6 +4,7 @@ import {
   cleanObj,
   deepClone,
   generateUUID,
+  getWindowSelf,
   isArray,
   isFn,
   isNumber,
@@ -73,7 +74,7 @@ function getSite(bidderRequest) {
   return {
     domain: parseDomain(refererInfo.topmostLocation) || '',
     page: refererInfo.topmostLocation || '',
-    referrer: refererInfo.ref || '',
+    referrer: refererInfo.ref || getWindowSelf().document.referrer || '',
     top: refererInfo.reachedTop
   };
 };
