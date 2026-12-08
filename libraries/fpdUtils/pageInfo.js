@@ -1,11 +1,13 @@
+import { getWindowTop } from '../../src/utils.js';
 /**
  * get page title
  * @returns {string}
  */
 export function getPageTitle(win = window) {
   try {
-    const ogTitle = win.top.document.querySelector('meta[property="og:title"]');
-    return win.top.document.title || (ogTitle && ogTitle.content) || '';
+    const topWindow = getWindowTop(win);
+    const ogTitle = topWindow.document.querySelector('meta[property="og:title"]');
+    return topWindow.document.title || (ogTitle && ogTitle.content) || '';
   } catch (e) {
     const ogTitle = document.querySelector('meta[property="og:title"]');
     return document.title || (ogTitle && ogTitle.content) || '';
@@ -20,8 +22,9 @@ export function getPageDescription(win = window) {
   let element;
 
   try {
-    element = win.top.document.querySelector('meta[name="description"]') ||
-      win.top.document.querySelector('meta[property="og:description"]');
+    const topWindow = getWindowTop(win);
+    element = topWindow.document.querySelector('meta[name="description"]') ||
+      topWindow.document.querySelector('meta[property="og:description"]');
   } catch (e) {
     element = document.querySelector('meta[name="description"]') ||
       document.querySelector('meta[property="og:description"]');
@@ -38,7 +41,7 @@ export function getPageKeywords(win = window) {
   let element;
 
   try {
-    element = win.top.document.querySelector('meta[name="keywords"]');
+    element = getWindowTop(win).document.querySelector('meta[name="keywords"]');
   } catch (e) {
     element = document.querySelector('meta[name="keywords"]');
   }

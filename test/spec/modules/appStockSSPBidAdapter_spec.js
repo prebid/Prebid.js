@@ -149,6 +149,14 @@ describe('AppStockSSPBidAdapter', function () {
       expect(serverRequest.url).to.equal('https://ortb-apac.al-ad.com/pbjs');
     });
 
+    [undefined, 'us-west', ''].forEach(region => {
+      it(`Falls back to the EAST URL when region is ${JSON.stringify(region)}`, function () {
+        bids[0].params.region = region;
+        serverRequest = spec.buildRequests(bids, bidderRequest);
+        expect(serverRequest.url).to.equal('https://lb.al-ad.com/pbjs');
+      });
+    });
+
     it('Returns general data valid', function () {
       const data = serverRequest.data;
       expect(data).to.be.an('object');
