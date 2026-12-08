@@ -239,6 +239,13 @@ export function detectReferer(win) {
       page = `${page}${location.substring(location.indexOf('?'))}`;
     }
 
+    let frameLocation: string;
+    let frameRef: string;
+    try {
+      frameLocation = win.location.href;
+      frameRef = win.document.referrer;
+    } catch (e) {}
+
     return {
       /**
        * True if the top window is accessible.
@@ -277,6 +284,22 @@ export function detectReferer(win) {
        * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions)
        */
       ref: ref || null,
+      /**
+       * the location of the window Prebid runs in (`window.location.href`). Unlike `page`, this is the
+       * iframe's own URL when Prebid runs in an iframe, and does not reflect the `pageUrl` setting.
+       */
+      frameLocation: frameLocation || null,
+      /**
+       * the referrer of the window Prebid runs in (`document.referrer`), or null if empty. Unlike `ref`,
+       * this is usually the embedding page's URL when Prebid runs in an iframe.
+       */
+      frameRef: frameRef || null,
+      /**
+       * true when the publisher limited the page URL for this request (see the `videoPageUrl` setting):
+       * the URLs in this object have been replaced with the site's home page and the referrers removed.
+       * Adapters should not try to recover the page URL in other ways when this is set.
+       */
+      pageUrlReduced: false,
       // TODO: the "legacy" refererInfo object is provided here, for now, to accommodate
       // adapters that decided to just send it verbatim to their backend.
       legacy: {

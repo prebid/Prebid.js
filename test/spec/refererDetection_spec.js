@@ -400,6 +400,27 @@ describe('Referer detection', () => {
       });
     });
   });
+
+  describe('frameLocation and frameRef', () => {
+    Object.entries({
+      'on the top window': [['https://example.com/some/page'], 'https://example.com/some/page', 'https://othersite.com/'],
+      'in a friendly iframe': [['https://example.com/some/page', 'https://example.com/other/page'], 'https://example.com/other/page', 'https://example.com/some/page'],
+      'in a cross-origin iframe': [['https://example.com/some/page', 'https://safe.frame/ad?x=1'], 'https://safe.frame/ad?x=1', 'https://example.com/some/page'],
+    }).forEach(([t, [urls, frameLocation, frameRef]]) => {
+      it(`should be the own window's location and referrer ${t}`, () => {
+        config.setConfig({ pageUrl: 'https://configured.example/page' });
+        const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
+        expect(result.frameLocation).to.equal(frameLocation);
+        expect(result.frameRef).to.equal(frameRef);
+        expect(result.pageUrlReduced).to.be.false;
+      });
+    });
+
+    it('should be null when the referrer is empty', () => {
+      const result = detectReferer(buildWindowTree(['https://example.com/some/page'], ''))();
+      expect(result.frameRef).to.be.null;
+    });
+  });
 });
 
 describe('ensureProtocol', () => {

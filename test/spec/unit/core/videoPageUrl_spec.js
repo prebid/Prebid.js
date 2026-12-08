@@ -46,6 +46,9 @@ describe('videoPageUrl', () => {
       page: 'https://example.com/canonical-story?id=1',
       domain: 'example.com',
       ref: 'https://search.example/?q=story',
+      frameLocation: 'https://frame.example/ad?slot=1',
+      frameRef: 'https://example.com/story',
+      pageUrlReduced: false,
       legacy: {
         reachedTop: true,
         isAmp: false,
@@ -70,6 +73,9 @@ describe('videoPageUrl', () => {
         page: home,
         domain: 'example.com',
         ref: null,
+        frameLocation: home,
+        frameRef: null,
+        pageUrlReduced: true,
         legacy: {
           reachedTop: true,
           isAmp: false,

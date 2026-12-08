@@ -94,6 +94,9 @@ export function reduceRefererInfo(refererInfo: RefererInfo): RefererInfo {
     location: toHome(refererInfo.location),
     canonicalUrl: toHome(refererInfo.canonicalUrl),
     ref: null,
+    frameLocation: toHome(refererInfo.frameLocation),
+    frameRef: null,
+    pageUrlReduced: true,
     stack,
     legacy: {
       ...refererInfo.legacy,
