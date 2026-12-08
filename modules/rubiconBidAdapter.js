@@ -639,7 +639,7 @@ export const spec = {
   serializeSupplyChainNodes: function (nodes) {
     const nodePropOrder = ['asi', 'sid', 'hp', 'rid', 'name', 'domain'];
     return nodes.map(node => {
-      return nodePropOrder.map(prop => encodeURIComponent(node[prop] || '')).join(',');
+      return nodePropOrder.map(prop => encodeURIComponent(node[prop] ?? '')).join(',');
     }).join('!');
   },
 

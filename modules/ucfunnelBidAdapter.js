@@ -203,7 +203,7 @@ function getSupplyChain(schain) {
       supplyChain += ',';
       supplyChain += (schain.nodes[i].sid) ? encodeURIComponent(schain.nodes[i].sid) : '';
       supplyChain += ',';
-      supplyChain += (schain.nodes[i].hp) ? encodeURIComponent(schain.nodes[i].hp) : '';
+      supplyChain += encodeURIComponent(schain.nodes[i].hp ?? '');
       supplyChain += ',';
       supplyChain += (schain.nodes[i].rid) ? encodeURIComponent(schain.nodes[i].rid) : '';
       supplyChain += ',';

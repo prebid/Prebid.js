@@ -35,6 +35,8 @@ import {
   ACTIVITY_REPORT_ANALYTICS
 } from '../../../../src/activities/activities.js';
 import { reset as resetAdUnitCounters } from '../../../../src/adUnits.js';
+import { downgradeSchain } from '../../../../src/fpd/schain.js';
+import { getSchain10, getSchain11 } from 'test/fixtures/schain.js';
 import {
   EVENT_TYPE_IMPRESSION,
   EVENT_TYPE_WIN,
@@ -2309,6 +2311,94 @@ describe('adapterManager tests', function () {
         expect(requests.appnexus.ortb2.source.ext.schain).to.eql(schain('appnexus'));
         expect(requests.rubicon.ortb2.source.ext.schain).to.eql(schain('global'));
         requests.appnexus.bids.forEach((bid) => expect(bid.ortb2.source.ext.schain).to.eql(schain('appnexus')));
+      });
+    });
+
+    describe('schainVersion', () => {
+      let appnexusAdapter;
+      beforeEach(() => {
+        appnexusAdapter = adapterManager.bidderRegistry.appnexus;
+      });
+      afterEach(() => {
+        if (appnexusAdapter === undefined) {
+          delete adapterManager.bidderRegistry.appnexus;
+        } else {
+          adapterManager.bidderRegistry.appnexus = appnexusAdapter;
+        }
+        config.resetConfig();
+      });
+
+      function requestsWithSchain(schain = getSchain11()) {
+        return Object.fromEntries(
+          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], {
+            global: { source: { ext: { schain } } }
+          }).map((r) => [r.bidderCode, r])
+        );
+      }
+
+      function setAppnexusSpec(spec) {
+        adapterManager.bidderRegistry.appnexus = { ...appnexusAdapter, getSpec: () => spec };
+      }
+
+      it('should pass SupplyChain 1.1 through by default', () => {
+        const requests = requestsWithSchain();
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql(getSchain11());
+        expect(requests.rubicon.ortb2.source.ext.schain).to.eql(getSchain11());
+      });
+
+      it('should downgrade to 1.0 for bidders configured with schainVersion: 1.0', () => {
+        config.setBidderConfig({ bidders: ['appnexus'], config: { schainVersion: '1.0' } });
+        const requests = requestsWithSchain();
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql(downgradeSchain(getSchain11()));
+        requests.appnexus.bids.forEach(bid => expect(bid.ortb2.source.ext.schain.ver).to.eql('1.0'));
+        expect(requests.rubicon.ortb2.source.ext.schain).to.eql(getSchain11());
+      });
+
+      it('should downgrade for bidders whose adapter declares schainVersion: 1.0', () => {
+        setAppnexusSpec({ code: 'appnexus', schainVersion: '1.0' });
+        const requests = requestsWithSchain();
+        expect(requests.appnexus.ortb2.source.ext.schain.ver).to.eql('1.0');
+      });
+
+      it('should let bidder config override the adapter schainVersion', () => {
+        setAppnexusSpec({ code: 'appnexus', schainVersion: '1.0' });
+        config.setBidderConfig({ bidders: ['appnexus'], config: { schainVersion: '1.1' } });
+        const requests = requestsWithSchain();
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql(getSchain11());
+      });
+
+      it('should warn when a downgrade changes the schain', () => {
+        sandbox.stub(utils, 'logWarn');
+        config.setBidderConfig({ bidders: ['appnexus'], config: { schainVersion: '1.0' } });
+        requestsWithSchain();
+        sinon.assert.calledWithMatch(utils.logWarn, /appnexus.*2 node\(s\) with hp: 0 removed/);
+      });
+
+      it('should not change or warn about a 1.0 schain', () => {
+        sandbox.stub(utils, 'logWarn');
+        config.setBidderConfig({ bidders: ['appnexus'], config: { schainVersion: '1.0' } });
+        const requests = requestsWithSchain(getSchain10());
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql(getSchain10());
+        sinon.assert.neverCalledWithMatch(utils.logWarn, /SupplyChain 1.0/);
+      });
+
+      it('should mark a chain that uses 1.1 features as ver 1.1', () => {
+        const requests = requestsWithSchain({ ...getSchain11(), ver: '1.0' });
+        expect(requests.rubicon.ortb2.source.ext.schain).to.eql(getSchain11());
+      });
+
+      it('should not downgrade for bidders called through Prebid Server', () => {
+        config.setConfig({
+          s2sConfig: {
+            enabled: true,
+            adapter: 'rubicon',
+            bidders: ['appnexus']
+          }
+        });
+        config.setBidderConfig({ bidders: ['appnexus'], config: { schainVersion: '1.0' } });
+        const requests = requestsWithSchain();
+        expect(requests.appnexus.src).to.eql('s2s');
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql(getSchain11());
       });
     });
 
