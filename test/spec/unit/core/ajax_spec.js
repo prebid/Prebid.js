@@ -460,6 +460,15 @@ describe('ajax', () => {
           });
         });
 
+        it('should send a decodable FormData body when an explicit keepalive false overrides it', async () => {
+          const body = new FormData();
+          body.append('field', 'value');
+          fetcherFactory(null)(new Request(EXAMPLE_URL, { keepalive: true }), { method: 'POST', body, keepalive: false });
+          const sent = await request.promise;
+          expect(sent.keepalive).to.be.false;
+          expect((await sent.formData()).get('field')).to.equal('value');
+        });
+
         it('should retain keepalive at the size limit after credentials are removed', async () => {
           const body = 'x'.repeat(65536);
           fetcherFactory(null)(new Request(EXAMPLE_URL, {

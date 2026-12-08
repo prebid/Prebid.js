@@ -175,7 +175,11 @@ function fetcherFactoryImpl(context, timeout = 3000, { request, done }: any = {}
         credentials: 'same-origin'
       });
     }
-    const sendWithoutKeepalive = (body = options?.body) => {
+    // Reuse the caller's body only when it is a string. Other bodies are buffered from `request`:
+    // serializing e.g. FormData again would generate a new multipart boundary that no longer matches
+    // the Content-Type header copied from `request`.
+    const stringBody = typeof options?.body === 'string' ? options.body : undefined;
+    const sendWithoutKeepalive = (body: Blob | string = stringBody) => {
       if (!request.keepalive) return dep.fetch(request);
       // Firefox may not expose Request.body even when blob() can read a payload.
       // Only GET and HEAD are guaranteed not to have a body.
@@ -202,7 +206,7 @@ function fetcherFactoryImpl(context, timeout = 3000, { request, done }: any = {}
     };
     let pm;
     if (keepalive) {
-      const send = (size: number, body = options?.body) => {
+      const send = (size: number, body?: Blob | string) => {
         if (size > KEEPALIVE_MAX_BODY_SIZE) {
           logWarn(`Ignoring keepalive: request body exceeds ${KEEPALIVE_MAX_BODY_SIZE} bytes`, request);
           return sendWithoutKeepalive(body);
