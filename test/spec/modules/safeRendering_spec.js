@@ -195,6 +195,8 @@ describe('safeRendering', () => {
       let parentDoc, cleanup;
       beforeEach(function () {
         try {
+          // These tests render outside Prebid's window on purpose, so they need the real parent (and clean up after)
+          // eslint-disable-next-line prebid/no-window-top
           parentDoc = window.parent !== window && window.parent.document;
         } catch (e) {
         }
