@@ -260,15 +260,17 @@ export function detectReferer(win) {
       topReadable = top.document != null;
       topTitle = top.document.title;
     } catch (e) {}
-    let w;
-    do {
-      w = w ? getParentWindow(w) : win;
+    // stop at `top`, at a window that is its own parent (the real top), or after maxNestedIframes levels
+    for (let w = win, levels = 0; w != null; levels++) {
       try {
         topmostFrameRef = w.document.referrer;
       } catch (e) {
         break;
       }
-    } while (w !== top);
+      const parent = getParentWindow(w);
+      if (w === top || parent === w || levels >= maxNestedIframes) break;
+      w = parent;
+    }
 
     return {
       /**

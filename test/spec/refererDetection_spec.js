@@ -429,6 +429,13 @@ describe('Referer detection', () => {
       });
     });
 
+    it('should stop walking up at a window that is its own parent, even if it is not the reported top', () => {
+      const win = { location: { href: 'https://example.com/page' }, document: { referrer: 'https://othersite.com/' }, top: { document: {}, location: {} } };
+      win.parent = win;
+      const result = detectReferer(win)();
+      expect(result.topmostFrameRef).to.equal('https://othersite.com/');
+    });
+
     it('should set frameBaseUrl and ampContextLocation from the own window', () => {
       const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad']);
       win.document.baseURI = 'https://example.com/base/';
