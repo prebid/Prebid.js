@@ -4,7 +4,7 @@ import {
   spec,
   getDefaultParams,
   mergeParams,
-  paramsToQueryString, setCurrentURL
+  paramsToQueryString, getCurrentURL
 } from 'modules/ampliffyBidAdapter.js';
 import { expect } from 'chai';
 import { BANNER, VIDEO } from 'src/mediaTypes';
@@ -312,6 +312,16 @@ describe('Ampliffy bid adapter Test', function () {
     it('Should return one or more bid requests', function () {
       expect(spec.buildRequests(validBidRequests, bidderRequest).length).to.be.greaterThan(0);
     });
+    it('Should read the page URL from bidderRequest.refererInfo', function () {
+      const requests = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        refererInfo: { ...bidderRequest.refererInfo, page: 'https://video-publisher.example/watch/123' }
+      });
+      expect(requests[0].data.url).to.equal('https://video-publisher.example/watch/123');
+      expect(requests[0].data.description_url).to.equal('https://video-publisher.example/watch/123');
+      expect(getCurrentURL()).to.equal('https://video-publisher.example/watch/123');
+      expect(requests[0].pageUrl).to.equal('https://video-publisher.example/watch/123');
+    });
   });
   describe('Interpret response', function () {
     // Set by markup under test, below, and read back from the global scope an
@@ -544,7 +554,7 @@ describe('Ampliffy bid adapter Test', function () {
       const serverResponse = {
         'body': xmlStr,
       };
-      setCurrentURL('https://www.sports.com');
+      bidRequest.pageUrl = 'https://www.sports.com';
       const bidResponses = spec.interpretResponse(serverResponse, bidRequest);
       expect(bidResponses.length).greaterThan(0);
       expect(bidResponses[0].mediaType).to.be.equal(BANNER);
@@ -554,7 +564,7 @@ describe('Ampliffy bid adapter Test', function () {
       const serverResponse = {
         'body': xmlStr,
       };
-      setCurrentURL('https://www.sports.com');
+      bidRequest.pageUrl = 'https://www.sports.com';
       bidRequest.bidRequest.mediaTypes = {
         video: {
           sizes: [
