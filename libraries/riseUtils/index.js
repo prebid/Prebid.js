@@ -336,7 +336,7 @@ export function buildBidResponse(adUnit) {
     height: adUnit.height,
     ttl: adUnit.ttl || DEFAULT_TTL,
     creativeId: adUnit.creativeId,
-    netRevenue: adUnit.netRevenue || true,
+    netRevenue: adUnit.netRevenue ?? true,
     nurl: adUnit.nurl,
     mediaType: adUnit.mediaType,
     meta: buildBidMeta(adUnit)

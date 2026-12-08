@@ -692,6 +692,13 @@ describe('riseAdapter', function () {
       expect(result[2]).to.deep.equal(expectedNativeResponse);
     });
 
+    it('should keep netRevenue false from the response, and default to true when it is missing', function () {
+      const bid = { cpm: 1, ad: '<div></div>', width: 300, height: 250, requestId: 'r1', creativeId: 'c1', mediaType: BANNER };
+      const result = spec.interpretResponse({ body: { bids: [{ ...bid, netRevenue: false }, bid] } });
+      expect(result[0].netRevenue).to.equal(false);
+      expect(result[1].netRevenue).to.equal(true);
+    });
+
     it('video type should have vastXml key', function () {
       const result = spec.interpretResponse({ body: response });
       expect(result[0].vastXml).to.equal(expectedVideoResponse.vastXml);
