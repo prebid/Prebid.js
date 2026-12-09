@@ -59,6 +59,11 @@ A cooperating browser / extension / third party can declare restrictions directl
 detection funnels through the same registry so every source produces the same shape. The emitted
 `adrender.scope` is `"full"` if any registered or detected restriction is full, otherwise `"partial"`.
 
+Restrictions registered through `pbjs.registerAdRestrictions` can be registered at any time, including
+before `setConfig` (for example from an extension content script at `document_start`), and persist
+across config loads. On each config load the module discards only its own detection result and the
+restriction that detection recorded, then detects again.
+
 ## Integration
 
 ```

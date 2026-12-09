@@ -103,6 +103,65 @@ describe('adRenderBlock RTD provider', () => {
     });
   });
 
+  describe('config reload (init)', () => {
+    // Simulates a cosmetic filter list hiding the bait in the live document, so the module's own
+    // detection trips deterministically.
+    let filter;
+    function blockBait() {
+      filter = document.createElement('style');
+      filter.textContent = '.adsbox { display: none !important; }';
+      document.head.appendChild(filter);
+    }
+    function unblockBait() {
+      filter?.parentNode?.removeChild(filter);
+      filter = undefined;
+    }
+    afterEach(unblockBait);
+
+    const domOnly = { params: { methods: ['dom'] } };
+    function runAuction(config) {
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }] };
+      alterBidRequests(reqBids, () => {}, config);
+      return reqBids.ortb2Fragments.global.device?.ext?.adrender;
+    }
+
+    it('keeps a restriction registered before init / setConfig', () => {
+      registerAdRestrictions({ type: 'extension', scope: 'partial', blocked: ['example.com'] });
+      adRenderBlockSubmodule.init();
+      expect(getAdRestrictions()).to.deep.equal([{ type: 'extension', scope: 'partial', blocked: ['example.com'] }]);
+      expect(runAuction({ params: { methods: [] } })).to.deep.equal({ blocked: true, scope: 'partial', signals: [] });
+    });
+
+    it('clears and re-runs detection on a second config load, keeping registered restrictions', () => {
+      registerAdRestrictions({ type: 'browser', scope: 'partial' });
+      adRenderBlockSubmodule.init();
+      blockBait();
+      expect(runAuction(domOnly)).to.deep.equal({ blocked: true, scope: 'full', signals: ['dom'] });
+      expect(getAdRestrictions()).to.have.length(2);
+
+      unblockBait();
+      adRenderBlockSubmodule.init();
+      expect(getAdRestrictions()).to.deep.equal([{ type: 'browser', scope: 'partial' }]);
+      // detection re-ran against the now-unblocked page: only the registered partial remains
+      expect(runAuction(domOnly)).to.deep.equal({ blocked: true, scope: 'partial', signals: [] });
+      expect(getAdRestrictions()).to.have.length(1);
+    });
+
+    it('combines scope across registered and detected restrictions', () => {
+      registerAdRestrictions({ type: 'browser', scope: 'partial' });
+      adRenderBlockSubmodule.init();
+      blockBait();
+      // detected full + registered partial -> full
+      expect(runAuction(domOnly).scope).to.equal('full');
+
+      unblockBait();
+      adRenderBlockSubmodule.init();
+      registerAdRestrictions({ type: 'extension', scope: 'full' });
+      // registered full + nothing detected -> full
+      expect(runAuction(domOnly)).to.deep.equal({ blocked: true, scope: 'full', signals: [] });
+    });
+  });
+
   describe('alterBidRequests', () => {
     // methods:[] skips the live-document probes so these assertions are deterministic; the probe
     // logic itself is covered above with injected documents.

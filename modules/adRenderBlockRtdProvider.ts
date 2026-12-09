@@ -94,30 +94,50 @@ export const BAIT_CLASSES: string[] = [
   'text_ads', 'text-ads', 'text-ad-links', 'ad-banner', 'adsbox', 'ad-sponsor'
 ];
 
-const restrictionsRegistry: AdRestrictions[] = [];
+/** Who put an entry in the registry: the module's own probes, or an external caller. */
+type RestrictionSource = 'detected' | 'registered';
+
+const restrictionsRegistry: Array<{ source: RestrictionSource; restrictions: AdRestrictions }> = [];
 let detectionResult: DetectionResult | undefined;
 
-/**
- * Public, self-notify API (issue #10126 item 3): lets a cooperating browser, extension, or any other
- * party declare that ads are restricted in this environment. The module's own detection also funnels
- * through here so every source produces the same shape.
- * @return the new size of the registry, or undefined if the input was rejected
- */
-export function registerAdRestrictions(restrictions: AdRestrictions): number | undefined {
+function addRestrictions(restrictions: AdRestrictions, source: RestrictionSource): number | undefined {
   if (!isPlainObject(restrictions) || typeof restrictions.type !== 'string' || typeof restrictions.scope !== 'string') {
     logWarn(`${MODULE_NAME}: ignoring invalid ad restrictions`, restrictions);
     return;
   }
-  restrictionsRegistry.push(restrictions);
+  restrictionsRegistry.push({ source, restrictions });
   return restrictionsRegistry.length;
 }
 
-/** @return a copy of all registered restrictions */
-export function getAdRestrictions(): AdRestrictions[] {
-  return restrictionsRegistry.slice();
+/**
+ * Public, self-notify API (issue #10126 item 3): lets a cooperating browser, extension, or any other
+ * party declare that ads are restricted in this environment. The module's own detection also funnels
+ * into the same registry so every source produces the same shape. Restrictions registered here
+ * survive config reloads (they may be registered before `setConfig`, e.g. from a content script at
+ * document_start); only the module's own detection is reset and re-run.
+ * @return the new size of the registry, or undefined if the input was rejected
+ */
+export function registerAdRestrictions(restrictions: AdRestrictions): number | undefined {
+  return addRestrictions(restrictions, 'registered');
 }
 
-/** Test / page-reset helper: clears registered restrictions and the cached detection result. */
+/** @return a copy of all restrictions, both registered and detected */
+export function getAdRestrictions(): AdRestrictions[] {
+  return restrictionsRegistry.map(entry => entry.restrictions);
+}
+
+/**
+ * Clears what the module owns - the cached detection result and the restrictions its own detection
+ * recorded - so detection re-runs. Externally registered restrictions are kept.
+ */
+function resetDetection(): void {
+  for (let i = restrictionsRegistry.length - 1; i >= 0; i--) {
+    if (restrictionsRegistry[i].source === 'detected') restrictionsRegistry.splice(i, 1);
+  }
+  detectionResult = undefined;
+}
+
+/** Test / page-reset helper: clears all restrictions (registered and detected) and the cached detection result. */
 export function resetAdRenderBlockState(): void {
   restrictionsRegistry.length = 0;
   detectionResult = undefined;
@@ -196,8 +216,8 @@ export function detectAdRenderBlock(params: AdRenderBlockParams = {}, doc: Docum
 }
 
 function init(): boolean {
-  // Re-detect on each page / config load.
-  resetAdRenderBlockState();
+  // Re-detect on each config load, but keep restrictions registered through the public API.
+  resetDetection();
   return true;
 }
 
@@ -217,13 +237,13 @@ export function alterBidRequests(
     if (detectionResult === undefined) {
       detectionResult = detectAdRenderBlock(params);
       if (detectionResult.blocked) {
-        registerAdRestrictions({
+        addRestrictions({
           type: 'extension',
           scope: detectionResult.scope === 'full' ? 'full' : 'partial',
           blocked: [],
           allowed: [],
           signals: detectionResult.signals
-        });
+        }, 'detected');
       }
     }
 
