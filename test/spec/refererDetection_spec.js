@@ -612,6 +612,15 @@ describe('cacheWithLocation', () => {
       expect(fn.callCount).to.eql(2);
     });
 
+    it('should not cache when the base URL changes', () => {
+      win.document.baseURI = 'https://example.com/a/';
+      cached();
+      expect(cached()).to.eql(RESULT);
+      win.document.baseURI = 'https://example.com/b/';
+      expect(cached()).to.eql(RESULT);
+      expect(fn.callCount).to.eql(2);
+    });
+
     it('should not cache when the document title changes', () => {
       win.document.title = 'first';
       cached();

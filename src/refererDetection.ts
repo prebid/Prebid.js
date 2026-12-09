@@ -370,18 +370,20 @@ export function detectReferer(win) {
 
 // cache result of fn (= referer info) as long as:
 // - we are the top window
-// - canonical URL tag, window location and document title have not changed
+// - canonical URL tag, window location, document title and base URL have not changed
 export function cacheWithLocation(fn, win = window) {
   if (getWindowTop(win) !== win) return fn;
-  let canonical, href, title, value;
+  let canonical, href, title, base, value;
   return function () {
     const newCanonical = getCanonicalUrl(win.document);
     const newHref = win.location.href;
     const newTitle = win.document.title;
-    if (canonical !== newCanonical || newHref !== href || newTitle !== title) {
+    const newBase = win.document.baseURI;
+    if (canonical !== newCanonical || newHref !== href || newTitle !== title || newBase !== base) {
       canonical = newCanonical;
       href = newHref;
       title = newTitle;
+      base = newBase;
       value = fn();
     }
     return value;
