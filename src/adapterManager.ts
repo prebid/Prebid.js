@@ -604,7 +604,7 @@ const adapterManager = {
         // Prebid Server appends its own node first, so it is left to downgrade schain for the bidders it calls.
         if (s2sActivityParams == null) {
           merged = applySchainVersion(merged, getSchainVersion(bidderCode), (removed) => {
-            logWarn(`schain for bidder "${bidderCode}" was converted to SupplyChain 1.0 (${removed} node(s) with hp: 0 removed). Set schainVersion: '1.1' for this bidder if it accepts SupplyChain 1.1.`);
+            logWarn(`schain for bidder "${bidderCode}" was converted to SupplyChain 1.0${removed ? ` (${removed} node(s) with hp: 0 removed)` : ''}. Set schainVersion: '1.1' for this bidder if it accepts SupplyChain 1.1.`);
           });
         }
         const fpd = Object.freeze(redact.ortb2(merged));
