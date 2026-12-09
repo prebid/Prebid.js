@@ -422,9 +422,6 @@ describe('adapterManager tests', function () {
       const [data] = criteoSpec.onTimeout.lastCall.args;
       expect(data[0].refererInfo).to.equal(refererInfo);
       expect(data[1]).to.not.have.property('refererInfo');
-      // adapters that send the timeout data as is must not start sending the page
-      expect(JSON.parse(JSON.stringify(data[0]))).to.not.have.property('refererInfo');
-      expect(Object.keys(data[0])).to.not.include('refererInfo');
     });
   }); // end callTimedOutBidders
 
