@@ -324,7 +324,9 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         done();
         config.runWithBidder(spec.code, () => {
           events.emit(EVENTS.BIDDER_DONE, bidderRequest);
-          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent);
+          // a bidder-level `coppa` reaches the request (as `regs.coppa`), but not the global COPPA handler
+          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent,
+            coppaDataHandler.getCoppa() || bidderRequest.ortb2?.regs?.coppa === 1);
         });
       }
 
@@ -399,8 +401,8 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
     return false;
   }
 
-  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent) {
-    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent);
+  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent, coppa) {
+    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent, coppa);
   }
 
   function filterAndWarn(bid) {
@@ -624,13 +626,13 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   });
 }, 'processBidderRequests');
 
-export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent) {
+export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent, coppa: boolean = coppaDataHandler.getCoppa()) {
   const aliasSyncEnabled = config.getConfig('userSync.aliasSyncEnabled');
   if (spec.getUserSyncs && (aliasSyncEnabled || !adapterManager.aliasRegistry[spec.code])) {
     let syncs = spec.getUserSyncs({
       iframeEnabled: userSync.canBidderRegisterSync('iframe', spec.code),
       pixelEnabled: userSync.canBidderRegisterSync('image', spec.code),
-    }, responses, gdprConsent, uspConsent, gppConsent, coppaDataHandler.getCoppa());
+    }, responses, gdprConsent, uspConsent, gppConsent, coppa);
     if (syncs) {
       if (!Array.isArray(syncs)) {
         syncs = [syncs];

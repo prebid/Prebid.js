@@ -2148,7 +2148,25 @@ describe('Unit: Prebid Module', function () {
             await runAuction({});
             const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
             expect(bidder.bidderA).to.eql({ regs: { coppa: 1 }, ext: { prebid: { adServerCurrency: 'JPY' } } });
-            expect(bidder.bidderB).to.eql({ k2: 'v2', regs: { coppa: 0 } });
+            expect(bidder.bidderB).to.eql({ k2: 'v2' });
+          });
+
+          it('not letting a bidder-level coppa: false clear a global regs.coppa', async () => {
+            configObj.setConfig({ ortb2: { regs: { coppa: 1 } } });
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { coppa: false }
+            });
+            await runAuction({});
+            const { global, bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(global.regs.coppa).to.equal(1);
+            expect(bidder).to.not.have.property('bidderA');
+          });
+
+          it('mapping the global ad server currency into ortb2Fragments.global', async () => {
+            configObj.setConfig({ currency: { adServerCurrency: 'JPY' } });
+            await runAuction({});
+            expect(startAuctionStub.firstCall.args[0].ortb2Fragments.global.ext.prebid.adServerCurrency).to.equal('JPY');
           });
 
           it('keeping a bidder\'s own ortb2 over its mapped coppa and ad server currency', async () => {
