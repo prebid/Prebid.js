@@ -17,6 +17,7 @@
 import { submodule } from '../src/hook.js';
 import { createIframe, mergeDeep, logError, logWarn, logMessage, isPlainObject } from '../src/utils.js';
 import { getElementDimensions } from '../libraries/boundingClientRect/boundingClientRect.js';
+import { getElementStyle } from '../libraries/elementStyle/elementStyle.js';
 import type { RtdProviderSpec, RTDProviderConfig } from './rtdModule/spec.ts';
 import { addApiMethod, type StartAuctionOptions } from '../src/prebid.ts';
 
@@ -149,7 +150,8 @@ const PROBE_STYLE = 'position:absolute;left:-9999px;top:-9999px;width:1px;height
 function isHiddenOrCollapsed(el: HTMLElement): boolean {
   if (el.offsetParent === null) return true;
   const { width, height } = getElementDimensions(el);
-  return width === 0 || height === 0;
+  if (width === 0 || height === 0) return true;
+  return getElementStyle(el).visibility === 'hidden';
 }
 
 /**

@@ -24,11 +24,13 @@ function fakeDoc({ blocked }) {
     appendChild(el) { el.parentNode = body; created.push(el); },
     removeChild(el) { el.parentNode = null; }
   };
-  return {
+  const doc = {
     body,
     documentElement: body,
+    defaultView: { getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'absolute' }) },
     createElement() {
       return {
+        ownerDocument: doc,
         style: {},
         className: '',
         parentNode: null,
@@ -43,6 +45,7 @@ function fakeDoc({ blocked }) {
       return blocked ? null : (created[created.length - 1] || {});
     }
   };
+  return doc;
 }
 
 describe('adRenderBlock RTD provider', () => {
@@ -166,6 +169,19 @@ describe('adRenderBlock RTD provider', () => {
         collapse.parentNode.removeChild(collapse);
       }
       expect(detectWithBait()).to.equal(false);
+    });
+
+    it('detects probes hidden with visibility: hidden', () => {
+      const hide = addStyle('.adsbox, #ad_iframe { visibility: hidden !important; }');
+      try {
+        expect(isLayoutUsable()).to.equal(true);
+        expect(detectWithBait()).to.equal(true);
+        expect(detectWithIframe()).to.equal(true);
+      } finally {
+        hide.parentNode.removeChild(hide);
+      }
+      expect(detectWithBait()).to.equal(false);
+      expect(detectWithIframe()).to.equal(false);
     });
 
     it('does not run or cache detection while <body> is hidden', () => {
