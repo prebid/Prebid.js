@@ -8,39 +8,28 @@
     <title>RTD Module Test</title>
 
     <script>
-        (function () {
-            var saved;
-            try {
-                saved = JSON.parse(sessionStorage.getItem("neuwoRtdExampleSnippet"));
-            } catch (e) {
-                saved = null;
-            }
-            if (!saved) {
-                return;
-            }
-            var segtaxByVersion = { "1.0": 1, "2.0": 2, "2.1": 5, "2.2": 6, "3.0": 7, "3.1": 9 };
-            var segtax = segtaxByVersion[saved.iabContentTaxonomyVersion] || 6;
-            var iabVersions = [segtax, 4];
-            if (saved.enableOrtb25Fields && segtax !== 1) {
-                iabVersions.push(1);
-            }
-            var ratio = saved.enableEnrichmentShare
-                ? (typeof saved.enrichmentRatio === "number" ? saved.enrichmentRatio : 0.9)
-                : 1;
-            var group = Math.random() < ratio ? "enriched" : "baseline";
-            var api = saved.neuwoApiUrl + (saved.neuwoApiUrl.indexOf("?") < 0 ? "?" : "&") +
-                "token=" + saved.neuwoApiToken + "&iabVersions=" + iabVersions.join("&iabVersions=") +
-                "&_neuwo_prod=PrebidModule&url=";
-            var page = saved.websiteToAnalyseUrl || location.href;
-            window.neuwoRtd = {
-                group: group,
-                data: group === "enriched"
-                    ? fetch(api + encodeURIComponent(page))
-                        .then(function (r) { return r.ok ? r.json() : null; })
-                        .catch(function () { return null; })
-                    : null
-            };
-        })();
+        var neuwoSnippetSettings;
+        try {
+            neuwoSnippetSettings = JSON.parse(sessionStorage.getItem("neuwoRtdExampleSnippet"));
+        } catch (e) {
+            neuwoSnippetSettings = null;
+        }
+        if (neuwoSnippetSettings) {
+(function (u, t) {
+  var w = window, p = w.location.href;
+  if (w.neuwoRtd) return;
+  try { p = w.top.location.href; } catch (e) {}
+  p = p.split("#")[0];
+  var o = { url: p, version: "4.0.0", data: null };
+  try {
+    var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
+    o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
+      .then(function (r) { return r.json(); })
+      .catch(function () { return null; });
+  } catch (e) {}
+  w.neuwoRtd = o;
+})(neuwoSnippetSettings.neuwoApiUrl, neuwoSnippetSettings.neuwoApiToken);
+        }
     </script>
     <script src="../../build/dev/prebid.js" async type="text/javascript"></script>
     <script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js"></script>
@@ -150,68 +139,9 @@
                 return;
             }
 
-            const inputWebsiteToAnalyseUrl = document.getElementById("website-to-analyse-url");
-            const websiteToAnalyseUrl = inputWebsiteToAnalyseUrl ? inputWebsiteToAnalyseUrl.value : undefined;
-
-            const inputIabContentTaxonomyVersion = document.getElementById("iab-content-taxonomy-version");
-            const iabContentTaxonomyVersion = inputIabContentTaxonomyVersion ? inputIabContentTaxonomyVersion.value : undefined;
-
-            // Cache Option
-            const inputEnableCache = document.getElementById("enable-cache");
-            const enableCache = inputEnableCache ? inputEnableCache.checked : undefined;
-
-            // OpenRTB 2.5 Category Fields Option
-            const inputEnableOrtb25Fields = document.getElementById("enable-ortb25-fields");
-            const enableOrtb25Fields = inputEnableOrtb25Fields ? inputEnableOrtb25Fields.checked : true;
-
-            // URL Stripping Options
-            const inputStripAllQueryParams = document.getElementById("strip-all-query-params");
-            const stripAllQueryParams = inputStripAllQueryParams ? inputStripAllQueryParams.checked : undefined;
-
-            const inputStripQueryParamsForDomains = document.getElementById("strip-query-params-for-domains");
-            const stripQueryParamsForDomainsValue = inputStripQueryParamsForDomains ? inputStripQueryParamsForDomains.value.trim() : "";
-            const stripQueryParamsForDomains = stripQueryParamsForDomainsValue ? stripQueryParamsForDomainsValue.split(",").map(d => d.trim()).filter(d => d) : undefined;
-
-            const inputStripQueryParams = document.getElementById("strip-query-params");
-            const stripQueryParamsValue = inputStripQueryParams ? inputStripQueryParams.value.trim() : "";
-            const stripQueryParams = stripQueryParamsValue ? stripQueryParamsValue.split(",").map(p => p.trim()).filter(p => p) : undefined;
-
-            const inputStripFragments = document.getElementById("strip-fragments");
-            const stripFragments = inputStripFragments ? inputStripFragments.checked : undefined;
-
-            // IAB Taxonomy Filtering Option
-            const inputEnableFiltering = document.getElementById("enable-iab-filtering");
-            const enableIabFiltering = inputEnableFiltering ? inputEnableFiltering.checked : false;
-
-            // Build iabTaxonomyFilters object only if filtering is enabled
-            const iabTaxonomyFilters = enableIabFiltering ? {
-                ContentTier1: { limit: 1, threshold: 0.1 },
-                ContentTier2: { limit: 2, threshold: 0.1 },
-                ContentTier3: { limit: 3, threshold: 0.15 },
-                AudienceTier3: { limit: 3, threshold: 0.2 },
-                AudienceTier4: { limit: 5, threshold: 0.2 },
-                AudienceTier5: { limit: 7, threshold: 0.3 },
-            } : undefined;
-
-            const inputEnableEnrichmentShare = document.getElementById("enable-enrichment-share");
-            const enableEnrichmentShare = inputEnableEnrichmentShare ? inputEnableEnrichmentShare.checked : false;
-            const inputEnrichmentRatio = document.getElementById("enrichment-ratio");
-            const enrichmentRatio = inputEnrichmentRatio && inputEnrichmentRatio.value !== ""
-                ? Number(inputEnrichmentRatio.value)
-                : undefined;
-            const enrichmentShareSettings = enableEnrichmentShare ? { enabled: true, enrichmentRatio } : undefined;
-
             const inputUsePageSnippet = document.getElementById("use-page-snippet");
             if (inputUsePageSnippet && inputUsePageSnippet.checked) {
-                const snippetSettings = JSON.stringify({
-                    neuwoApiUrl,
-                    neuwoApiToken,
-                    websiteToAnalyseUrl,
-                    iabContentTaxonomyVersion,
-                    enableOrtb25Fields,
-                    enableEnrichmentShare,
-                    enrichmentRatio,
-                });
+                const snippetSettings = JSON.stringify({ neuwoApiUrl, neuwoApiToken });
                 if (sessionStorage.getItem("neuwoRtdExampleSnippet") !== snippetSettings) {
                     sessionStorage.setItem("neuwoRtdExampleSnippet", snippetSettings);
                     location.reload();
@@ -233,16 +163,6 @@
                                 params: {
                                     neuwoApiUrl,
                                     neuwoApiToken,
-                                    websiteToAnalyseUrl,
-                                    iabContentTaxonomyVersion,
-                                    enableCache,
-                                    enableOrtb25Fields,
-                                    stripAllQueryParams,
-                                    stripQueryParamsForDomains,
-                                    stripQueryParams,
-                                    stripFragments,
-                                    iabTaxonomyFilters,
-                                    enrichmentShareSettings,
                                 }
                             }
                         ]
@@ -294,103 +214,26 @@
 
     <div>
         <h2>Neuwo Rtd Provider Configuration</h2>
-        <p>Add token and url to use for Neuwo extension configuration</p>
+        <p>Add the Neuwo Edge API endpoint and your token. The content taxonomy, OpenRTB 2.5 fields, filters, URL
+            cleaning and enrichment share of the token are managed on the Neuwo portal's Bid Enrichment page, not on this
+            page.</p>
         <div style="margin-bottom: 10px;">
-            <input type="text" placeholder="Neuwo Edge API Endpoint URL" id="neuwo-api-url" style="width: 400px;" />
+            <input type="text" placeholder="Neuwo Edge API Endpoint URL, ending in /edge/v2/iab" id="neuwo-api-url"
+                style="width: 400px;" />
         </div>
         <div style="margin-bottom: 10px;">
             <input type="text" placeholder="Neuwo API Token" id="neuwo-api-token" style="width: 400px;" />
         </div>
-        <div style="margin-bottom: 10px;">
-            <input type="text" placeholder="URL for website to analyse" id="website-to-analyse-url"
-                style="width: 400px;" />
-        </div>
-
-        <h3>IAB Content Taxonomy Options</h3>
-        <div style="margin-bottom: 10px;">
-            <input type="text" placeholder="IAB Content Taxonomy Version (default 3.0)"
-                id="iab-content-taxonomy-version" style="width: 400px;" />
-        </div>
-
-        <h3>Cache Options</h3>
-        <div style="margin-bottom: 10px;">
-            <label>
-                <input type="checkbox" id="enable-cache" checked />
-                Enable API response caching (default: enabled)
-            </label>
-        </div>
-
-        <h3>OpenRTB 2.5 Category Fields</h3>
-        <div style="margin-bottom: 10px;">
-            <label>
-                <input type="checkbox" id="enable-ortb25-fields" checked />
-                Enable OpenRTB 2.5 category fields (default: enabled)
-            </label>
-        </div>
-
-        <h3>URL Cleaning Options</h3>
-        <div style="margin-bottom: 5px;">
-            <label>
-                <input type="checkbox" id="strip-all-query-params" />
-                Strip all query parameters
-            </label>
-        </div>
-        <div style="margin-bottom: 5px;">
-            <input type="text"
-                placeholder="Strip query params for domains (comma-separated, e.g., example.com, test.com)"
-                id="strip-query-params-for-domains" style="width: 400px;" />
-        </div>
-        <div style="margin-bottom: 5px;">
-            <input type="text" placeholder="Strip specific query params (comma-separated, e.g., utm_source, fbclid)"
-                id="strip-query-params" style="width: 400px;" />
-        </div>
-        <div style="margin-bottom: 10px;">
-            <label>
-                <input type="checkbox" id="strip-fragments" />
-                Strip URL fragments (hash)
-            </label>
-        </div>
-
-        <h3>IAB Taxonomy Filtering Options</h3>
-        <div style="margin-bottom: 10px;">
-            <label>
-                <input type="checkbox" id="enable-iab-filtering" />
-                Enable IAB taxonomy filtering (limits categories by relevance and count per tier)
-            </label>
-            <div style="margin-left: 20px; margin-top: 5px; color: #666; font-size: 0.9em;">
-                When enabled, uses these hardcoded filters:<br/>
-                • ContentTier1: top 1 (≥10% relevance)<br/>
-                • ContentTier2: top 2 (≥10% relevance)<br/>
-                • ContentTier3: top 3 (≥15% relevance)<br/>
-                • AudienceTier3: top 3 (≥20% relevance)<br/>
-                • AudienceTier4: top 5 (≥20% relevance)<br/>
-                • AudienceTier5: top 7 (≥30% relevance)
-            </div>
-        </div>
-
-        <h3>Enrichment Share Options</h3>
-        <div style="margin-bottom: 10px;">
-            <label>
-                <input type="checkbox" id="enable-enrichment-share" />
-                Enable enrichment share (splits page loads into enriched and baseline groups)
-            </label>
-        </div>
-        <div style="margin-bottom: 10px;">
-            <input type="number" placeholder="Enrichment ratio (default 0.9)" id="enrichment-ratio" min="0" max="1"
-                step="0.05" style="width: 400px;" />
-        </div>
-        <p style="color: #666; font-size: 0.9em;">RTD settings apply once per page load: reload the page to change them.
-            Set the ratio to <code>1</code> or <code>0</code> to put every page load in one group.</p>
 
         <h3>Page Snippet</h3>
         <div style="margin-bottom: 10px;">
             <label>
                 <input type="checkbox" id="use-page-snippet" />
-                Use the page snippet (saves these settings for this tab and reloads)
+                Use the page snippet (saves the endpoint and token for this tab and reloads)
             </label>
         </div>
-        <p style="color: #666; font-size: 0.9em;">After the reload, click "Update" again to run the auction.
-            IAB filters are not applied to the snippet's request.</p>
+        <p style="color: #666; font-size: 0.9em;">After the reload, click "Update" again to run the auction. The module
+            adopts the answer the snippet already asked for.</p>
 
         <button onClick="onSettingsUpdate()">Update</button>
         <script>
@@ -406,11 +249,6 @@
                 }
                 document.getElementById("neuwo-api-url").value = saved.neuwoApiUrl;
                 document.getElementById("neuwo-api-token").value = saved.neuwoApiToken;
-                document.getElementById("website-to-analyse-url").value = saved.websiteToAnalyseUrl || "";
-                document.getElementById("iab-content-taxonomy-version").value = saved.iabContentTaxonomyVersion || "";
-                document.getElementById("enable-ortb25-fields").checked = saved.enableOrtb25Fields;
-                document.getElementById("enable-enrichment-share").checked = saved.enableEnrichmentShare;
-                document.getElementById("enrichment-ratio").value = saved.enrichmentRatio ?? "";
                 document.getElementById("use-page-snippet").checked = true;
             })();
         </script>
@@ -450,8 +288,8 @@
         <h2>Neuwo Data in Bid Request</h2>
         <p>The retrieved data from Neuwo API is injected into the bid request as OpenRTB (ORTB2)
             <code>site.content.data</code> and
-            <code>user.data</code>. Full bid request can be inspected in Developer Tools Console under
-            <code>INFO: NeuwoRTDModule injectIabCategories: post-injection bidsConfig</code>
+            <code>user.data</code>, and in the other fields the token's settings enable, in the enriched group only. The answer can be inspected in Developer Tools Console under
+            <code>NeuwoRTDModule callNeuwoApi(): Neuwo API answer:</code>
         </p>
         <h3>Neuwo Site Content Data</h3>
         <pre id="neuwo-site-data"
@@ -461,7 +299,7 @@
             style="background: #f4f4f4; padding: 10px; overflow-x: auto; max-height: 300px;">No data yet. Click "Update" to fetch data.</pre>
         <h3>Neuwo OpenRTB 2.5 Category Fields (IAB Content Taxonomy 1.0) Data</h3>
         <pre id="neuwo-ortb25-fields"
-            style="background: #f4f4f4; padding: 10px; overflow-x: auto; max-height: 300px;">No data yet. Click "Update" to fetch data (requires enableOrtb25Fields).</pre>
+            style="background: #f4f4f4; padding: 10px; overflow-x: auto; max-height: 300px;">No data yet. Click "Update" to fetch data (depends on the token's settings).</pre>
         <h3>Neuwo RTD Group (GAM targeting)</h3>
         <pre id="neuwo-rtd-group"
             style="background: #f4f4f4; padding: 10px; overflow-x: auto; max-height: 300px;">No data yet. Click "Update" to run an auction.</pre>
@@ -574,7 +412,7 @@ pbjs.onEvent("bidRequested", function(bidRequest) {
             const hasData = Object.values(ortb25Fields).some(val => val && val.length > 0);
             ortb25El.textContent = hasData
                 ? JSON.stringify(ortb25Fields, null, 2)
-                : "No OpenRTB 2.5 category fields found (requires enableOrtb25Fields=true).";
+                : "No OpenRTB 2.5 category fields found (depends on the token's settings).";
         }
     }
 
@@ -723,18 +561,7 @@ pbjs.onEvent("bidRequested", function(bidRequest) {
     function saveConfigToLocalStorage() {
         const config = {
             neuwoApiToken: document.getElementById("neuwo-api-token")?.value || "",
-            neuwoApiUrl: document.getElementById("neuwo-api-url")?.value || "",
-            websiteToAnalyseUrl: document.getElementById("website-to-analyse-url")?.value || "",
-            iabContentTaxonomyVersion: document.getElementById("iab-content-taxonomy-version")?.value || "",
-            enableCache: document.getElementById("enable-cache")?.checked !== false,
-            enableOrtb25Fields: document.getElementById("enable-ortb25-fields")?.checked !== false,
-            stripAllQueryParams: document.getElementById("strip-all-query-params")?.checked || false,
-            stripQueryParamsForDomains: document.getElementById("strip-query-params-for-domains")?.value || "",
-            stripQueryParams: document.getElementById("strip-query-params")?.value || "",
-            stripFragments: document.getElementById("strip-fragments")?.checked || false,
-            enableIabFiltering: document.getElementById("enable-iab-filtering")?.checked || false,
-            enableEnrichmentShare: document.getElementById("enable-enrichment-share")?.checked || false,
-            enrichmentRatio: document.getElementById("enrichment-ratio")?.value || ""
+            neuwoApiUrl: document.getElementById("neuwo-api-url")?.value || ""
         };
         localStorage.setItem("neuwoRtdConfig", JSON.stringify(config));
     }
@@ -745,70 +572,21 @@ pbjs.onEvent("bidRequested", function(bidRequest) {
 
         try {
             const config = JSON.parse(savedConfig);
-
-            // Restore text inputs
             if (config.neuwoApiToken) document.getElementById("neuwo-api-token").value = config.neuwoApiToken;
             if (config.neuwoApiUrl) document.getElementById("neuwo-api-url").value = config.neuwoApiUrl;
-            if (config.websiteToAnalyseUrl) document.getElementById("website-to-analyse-url").value = config.websiteToAnalyseUrl;
-            if (config.iabContentTaxonomyVersion) document.getElementById("iab-content-taxonomy-version").value = config.iabContentTaxonomyVersion;
-            if (config.stripQueryParamsForDomains) document.getElementById("strip-query-params-for-domains").value = config.stripQueryParamsForDomains;
-            if (config.stripQueryParams) document.getElementById("strip-query-params").value = config.stripQueryParams;
-            if (config.enrichmentRatio) document.getElementById("enrichment-ratio").value = config.enrichmentRatio;
-
-            // Restore checkboxes
-            document.getElementById("enable-cache").checked = config.enableCache !== false;
-            document.getElementById("enable-ortb25-fields").checked = config.enableOrtb25Fields !== false;
-            document.getElementById("strip-all-query-params").checked = config.stripAllQueryParams;
-            document.getElementById("strip-fragments").checked = config.stripFragments;
-            document.getElementById("enable-iab-filtering").checked = config.enableIabFiltering;
-            document.getElementById("enable-enrichment-share").checked = config.enableEnrichmentShare;
         } catch (e) {
             console.error("Error loading saved config:", e);
         }
     }
 
-    // Attach event listeners to save on input change
-    function attachInputListeners() {
-        const inputIds = [
-            "neuwo-api-token",
-            "neuwo-api-url",
-            "website-to-analyse-url",
-            "iab-content-taxonomy-version",
-            "strip-query-params-for-domains",
-            "strip-query-params",
-            "enrichment-ratio"
-        ];
-
-        const checkboxIds = [
-            "enable-cache",
-            "enable-ortb25-fields",
-            "strip-all-query-params",
-            "strip-fragments",
-            "enable-iab-filtering",
-            "enable-enrichment-share"
-        ];
-
-        // Save on text input change
-        inputIds.forEach(id => {
+    window.addEventListener("DOMContentLoaded", function () {
+        loadConfigFromLocalStorage();
+        ["neuwo-api-token", "neuwo-api-url"].forEach(id => {
             const element = document.getElementById(id);
             if (element) {
                 element.addEventListener("input", saveConfigToLocalStorage);
             }
         });
-
-        // Save on checkbox change
-        checkboxIds.forEach(id => {
-            const element = document.getElementById(id);
-            if (element) {
-                element.addEventListener("change", saveConfigToLocalStorage);
-            }
-        });
-    }
-
-    // Load config on page load
-    window.addEventListener("DOMContentLoaded", function () {
-        loadConfigFromLocalStorage();
-        attachInputListeners();
     });
 </script>
 
