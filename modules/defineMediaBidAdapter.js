@@ -132,9 +132,11 @@ export const spec = {
       }
       if (!ortbRequest.source.schain && !ortbRequest.source.ext?.schain) {
         ortbRequest.source.schain = {
+          ver: '1.0',
           complete: 1, // Indicates this is a complete supply chain
           nodes: [{
-            asi: params.supplierDomainName // Advertising system identifier
+            asi: params.supplierDomainName, // Advertising system identifier
+            hp: 1
           }]
         };
       }
