@@ -117,7 +117,7 @@ function getOpenRTBSiteObject(bidderRequest) {
   if (!domain) return null;
 
   return {
-    page: refererInfo ? refererInfo.page : window.location.href,
+    page: refererInfo ? refererInfo.page : '',
     domain: domain,
     name: domain,
     publisher: {
