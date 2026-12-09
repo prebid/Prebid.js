@@ -4,6 +4,7 @@ import { spec } from 'modules/omsBidAdapter';
 
 import * as winDimensions from 'src/utils/winDimensions.js';
 import * as adUnits from 'src/utils/adUnits';
+import { server } from 'test/mocks/xhr.js';
 
 const URL = 'https://rt.marphezis.com/hb';
 
@@ -775,6 +776,67 @@ describe('omsBidAdapter', function () {
       })).to.deep.equal([{
         type: 'iframe', url: `${userSyncUrlIframe}&gdpr=0&gdpr_consent=test&us_privacy=test&gpp=test&gpp_sid=`
       }]);
+    });
+  });
+
+  describe('onBidWon', function () {
+    it('should send only mediaType and publisherId', function () {
+      spec.onBidWon({
+        mediaType: 'banner',
+        cpm: 1.5,
+        ad: '<script>markup</script>',
+        adserverTargeting: { hb_pb: '1.50' },
+        params: [{ publisherId: 1234567, bidFloor: 0.01 }],
+      });
+
+      const request = server.requests[server.requests.length - 1];
+      expect(request.url).to.equal('https://rt.marphezis.com/prebid/bidwon');
+      expect(request.method).to.equal('POST');
+      expect(JSON.parse(request.requestBody)).to.deep.equal({
+        mediaType: 'banner',
+        params: [{ publisherId: 1234567 }],
+      });
+    });
+
+    it('should send empty params when the bid has none', function () {
+      spec.onBidWon({ mediaType: 'video' });
+
+      const request = server.requests[server.requests.length - 1];
+      expect(JSON.parse(request.requestBody)).to.deep.equal({ mediaType: 'video', params: [] });
+    });
+
+    it('should not send anything for a missing bid', function () {
+      const requestCount = server.requests.length;
+      spec.onBidWon(null);
+      spec.onBidWon(undefined);
+      expect(server.requests.length).to.equal(requestCount);
+    });
+  });
+
+  describe('onBidderError', function () {
+    it('should send only the error status and timeout flag', function () {
+      spec.onBidderError({
+        error: { status: 0, timedOut: true, reason: 'AbortError' },
+        bidderRequest: {
+          bids: bidRequests,
+          ortb2: { user: { ext: { eids: [{ source: 'x.com', uids: [{ id: 'id' }] }] } } },
+          gdprConsent: { consentString: 'consent', vendorData: {} },
+        },
+      });
+
+      const request = server.requests[server.requests.length - 1];
+      expect(request.url).to.equal('https://rt.marphezis.com/prebid/error');
+      expect(request.method).to.equal('POST');
+      expect(JSON.parse(request.requestBody)).to.deep.equal({
+        error: { status: 0, timedOut: true },
+      });
+    });
+
+    it('should not send anything without a bidderRequest', function () {
+      const requestCount = server.requests.length;
+      spec.onBidderError({ error: { status: 500 } });
+      spec.onBidderError(null);
+      expect(server.requests.length).to.equal(requestCount);
     });
   });
 });
