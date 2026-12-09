@@ -15,7 +15,7 @@
  * @module modules/adRenderBlockRtdProvider
  */
 import { submodule } from '../src/hook.js';
-import { mergeDeep, logError, logWarn, logMessage, isPlainObject } from '../src/utils.js';
+import { createIframe, mergeDeep, logError, logWarn, logMessage, isPlainObject } from '../src/utils.js';
 import type { RtdProviderSpec, RTDProviderConfig } from './rtdModule/spec.ts';
 import { addApiMethod, type StartAuctionOptions } from '../src/prebid.ts';
 
@@ -112,9 +112,9 @@ function addRestrictions(restrictions: AdRestrictions, source: RestrictionSource
 /**
  * Public, self-notify API (issue #10126 item 3): lets a cooperating browser, extension, or any other
  * party declare that ads are restricted in this environment. The module's own detection also funnels
- * into the same registry so every source produces the same shape. Restrictions registered here
- * survive config reloads (they may be registered before `setConfig`, e.g. from a content script at
- * document_start); only the module's own detection is reset and re-run.
+ * into the same registry so every source produces the same shape. Restrictions registered here may
+ * arrive before `setConfig` (e.g. from a content script at document_start) and survive the module's
+ * `init`, which only resets the module's own detection.
  * @return the new size of the registry, or undefined if the input was rejected
  */
 export function registerAdRestrictions(restrictions: AdRestrictions): number | undefined {
@@ -127,8 +127,8 @@ export function getAdRestrictions(): AdRestrictions[] {
 }
 
 /**
- * Clears what the module owns - the cached detection result and the restrictions its own detection
- * recorded - so detection re-runs. Externally registered restrictions are kept.
+ * Clears what the module owns - the cached detection result and the restriction its own detection
+ * recorded. Externally registered restrictions are kept.
  */
 function resetDetection(): void {
   for (let i = restrictionsRegistry.length - 1; i >= 0; i--) {
@@ -190,13 +190,21 @@ export function detectWithIframe(doc: Document = document): boolean {
     // nothing is blocked. Treat that as "not detected"; alterBidRequests defers detection instead.
     const root = doc.body;
     if (!root) return false;
-    frame = doc.createElement('iframe');
-    frame.setAttribute('name', 'google_ads_iframe_adrenderblock_probe');
-    frame.setAttribute('id', 'ad_iframe');
-    frame.setAttribute('width', '1');
-    frame.setAttribute('height', '1');
-    frame.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;border:0;';
-    frame.src = 'about:blank';
+    // Same factory Prebid uses for render frames, plus ad-pattern name/id and offscreen placement.
+    frame = createIframe(doc, {
+      name: 'google_ads_iframe_adrenderblock_probe',
+      id: 'ad_iframe',
+      width: '1',
+      height: '1',
+      src: 'about:blank'
+    }, {
+      position: 'absolute',
+      left: '-9999px',
+      top: '-9999px',
+      width: '1px',
+      height: '1px',
+      border: '0'
+    });
     root.appendChild(frame);
     // Blocked either by being hidden (null offsetParent) or detached from the DOM entirely.
     return frame.offsetParent === null || doc.getElementById('ad_iframe') == null;
@@ -220,7 +228,8 @@ export function detectAdRenderBlock(params: AdRenderBlockParams = {}, doc: Docum
 }
 
 function init(): boolean {
-  // Re-detect on each config load, but keep restrictions registered through the public API.
+  // The RTD core calls init once per page, on the first realTimeData config. Clear only
+  // module-owned state so restrictions registered earlier (before setConfig) are kept.
   resetDetection();
   return true;
 }

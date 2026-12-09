@@ -10,7 +10,10 @@ import {
   BAIT_CLASSES
 } from 'modules/adRenderBlockRtdProvider.js';
 import { expect } from 'chai';
+import sinon from 'sinon';
 import { getGlobal } from 'src/prebidGlobal.js';
+import { config } from 'src/config.js';
+import * as rtdModule from 'modules/rtdModule/index.js';
 
 // Headless / jsdom reports 0 for every layout property, so the DOM probes are exercised against an
 // injectable fake document whose "blocked" state we control.
@@ -103,7 +106,7 @@ describe('adRenderBlock RTD provider', () => {
     });
   });
 
-  describe('config reload (init)', () => {
+  describe('init and detection lifecycle', () => {
     // Simulates a cosmetic filter list hiding the bait in the live document, so the module's own
     // detection trips deterministically.
     let filter;
@@ -145,14 +148,31 @@ describe('adRenderBlock RTD provider', () => {
       expect(detectWithIframe(doc)).to.equal(false);
     });
 
-    it('keeps a restriction registered before init / setConfig', () => {
+    it('keeps a restriction registered before setConfig, through the RTD lifecycle', () => {
+      registerAdRestrictions({ type: 'extension', scope: 'partial', blocked: ['example.com'] });
+      const initSpy = sinon.spy(adRenderBlockSubmodule, 'init');
+      rtdModule.attachRealTimeDataProvider(adRenderBlockSubmodule);
+      try {
+        rtdModule.init(config);
+        config.setConfig({ realTimeData: { dataProviders: [{ name: 'adRenderBlock', params: { methods: [] } }] } });
+        expect(initSpy.called).to.equal(true);
+        expect(getAdRestrictions()).to.deep.equal([{ type: 'extension', scope: 'partial', blocked: ['example.com'] }]);
+        expect(runAuction({ params: { methods: [] } })).to.deep.equal({ blocked: true, scope: 'partial', signals: [] });
+      } finally {
+        initSpy.restore();
+        rtdModule.detachRealTimeDataProvider(adRenderBlockSubmodule);
+        config.resetConfig();
+      }
+    });
+
+    it('keeps a restriction registered before init', () => {
       registerAdRestrictions({ type: 'extension', scope: 'partial', blocked: ['example.com'] });
       adRenderBlockSubmodule.init();
       expect(getAdRestrictions()).to.deep.equal([{ type: 'extension', scope: 'partial', blocked: ['example.com'] }]);
       expect(runAuction({ params: { methods: [] } })).to.deep.equal({ blocked: true, scope: 'partial', signals: [] });
     });
 
-    it('clears and re-runs detection on a second config load, keeping registered restrictions', () => {
+    it('init clears only detection state, keeping registered restrictions', () => {
       registerAdRestrictions({ type: 'browser', scope: 'partial' });
       adRenderBlockSubmodule.init();
       blockBait();
