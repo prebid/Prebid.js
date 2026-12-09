@@ -37,7 +37,7 @@ export function downgradeSchain<T extends Partial<SupplyChain>>(schain: T): T | 
   if (!usesSchain11(schain)) {
     return schain;
   }
-  const nodes = (schain.nodes ?? []).filter(node => node?.hp !== 0);
+  const nodes = (Array.isArray(schain.nodes) ? schain.nodes : []).filter(node => node?.hp !== 0);
   if (nodes.length === 0) {
     return undefined;
   }
