@@ -213,6 +213,43 @@ describe('sirdataRtdProvider', function () {
       expect(reqBidsConfigObj.ortb2Fragments.bidder.ix.user.data[0].segment).to.eql(expectedSegments);
       expect(reqBidsConfigObj.ortb2Fragments.bidder.rubicon).to.be.undefined;
     });
+
+    it('sets the sd_rtd key-value on GPT slots, including the GPT curation segments', function () {
+      const originalGoogletag = window.googletag;
+      const targetingCalls = [];
+      const slot = { setConfig: (config) => targetingCalls.push(config) };
+      window.googletag = {
+        cmd: { push: (fn) => fn() },
+        pubads: () => ({ getSlots: () => [slot] })
+      };
+      try {
+        sirdataSubmodule.init({
+          params: {
+            partnerId: 1,
+            key: 1,
+            setGptKeyValues: true,
+            gptCurationId: 27449,
+            bidders: []
+          }
+        });
+        const adUnits = [{ bids: [{ bidder: 'appnexus' }] }];
+        const reqBidsConfigObj = { adUnits: adUnits, ortb2Fragments: { global: {} } };
+        const data = {
+          segments: [111111],
+          contextual_categories: { '333333': 100 },
+          shared_taxonomy: {
+            '27449': { segments: [444444], contextual_categories: { '666666': 100 } }
+          }
+        };
+
+        addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+        expect(targetingCalls).to.have.length(1);
+        expect(targetingCalls[0].targeting.sd_rtd).to.include.members(['111111', '333333', '444444', '666666']);
+      } finally {
+        window.googletag = originalGoogletag;
+      }
+    });
   });
 
   describe('Get Segments And Categories', function () {
