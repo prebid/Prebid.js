@@ -44,7 +44,7 @@ import {
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
 import { getRefererInfo } from '../../../../src/refererDetection.js';
-import { getHomePage } from '../../../../src/videoPageUrl.js';
+import { getHomePage, shouldReducePageUrl } from '../../../../src/videoPageUrl.js';
 
 var events = require('../../../../src/events.js');
 
@@ -2639,6 +2639,9 @@ describe('adapterManager tests', function () {
           url: 'https://example.com/videos/1',
           title: 'Story title',
           keywords: 'story',
+          id: 'video-1',
+          description: 'Story video',
+          data: [{ name: 'player.example', cids: ['video-1'] }],
           kwarray: ['story'],
           language: 'en'
         }
@@ -2743,6 +2746,17 @@ describe('adapterManager tests', function () {
           const reqs = requests([adUnit('video', VIDEO, ['rubicon'])]);
           expectReduced(reqs['rubicon:client']);
         });
+
+        it('removes the jwplayer RTD targeting, which carries the content id, from the bids of reduced requests', () => {
+          const units = mixedAdUnits();
+          units.forEach(unit => unit.bids.forEach(bid => {
+            bid.rtd = { jwplayer: { targeting: { segments: ['s1'], content: { id: 'jw_abc' } } }, other: { a: 1 } };
+          }));
+          const reqs = requests(units);
+          reqs['appnexus:client'].bids.forEach(bid => expect(bid.rtd).to.eql({ jwplayer: {}, other: { a: 1 } }));
+          expect(reqs['rubicon:client'].bids[0].rtd.jwplayer.targeting.content.id).to.equal('jw_abc');
+          expect(units[0].bids[0].rtd.jwplayer.targeting.content.id).to.equal('jw_abc');
+        });
       });
 
       describe('with scope "allVideoOnly"', () => {
@@ -2826,7 +2840,7 @@ describe('adapterManager tests', function () {
           const req = {
             bidderCode: 'appnexus',
             src: S2S.SRC,
-            refererInfo: { page: PAGE },
+            refererInfo: { page: PAGE, pageUrlReduced: shouldReducePageUrl([mediaTypes]) },
             adUnitsS2SCopy: [adUnit('au', mediaTypes, ['appnexus'])],
             bids: [{
               bidder: 'appnexus',
@@ -2849,6 +2863,33 @@ describe('adapterManager tests', function () {
           config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
           const [original, sent] = callS2S(BANNER);
           expect(sent).to.equal(original);
+        });
+
+        describe('when the config changes between building the requests and calling PBS', () => {
+          function buildAndCall(adUnits, changeConfig) {
+            const ortb2Fragments = fragments();
+            const reqs = adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], ortb2Fragments);
+            changeConfig();
+            adapterManager.callBids(adUnits, reqs, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
+            return [reqs.find(req => req.src === S2S.SRC), adapterManager.bidderRegistry.mockS2S.callBids.args[0][0].ortb2Fragments];
+          }
+
+          it('still reduces the FPD sent to PBS for requests built as reduced', () => {
+            config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+            const [req, sent] = buildAndCall([adUnit('video', VIDEO, ['appnexus']), adUnit('banner', BANNER, ['appnexus'])], () => {
+              config.setConfig({ videoPageUrl: { scope: 'allVideoOnly' } });
+            });
+            expect(req.refererInfo.pageUrlReduced).to.be.true;
+            expect(sent.global.site).to.eql(REDUCED_SITE);
+          });
+
+          it('does not reduce the FPD sent to PBS for requests built as not reduced', () => {
+            const [req, sent] = buildAndCall([adUnit('video', VIDEO, ['appnexus'])], () => {
+              config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+            });
+            expect(req.refererInfo.pageUrlReduced).to.be.false;
+            expect(sent.global.site).to.eql(FULL_SITE);
+          });
         });
       });
     });

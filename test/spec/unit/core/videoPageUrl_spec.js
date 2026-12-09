@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import {
   getHomePage,
   isVideoOnly,
+  reduceBidRtd,
+  reduceContent,
   reduceOrtb2,
   reduceRefererInfo
 } from '../../../../src/videoPageUrl.js';
@@ -131,7 +133,7 @@ describe('videoPageUrl', () => {
         site: {
           page: 'https://example.com/',
           domain: 'example.com',
-          content: { id: 'c1' }
+          content: {}
         }
       });
     });
@@ -139,6 +141,79 @@ describe('videoPageUrl', () => {
     it('uses the fallback for a page that is not a URL', () => {
       expect(reduceOrtb2({ site: { page: 'story' } }, 'https://example.com/')).to.eql({ site: { page: 'https://example.com/' } });
       expect(reduceOrtb2({ site: { page: 'story' } })).to.eql({ site: {} });
+    });
+
+    it('reduces site.content with reduceContent', () => {
+      expect(reduceOrtb2({ site: { content: { id: 'c1', len: 30 } } })).to.eql({ site: { content: { len: 30 } } });
+    });
+  });
+
+  describe('reduceBidRtd', () => {
+    it('removes jwplayer targeting without modifying the original', () => {
+      const rtd = Object.freeze({ jwplayer: Object.freeze({ targeting: { content: { id: 'jw_abc' } }, other: 1 }), x: { y: 1 } });
+      expect(reduceBidRtd(rtd)).to.eql({ jwplayer: { other: 1 }, x: { y: 1 } });
+      expect(rtd.jwplayer.targeting).to.exist;
+    });
+
+    it('returns rtd without jwplayer targeting as is', () => {
+      const rtd = { x: { y: 1 } };
+      expect(reduceBidRtd(rtd)).to.equal(rtd);
+    });
+  });
+
+  describe('reduceContent', () => {
+    const KEPT = {
+      len: 120,
+      livestream: 0,
+      context: 1,
+      genre: 'News',
+      cat: ['IAB12'],
+      cattax: 1,
+      prodq: 1,
+      language: 'en',
+      embeddable: 1,
+      contentrating: 'PG',
+      producer: { name: 'Producer' },
+      channel: { name: 'Channel' },
+      network: { name: 'Network' },
+    };
+
+    it('removes the fields that identify or describe the content item, and keeps the others', () => {
+      const content = Object.freeze({
+        ...KEPT,
+        id: 'jw_abc',
+        url: 'https://cdn.example.com/v.mp4',
+        title: 'Title',
+        description: 'Description',
+        keywords: 'k',
+        kwarray: ['k'],
+        series: 'Series',
+        season: 'S1',
+        episode: 3,
+        artist: 'Artist',
+        album: 'Album',
+        isrc: 'USXXX0000000',
+        ext: Object.freeze({ description: 'Description', other: 'kept' })
+      });
+      expect(reduceContent(content)).to.eql({ ...KEPT, ext: { other: 'kept' } });
+      expect(content.id).to.equal('jw_abc');
+    });
+
+    it('removes content ids from data, and drops entries left without segments', () => {
+      const data = Object.freeze([
+        Object.freeze({ name: 'jwplayer.com', cids: ['abc'], segment: [{ id: 's1' }], ext: Object.freeze({ cids: ['abc'], segtax: 502 }) }),
+        { name: 'ids.example', cids: ['abc'], ext: { cids: ['abc'] } },
+        { name: 'empty.example', segment: [] },
+        null,
+      ]);
+      expect(reduceContent({ data })).to.eql({
+        data: [{ name: 'jwplayer.com', segment: [{ id: 's1' }], ext: { segtax: 502 } }]
+      });
+      expect(data[0].cids).to.eql(['abc']);
+    });
+
+    it('removes data when no entry is left', () => {
+      expect(reduceContent({ len: 1, data: [{ name: 'jwplayer.com', cids: ['abc'], ext: { cids: ['abc'] } }] })).to.eql({ len: 1 });
     });
   });
 });

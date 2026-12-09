@@ -75,7 +75,7 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
-import { getHomePage, reduceOrtb2, reduceRefererInfo, shouldReducePageUrl } from "./videoPageUrl.ts";
+import { getHomePage, reduceBidRtd, reduceOrtb2, reduceRefererInfo, shouldReducePageUrl } from "./videoPageUrl.ts";
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -668,6 +668,7 @@ const adapterManager = {
       bidderRequest.refererInfo = reduceRefererInfo(bidderRequest.refererInfo);
       bidderRequest.bids.forEach(bid => {
         bid.ortb2 = fpd;
+        if ((bid as any).rtd != null) (bid as any).rtd = reduceBidRtd((bid as any).rtd);
       });
     }
 
@@ -846,7 +847,8 @@ const adapterManager = {
           const s2sBidRequest = {
             'ad_units': adUnitsS2SCopy,
             s2sConfig,
-            ortb2Fragments: shouldReducePageUrl(adUnitsS2SCopy.map(au => au.mediaTypes))
+            // use the decision made for these requests in makeBidRequests, not the current config
+            ortb2Fragments: uniqueServerRequests.some(req => req.refererInfo?.pageUrlReduced)
               ? reduceFragments(ortb2Fragments, uniqueServerRequests[0].refererInfo?.page)
               : ortb2Fragments,
             requestBidsTimeout

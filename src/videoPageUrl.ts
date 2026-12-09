@@ -30,7 +30,7 @@ declare module './config' {
   interface Config {
     /**
      * Limit the page URL sent with bid requests for video-only ad units to the site's home page,
-     * and remove fields describing the page content.
+     * and remove the fields that identify or describe the page and its video content.
      */
     videoPageUrl?: VideoPageUrlConfig;
   }
@@ -113,7 +113,64 @@ export function reduceRefererInfo(refererInfo: RefererInfo): RefererInfo {
 }
 
 /**
- * Returns a copy of `ortb2` whose `site` has the home page as `page`, and no `ref`, keywords or content URL, title and keywords.
+ * `site.content` fields removed when the page URL is reduced: the content URL, and the fields that name, describe
+ * or identify the specific content item (as written, for example, by the Video Module's player providers or by
+ * RTD modules).
+ */
+export const REMOVED_CONTENT_FIELDS = [
+  'id', 'url', 'title', 'description', 'keywords', 'kwarray',
+  'series', 'season', 'episode', 'artist', 'album', 'isrc'
+] as const;
+
+/**
+ * Returns a copy of `content.data` without the content identifiers (`cids`, `ext.cids`) of each entry.
+ * Entries left without segments are dropped.
+ */
+function reduceContentData(data: any[]): any[] {
+  return data
+    .filter(datum => datum != null)
+    .map(({ cids, ...datum }) => {
+      if (datum.ext != null) {
+        const { cids: extCids, ...ext } = datum.ext;
+        datum.ext = ext;
+      }
+      return datum;
+    })
+    .filter(datum => Array.isArray(datum.segment) && datum.segment.length > 0);
+}
+
+/**
+ * Returns a copy of `content` without the fields in REMOVED_CONTENT_FIELDS, `ext.description`, and the content
+ * identifiers in `data`. Attributes that describe the content generically (such as `len`, `livestream`, `context`,
+ * `genre`, `cat`, `language` or `prodq`) are kept.
+ */
+export function reduceContent(content: any): any {
+  const reduced = { ...content };
+  REMOVED_CONTENT_FIELDS.forEach(field => delete reduced[field]);
+  if (reduced.ext != null) {
+    const { description, ...ext } = reduced.ext;
+    reduced.ext = ext;
+  }
+  if (Array.isArray(reduced.data)) {
+    reduced.data = reduceContentData(reduced.data);
+    if (reduced.data.length === 0) delete reduced.data;
+  }
+  return reduced;
+}
+
+/**
+ * Returns a copy of a bid's `rtd` without `jwplayer.targeting`, which the jwplayer RTD module adds to bids
+ * (deprecated, read by some adapters) and which carries the content id. Its segments are still in `site.content.data`.
+ */
+export function reduceBidRtd(rtd: Record<string, any>): Record<string, any> {
+  if (rtd?.jwplayer?.targeting == null) return rtd;
+  const { targeting, ...jwplayer } = rtd.jwplayer;
+  return { ...rtd, jwplayer };
+}
+
+/**
+ * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref` or keywords, and its `content`
+ * reduced by `reduceContent`.
  */
 export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallbackHome?: string | null): T {
   if (ortb2?.site == null) return ortb2;
@@ -123,8 +180,7 @@ export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallba
     if (site.page == null) delete site.page;
   }
   if (content != null) {
-    const { url, title, keywords, kwarray, ...rest } = content;
-    site.content = rest;
+    site.content = reduceContent(content);
   }
   return { ...ortb2, site };
 }
