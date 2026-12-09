@@ -25,7 +25,7 @@ const SCHAIN_PATHS = ['source.ext.schain', 'source.schain'];
  * True if `schain` uses anything only SupplyChain 1.1 allows, regardless of the `ver` it declares.
  */
 export function usesSchain11(schain: Partial<SupplyChain>): boolean {
-  return schain.complete === 2 || (schain.nodes ?? []).some(node => node?.hp === 0);
+  return schain.complete === 2 || (Array.isArray(schain.nodes) && schain.nodes.some(node => node?.hp === 0));
 }
 
 /**
