@@ -152,7 +152,9 @@ export function resetAdRenderBlockState(): void {
 export function detectWithBait(doc: Document = document): boolean {
   let bait: HTMLDivElement | undefined;
   try {
-    const root = doc.body || doc.documentElement;
+    // Without a <body>, the probe would hang off <html>, where offsetParent is null even when
+    // nothing is blocked. Treat that as "not detected"; alterBidRequests defers detection instead.
+    const root = doc.body;
     if (!root) return false;
     bait = doc.createElement('div');
     bait.className = BAIT_CLASSES.join(' ');
@@ -184,7 +186,9 @@ export function detectWithBait(doc: Document = document): boolean {
 export function detectWithIframe(doc: Document = document): boolean {
   let frame: HTMLIFrameElement | undefined;
   try {
-    const root = doc.body || doc.documentElement;
+    // Without a <body>, the probe would hang off <html>, where offsetParent is null even when
+    // nothing is blocked. Treat that as "not detected"; alterBidRequests defers detection instead.
+    const root = doc.body;
     if (!root) return false;
     frame = doc.createElement('iframe');
     frame.setAttribute('name', 'google_ads_iframe_adrenderblock_probe');
@@ -234,7 +238,9 @@ export function alterBidRequests(
 ): void {
   try {
     const params: AdRenderBlockParams = config?.params ?? {};
-    if (detectionResult === undefined) {
+    // Only detect (and cache) once <body> exists: probes run earlier cannot tell a blocked box
+    // from one that has no offsetParent yet, so an early auction just skips detection.
+    if (detectionResult === undefined && document.body) {
       detectionResult = detectAdRenderBlock(params);
       if (detectionResult.blocked) {
         addRestrictions({

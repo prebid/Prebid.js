@@ -125,6 +125,26 @@ describe('adRenderBlock RTD provider', () => {
       return reqBids.ortb2Fragments.global.device?.ext?.adrender;
     }
 
+    it('does not run or cache detection before <body> exists', () => {
+      const body = document.body;
+      blockBait();
+      try {
+        document.documentElement.removeChild(body);
+        expect(runAuction(domOnly)).to.equal(undefined);
+        expect(getAdRestrictions()).to.have.length(0);
+      } finally {
+        document.documentElement.appendChild(body);
+      }
+      // once the body is back, detection runs (it was not cached as "clear" earlier)
+      expect(runAuction(domOnly)).to.deep.equal({ blocked: true, scope: 'full', signals: ['dom'] });
+    });
+
+    it('probes report not-blocked when the document has no body', () => {
+      const doc = { body: null, documentElement: {}, createElement() { throw new Error('should not be called'); } };
+      expect(detectWithBait(doc)).to.equal(false);
+      expect(detectWithIframe(doc)).to.equal(false);
+    });
+
     it('keeps a restriction registered before init / setConfig', () => {
       registerAdRestrictions({ type: 'extension', scope: 'partial', blocked: ['example.com'] });
       adRenderBlockSubmodule.init();
