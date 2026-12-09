@@ -162,11 +162,11 @@ describe('Appnerve bid adapter', function () {
   });
 
   describe('interpretResponse', function () {
-    it('returns a banner bid with gross CPM and resolved price macro', function () {
+    it('returns a banner bid with net CPM and resolved price macro', function () {
       const request = build([banner()])[0];
       const bids = spec.interpretResponse(response({ impid: 'bid-banner', adm: '<div>${AUCTION_PRICE}</div>', w: 300, h: 250 }), request);
       expect(bids).to.have.length(1);
-      expect(bids[0]).to.include({ requestId: 'bid-banner', cpm: 1.25, width: 300, height: 250, creativeId: 'creative-1', currency: 'USD', netRevenue: false, ttl: 300, mediaType: BANNER, ad: '<div>1.25</div>' });
+      expect(bids[0]).to.include({ requestId: 'bid-banner', cpm: 1.25, width: 300, height: 250, creativeId: 'creative-1', currency: 'USD', netRevenue: true, ttl: 300, mediaType: BANNER, ad: '<div>1.25</div>' });
       expect(bids[0].meta.advertiserDomains).to.deep.equal(['advertiser.example']);
     });
 

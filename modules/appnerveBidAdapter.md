@@ -13,7 +13,7 @@ banner, video, native and audio. Each ad unit is sent as its own request to
 `https://exchange.appnerve.net/openrtb2/auction`. Publishers only supply their
 Appnerve `sourceId` (`placementId` is accepted as an alias).
 
-Bids are gross (`netRevenue: false`) in USD. Floors, first party data,
+Bids are net (`netRevenue: true`) in USD. Floors, first party data,
 supply chain, user IDs and GDPR, USP, GPP and COPPA signals are passed through
 in the standard OpenRTB fields. The adapter does not do user syncs.
 

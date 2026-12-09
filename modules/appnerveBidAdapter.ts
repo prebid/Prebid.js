@@ -45,7 +45,7 @@ function inferMediaType(bid: any, imp: any): MediaType | undefined {
 
 export const converter = ortbConverter({
   context: {
-    netRevenue: false,
+    netRevenue: true,
     ttl: DEFAULT_TTL,
     currency: 'USD'
   },
