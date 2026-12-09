@@ -68,7 +68,7 @@ export function applySchainVersion<T extends DeepPartial<ORTBRequest>>(
       if (updated !== schain) {
         onDowngrade?.((schain.nodes?.length ?? 0) - (updated?.nodes?.length ?? 0));
       }
-    } else if (schain.ver !== '1.1' && usesSchain11(schain)) {
+    } else if (version === '1.1' && schain.ver !== '1.1' && usesSchain11(schain)) {
       updated = { ...schain, ver: '1.1' };
     }
     if (updated !== schain) {
