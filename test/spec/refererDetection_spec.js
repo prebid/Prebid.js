@@ -421,6 +421,7 @@ describe('Referer detection', () => {
       'in friendly iframes': [['https://example.com/page', 'https://example.com/frame1', 'https://example.com/frame2'], 'https://othersite.com/', true],
       'in a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad'], 'https://example.com/page', false],
       'in a friendly iframe inside a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad', 'https://safe.frame/inner'], 'https://example.com/page', false],
+      'in a same-origin iframe inside a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad', 'https://example.com/inner'], 'https://othersite.com/', true],
     }).forEach(([t, [urls, topmostFrameRef, topReadable]]) => {
       it(`should set topmostFrameRef and topReadable ${t}`, () => {
         const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
@@ -429,8 +430,18 @@ describe('Referer detection', () => {
       });
     });
 
+    it('uses an empty top referrer when the top is readable across a cross-origin parent', () => {
+      const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad', 'https://example.com/inner'], '');
+      const result = detectReferer(win)();
+      expect(result.topReadable).to.be.true;
+      expect(result.ref).to.be.null;
+      expect(result.topmostFrameRef).to.be.null;
+    });
+
     it('should stop walking up at a window that is its own parent, even if it is not the reported top', () => {
-      const win = { location: { href: 'https://example.com/page' }, document: { referrer: 'https://othersite.com/' }, top: { document: {}, location: {} } };
+      const top = { location: {} };
+      Object.defineProperty(top, 'document', { get() { throw new Error('cross-origin'); } });
+      const win = { location: { href: 'https://example.com/page' }, document: { referrer: 'https://othersite.com/' }, top };
       win.parent = win;
       const result = detectReferer(win)();
       expect(result.topmostFrameRef).to.equal('https://othersite.com/');

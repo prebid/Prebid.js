@@ -188,12 +188,12 @@ export function reduceOrtb2Imp<T>(ortb2Imp: T): T {
 }
 
 /**
- * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref` or keywords, its `content`
+ * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref`, search or keywords, its `content`
  * reduced by `reduceContent`, and no jwplayer RTD `mediaID` in `site.ext.data.jwTargeting`.
  */
 export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallbackHome?: string | null): T {
   if (ortb2?.site == null) return ortb2;
-  const { ref, keywords, kwarray, content, ...site } = ortb2.site as any;
+  const { ref, search, keywords, kwarray, content, ...site } = ortb2.site as any;
   if (site.page != null) {
     site.page = getHomePage(site.page) ?? fallbackHome;
     if (site.page == null) delete site.page;

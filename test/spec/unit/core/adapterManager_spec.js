@@ -2631,6 +2631,7 @@ describe('adapterManager tests', function () {
       const FULL_SITE = {
         page: PAGE,
         ref: 'https://referrer.example/search?q=story',
+        search: 'video=global',
         domain: 'example.com',
         publisher: { id: 'pub' },
         keywords: 'news,story',
@@ -2660,7 +2661,7 @@ describe('adapterManager tests', function () {
       function fragments() {
         return {
           global: { site: utils.deepClone(FULL_SITE) },
-          bidder: { rubicon: { site: { content: { title: 'Bidder title' } } } }
+          bidder: { rubicon: { site: { search: 'video=bidder', content: { title: 'Bidder title' } } } }
         };
       }
 
@@ -2698,6 +2699,7 @@ describe('adapterManager tests', function () {
       function expectFull(req) {
         expect(req.ortb2.site.page).to.equal(PAGE);
         expect(req.ortb2.site.ref).to.equal(FULL_SITE.ref);
+        expect(req.ortb2.site.search).to.equal(req.bidderCode === 'rubicon' ? 'video=bidder' : FULL_SITE.search);
         expect(req.ortb2.site.content.url).to.equal(FULL_SITE.content.url);
         expect(req.refererInfo).to.equal(getRefererInfo());
       }

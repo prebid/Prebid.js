@@ -123,6 +123,7 @@ describe('videoPageUrl', () => {
         site: Object.freeze({
           page: 'https://example.com/story',
           ref: 'https://search.example',
+          search: 'video=abc123',
           domain: 'example.com',
           keywords: 'k',
           kwarray: ['k'],
@@ -137,6 +138,7 @@ describe('videoPageUrl', () => {
           content: {}
         }
       });
+      expect(ortb2.site.search).to.equal('video=abc123');
     });
 
     it('uses the fallback for a page that is not a URL', () => {

@@ -252,7 +252,7 @@ export function detectReferer(win) {
       frameTitle = win.document.title;
     } catch (e) {}
 
-    // referrer of the topmost window whose document can be read, walking up from this one
+    // Prefer the top document when readable, even if an intermediate parent is cross-origin.
     let topmostFrameRef: string;
     let topReadable = false;
     let topTitle: string;
@@ -260,16 +260,20 @@ export function detectReferer(win) {
       topReadable = top.document != null;
       topTitle = top.document.title;
     } catch (e) {}
-    // stop at `top`, at a window that is its own parent (the real top), or after maxNestedIframes levels
-    for (let w = win, levels = 0; w != null; levels++) {
-      try {
-        topmostFrameRef = w.document.referrer;
-      } catch (e) {
-        break;
+    if (topReadable) {
+      topmostFrameRef = ref;
+    } else {
+      // stop at `top`, at a window that is its own parent (the real top), or after maxNestedIframes levels
+      for (let w = win, levels = 0; w != null; levels++) {
+        try {
+          topmostFrameRef = w.document.referrer;
+        } catch (e) {
+          break;
+        }
+        const parent = getParentWindow(w);
+        if (w === top || parent === w || levels >= maxNestedIframes) break;
+        w = parent;
       }
-      const parent = getParentWindow(w);
-      if (w === top || parent === w || levels >= maxNestedIframes) break;
-      w = parent;
     }
 
     return {
@@ -326,8 +330,8 @@ export function detectReferer(win) {
        */
       frameBaseUrl: frameBaseUrl || null,
       /**
-       * the referrer (`document.referrer`) of the topmost window whose document Prebid can read, walking up from its
-       * own window: the same as `ref` when the top window is readable, otherwise the referrer of the highest readable frame.
+       * the referrer (`document.referrer`) of the top window when readable, otherwise of the highest readable frame
+       * when walking up from its own window.
        */
       topmostFrameRef: topmostFrameRef || null,
       /**
