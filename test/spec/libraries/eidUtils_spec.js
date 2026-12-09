@@ -5,6 +5,8 @@ import { auctionManager } from '../../../src/auctionManager.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_ANALYTICS } from '../../../src/activities/modules.js';
+import * as events from '../../../src/events.js';
+import { EVENTS } from '../../../src/constants.js';
 
 describe('eidUtils', () => {
   const ORTB2 = {
@@ -74,11 +76,42 @@ describe('eidUtils', () => {
     });
 
     it("returns the auction's global FPD", () => {
-      expect(analyticsAuctionOrtb2('auction-1', 'testAnalytics')).to.equal(GLOBAL_FPD);
+      expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(GLOBAL_FPD);
     });
 
     it('returns undefined for an unknown auction', () => {
-      expect(analyticsAuctionOrtb2('other', 'testAnalytics')).to.equal(undefined);
+      expect(analyticsAuctionOrtb2({ auctionId: 'other' }, 'testAnalytics')).to.equal(undefined);
+    });
+
+    it('returns undefined without an auction', () => {
+      expect(analyticsAuctionOrtb2(undefined, 'testAnalytics')).to.equal(undefined);
+    });
+
+    describe('for a replayed AUCTION_INIT payload', () => {
+      let args;
+      beforeEach(() => {
+        args = { auctionId: 'auction-1' };
+        events.emit(EVENTS.AUCTION_INIT, args);
+        // the auction is evicted from the auction manager after AUCTION_INIT was emitted
+        auctionManager.index.getAuction.callsFake(() => undefined);
+      });
+
+      it('returns the FPD captured when AUCTION_INIT was emitted', () => {
+        expect(analyticsAuctionOrtb2(args, 'testAnalytics')).to.equal(GLOBAL_FPD);
+      });
+
+      it('does not return it for other objects with the same auction ID', () => {
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(undefined);
+      });
+
+      it('still returns undefined when transmitEids is denied', () => {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_EIDS, 'test', () => ({ allow: false }));
+        try {
+          expect(analyticsAuctionOrtb2(args, 'testAnalytics')).to.equal(undefined);
+        } finally {
+          unregister();
+        }
+      });
     });
 
     it('returns undefined when transmitEids is denied to the analytics adapter', () => {
@@ -88,8 +121,8 @@ describe('eidUtils', () => {
         }
       });
       try {
-        expect(analyticsAuctionOrtb2('auction-1', 'testAnalytics')).to.equal(undefined);
-        expect(analyticsAuctionOrtb2('auction-1', 'otherAnalytics')).to.equal(GLOBAL_FPD);
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(undefined);
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'otherAnalytics')).to.equal(GLOBAL_FPD);
       } finally {
         unregister();
       }

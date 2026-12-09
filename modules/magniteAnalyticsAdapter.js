@@ -842,7 +842,7 @@ magniteAdapter.track = ({ eventType, args }) => {
       }
 
       // User ID data included in auction: the sources of the auction's EIDs
-      const userIds = eidsSources(analyticsAuctionOrtb2(args.auctionId, ANALYTICS_CODE)).map(source => {
+      const userIds = eidsSources(analyticsAuctionOrtb2(args, ANALYTICS_CODE)).map(source => {
         return { provider: source, hasId: true };
       });
       if (userIds.length) {

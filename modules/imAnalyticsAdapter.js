@@ -178,7 +178,7 @@ const imAnalyticsAdapter = Object.assign(
       });
 
       const consentData = getConsentData();
-      const imUid = eidValue(analyticsAuctionOrtb2(args.auctionId, ANALYTICS_CODE), IM_UID_SOURCE) ?? '';
+      const imUid = eidValue(analyticsAuctionOrtb2(args, ANALYTICS_CODE), IM_UID_SOURCE) ?? '';
       if (cache.auctions[args.auctionId]) {
         clearTimer(cache.auctions[args.auctionId].wonBidsTimer);
       }

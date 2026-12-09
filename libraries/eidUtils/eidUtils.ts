@@ -3,6 +3,8 @@ import { isActivityAllowed } from '../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_EIDS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
+import { on } from '../../src/events.js';
+import { EVENTS } from '../../src/constants.js';
 import type { BidRequest } from '../../src/adapterManager.ts';
 
 type ORTB2 = BidRequest<any>['ortb2'];
@@ -28,17 +30,35 @@ export function eidValue(ortb2: ORTB2, source: string): string | undefined {
 }
 
 /**
+ * Auction-time snapshot of each auction's global FPD, keyed by its AUCTION_INIT event payload.
+ * Analytics adapters enabled late receive replayed AUCTION_INIT events (with that same payload object)
+ * for auctions that may already have been evicted from the auction manager.
+ */
+const auctionInitFPD = new WeakMap<object, ORTB2>();
+
+on(EVENTS.AUCTION_INIT, (args) => {
+  const global = auctionManager.index.getAuction({ auctionId: args?.auctionId })?.getFPD()?.global as ORTB2;
+  if (args != null && global != null) {
+    auctionInitFPD.set(args, global);
+  }
+});
+
+/**
  * The global first party data of an auction (where the User ID module puts EIDs that are not restricted to specific bidders),
  * for an analytics adapter to read EIDs from.
  *
+ * For an AUCTION_INIT event payload, this is the FPD captured when the event was emitted, so it is still available
+ * when the event is replayed after the auction has been evicted; otherwise it is looked up from the live auction.
+ *
  * Returns undefined if the auction is not found, or if the `transmitEids` activity is denied to the analytics adapter.
  *
- * @param auctionId auction ID
+ * @param auction the auction's event payload (e.g. the AUCTION_INIT `args`), or any object with its `auctionId`
+ * @param auction.auctionId auction ID
  * @param analyticsCode the code the analytics adapter is registered with
  */
-export function analyticsAuctionOrtb2(auctionId: string, analyticsCode: string): ORTB2 | undefined {
-  if (!isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_ANALYTICS, analyticsCode))) {
+export function analyticsAuctionOrtb2(auction: { auctionId: string }, analyticsCode: string): ORTB2 | undefined {
+  if (auction == null || !isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_ANALYTICS, analyticsCode))) {
     return undefined;
   }
-  return auctionManager.index.getAuction({ auctionId })?.getFPD()?.global as ORTB2;
+  return auctionInitFPD.get(auction) ?? auctionManager.index.getAuction({ auctionId: auction.auctionId })?.getFPD()?.global as ORTB2;
 }
