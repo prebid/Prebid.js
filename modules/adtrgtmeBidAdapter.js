@@ -137,7 +137,7 @@ const converter = ortbConverter({
     if (schain && isArray(schain.nodes) && schain.nodes.length) {
       request.source.schain = {
         ...schain,
-        nodes: schain.nodes.map((node, i) => i === 0 ? { ...node, rid: request.id } : node)
+        nodes: schain.nodes.map((node, i) => i === 0 && node?.rid == null ? { ...node, rid: request.id } : node)
       };
     }
 
