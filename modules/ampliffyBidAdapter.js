@@ -90,7 +90,6 @@ export function paramsToQueryString(params) {
 }
 const getCacheBuster = () => Math.floor(Math.random() * (9999999999 - 1000000000));
 
-// Page URL of the current auction, set from bidderRequest.refererInfo in buildRequests
 let currentUrl = null;
 export function getCurrentURL() {
   return currentUrl || '';
