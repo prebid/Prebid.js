@@ -95,7 +95,7 @@ export const onAuctionEndHandler = (auctionDetails) => {
 
     bidderRequests.forEach(bidderRequest => bidderRequest.bids.forEach(bid => {
       biddersFor(bidderRequest, bid)
-        .filter(({ bidderCode }) => isRecorded(bidderCode, bidderRequest.src === S2S.SRC))
+        .filter(({ bidderCode }) => isRecorded(bidderCode, typeof bidderRequest.bidderCode === 'string'))
         .forEach(({ bidderCode, received, rejected }) => {
           const previousAuctionInfoPayload = {
             bidderRequestId: bidderRequest.bidderRequestId,
@@ -133,14 +133,15 @@ function groupByRequestId(bids = []) {
 }
 
 /**
- * The publisher's `bidders` list decides who receives previous auction info. Without a list, client-side bidders
- * are all recorded, but Prebid Server bidders only once PBS has flagged them: PBS can narrow sharing, never widen it.
+ * The publisher's `bidders` list decides who receives previous auction info. Without a list, every bidder requested
+ * by name (client-side or Prebid Server) is recorded, as before. Seats answering a Prebid Server stored impression
+ * were not requested by name, so they are recorded only once PBS has flagged them.
  */
-function isRecorded(bidderCode, isS2s) {
+function isRecorded(bidderCode, requestedByName) {
   if (enabledBidders.length) {
     return enabledBidders.includes(bidderCode);
   }
-  return !isS2s || relayBidders.has(bidderCode);
+  return requestedByName || relayBidders.has(bidderCode);
 }
 
 export const onBidWonHandler = (winningBid) => {

@@ -215,41 +215,14 @@ describe('previous auction info', () => {
         config.setConfig({ [CONFIG_NS]: { enabled: true } });
       });
 
-      it('records client-side bidders and flagged Prebid Server bidders, but not unflagged ones', () => {
+      it('records every bidder requested by name, client-side or Prebid Server, flagged or not', () => {
         previousAuctionInfo.onAuctionEndHandler(s2sAuction('bidabc'));
-        expect(Object.keys(previousAuctionInfo.auctionState)).to.have.members(['testBidder1', 'testBidder2']);
+        expect(Object.keys(previousAuctionInfo.auctionState)).to.have.members(['testBidder1', 'testBidder2', 'testBidder3']);
         const injected = injectedInfo();
-        expect(Object.keys(injected)).to.have.members(['testBidder1', 'testBidder2']);
+        expect(Object.keys(injected)).to.have.members(['testBidder1', 'testBidder2', 'testBidder3']);
         expect(injected.testBidder2[0]).to.include({ bidId: 'bidabc', bidderCpm: 2 });
+        expect(injected.testBidder3[0]).to.include({ bidId: 'bidxyz', bidderCpm: 3 });
         expect(injected.testBidder2[0]).to.not.have.property('transactionId');
-      });
-
-      it('keeps recording a flagged Prebid Server bidder in later auctions', () => {
-        previousAuctionInfo.onAuctionEndHandler(s2sAuction('bidabc'));
-        injectedInfo();
-        previousAuctionInfo.onAuctionEndHandler(s2sAuction());
-        expect(Object.keys(injectedInfo())).to.have.members(['testBidder1', 'testBidder2']);
-      });
-
-      it('treats a flag on a rejected bid as a relay instruction', () => {
-        previousAuctionInfo.onAuctionEndHandler({
-          ...s2sAuction(),
-          bidsReceived: [],
-          bidsRejected: [{ requestId: 'bidabc', bidderCode: 'testBidder2', rejectionReason: REJECTION_REASON.FLOOR_NOT_MET, relayPreviousAuctionInfo: true }]
-        });
-        expect(previousAuctionInfo.auctionState.testBidder2[0]).to.include({
-          bidId: 'bidabc',
-          rejectionReason: REJECTION_REASON.FLOOR_NOT_MET
-        });
-        expect(previousAuctionInfo.auctionState).to.not.have.property('testBidder3');
-      });
-
-      it('forgets flagged bidders when the module is disabled', () => {
-        previousAuctionInfo.onAuctionEndHandler(s2sAuction('bidabc'));
-        config.setConfig({ [CONFIG_NS]: { enabled: false } });
-        config.setConfig({ [CONFIG_NS]: { enabled: true } });
-        previousAuctionInfo.onAuctionEndHandler(s2sAuction());
-        expect(Object.keys(injectedInfo())).to.eql(['testBidder1']);
       });
 
       describe('stored impressions', () => {
@@ -288,6 +261,34 @@ describe('previous auction info', () => {
           expect(previousAuctionInfo.auctionState).to.eql({});
         });
 
+        it('keeps recording a flagged seat in later auctions', () => {
+          previousAuctionInfo.onAuctionEndHandler(storedImpAuction(['seatB']));
+          injectedInfo();
+          previousAuctionInfo.onAuctionEndHandler(storedImpAuction([]));
+          expect(Object.keys(injectedInfo())).to.eql(['seatB']);
+        });
+
+        it('treats a flag on a rejected bid as a relay instruction', () => {
+          previousAuctionInfo.onAuctionEndHandler({
+            ...storedImpAuction([]),
+            bidsReceived: [],
+            bidsRejected: [{ requestId: 'stored1', bidderCode: 'seatA', rejectionReason: REJECTION_REASON.FLOOR_NOT_MET, relayPreviousAuctionInfo: true }]
+          });
+          expect(Object.keys(previousAuctionInfo.auctionState)).to.eql(['seatA']);
+          expect(previousAuctionInfo.auctionState.seatA[0]).to.include({
+            bidId: 'stored1',
+            rejectionReason: REJECTION_REASON.FLOOR_NOT_MET
+          });
+        });
+
+        it('forgets flagged seats when the module is disabled', () => {
+          previousAuctionInfo.onAuctionEndHandler(storedImpAuction(['seatB']));
+          config.setConfig({ [CONFIG_NS]: { enabled: false } });
+          config.setConfig({ [CONFIG_NS]: { enabled: true } });
+          previousAuctionInfo.onAuctionEndHandler(storedImpAuction([]));
+          expect(previousAuctionInfo.auctionState).to.eql({});
+        });
+
         it('applies an explicit list to the responding seats', () => {
           config.setConfig({ [CONFIG_NS]: { enabled: true, bidders: ['seatA'] } });
           previousAuctionInfo.onAuctionEndHandler(storedImpAuction(['seatB']));
@@ -308,7 +309,7 @@ describe('previous auction info', () => {
       it('records from AUCTION_END once enabled', () => {
         config.setConfig({ [CONFIG_NS]: { enabled: true } });
         events.emit(EVENTS.AUCTION_END, s2sAuction('bidabc'));
-        expect(Object.keys(previousAuctionInfo.auctionState)).to.have.members(['testBidder1', 'testBidder2']);
+        expect(Object.keys(previousAuctionInfo.auctionState)).to.have.members(['testBidder1', 'testBidder2', 'testBidder3']);
       });
     });
   });

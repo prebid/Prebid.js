@@ -3874,9 +3874,9 @@ describe('S2S Adapter', function () {
           return ortb2Fragments;
         }
 
-        it('forwards info for a flagged bidder to PBS on the next auction when no bidders list is set', () => {
+        it('forwards info for a Prebid Server bidder to PBS on the next auction when no bidders list is set', () => {
           config.setConfig({ previousAuctionInfo: { enabled: true } });
-          const ortb2Fragments = nextAuctionFragments(true);
+          const ortb2Fragments = nextAuctionFragments(undefined);
           adapter.callBids({ ...REQUEST, ortb2Fragments }, BID_REQUESTS, addBidResponse, done, ajax);
           const payload = JSON.parse(server.requests[1].requestBody);
           expect(payload.ext.prebid.bidderconfig).to.have.lengthOf(1);
@@ -3897,9 +3897,9 @@ describe('S2S Adapter', function () {
           expect(info[0]).to.not.have.property('transactionId');
         });
 
-        it('does not record an unflagged Prebid Server bidder when no bidders list is set', () => {
+        it('records a Prebid Server bidder whether or not it is flagged when no bidders list is set', () => {
           config.setConfig({ previousAuctionInfo: { enabled: true } });
-          expect(nextAuctionFragments(undefined).bidder).to.eql({});
+          expect(nextAuctionFragments(true).bidder.appnexus.ext.prebid.previousauctioninfo).to.have.lengthOf(1);
         });
 
         it('does not record a flagged bidder that the publisher did not list', () => {
