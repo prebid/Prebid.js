@@ -6,6 +6,7 @@ import {
   detectWithBait,
   detectWithIframe,
   detectAdRenderBlock,
+  isLayoutUsable,
   alterBidRequests,
   BAIT_CLASSES
 } from 'modules/adRenderBlockRtdProvider.js';
@@ -34,6 +35,7 @@ function fakeDoc({ blocked }) {
         setAttribute() {},
         offsetParent: blocked ? null : body,
         offsetHeight: blocked ? 0 : 1,
+        offsetWidth: blocked ? 0 : 1,
         clientHeight: blocked ? 0 : 1
       };
     },
@@ -146,6 +148,37 @@ describe('adRenderBlock RTD provider', () => {
       const doc = { body: null, documentElement: {}, createElement() { throw new Error('should not be called'); } };
       expect(detectWithBait(doc)).to.equal(false);
       expect(detectWithIframe(doc)).to.equal(false);
+    });
+
+    function addStyle(css) {
+      const el = document.createElement('style');
+      el.textContent = css;
+      document.head.appendChild(el);
+      return el;
+    }
+
+    it('detects bait that is collapsed to 0x0 but still attached', () => {
+      const collapse = addStyle('.adsbox { width: 0 !important; height: 0 !important; }');
+      try {
+        expect(isLayoutUsable()).to.equal(true);
+        expect(detectWithBait()).to.equal(true);
+      } finally {
+        collapse.parentNode.removeChild(collapse);
+      }
+      expect(detectWithBait()).to.equal(false);
+    });
+
+    it('does not run or cache detection while <body> is hidden', () => {
+      blockBait();
+      const hideBody = addStyle('body { display: none !important; }');
+      try {
+        expect(isLayoutUsable()).to.equal(false);
+        expect(runAuction(domOnly)).to.equal(undefined);
+        expect(getAdRestrictions()).to.have.length(0);
+      } finally {
+        hideBody.parentNode.removeChild(hideBody);
+      }
+      expect(runAuction(domOnly)).to.deep.equal({ blocked: true, scope: 'full', signals: ['dom'] });
     });
 
     it('keeps a restriction registered before setConfig, through the RTD lifecycle', () => {

@@ -16,6 +16,7 @@
  */
 import { submodule } from '../src/hook.js';
 import { createIframe, mergeDeep, logError, logWarn, logMessage, isPlainObject } from '../src/utils.js';
+import { getElementDimensions } from '../libraries/boundingClientRect/boundingClientRect.js';
 import type { RtdProviderSpec, RTDProviderConfig } from './rtdModule/spec.ts';
 import { addApiMethod, type StartAuctionOptions } from '../src/prebid.ts';
 
@@ -143,6 +144,38 @@ export function resetAdRenderBlockState(): void {
   detectionResult = undefined;
 }
 
+const PROBE_STYLE = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none;';
+
+function isHiddenOrCollapsed(el: HTMLElement): boolean {
+  if (el.offsetParent === null) return true;
+  const { width, height } = getElementDimensions(el);
+  return width === 0 || height === 0;
+}
+
+/**
+ * Control check: a neutral element (no ad-like names) placed exactly like the probes must render.
+ * If it does not - no <body> yet, or the page itself is hiding <body> (e.g. during a loading
+ * transition) - the probes cannot tell blocked from unblocked, and detection is inconclusive.
+ * @return true if layout is usable for detection
+ */
+export function isLayoutUsable(doc: Document = document): boolean {
+  let control: HTMLDivElement | undefined;
+  try {
+    const root = doc.body;
+    if (!root) return false;
+    control = doc.createElement('div');
+    control.setAttribute('aria-hidden', 'true');
+    control.style.cssText = PROBE_STYLE;
+    root.appendChild(control);
+    return !isHiddenOrCollapsed(control);
+  } catch (e) {
+    logError(`${MODULE_NAME}: layout control check failed`, e);
+    return false;
+  } finally {
+    control?.parentNode?.removeChild(control);
+  }
+}
+
 /**
  * DOM "bait" probe: insert an offscreen element carrying filter-list class names and check whether a
  * cosmetic filter zeroed its box or detached it. Reading the layout property forces a reflow, so
@@ -161,13 +194,13 @@ export function detectWithBait(doc: Document = document): boolean {
     bait.setAttribute('aria-hidden', 'true');
     // 1px, offscreen, inert: non-intrusive, but a real (un-blocked) box is distinguishable from a
     // blocked one (which collapses to 0 / detaches).
-    bait.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;pointer-events:none;';
+    bait.style.cssText = PROBE_STYLE;
     root.appendChild(bait);
     // An absolutely-positioned element has a null offsetParent only when it (or an ancestor) is
-    // display:none - which is exactly what cosmetic filter lists do. This is the dominant,
-    // synchronously-observable blocking technique; network-level blocking is covered by the iframe
-    // probe and by the optional decoy discussed in the RFC.
-    return bait.offsetParent === null;
+    // display:none - which is exactly what cosmetic filter lists do. Some rules instead collapse the
+    // box to 0x0 while leaving it attached, so check the rendered size too. Network-level blocking is
+    // covered by the iframe probe and by the optional decoy discussed in the RFC.
+    return isHiddenOrCollapsed(bait);
   } catch (e) {
     logError(`${MODULE_NAME}: bait probe failed`, e);
     return false;
@@ -206,8 +239,8 @@ export function detectWithIframe(doc: Document = document): boolean {
       border: '0'
     });
     root.appendChild(frame);
-    // Blocked either by being hidden (null offsetParent) or detached from the DOM entirely.
-    return frame.offsetParent === null || doc.getElementById('ad_iframe') == null;
+    // Blocked by being hidden (null offsetParent), collapsed to 0x0, or detached from the DOM.
+    return isHiddenOrCollapsed(frame) || doc.getElementById('ad_iframe') == null;
   } catch (e) {
     logError(`${MODULE_NAME}: iframe probe failed`, e);
     return false;
@@ -247,9 +280,10 @@ export function alterBidRequests(
 ): void {
   try {
     const params: AdRenderBlockParams = config?.params ?? {};
-    // Only detect (and cache) once <body> exists: probes run earlier cannot tell a blocked box
-    // from one that has no offsetParent yet, so an early auction just skips detection.
-    if (detectionResult === undefined && document.body) {
+    // Only detect (and cache) once layout is usable: with no <body>, or a hidden one, the probes
+    // cannot tell a blocked box from an unrendered one, so such an auction skips detection and a
+    // later auction tries again.
+    if (detectionResult === undefined && isLayoutUsable(document)) {
       detectionResult = detectAdRenderBlock(params);
       if (detectionResult.blocked) {
         addRestrictions({
