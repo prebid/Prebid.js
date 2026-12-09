@@ -17,7 +17,7 @@
 import { submodule } from '../src/hook.js';
 import { mergeDeep, logError, logWarn, logMessage, isPlainObject } from '../src/utils.js';
 import type { RtdProviderSpec, RTDProviderConfig } from './rtdModule/spec.ts';
-import type { StartAuctionOptions } from '../src/prebid.ts';
+import { addApiMethod, type StartAuctionOptions } from '../src/prebid.ts';
 
 const REAL_TIME_MODULE = 'realTimeData';
 const MODULE_NAME = 'adRenderBlock';
@@ -67,6 +67,15 @@ export interface AdRestrictions {
   allowed?: string[];
   /** which detection probes tripped (for restrictions this module raised) */
   signals?: DetectionMethod[];
+}
+
+declare module '../src/prebidGlobal.ts' {
+  interface PrebidJS {
+    /** Self-notify API: declare that ads are restricted in this environment (see adRenderBlockRtdProvider). */
+    registerAdRestrictions: typeof registerAdRestrictions;
+    /** @return a copy of all ad restrictions registered so far. */
+    getAdRestrictions: typeof getAdRestrictions;
+  }
 }
 
 /** Summary of a detection run. */
@@ -218,9 +227,11 @@ export function alterBidRequests(
       }
     }
 
-    const restricted = getAdRestrictions().some(r => r.scope === 'full' || r.scope === 'partial');
-    if (restricted) {
-      const scope = detectionResult && detectionResult.blocked ? detectionResult.scope : 'full';
+    const restrictions = getAdRestrictions().filter(r => r.scope === 'full' || r.scope === 'partial');
+    if (restrictions.length > 0) {
+      // A registered partial restriction must not be reported as full; any full restriction
+      // (registered or detected) wins.
+      const scope: AdRestrictions['scope'] = restrictions.some(r => r.scope === 'full') ? 'full' : 'partial';
       const signals = detectionResult?.signals ?? [];
       const ortb2 = reqBidsConfigObj.ortb2Fragments = reqBidsConfigObj.ortb2Fragments ?? {};
       ortb2.global = ortb2.global ?? {};
@@ -246,5 +257,8 @@ export const adRenderBlockSubmodule: RtdProviderSpec<typeof MODULE_NAME> = {
   init,
   getBidRequestData: alterBidRequests
 };
+
+addApiMethod('registerAdRestrictions', registerAdRestrictions);
+addApiMethod('getAdRestrictions', getAdRestrictions);
 
 submodule(REAL_TIME_MODULE, adRenderBlockSubmodule);

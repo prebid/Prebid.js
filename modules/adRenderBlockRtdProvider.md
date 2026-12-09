@@ -46,13 +46,18 @@ ortb2.device.ext.adrender  = { blocked: true, scope: "full", signals: ["dom","if
 ### Self-notify API (issue #10126 item 3)
 
 ```javascript
-import { registerAdRestrictions } from 'modules/adRenderBlockRtdProvider.js';
+pbjs.que.push(() => {
+  pbjs.registerAdRestrictions({ type: 'extension', scope: 'full' });
+  // or, when only some ads are restricted:
+  pbjs.registerAdRestrictions({ type: 'browser', scope: 'partial', blocked: ['example.com'] });
+});
 
-registerAdRestrictions({ type: 'extension', scope: 'full' });
+pbjs.getAdRestrictions(); // copy of everything registered so far
 ```
 
 A cooperating browser / extension / third party can declare restrictions directly; the module's own
-detection funnels through the same registry so every source produces the same shape.
+detection funnels through the same registry so every source produces the same shape. The emitted
+`adrender.scope` is `"full"` if any registered or detected restriction is full, otherwise `"partial"`.
 
 ## Integration
 

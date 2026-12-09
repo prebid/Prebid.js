@@ -10,6 +10,7 @@ import {
   BAIT_CLASSES
 } from 'modules/adRenderBlockRtdProvider.js';
 import { expect } from 'chai';
+import { getGlobal } from 'src/prebidGlobal.js';
 
 // Headless / jsdom reports 0 for every layout property, so the DOM probes are exercised against an
 // injectable fake document whose "blocked" state we control.
@@ -134,6 +135,27 @@ describe('adRenderBlock RTD provider', () => {
       expect(called).to.equal(true);
       expect(reqBids.ortb2Fragments.global).to.deep.equal({});
       expect(reqBids.adUnits).to.have.length(1);
+    });
+
+    it('preserves partial scope for a registered partial restriction', () => {
+      registerAdRestrictions({ type: 'browser', scope: 'partial', blocked: ['example.com'] });
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }] };
+      alterBidRequests(reqBids, () => {}, noProbe);
+      expect(reqBids.ortb2Fragments.global.device.ext.adrender.scope).to.equal('partial');
+    });
+
+    it('reports full scope when any full restriction is registered', () => {
+      registerAdRestrictions({ type: 'browser', scope: 'partial' });
+      registerAdRestrictions({ type: 'extension', scope: 'full' });
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }] };
+      alterBidRequests(reqBids, () => {}, noProbe);
+      expect(reqBids.ortb2Fragments.global.device.ext.adrender.scope).to.equal('full');
+    });
+
+    it('exposes the self-notify API on the pbjs global', () => {
+      const pbjs = getGlobal();
+      expect(pbjs.registerAdRestrictions).to.be.a('function');
+      expect(pbjs.getAdRestrictions).to.be.a('function');
     });
 
     it('creates ortb2Fragments.global if missing', () => {
