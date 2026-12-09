@@ -75,7 +75,7 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
-import { getHomePage, reduceBidRtd, reduceOrtb2, reduceRefererInfo, shouldReducePageUrl } from "./videoPageUrl.ts";
+import { getHomePage, reduceBidRtd, reduceOrtb2, reduceOrtb2Imp, reduceRefererInfo, shouldReducePageUrl } from "./videoPageUrl.ts";
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -669,6 +669,7 @@ const adapterManager = {
       bidderRequest.bids.forEach(bid => {
         bid.ortb2 = fpd;
         if ((bid as any).rtd != null) (bid as any).rtd = reduceBidRtd((bid as any).rtd);
+        if (bid.ortb2Imp != null) bid.ortb2Imp = reduceOrtb2Imp(bid.ortb2Imp);
       });
     }
 
@@ -740,6 +741,10 @@ const adapterManager = {
         const pbsRequests = bidRequests.filter((request: S2SBidderRequest<any>) => request.uniquePbsTid === uniquePbsTid) as S2SBidderRequest<any>[];
         if (pbsRequests.length && shouldReducePageUrl(pbsRequests[0].adUnitsS2SCopy.map(au => au.mediaTypes))) {
           pbsRequests.forEach(reducePageUrl);
+          // `adUnitsS2SCopy` is this PBS request's own copy; its `ortb2Imp` goes into the PBS imps
+          adUnitsS2SCopy.forEach(au => {
+            if (au.ortb2Imp != null) au.ortb2Imp = reduceOrtb2Imp(au.ortb2Imp);
+          });
         }
       }
     });

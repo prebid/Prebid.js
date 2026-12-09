@@ -169,8 +169,27 @@ export function reduceBidRtd(rtd: Record<string, any>): Record<string, any> {
 }
 
 /**
- * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref` or keywords, and its `content`
- * reduced by `reduceContent`.
+ * Returns a copy of `ext` without `data.jwTargeting.mediaID`, the video id publishers give the jwplayer RTD module
+ * in `site.ext` or `ortb2Imp.ext`. The player ids are kept.
+ */
+function reduceJwTargeting(ext: any): any {
+  if (ext?.data?.jwTargeting?.mediaID == null) return ext;
+  const { mediaID, ...jwTargeting } = ext.data.jwTargeting;
+  return { ...ext, data: { ...ext.data, jwTargeting } };
+}
+
+/**
+ * Returns a copy of an ad unit's or bid's `ortb2Imp` without the video id given to the jwplayer RTD module.
+ */
+export function reduceOrtb2Imp<T>(ortb2Imp: T): T {
+  const ext = (ortb2Imp as any)?.ext;
+  const reduced = reduceJwTargeting(ext);
+  return reduced === ext ? ortb2Imp : { ...ortb2Imp, ext: reduced };
+}
+
+/**
+ * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref` or keywords, its `content`
+ * reduced by `reduceContent`, and no jwplayer RTD `mediaID` in `site.ext.data.jwTargeting`.
  */
 export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallbackHome?: string | null): T {
   if (ortb2?.site == null) return ortb2;
@@ -181,6 +200,9 @@ export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallba
   }
   if (content != null) {
     site.content = reduceContent(content);
+  }
+  if (site.ext != null) {
+    site.ext = reduceJwTargeting(site.ext);
   }
   return { ...ortb2, site };
 }

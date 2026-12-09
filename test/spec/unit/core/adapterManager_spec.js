@@ -2747,6 +2747,16 @@ describe('adapterManager tests', function () {
           expectReduced(reqs['rubicon:client']);
         });
 
+        it('removes the jwplayer RTD media id from the bids of reduced requests', () => {
+          const units = mixedAdUnits();
+          units.forEach(unit => {
+            unit.ortb2Imp = { ext: { data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } };
+          });
+          const reqs = requests(units);
+          reqs['appnexus:client'].bids.forEach(bid => expect(bid.ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' }));
+          expect(reqs['rubicon:client'].bids[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+        });
+
         it('removes the jwplayer RTD targeting, which carries the content id, from the bids of reduced requests', () => {
           const units = mixedAdUnits();
           units.forEach(unit => unit.bids.forEach(bid => {
@@ -2800,6 +2810,16 @@ describe('adapterManager tests', function () {
           ]);
           expectReduced(reqs['appnexus:s2s']);
           expectReduced(reqs['rubicon:s2s']);
+        });
+
+        it('removes the jwplayer RTD media id from the PBS ad units and bids of reduced requests', () => {
+          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+          const units = [adUnit('video', VIDEO, ['rubicon'])];
+          units[0].ortb2Imp = { ext: { data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } };
+          const req = requests(units)['rubicon:s2s'];
+          expect(req.adUnitsS2SCopy[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+          expect(req.bids[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+          expect(units[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
         });
 
         it('applies "allVideoOnly" over all the ad units in the PBS request', () => {

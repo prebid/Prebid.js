@@ -5,6 +5,7 @@ import {
   reduceBidRtd,
   reduceContent,
   reduceOrtb2,
+  reduceOrtb2Imp,
   reduceRefererInfo
 } from '../../../../src/videoPageUrl.js';
 
@@ -145,6 +146,25 @@ describe('videoPageUrl', () => {
 
     it('reduces site.content with reduceContent', () => {
       expect(reduceOrtb2({ site: { content: { id: 'c1', len: 30 } } })).to.eql({ site: { content: { len: 30 } } });
+    });
+
+    it('removes the jwplayer RTD media id from site.ext', () => {
+      const ortb2 = { site: { ext: { data: { jwTargeting: { mediaID: 'abc', playerID: 'p' }, other: 1 } } } };
+      expect(reduceOrtb2(ortb2)).to.eql({ site: { ext: { data: { jwTargeting: { playerID: 'p' }, other: 1 } } } });
+      expect(ortb2.site.ext.data.jwTargeting.mediaID).to.equal('abc');
+    });
+  });
+
+  describe('reduceOrtb2Imp', () => {
+    it('removes the jwplayer RTD media id without modifying the original', () => {
+      const imp = { ext: { gpid: 'g', data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } };
+      expect(reduceOrtb2Imp(imp)).to.eql({ ext: { gpid: 'g', data: { jwTargeting: { playerDivId: 'p' } } } });
+      expect(imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+    });
+
+    it('returns ortb2Imp without a media id as is', () => {
+      const imp = { ext: { gpid: 'g' } };
+      expect(reduceOrtb2Imp(imp)).to.equal(imp);
     });
   });
 
