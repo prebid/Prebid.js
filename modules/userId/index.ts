@@ -27,7 +27,7 @@ import {
   mergeDeep
 } from '../../src/utils.js';
 import { getPPID as coreGetPPID } from '../../src/adserver.js';
-import { defer, delay, PbPromise } from '../../src/utils/promise.js';
+import { defer, delay, PbPromise, urgentDelay } from '../../src/utils/promise.js';
 import { newMetrics, timedAuctionHook, useMetrics } from '../../src/utils/perfMetrics.js';
 import { findRootDomain } from '../../src/fpd/rootDomain.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
@@ -549,7 +549,7 @@ function getPPID(eids = getUserIdsAsEids() || []) {
  * @param {Object} reqBidsConfigObj required; This is the same param that's used in pbjs.requestBids.
  * @param {function} fn required; The next function in the chain, used by hook.ts
  */
-export const startAuctionHook = timedAuctionHook('userId', function requestBidsHook(fn, reqBidsConfigObj: StartAuctionOptions, { mkDelay = delay, getIds = getUserIdsAsync } = {}) {
+export const startAuctionHook = timedAuctionHook('userId', function requestBidsHook(fn, reqBidsConfigObj: StartAuctionOptions, { mkDelay = urgentDelay, getIds = getUserIdsAsync } = {}) {
   PbPromise.race([
     getIds().catch(() => null),
     mkDelay(auctionDelay)
