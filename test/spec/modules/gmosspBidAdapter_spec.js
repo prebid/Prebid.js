@@ -110,6 +110,21 @@ describe('GmosspAdapter', function () {
         expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/og') + '&');
       });
 
+      it('should skip empty og:url meta tags and read tags outside <head>', function () {
+        meta.remove();
+        const empty = addOgUrl('');
+        meta = document.createElement('meta');
+        meta.setAttribute('property', 'og:url');
+        meta.setAttribute('content', 'https://hoge.com/body');
+        document.body.appendChild(meta);
+        try {
+          const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+          expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/body') + '&');
+        } finally {
+          empty.remove();
+        }
+      });
+
       it('should not send the og:url meta tag when transmitPageDetail is denied', function () {
         config.setConfig({ pageDetail: { reduce: true } });
         const requests = spec.buildRequests(bidRequests, { refererInfo: {} });

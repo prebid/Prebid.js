@@ -2,7 +2,7 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
-import { getMeta, getPageDocument } from '../src/activities/pageDetail.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
@@ -167,7 +167,8 @@ function getUrlInfo(bidderRequest) {
 
 function getOgUrl(bidderRequest) {
   const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || BIDDER_CODE));
-  return doc ? getMeta(doc, { property: 'og:url' }) : '';
+  // the first non-empty og:url anywhere in the document, not getMeta's first <head> match
+  return Array.from(doc?.querySelectorAll('meta[property="og:url"]') ?? [], (meta) => meta.content).find(Boolean) || '';
 }
 
 registerBidder(spec);
