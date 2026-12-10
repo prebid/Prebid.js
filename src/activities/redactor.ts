@@ -2,7 +2,9 @@ import { deepAccess } from '../utils.js';
 import { config } from '../config.js';
 import { isActivityAllowed, registerActivityControl } from './rules.js';
 import {
+  type Activity,
   ACTIVITY_TRANSMIT_EIDS,
+  ACTIVITY_TRANSMIT_PAGE_URL,
   ACTIVITY_TRANSMIT_PRECISE_GEO,
   ACTIVITY_TRANSMIT_TID,
   ACTIVITY_TRANSMIT_UFPD
@@ -24,6 +26,55 @@ export const ORTB_EIDS_PATHS = ['user.eids', 'user.ext.eids'];
 export const ORTB_GEO_PATHS = ['user.geo.lat', 'user.geo.lon', 'device.geo.lat', 'device.geo.lon'];
 export const ORTB_IPV4_PATHS = ['device.ip'];
 export const ORTB_IPV6_PATHS = ['device.ipv6'];
+/**
+ * `site.content` fields that name, describe or identify the specific content item. Attributes that describe the
+ * content generically (such as `len`, `livestream`, `context`, `genre`, `cat`, `language` or `prodq`) are kept.
+ */
+export const ORTB_CONTENT_ID_FIELDS = [
+  'id', 'url', 'title', 'description', 'keywords', 'kwarray',
+  'series', 'season', 'episode', 'artist', 'album', 'isrc'
+];
+/**
+ * ORTB paths removed when `transmitPageUrl` is denied (`site.page` is replaced with the site's home page,
+ * and `site.content.data` loses its content ids).
+ */
+export const ORTB_PAGE_URL_PATHS = ['site.ref', 'site.search', 'site.keywords', 'site.kwarray', 'site.content.ext.description']
+  .concat(ORTB_CONTENT_ID_FIELDS.map(f => `site.content.${f}`));
+/**
+ * `refererInfo` URLs replaced with the site's home page when `transmitPageUrl` is denied.
+ */
+export const REFERER_INFO_URL_PATHS = ['page', 'topmostLocation', 'location', 'canonicalUrl', 'frameLocation', 'legacy.referer', 'legacy.canonicalUrl'];
+
+/**
+ * The origin of `url` with a trailing slash, e.g. 'https://example.com/'; null if it has none.
+ */
+export function getHomePage(url: string | null | undefined): string | null {
+  try {
+    const origin = new URL(url).origin;
+    return origin === 'null' ? null : `${origin}/`;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Returns a copy of `content.data` without the content ids (`cids`, `ext.cids`) of each entry; entries left
+ * without segments are dropped. Returns undefined (remove) if none are left.
+ */
+function redactContentData(data) {
+  if (!Array.isArray(data)) return undefined;
+  const redacted = data
+    .filter(datum => datum != null)
+    .map(({ cids, ...datum }) => {
+      if (datum.ext != null) {
+        const { cids: extCids, ...ext } = datum.ext;
+        datum.ext = ext;
+      }
+      return datum;
+    })
+    .filter(datum => Array.isArray(datum.segment) && datum.segment.length > 0);
+  return redacted.length > 0 ? redacted : undefined;
+}
 
 /**
  * @typedef TransformationRuleDef
@@ -180,18 +231,99 @@ export function ortb2TransmitRules(isAllowed = isActivityAllowed) {
       name: ACTIVITY_TRANSMIT_TID,
       paths: ['source.tid', 'source.ext.tidSource'],
       applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_TID, isAllowed),
+    },
+    {
+      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      paths: ['site.page'],
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      get(val) {
+        return getHomePage(val) ?? undefined;
+      }
+    },
+    {
+      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      paths: ORTB_PAGE_URL_PATHS,
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+    },
+    {
+      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      paths: ['site.content.data'],
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      get: redactContentData
     }
   ].map(redactRule);
 }
 
+export function refererInfoTransmitRules(isAllowed = isActivityAllowed) {
+  const toHome = (url) => getHomePage(url) ?? null;
+  return [
+    {
+      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      paths: REFERER_INFO_URL_PATHS,
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      get: toHome
+    },
+    {
+      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      paths: ['stack', 'legacy.stack'],
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      get(stack) {
+        return Array.isArray(stack) ? stack.map(url => url == null ? url : toHome(url)) : undefined;
+      }
+    },
+    {
+      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      paths: ['ref'],
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      get: () => null
+    }
+  ].map(redactRule);
+}
+
+type RedactedPaths = { [A in Activity]?: string[] };
+const extraPaths: { ortb2: RedactedPaths; bidRequest: RedactedPaths } = { ortb2: {}, bidRequest: {} };
+let extraPathsVersion = 0;
+
+/**
+ * Adds paths that are removed from ORTB objects (`ortb2`, such as the FPD) and/or from bid requests (`bidRequest`,
+ * such as `ortb2Imp` or `rtd`) when `activity` is denied, in requests to bidders and to Prebid Server alike.
+ *
+ * For modules that add data of their own to requests, outside the paths core already redacts for that activity.
+ */
+export function addRedactedPaths(activity: Activity, { ortb2 = [], bidRequest = [] }: { ortb2?: string[]; bidRequest?: string[] }) {
+  Object.entries({ ortb2, bidRequest }).forEach(([kind, paths]) => {
+    if (paths.length > 0) {
+      extraPaths[kind][activity] = (extraPaths[kind][activity] ?? []).concat(paths);
+    }
+  });
+  extraPathsVersion++;
+}
+
+function extraRules(paths: RedactedPaths, isAllowed) {
+  return Object.entries(paths).map(([activity, activityPaths]) => redactRule({
+    name: activity,
+    paths: [...activityPaths],
+    applies: appliesWhenActivityDenied(activity, isAllowed),
+  }));
+}
+
 export function redactorFactory(isAllowed = isActivityAllowed) {
-  const redactOrtb2 = objectTransformer(ortb2TransmitRules(isAllowed));
-  const redactBidRequest = objectTransformer(bidRequestTransmitRules(isAllowed));
+  let version, redactOrtb2, redactBidRequest;
+  const redactRefererInfo = objectTransformer(refererInfoTransmitRules(isAllowed));
+  function transformers() {
+    if (version !== extraPathsVersion) {
+      version = extraPathsVersion;
+      redactOrtb2 = objectTransformer(ortb2TransmitRules(isAllowed).concat(extraRules(extraPaths.ortb2, isAllowed)));
+      redactBidRequest = objectTransformer(bidRequestTransmitRules(isAllowed).concat(extraRules(extraPaths.bidRequest, isAllowed)));
+    }
+  }
   return function redactor(params) {
     const session = {};
+    transformers();
     return {
       ortb2(obj) { redactOrtb2(session, obj, params); return obj; },
-      bidRequest(obj) { redactBidRequest(session, obj, params); return obj; }
+      bidRequest(obj) { redactBidRequest(session, obj, params); return obj; },
+      refererInfo(obj) { redactRefererInfo(session, obj, params); return obj; }
     };
   };
 }
@@ -201,8 +333,8 @@ export function redactorFactory(isAllowed = isActivityAllowed) {
  * to activity rules.
  *
  * @param {{}} params activity parameters to use for activity checks
- * @return {{ortb2: function({}): {}, bidRequest: function({}): {}}} methods
- *  that can redact disallowed data from ORTB2 and/or bid request objects.
+ * @return {{ortb2: function({}): {}, bidRequest: function({}): {}, refererInfo: function({}): {}}} methods
+ *  that can redact disallowed data from ORTB2, bid request and/or `refererInfo` objects (in place).
  */
 export const redactor = redactorFactory();
 
@@ -225,5 +357,31 @@ declare module '../config' {
 registerActivityControl(ACTIVITY_TRANSMIT_TID, 'enableTIDs config', () => {
   if (!config.getConfig('enableTIDs')) {
     return { allow: false, reason: 'TIDs are disabled' };
+  }
+});
+
+export interface PageUrlReductionConfig {
+  /**
+   * If true, deny the `transmitPageUrl` activity to every component: requests to bidders and to Prebid Server
+   * get the site's home page instead of the page URL, and no referrer, keywords or content identifiers
+   * (such as the content's title, URL or id). Defaults to false.
+   */
+  enabled?: boolean;
+}
+
+declare module '../config' {
+  interface Config {
+    /**
+     * Limit the page URL sent with bid requests to the site's home page, and remove the fields that identify or
+     * describe the page and its content. Equivalent to an `activityControls` rule that denies `transmitPageUrl`
+     * to every component (with default priority, so `activityControls` rules can override it).
+     */
+    pageUrlReduction?: PageUrlReductionConfig;
+  }
+}
+
+registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'pageUrlReduction config', () => {
+  if (config.getConfig('pageUrlReduction')?.enabled === true) {
+    return { allow: false, reason: 'pageUrlReduction is enabled' };
   }
 });

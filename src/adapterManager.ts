@@ -75,7 +75,6 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
-import { getHomePage, reduceOrtb2, reduceRefererInfo, shouldReducePageUrl } from "./videoPageUrl.ts";
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -530,15 +529,6 @@ function tidFactory() {
   };
 }
 
-function reduceFragments(ortb2Fragments: ORTBFragments, page: string | null): ORTBFragments {
-  const home = getHomePage(page);
-  return {
-    ...ortb2Fragments,
-    global: reduceOrtb2(ortb2Fragments.global, home),
-    bidder: Object.fromEntries(Object.entries(ortb2Fragments.bidder ?? {}).map(([bidder, ortb2]) => [bidder, reduceOrtb2(ortb2, home)]))
-  };
-}
-
 function isAnalyticsAllowed(analyticsConfig) {
   return dep.isAllowed(ACTIVITY_REPORT_ANALYTICS, activityParams(MODULE_TYPE_ANALYTICS, analyticsConfig.provider, { [ACTIVITY_PARAM_ANL_CONFIG]: analyticsConfig }));
 }
@@ -654,21 +644,13 @@ const adapterManager = {
     function addOrtb2<T extends BidderRequest<any>>(bidderRequest: Partial<T>, s2sActivityParams?): T {
       const [fpd, redact] = mergeBidderFpd(bidderRequest.auctionId, bidderRequest.bidderCode, s2sActivityParams);
       bidderRequest.ortb2 = fpd;
+      // redaction is in place, and `refererInfo` is shared with the other requests
+      bidderRequest.refererInfo = redact.refererInfo(deepClone(bidderRequest.refererInfo));
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
       });
       return bidderRequest as T;
-    }
-
-    function reducePageUrl(bidderRequest: BidderRequest<any>) {
-      // per-request copies: `refererInfo` and the FPD are shared with other bidder requests
-      const fpd = Object.freeze(reduceOrtb2(bidderRequest.ortb2));
-      bidderRequest.ortb2 = fpd;
-      bidderRequest.refererInfo = reduceRefererInfo(bidderRequest.refererInfo);
-      bidderRequest.bids.forEach(bid => {
-        bid.ortb2 = fpd;
-      });
     }
 
     const pbjsInstance = getGlobal();
@@ -734,12 +716,6 @@ const adapterManager = {
             request.adUnitsS2SCopy = adUnitsS2SCopy.filter(au => au.bids.length > 0 || au.s2sBid != null);
           }
         });
-
-        // all bidders in a Prebid Server request share one `site`, so the scope applies to the whole request
-        const pbsRequests = bidRequests.filter((request: S2SBidderRequest<any>) => request.uniquePbsTid === uniquePbsTid) as S2SBidderRequest<any>[];
-        if (pbsRequests.length && shouldReducePageUrl(pbsRequests[0].adUnitsS2SCopy.map(au => au.mediaTypes))) {
-          pbsRequests.forEach(reducePageUrl);
-        }
       }
     });
 
@@ -777,9 +753,6 @@ const adapterManager = {
         // adapter-specific settings only: `standard` must not opt every adapter in
         allowPriorityBids: bidderSettings.getOwn(bidderCode, 'allowPriorityBids') === true,
       });
-      if (shouldReducePageUrl(bidderRequest.bids.map(bid => bid.mediaTypes))) {
-        reducePageUrl(bidderRequest);
-      }
       if (!adapter) {
         logError(`Trying to make a request for bidder that does not exist: ${bidderCode}`);
       }
@@ -843,15 +816,7 @@ const adapterManager = {
         const uniqueServerRequests = serverBidderRequests.filter(serverBidRequest => serverBidRequest.uniquePbsTid === uniquePbsTid);
 
         if (s2sAdapter) {
-          const s2sBidRequest = {
-            'ad_units': adUnitsS2SCopy,
-            s2sConfig,
-            // use the decision made for these requests in makeBidRequests, not the current config
-            ortb2Fragments: uniqueServerRequests.some(req => req.refererInfo?.pageUrlReduced)
-              ? reduceFragments(ortb2Fragments, uniqueServerRequests[0].refererInfo?.page)
-              : ortb2Fragments,
-            requestBidsTimeout
-          };
+          const s2sBidRequest = { 'ad_units': adUnitsS2SCopy, s2sConfig, ortb2Fragments, requestBidsTimeout };
           if (s2sBidRequest.ad_units.length) {
             const doneCbs = uniqueServerRequests.map(bidRequest => {
               bidRequest.start = timestamp();
@@ -1087,16 +1052,11 @@ const adapterManager = {
   getAnalyticsAdapter(code) {
     return _analyticsRegistry[code];
   },
-  callTimedOutBidders(adUnits, timedOutBidders, cbTimeout, bidderRequests = []) {
-    const refererInfo = Object.fromEntries(bidderRequests.map(br => [br.bidderRequestId, br.refererInfo]));
+  callTimedOutBidders(adUnits, timedOutBidders, cbTimeout) {
     timedOutBidders = timedOutBidders.map((timedOutBidder) => {
       // Adding user configured params & timeout to timeout event data
       timedOutBidder.params = getUserConfiguredParams(adUnits, timedOutBidder.adUnitCode, timedOutBidder.bidder);
       timedOutBidder.timeout = cbTimeout;
-      // the refererInfo of the request, so that onTimeout reports the same (possibly reduced) page the request did
-      if (refererInfo[timedOutBidder.bidderRequestId] != null) {
-        timedOutBidder.refererInfo = refererInfo[timedOutBidder.bidderRequestId];
-      }
       return timedOutBidder;
     });
     timedOutBidders = groupBy(timedOutBidders, 'bidder');

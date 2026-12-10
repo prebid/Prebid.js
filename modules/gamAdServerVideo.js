@@ -19,7 +19,13 @@ import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
 import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
-import { getHomePage, isVideoOnly, isVideoPageUrlEnabled } from '../src/videoPageUrl.js';
+import { getHomePage } from '../src/activities/redactor.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_PAGE_URL } from '../src/activities/activities.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
+
+const MODULE_NAME = 'gamAdServerVideo';
 
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
@@ -66,7 +72,7 @@ export function buildGamVideoUrl(options) {
   const derivedParams = {
     correlator: Date.now(),
     sz: parseSizesInput(adUnit?.mediaTypes?.video?.playerSize).join('|'),
-    url: encodeURIComponent(getPageUrl(adUnit, location.href)),
+    url: encodeURIComponent(getPageUrl(location.href)),
   };
 
   const urlSearchComponent = urlComponents.search;
@@ -103,7 +109,7 @@ export function buildGamVideoUrl(options) {
     }
   }
 
-  const descriptionUrl = getDescriptionUrl(bid, options, 'params', adUnit);
+  const descriptionUrl = getDescriptionUrl(bid, options, 'params');
   if (descriptionUrl) { queryParams.description_url = descriptionUrl; }
 
   if (!queryParams.ppid) {
@@ -176,7 +182,7 @@ export function buildGamVideoUrl(options) {
  * @return {string} video url
  */
 function buildUrlFromAdserverUrlComponents(components, bid, options) {
-  const descriptionUrl = getDescriptionUrl(bid, components, 'search', options.adUnit);
+  const descriptionUrl = getDescriptionUrl(bid, components, 'search');
   if (descriptionUrl) {
     components.search.description_url = descriptionUrl;
   }
@@ -191,25 +197,26 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
  * @param {Object} bid object to check for vast url
  * @param {Object} components the object to check that description_url is NOT set on
  * @param {string} prop the property of components that would contain description_url
- * @param {Object} adUnit the ad unit the url is built for
  * @return {string | undefined} The encoded vast url if it exists, or undefined
  */
-function getDescriptionUrl(bid, components, prop, adUnit) {
-  return components?.[prop]?.description_url || encodeURIComponent(getPageUrl(adUnit, dep.ri().page));
+function getDescriptionUrl(bid, components, prop) {
+  return components?.[prop]?.description_url || encodeURIComponent(getPageUrl(dep.ri().page));
 }
 
 /**
- * True if the publisher has set `videoPageUrl.gamVideo` (with a valid `videoPageUrl.scope`) and the ad unit is video-only.
+ * True if the publisher has opted the GAM video tag in with `pageUrlReduction.gamVideo`, and the `transmitPageUrl`
+ * activity is denied to this module (as `pageUrlReduction.enabled` does, or an `activityControls` rule).
  */
-function useHomePage(adUnit) {
-  return config.getConfig('videoPageUrl.gamVideo') === true && isVideoPageUrlEnabled() && isVideoOnly(adUnit?.mediaTypes);
+function useHomePage() {
+  return config.getConfig('pageUrlReduction.gamVideo') === true &&
+    !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_URL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
 }
 
 /**
- * The site's home page instead of `url` when the publisher has set `videoPageUrl.gamVideo` and the ad unit is video-only.
+ * The site's home page instead of `url` when `useHomePage()` is true.
  */
-function getPageUrl(adUnit, url) {
-  return useHomePage(adUnit) ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+function getPageUrl(url) {
+  return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
 }
 
 /**

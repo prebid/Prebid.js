@@ -32,7 +32,8 @@ import { server } from '../../../mocks/xhr.js';
 import {
   ACTIVITY_ACCESS_REQUEST_CREDENTIALS,
   ACTIVITY_FETCH_BIDS,
-  ACTIVITY_REPORT_ANALYTICS
+  ACTIVITY_REPORT_ANALYTICS,
+  ACTIVITY_TRANSMIT_PAGE_URL
 } from '../../../../src/activities/activities.js';
 import { reset as resetAdUnitCounters } from '../../../../src/adUnits.js';
 import {
@@ -44,7 +45,7 @@ import {
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
 import { getRefererInfo } from '../../../../src/refererDetection.js';
-import { getHomePage, isPageUrlReduced, reduceOrtb2, shouldReducePageUrl } from '../../../../src/videoPageUrl.js';
+import { getHomePage } from '../../../../src/activities/redactor.js';
 
 var events = require('../../../../src/events.js');
 
@@ -409,19 +410,6 @@ describe('adapterManager tests', function () {
       }];
       adapterManager.callTimedOutBidders(adUnits, timedOutBidders, CONFIG.timeout);
       sinon.assert.called(criteoSpec.onTimeout);
-    });
-    it('should pass each timed-out bid the refererInfo of its bidder request', function () {
-      const adUnits = [{ code: 'adUnit-code', bids: [{ bidder: 'criteo', params: {} }] }];
-      const refererInfo = { page: 'https://example.com/', pageUrlReduced: true };
-      const timedOutBidders = [
-        { bidId: 'b1', bidderRequestId: 'r1', bidder: 'criteo', adUnitCode: 'adUnit-code' },
-        { bidId: 'b2', bidderRequestId: 'other', bidder: 'criteo', adUnitCode: 'adUnit-code' }
-      ];
-      criteoSpec.onTimeout.resetHistory();
-      adapterManager.callTimedOutBidders(adUnits, timedOutBidders, CONFIG.timeout, [{ bidderRequestId: 'r1', refererInfo }]);
-      const [data] = criteoSpec.onTimeout.lastCall.args;
-      expect(data[0].refererInfo).to.equal(refererInfo);
-      expect(data[1]).to.not.have.property('refererInfo');
     });
   }); // end callTimedOutBidders
 
@@ -2096,15 +2084,18 @@ describe('adapterManager tests', function () {
     describe('and activity controls', () => {
       let redactOrtb2;
       let redactBidRequest;
+      let redactRefererInfo;
       const MOCK_BIDDERS = ['1', '2', '3', '4', '5'].map((n) => `mockBidder${n}`);
 
       beforeEach(() => {
         sinon.stub(dep, 'isAllowed');
         redactOrtb2 = sinon.stub().callsFake(ob => ob);
         redactBidRequest = sinon.stub().callsFake(ob => ob);
+        redactRefererInfo = sinon.stub().callsFake(ob => ob);
         sinon.stub(dep, 'redact').callsFake(() => ({
           ortb2: redactOrtb2,
-          bidRequest: redactBidRequest
+          bidRequest: redactBidRequest,
+          refererInfo: redactRefererInfo
         }));
         MOCK_BIDDERS.forEach((bidder) => adapterManager.bidderRegistry[bidder] = {});
       });
@@ -2138,6 +2129,17 @@ describe('adapterManager tests', function () {
         const reqs = makeBidRequests();
         sinon.assert.calledWith(redactBidRequest, reqs[0].bids[0]);
         sinon.assert.calledWith(redactOrtb2, reqs[0].ortb2);
+        sinon.assert.calledWith(redactRefererInfo, reqs[0].refererInfo);
+      });
+
+      it('should redact a copy of refererInfo', () => {
+        dep.isAllowed.callsFake(() => true);
+        adUnits = [
+          { code: 'one', bids: [{ bidder: 'mockBidder1' }] }
+        ];
+        const reqs = makeBidRequests();
+        expect(reqs[0].refererInfo).to.not.equal(getRefererInfo());
+        expect(reqs[0].refererInfo).to.eql(getRefererInfo());
       });
 
       describe('with multiple s2s configs', () => {
@@ -2332,6 +2334,7 @@ describe('adapterManager tests', function () {
         sinon.stub(dep, 'redact').returns({
           ortb2: (o) => o,
           bidRequest: (b) => b,
+          refererInfo: (r) => r,
         });
       });
       afterEach(() => {
@@ -2624,7 +2627,7 @@ describe('adapterManager tests', function () {
       });
     });
 
-    describe('videoPageUrl', () => {
+    describe('transmitPageUrl / pageUrlReduction', () => {
       const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
       const BANNER = { banner: { sizes: [[300, 250]] } };
       const PAGE = 'https://example.com/news/story?id=1';
@@ -2665,19 +2668,11 @@ describe('adapterManager tests', function () {
         };
       }
 
-      function requests(adUnits) {
+      function requests(adUnits, ortb2Fragments = fragments()) {
         return Object.fromEntries(
-          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], fragments())
+          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], ortb2Fragments)
             .map(req => [`${req.bidderCode}:${req.src}`, req])
         );
-      }
-
-      // appnexus gets a video-only and a banner unit; rubicon gets only the banner unit
-      function mixedAdUnits() {
-        return [
-          adUnit('video', VIDEO, ['appnexus']),
-          adUnit('banner', BANNER, ['appnexus', 'rubicon']),
-        ];
       }
 
       function expectReduced(req) {
@@ -2685,11 +2680,11 @@ describe('adapterManager tests', function () {
         expect(Object.isFrozen(req.ortb2)).to.be.true;
         req.bids.forEach(bid => expect(bid.ortb2).to.equal(req.ortb2));
         const home = getHomePage(getRefererInfo().page);
-        expect(req.refererInfo).to.not.equal(getRefererInfo());
         expect(req.refererInfo).to.include({ page: home, ref: null });
         ['topmostLocation', 'location', 'canonicalUrl', 'frameLocation'].forEach(field => {
           expect([null, home]).to.include(req.refererInfo[field]);
         });
+        expect(req.refererInfo.frameLocation).to.equal(getHomePage(getRefererInfo().frameLocation));
         req.refererInfo.stack.concat(req.refererInfo.legacy.stack).forEach(url => {
           expect([null, home]).to.include(url);
         });
@@ -2701,7 +2696,7 @@ describe('adapterManager tests', function () {
         expect(req.ortb2.site.ref).to.equal(FULL_SITE.ref);
         expect(req.ortb2.site.search).to.equal(req.bidderCode === 'rubicon' ? 'video=bidder' : FULL_SITE.search);
         expect(req.ortb2.site.content.url).to.equal(FULL_SITE.content.url);
-        expect(req.refererInfo).to.equal(getRefererInfo());
+        expect(req.refererInfo).to.eql(getRefererInfo());
       }
 
       let refererInfo;
@@ -2722,87 +2717,37 @@ describe('adapterManager tests', function () {
         expect(reqs['rubicon:client'].ortb2.site.content.title).to.equal('Bidder title');
       });
 
-      it('leaves requests untouched when the scope is not valid', () => {
-        config.setConfig({ videoPageUrl: { scope: 'video' } });
+      it('leaves requests untouched when pageUrlReduction.enabled is not true', () => {
+        config.setConfig({ pageUrlReduction: { enabled: false } });
         expectFull(requests([adUnit('video', VIDEO, ['appnexus'])])['appnexus:client']);
       });
 
-      describe('with scope "anyVideoOnly"', () => {
+      describe('with pageUrlReduction.enabled', () => {
         beforeEach(() => {
-          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+          config.setConfig({ pageUrlReduction: { enabled: true } });
         });
 
-        it('reduces requests that include a video-only ad unit, including their display units', () => {
-          const reqs = requests(mixedAdUnits());
+        it('reduces every request, whatever the media types of its ad units', () => {
+          const reqs = requests([
+            adUnit('video', VIDEO, ['appnexus']),
+            adUnit('banner', BANNER, ['appnexus', 'rubicon']),
+            adUnit('multi', { ...VIDEO, ...BANNER }, ['rubicon'])
+          ]);
           expectReduced(reqs['appnexus:client']);
-          expect(reqs['appnexus:client'].bids.map(bid => bid.adUnitCode)).to.eql(['video', 'banner']);
-          expectFull(reqs['rubicon:client']);
-        });
-
-        it('does not treat multi-format ad units as video-only', () => {
-          const reqs = requests([adUnit('multi', { ...VIDEO, ...BANNER }, ['appnexus'])]);
-          expectFull(reqs['appnexus:client']);
-        });
-
-        it('removes content fields from bidder-specific FPD', () => {
-          const reqs = requests([adUnit('video', VIDEO, ['rubicon'])]);
           expectReduced(reqs['rubicon:client']);
         });
 
-        it('lets modules see the decision from an after hook on makeBidRequests', () => {
-          const seen = [];
-          function hookFn(next, bidderRequests) {
-            bidderRequests.forEach(req => seen.push([req.bidderCode, isPageUrlReduced(req)]));
-            next(bidderRequests);
-          }
-          adapterManager.makeBidRequests.after(hookFn);
-          try {
-            requests(mixedAdUnits());
-          } finally {
-            adapterManager.makeBidRequests.getHooks({ hook: hookFn }).remove();
-          }
-          expect(seen).to.have.deep.members([['appnexus', true], ['rubicon', false]]);
+        it('removes content fields from bidder-specific FPD', () => {
+          expectReduced(requests([adUnit('banner', BANNER, ['rubicon'])])['rubicon:client']);
         });
 
-        it('applies modules\' after hooks on reduceOrtb2 to reduced requests only', () => {
-          function hookFn(next, ortb2) {
-            next({ ...ortb2, site: { ...ortb2.site, ext: { hooked: true } } });
-          }
-          reduceOrtb2.after(hookFn);
-          try {
-            const reqs = requests(mixedAdUnits());
-            expect(reqs['appnexus:client'].ortb2.site.ext).to.eql({ hooked: true });
-            expect(reqs['rubicon:client'].ortb2.site.ext).to.not.exist;
-          } finally {
-            reduceOrtb2.getHooks({ hook: hookFn }).remove();
-          }
-        });
-      });
-
-      describe('with scope "allVideoOnly"', () => {
-        beforeEach(() => {
-          config.setConfig({ videoPageUrl: { scope: 'allVideoOnly' } });
+        it('does not modify the auction FPD', () => {
+          const ortb2Fragments = fragments();
+          requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])], ortb2Fragments);
+          expect(ortb2Fragments).to.eql(fragments());
         });
 
-        it('does not reduce requests that also include other ad units', () => {
-          const reqs = requests(mixedAdUnits());
-          expectFull(reqs['appnexus:client']);
-          expectFull(reqs['rubicon:client']);
-        });
-
-        it('reduces requests where every ad unit is video-only', () => {
-          const reqs = requests([
-            adUnit('video1', VIDEO, ['appnexus', 'rubicon']),
-            adUnit('video2', VIDEO, ['appnexus']),
-            adUnit('banner', BANNER, ['rubicon'])
-          ]);
-          expectReduced(reqs['appnexus:client']);
-          expectFull(reqs['rubicon:client']);
-        });
-      });
-
-      describe('with Prebid Server', () => {
-        beforeEach(() => {
+        it('reduces Prebid Server requests', () => {
           config.setConfig({
             s2sConfig: {
               enabled: true,
@@ -2810,107 +2755,36 @@ describe('adapterManager tests', function () {
               bidders: ['appnexus', 'rubicon']
             }
           });
-        });
-
-        it('applies "anyVideoOnly" over all the ad units in the PBS request', () => {
-          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-          const reqs = requests([
-            adUnit('video', VIDEO, ['rubicon']),
-            adUnit('banner', BANNER, ['appnexus']),
-          ]);
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
           expectReduced(reqs['appnexus:s2s']);
           expectReduced(reqs['rubicon:s2s']);
         });
 
-        it('applies "allVideoOnly" over all the ad units in the PBS request', () => {
-          config.setConfig({ videoPageUrl: { scope: 'allVideoOnly' } });
-          let reqs = requests([
-            adUnit('video', VIDEO, ['rubicon']),
-            adUnit('banner', BANNER, ['appnexus']),
-          ]);
-          expectFull(reqs['appnexus:s2s']);
-          expectFull(reqs['rubicon:s2s']);
-          reqs = requests([
-            adUnit('video', VIDEO, ['rubicon', 'appnexus']),
-          ]);
-          expectReduced(reqs['appnexus:s2s']);
-          expectReduced(reqs['rubicon:s2s']);
+        it('can be overridden for a bidder by a higher-priority activity rule', () => {
+          const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) => {
+            if (componentName === 'rubicon') return { allow: true };
+          }, 1);
+          try {
+            const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+            expectReduced(reqs['appnexus:client']);
+            expectFull(reqs['rubicon:client']);
+          } finally {
+            unreg();
+          }
         });
       });
 
-      describe('when calling the s2s adapter', () => {
-        beforeEach(() => {
-          config.setConfig({
-            s2sConfig: {
-              enabled: true,
-              adapter: 'mockS2S',
-              bidders: ['appnexus']
-            }
-          });
-          adapterManager.bidderRegistry.mockS2S = {
-            callBids: sinon.stub()
-          };
+      it('reduces requests for the bidders an activity rule denies transmitPageUrl to', () => {
+        const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) => {
+          if (componentName === 'appnexus') return { allow: false };
         });
-        afterEach(() => {
-          delete adapterManager.bidderRegistry.mockS2S;
-        });
-
-        function callS2S(mediaTypes) {
-          const ortb2Fragments = fragments();
-          const req = {
-            bidderCode: 'appnexus',
-            src: S2S.SRC,
-            refererInfo: { page: PAGE, pageUrlReduced: shouldReducePageUrl([mediaTypes]) },
-            adUnitsS2SCopy: [adUnit('au', mediaTypes, ['appnexus'])],
-            bids: [{
-              bidder: 'appnexus',
-              src: S2S.SRC
-            }]
-          };
-          adapterManager.callBids([], [req], sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
-          return [ortb2Fragments, adapterManager.bidderRegistry.mockS2S.callBids.args[0][0].ortb2Fragments];
+        try {
+          const reqs = requests([adUnit('video', VIDEO, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        } finally {
+          unreg();
         }
-
-        it('passes reduced FPD for video-only requests', () => {
-          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-          const [original, sent] = callS2S(VIDEO);
-          expect(sent.global.site).to.eql(REDUCED_SITE);
-          expect(sent.bidder.rubicon.site).to.eql({ content: {} });
-          expect(original).to.eql(fragments());
-        });
-
-        it('passes FPD as is for other requests', () => {
-          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-          const [original, sent] = callS2S(BANNER);
-          expect(sent).to.equal(original);
-        });
-
-        describe('when the config changes between building the requests and calling PBS', () => {
-          function buildAndCall(adUnits, changeConfig) {
-            const ortb2Fragments = fragments();
-            const reqs = adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], ortb2Fragments);
-            changeConfig();
-            adapterManager.callBids(adUnits, reqs, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
-            return [reqs.find(req => req.src === S2S.SRC), adapterManager.bidderRegistry.mockS2S.callBids.args[0][0].ortb2Fragments];
-          }
-
-          it('still reduces the FPD sent to PBS for requests built as reduced', () => {
-            config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-            const [req, sent] = buildAndCall([adUnit('video', VIDEO, ['appnexus']), adUnit('banner', BANNER, ['appnexus'])], () => {
-              config.setConfig({ videoPageUrl: { scope: 'allVideoOnly' } });
-            });
-            expect(req.refererInfo.pageUrlReduced).to.be.true;
-            expect(sent.global.site).to.eql(REDUCED_SITE);
-          });
-
-          it('does not reduce the FPD sent to PBS for requests built as not reduced', () => {
-            const [req, sent] = buildAndCall([adUnit('video', VIDEO, ['appnexus'])], () => {
-              config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-            });
-            expect(req.refererInfo.pageUrlReduced).to.be.false;
-            expect(sent.global.site).to.eql(FULL_SITE);
-          });
-        });
       });
     });
 

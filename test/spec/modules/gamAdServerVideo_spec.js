@@ -16,6 +16,8 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_URL } from '../../../src/activities/activities.js';
 
 /**
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
@@ -105,9 +107,19 @@ describe('The DFP video support module', function () {
     });
   });
 
-  describe('videoPageUrl.gamVideo', () => {
+  describe('pageUrlReduction.gamVideo', () => {
     const PAGE = 'https://example.com/news/story?id=1';
     const HOME = encodeURIComponent('https://example.com/');
+
+    function expectFull(prm) {
+      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    }
+
+    function expectHome(prm) {
+      expect(prm.description_url).to.eql(HOME);
+      expect(prm.url).to.eql(HOME);
+    }
 
     beforeEach(() => {
       sandbox.stub(dep, 'ri').callsFake(() => ({ page: PAGE }));
@@ -117,47 +129,60 @@ describe('The DFP video support module', function () {
       config.resetConfig();
     });
 
-    it('does not change url or description_url by default', () => {
-      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-      const prm = getQueryParams();
-      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
-      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    it('does not change url or description_url without gamVideo', () => {
+      config.setConfig({ pageUrlReduction: { enabled: true } });
+      expectFull(getQueryParams());
     });
 
-    [undefined, 'video'].forEach(scope => {
-      it(`does not change url or description_url when scope is ${scope}`, () => {
-        config.setConfig({ videoPageUrl: { scope, gamVideo: true } });
-        const prm = getQueryParams();
-        expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
-        expect(prm.url).to.eql(encodeURIComponent(location.href));
-      });
+    it('does not change url or description_url when transmitPageUrl is allowed', () => {
+      config.setConfig({ pageUrlReduction: { gamVideo: true } });
+      expectFull(getQueryParams());
     });
 
-    it('uses the home page for url and description_url of video-only ad units', () => {
-      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
-      const prm = getQueryParams();
-      expect(prm.description_url).to.eql(HOME);
-      expect(prm.url).to.eql(HOME);
+    it('uses the home page for url and description_url when enabled', () => {
+      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+      expectHome(getQueryParams());
+    });
+
+    it('uses the home page for ad units that are not video-only too', () => {
+      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+      adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
+      expectHome(getQueryParams());
     });
 
     it('uses the home page for description_url when given an ad server url', () => {
-      config.setConfig({ videoPageUrl: { scope: 'allVideoOnly', gamVideo: true } });
+      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
       const prm = getQueryParams({ params: undefined, url: 'https://some-example-url.com' });
       expect(prm.description_url).to.eql(HOME);
     });
 
     it('keeps a publisher-supplied description_url', () => {
-      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
+      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
       const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page' } });
       expect(prm.description_url).to.eql('https://example.com/video-page');
     });
 
-    it('does not change ad units that are not video-only', () => {
-      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly', gamVideo: true } });
-      adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
-      const prm = getQueryParams();
-      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
-      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    describe('with activity rules for the GAM video module', () => {
+      let unreg;
+      afterEach(() => {
+        unreg();
+      });
+
+      it('uses the home page when a rule denies transmitPageUrl to prebid.gamAdServerVideo', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        config.setConfig({ pageUrlReduction: { gamVideo: true } });
+        expectHome(getQueryParams());
+      });
+
+      it('keeps the page when a higher-priority rule allows it', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: true };
+        }, 1);
+        config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+        expectFull(getQueryParams());
+      });
     });
   });
 

@@ -13,13 +13,16 @@ import { PLAYBACK_MODE } from 'libraries/video/constants/constants.js';
 import { hook } from 'src/hook.js';
 import { config } from 'src/config.js';
 import adapterManager from 'src/adapterManager.js';
+import 'modules/prebidServerBidAdapter/index.js';
+import { server } from 'test/mocks/xhr.js';
 
 const videojs = require('video.js').default;
 
 // The Video Module writes the player's content to `site.content` from a `requestBids` hook; the bid requests are
 // built later, in the auction. These specs run the Video Module hook with the real jwplayer and videojs providers,
-// then build and send the bid requests with the FPD the hook produced.
-describe('videoPageUrl with the Video Module', () => {
+// then build and send the bid requests with the FPD the hook produced, to a client bidder and through the
+// Prebid Server adapter.
+describe('pageUrlReduction with the Video Module', () => {
   const MEDIA_ID = 'abc123';
 
   function jwplayerProvider() {
@@ -89,8 +92,8 @@ describe('videoPageUrl with the Video Module', () => {
       const bidderRequests = adapterManager.makeBidRequests(adUnits, 123, 'auction', 1000, [], ortb2Fragments);
       built = Object.fromEntries(bidderRequests.map(req => [`${req.bidderCode}:${req.src}`, req]));
       adapterManager.callBids(adUnits, bidderRequests, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
-      sentToPbs = adapterManager.bidderRegistry.mockS2S.callBids.args[0]?.[0].ortb2Fragments;
-    }, 'videoPageUrlTestRequestBids');
+      sentToPbs = JSON.parse(server.requests.find(req => req.url.startsWith('https://pbs.example/')).requestBody);
+    }, 'pageUrlReductionTestRequestBids');
     const pbVideo = PbVideo(
       videoCore,
       (key, cb) => cb ? cb({ video: { providers: [] } }) : undefined,
@@ -104,8 +107,15 @@ describe('videoPageUrl with the Video Module', () => {
       {}
     );
     pbVideo.init();
-    config.setConfig({ s2sConfig: { enabled: true, adapter: 'mockS2S', bidders: ['vpuServer'] } });
-    adapterManager.bidderRegistry.mockS2S = { callBids: sinon.stub() };
+    config.setConfig({
+      s2sConfig: {
+        accountId: '1',
+        enabled: true,
+        adapter: 'prebidServer',
+        bidders: ['vpuServer'],
+        endpoint: { p1Consent: 'https://pbs.example/auction', noP1Consent: 'https://pbs.example/auction' }
+      }
+    });
     adapterManager.bidderRegistry.vpuClient = { callBids: sinon.stub() };
     adapterManager.bidderRegistry.vpuServer = { callBids: sinon.stub() };
   });
@@ -113,7 +123,6 @@ describe('videoPageUrl with the Video Module', () => {
   afterEach(() => {
     delete adapterManager.bidderRegistry.vpuClient;
     delete adapterManager.bidderRegistry.vpuServer;
-    delete adapterManager.bidderRegistry.mockS2S;
     config.setConfig({ s2sConfig: { enabled: false } });
     config.resetConfig();
     const player = videojs.getPlayer('vjs');
@@ -131,11 +140,11 @@ describe('videoPageUrl with the Video Module', () => {
         bids: [{ bidder: 'vpuClient', params: {} }, { bidder: 'vpuServer', params: {} }]
       }]
     });
-    return [built['vpuClient:client'].ortb2.site.content, sentToPbs.global.site.content];
+    return [built['vpuClient:client'].ortb2.site.content, sentToPbs.site.content];
   }
 
   describe('jwplayer', () => {
-    it('sends the content ids, url, title and keywords when videoPageUrl is not set', () => {
+    it('sends the content ids, url, title and keywords when pageUrlReduction is not set', () => {
       run('jw').forEach(content => {
         expect(content).to.include({ id: `jw_${MEDIA_ID}`, url: 'https://cdn.example.com/videos/abc123.mp4', title: 'Video title', keywords: 'tag1,tag2' });
         expect(content.data[0].cids).to.eql([MEDIA_ID]);
@@ -143,8 +152,8 @@ describe('videoPageUrl with the Video Module', () => {
       });
     });
 
-    it('removes the content ids, url, title and keywords, and keeps the other attributes, when videoPageUrl applies', () => {
-      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+    it('removes the content ids, url, title and keywords, and keeps the other attributes, when pageUrlReduction is enabled', () => {
+      config.setConfig({ pageUrlReduction: { enabled: true } });
       run('jw').forEach(content => {
         expect(content).to.eql({
           cat: ['IAB1'],
@@ -163,15 +172,15 @@ describe('videoPageUrl with the Video Module', () => {
   });
 
   describe('videojs', () => {
-    it('sends the content id, title and description when videoPageUrl is not set', () => {
+    it('sends the content id, title and description when pageUrlReduction is not set', () => {
       run('vjs').forEach(content => {
         expect(content).to.include({ id: 'vjs-video-1', title: 'Video title', description: 'Video description', album: 'Album', artist: 'Artist' });
         expect(content.url).to.exist;
       });
     });
 
-    it('removes the content id, url, title, description, album and artist when videoPageUrl applies', () => {
-      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+    it('removes the content id, url, title, description, album and artist when pageUrlReduction is enabled', () => {
+      config.setConfig({ pageUrlReduction: { enabled: true } });
       run('vjs').forEach(content => {
         ['id', 'url', 'title', 'description', 'album', 'artist'].forEach(field => {
           expect(content).to.not.have.property(field);

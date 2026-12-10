@@ -9,12 +9,13 @@
  * @requires module:modules/realTimeData
  */
 
-import { getHook, submodule } from '../src/hook.js';
+import { submodule } from '../src/hook.js';
 import { config } from '../src/config.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { deepAccess, logError, logWarn } from '../src/utils.js';
 import { getGlobal } from '../src/prebidGlobal.js';
-import { isPageUrlReduced, reduceOrtb2 } from '../src/videoPageUrl.js';
+import { addRedactedPaths } from '../src/activities/redactor.js';
+import { ACTIVITY_TRANSMIT_PAGE_URL } from '../src/activities/activities.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -66,64 +67,13 @@ config.getConfig('realTimeData', ({ realTimeData }) => {
 
 submodule('realTimeData', jwplayerSubmodule);
 
-/**
- * Returns a copy of `ext` without `data.jwTargeting.mediaID`, the video id publishers give this module in
- * `site.ext` or `ortb2Imp.ext`. The player ids are kept.
- */
-function removeMediaId(ext) {
-  if (ext?.data?.jwTargeting?.mediaID == null) return ext;
-  const { mediaID, ...jwTargeting } = ext.data.jwTargeting;
-  return { ...ext, data: { ...ext.data, jwTargeting } };
-}
-
-function removeMediaIdFromOrtb2Imp(ortb2Imp) {
-  const ext = removeMediaId(ortb2Imp?.ext);
-  return ext === ortb2Imp?.ext ? ortb2Imp : { ...ortb2Imp, ext };
-}
-
-/**
- * Returns a copy of a bid's `rtd` without `jwplayer.targeting` (which carries the content id).
- * The segments are still in `site.content.data`, without the content id.
- */
-function removeTargeting(rtd) {
-  if (rtd?.[SUBMODULE_NAME]?.targeting == null) return rtd;
-  const { targeting, ...jwRtd } = rtd[SUBMODULE_NAME];
-  return { ...rtd, [SUBMODULE_NAME]: jwRtd };
-}
-
-/**
- * When the page URL is reduced (see the `videoPageUrl` setting), remove the video id from the FPD that core reduces.
- */
-export function reduceOrtb2Hook(next, ortb2) {
-  const ext = removeMediaId(ortb2?.site?.ext);
-  next(ext === ortb2?.site?.ext ? ortb2 : { ...ortb2, site: { ...ortb2.site, ext } });
-}
-
-/**
- * Remove the targeting this module adds to bids, and the video id given to it in `ortb2Imp`, from the bidder
- * requests (and Prebid Server requests) whose page URL is reduced.
- */
-export function makeBidRequestsHook(next, bidderRequests) {
-  (bidderRequests || []).forEach(bidderRequest => {
-    if (!isPageUrlReduced(bidderRequest)) return;
-    bidderRequest.bids.forEach(bid => {
-      if (bid.rtd != null) bid.rtd = removeTargeting(bid.rtd);
-      if (bid.ortb2Imp != null) bid.ortb2Imp = removeMediaIdFromOrtb2Imp(bid.ortb2Imp);
-    });
-    // a Prebid Server request's own copy of the ad units: their `ortb2Imp` goes into its imps, and their bids'
-    // `ortb2Imp` into the bidder-level imp overrides (`imp.ext.prebid.imp.<bidder>`)
-    (bidderRequest.adUnitsS2SCopy || []).forEach(adUnit => {
-      if (adUnit.ortb2Imp != null) adUnit.ortb2Imp = removeMediaIdFromOrtb2Imp(adUnit.ortb2Imp);
-      (adUnit.bids || []).forEach(bid => {
-        if (bid.ortb2Imp != null) bid.ortb2Imp = removeMediaIdFromOrtb2Imp(bid.ortb2Imp);
-      });
-    });
-  });
-  next(bidderRequests);
-}
-
-reduceOrtb2.after(reduceOrtb2Hook);
-getHook('makeBidRequests').after(makeBidRequestsHook);
+// When `transmitPageUrl` is denied (for example with `pageUrlReduction`), remove the video id publishers give this
+// module (`jwTargeting.mediaID` in `site.ext.data` or `ortb2Imp.ext.data`) and the targeting it adds to bids
+// (which carries the content id). The segments still reach bidders in `site.content.data`, without the content ids.
+addRedactedPaths(ACTIVITY_TRANSMIT_PAGE_URL, {
+  ortb2: ['site.ext.data.jwTargeting.mediaID'],
+  bidRequest: [`rtd.${SUBMODULE_NAME}.targeting`, 'ortb2Imp.ext.data.jwTargeting.mediaID']
+});
 
 function init(provider, userConsent) {
   return true;

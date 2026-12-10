@@ -339,7 +339,7 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         } finally {
           // Calling timed out bidders
           if (_timedOutRequests.length) {
-            adapterManager.callTimedOutBidders(adUnits, _timedOutRequests, _timeout, _bidderRequests);
+            adapterManager.callTimedOutBidders(adUnits, _timedOutRequests, _timeout);
           }
           // Only automatically sync if the publisher has not chosen to "enableOverride"
           const userSyncConfig = config.getConfig('userSync') ?? {} as any;
