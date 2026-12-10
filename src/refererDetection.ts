@@ -9,7 +9,9 @@
  */
 
 import { config } from './config.js';
-import { getParentWindow, getWindowTop, logWarn } from './utils.js';
+import { deepClone, getParentWindow, getWindowTop, logWarn } from './utils.js';
+import { redactor } from './activities/redactor.js';
+import type { ActivityParams } from './activities/params.js';
 
 /**
  * Prepend a URL with the page's protocol (http/https), if necessary.
@@ -323,4 +325,19 @@ export function cacheWithLocation(fn, win = window) {
 }
 
 export type RefererInfo = ReturnType<ReturnType<typeof detectReferer>>;
-export const getRefererInfo: () => RefererInfo = cacheWithLocation(detectReferer(window));
+
+/**
+ * Referer info before activity redaction. Only for core code that redacts what it derives from it per component.
+ */
+export const getUnredactedRefererInfo: () => RefererInfo = cacheWithLocation(detectReferer(window));
+
+/**
+ * Referer info as `params` (the component that will use it, e.g. `activityParams(MODULE_TYPE_ANALYTICS, 'myAdapter')`)
+ * may see it: page URLs are reduced when `transmitPageDetail` is denied.
+ */
+export function getRefererInfo(params: ActivityParams): RefererInfo {
+  if (params == null) {
+    throw new Error('getRefererInfo requires activity params, e.g. activityParams(MODULE_TYPE_BIDDER, bidderCode)');
+  }
+  return redactor(params).refererInfo(deepClone(getUnredactedRefererInfo()));
+}
