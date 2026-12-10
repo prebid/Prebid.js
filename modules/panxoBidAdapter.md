@@ -14,11 +14,8 @@ Panxo is a specialized SSP for AI-referred traffic monetization. This adapter en
 
 `panxoBidAdapter` has been published in Prebid.js since version 10.23. The
 Panxo provider, `panxoRtdProvider`, has been published since version 10.25.
-This proposal updates only the bid adapter. The RTD provider is reviewed in
-a separate PR; the adapter accepts absent or legacy RTD signals and filters
-the Panxo namespace independently. The core `rtdModule` is unchanged.
-
-This documentation covers a proposed update; it is not yet a released version.
+The adapter accepts absent or legacy RTD signals and filters the Panxo
+namespace independently of the provider version.
 
 **Important**: Publishers must include and enable `rtdModule` and
 `panxoRtdProvider`; no separate Panxo Signal tag is installed on the page. The
@@ -72,21 +69,20 @@ pbjs.bidderSettings = {
 
 ## Property-key migration restriction
 
-This candidate does not support migration of path-scoped zone keys. The
-ordinary `/openrtb/2.6/bid` receiver rejects a key whose trusted zone
+The adapter does not support path-scoped zone keys. The
+`/openrtb/2.6/bid` receiver rejects a key whose trusted zone
 configuration has a non-root `pathPrefix`, even if a caller supplies
 `site.page`. The page URL is forwarded as inventory context only; it is not an
 authorization input for path-scoped keys.
 
-Before migrating an existing `propertyKey`, confirm its trusted inventory
-scope and exclude non-root zone keys from this update. An ordinary host-based
+Before moving an existing `propertyKey` to this adapter, confirm its trusted
+inventory scope; non-root zone keys are not supported. An ordinary host-based
 property or root-zone success does not prove section membership. Root-zone
 keys retain their host, device and other authorization checks. An unknown key
 scope is not evidence of compatibility; do not silently substitute a host or
 root-zone key to make a request bid.
 
-Contact Panxo before migrating a path-scoped key; this update does not support
-that configuration.
+Contact Panxo before moving a path-scoped key to this adapter.
 
 # Bid Params
 
