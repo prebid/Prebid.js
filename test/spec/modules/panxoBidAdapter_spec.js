@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { spec } from 'modules/panxoBidAdapter.js';
+import { spec, storage } from 'modules/panxoBidAdapter.js';
 import { BANNER, NATIVE, VIDEO } from 'src/mediaTypes.js';
 import adapterManager from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
@@ -22,6 +22,19 @@ describe('PanxoBidAdapter', function () {
   afterEach(function () {
     sandbox.restore();
   });
+
+  function withStoredPanxoId(value, bidderSettings, fn) {
+    const pbjs = getGlobal();
+    const previousSettings = pbjs.bidderSettings;
+    pbjs.bidderSettings = bidderSettings;
+    if (value !== undefined) window.localStorage.setItem('panxo_uid', value);
+    try {
+      return fn();
+    } finally {
+      window.localStorage.removeItem('panxo_uid');
+      pbjs.bidderSettings = previousSettings;
+    }
+  }
 
   describe('isBidRequestValid', function () {
     it('should return true when propertyKey is present', function () {
@@ -263,13 +276,50 @@ describe('PanxoBidAdapter', function () {
       expect(requests[0].data.tmax).to.equal(1500);
     });
 
-    it('should build a contextual request without reading a stored user ID', function () {
-      const getItem = sandbox.stub(window.Storage.prototype, 'getItem').returns('synthetic-stored-user-id');
-      const requests = spec.buildRequests(validBidRequests, bidderRequest);
+    it('should send the stored Panxo ID as buyeruid when the publisher allows storage', function () {
+      withStoredPanxoId('stored-panxo-id', { panxo: { storageAllowed: true } }, () => {
+        const [request] = spec.buildRequests(validBidRequests, bidderRequest);
+        expect(request.data.user).to.deep.equal({ buyeruid: 'stored-panxo-id', ext: {} });
+      });
+    });
 
-      expect(requests).to.have.lengthOf(1);
-      expect(getItem.notCalled).to.be.true;
-      expect(requests[0].data.user).to.deep.equal({ ext: {} });
+    it('should not read the stored Panxo ID unless the publisher allows storage', function () {
+      withStoredPanxoId('stored-panxo-id', {}, () => {
+        const [request] = spec.buildRequests(validBidRequests, bidderRequest);
+        expect(request.data.user).to.deep.equal({ ext: {} });
+      });
+    });
+
+    it('should bid without a buyer ID when no Panxo ID is stored', function () {
+      withStoredPanxoId(undefined, { panxo: { storageAllowed: true } }, () => {
+        const requests = spec.buildRequests(validBidRequests, bidderRequest);
+        expect(requests).to.have.lengthOf(1);
+        expect(requests[0].data.user).to.deep.equal({ ext: {} });
+      });
+    });
+
+    it('should read the stored Panxo ID only with purpose 1 consent where GDPR applies', function () {
+      const gdprConsent = consents => ({
+        gdprApplies: true,
+        consentString: 'synthetic-consent',
+        vendorData: { purpose: { consents } }
+      });
+      withStoredPanxoId('stored-panxo-id', { panxo: { storageAllowed: true } }, () => {
+        const [denied] = spec.buildRequests(validBidRequests, { ...bidderRequest, gdprConsent: gdprConsent({ 1: false }) });
+        const [granted] = spec.buildRequests(validBidRequests, { ...bidderRequest, gdprConsent: gdprConsent({ 1: true }) });
+        expect(denied.data.user).to.not.have.property('buyeruid');
+        expect(granted.data.user.buyeruid).to.equal('stored-panxo-id');
+      });
+    });
+
+    it('should keep the publisher buyeruid over the stored Panxo ID', function () {
+      withStoredPanxoId('stored-panxo-id', { panxo: { storageAllowed: true } }, () => {
+        const [request] = spec.buildRequests(validBidRequests, {
+          ...bidderRequest,
+          ortb2: { ...bidderRequest.ortb2, user: { buyeruid: 'publisher-buyer' } }
+        });
+        expect(request.data.user.buyeruid).to.equal('publisher-buyer');
+      });
     });
 
     it('should trim propertyKey before sending it', function () {
@@ -295,13 +345,15 @@ describe('PanxoBidAdapter', function () {
       expect(requests[0].data.cur).to.deep.equal(['USD']);
     });
 
-    it('should keep contextual bidding available when storage access would throw', function () {
-      const getItem = sandbox.stub(window.Storage.prototype, 'getItem').throws(new Error('storage unavailable'));
-      const requests = spec.buildRequests(validBidRequests, bidderRequest);
+    it('should keep bidding without a buyer ID when storage access throws', function () {
+      withStoredPanxoId(undefined, { panxo: { storageAllowed: true } }, () => {
+        const getItem = sandbox.stub(window.Storage.prototype, 'getItem').throws(new Error('storage unavailable'));
+        const requests = spec.buildRequests(validBidRequests, bidderRequest);
 
-      expect(requests).to.have.lengthOf(1);
-      expect(getItem.notCalled).to.be.true;
-      expect(requests[0].data.user).to.deep.equal({ ext: {} });
+        expect(requests).to.have.lengthOf(1);
+        expect(getItem.called).to.be.true;
+        expect(requests[0].data.user).to.deep.equal({ ext: {} });
+      });
     });
 
     it('should forward a normalized buyer ID while preserving consent', function () {
@@ -661,13 +713,22 @@ describe('PanxoBidAdapter', function () {
         ref: 'https://google.com',
         domain: 'example.com'
       });
+    });
 
+    it('should keep an explicit empty page or ref instead of restoring refererInfo', function () {
       const [emptyRequest] = spec.buildRequests(validBidRequests, {
         ...bidderRequest,
         ortb2: { site: { page: '  ', ref: '' } }
       });
-      expect(emptyRequest.data.site.page).to.equal('https://example.com/page');
-      expect(emptyRequest.data.site.ref).to.equal('https://google.com');
+      expect(emptyRequest.data.site).to.not.have.property('page');
+      expect(emptyRequest.data.site).to.not.have.property('ref');
+
+      const [pageOnly] = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        ortb2: { site: { page: '' } }
+      });
+      expect(pageOnly.data.site).to.not.have.property('page');
+      expect(pageOnly.data.site.ref).to.equal('https://google.com');
     });
 
     it('should omit page and ref when neither OpenRTB nor refererInfo has them', function () {
@@ -943,6 +1004,18 @@ describe('PanxoBidAdapter', function () {
 
       afterEach(function () {
         while (unregisters.length) unregisters.pop()();
+      });
+
+      it('sends the stored Panxo ID only when transmitUfpd is allowed for the requesting bidder code', function () {
+        const read = sandbox.stub(storage, 'getDataFromLocalStorage').returns('stored-panxo-id');
+        unregisters.push(registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'panxo test',
+          ({ componentName }) => componentName === 'panxoAlias' ? { allow: false } : undefined));
+        const [allowed] = spec.buildRequests(validBidRequests, bidderRequest);
+        const [denied] = spec.buildRequests(validBidRequests, { ...bidderRequest, bidderCode: 'panxoAlias' });
+
+        expect(allowed.data.user.buyeruid).to.equal('stored-panxo-id');
+        expect(denied.data.user).to.not.have.property('buyeruid');
+        expect(read.calledOnce).to.be.true;
       });
 
       it('gates device.ext.panxo on transmitUfpd for the requesting bidder code', function () {
@@ -2014,30 +2087,67 @@ describe('PanxoBidAdapter', function () {
   });
 
   describe('getUserSyncs', function () {
-    const cases = [
-      { name: 'missing sync options', options: undefined },
-      { name: 'disabled sync options', options: { pixelEnabled: false, iframeEnabled: false } },
-      { name: 'permissive pixel and iframe options', options: { pixelEnabled: true, iframeEnabled: true } },
-      { name: 'GDPR consent', gdpr: { gdprApplies: true, consentString: 'synthetic-consent' } },
-      { name: 'GDPR not applicable', gdpr: { gdprApplies: false, consentString: 'synthetic-consent' } },
-      { name: 'unknown GDPR applicability', gdpr: { gdprApplies: undefined, consentString: 'synthetic-consent' } },
-      { name: 'US Privacy consent', usp: '1YNN' },
-      { name: 'GPP consent', gpp: { gppString: 'DBABMA~synthetic', applicableSections: [7, 8] } },
-      { name: 'GPP sentinel', gpp: { gppString: 'DBABMA~synthetic', applicableSections: [-1] } },
-      { name: 'malformed GPP sections', gpp: { gppString: 'DBABMA~synthetic', applicableSections: { 0: 7 } } },
-      { name: 'empty GPP consent', gpp: { gppString: '', applicableSections: [7] } }
-    ];
+    const SYNC_URL = 'https://panxo-sys.com/usersync?source=prebid';
+    const withPurpose1 = (gdpr, granted) => ({ ...gdpr, vendorData: { purpose: { consents: { 1: granted } } } });
 
-    cases.forEach(testCase => {
-      it(`should return no user syncs with ${testCase.name}`, function () {
-        const options = Object.prototype.hasOwnProperty.call(testCase, 'options')
-          ? testCase.options : { pixelEnabled: true, iframeEnabled: true };
+    it('should return no syncs unless image syncs are enabled', function () {
+      [undefined, {}, { pixelEnabled: false, iframeEnabled: true }].forEach(options => {
+        expect(spec.getUserSyncs(options, [])).to.deep.equal([]);
+      });
+    });
+
+    it('should return no syncs where GDPR applies without purpose 1 consent', function () {
+      [
+        { gdprApplies: true, consentString: 'synthetic-consent' },
+        withPurpose1({ gdprApplies: true, consentString: 'synthetic-consent' }, false)
+      ].forEach(gdpr => {
+        expect(spec.getUserSyncs({ pixelEnabled: true }, [], gdpr)).to.deep.equal([]);
+      });
+    });
+
+    [
+      { name: 'no consent signals', query: '' },
+      {
+        name: 'GDPR consent with purpose 1',
+        gdpr: withPurpose1({ gdprApplies: true, consentString: 'synthetic consent' }, true),
+        query: '&gdpr=1&gdpr_consent=synthetic%20consent'
+      },
+      {
+        name: 'GDPR not applicable',
+        gdpr: { gdprApplies: false, consentString: 'synthetic-consent' },
+        query: '&gdpr=0&gdpr_consent=synthetic-consent'
+      },
+      {
+        name: 'unknown GDPR applicability',
+        gdpr: { gdprApplies: undefined, consentString: 'synthetic-consent' },
+        query: '&gdpr_consent=synthetic-consent'
+      },
+      { name: 'US Privacy consent', usp: '1YNN', query: '&us_privacy=1YNN' },
+      {
+        name: 'GPP consent',
+        gpp: { gppString: 'DBABMA~synthetic', applicableSections: [7, 8] },
+        query: '&gpp=DBABMA~synthetic&gpp_sid=7%2C8'
+      },
+      {
+        name: 'GPP sentinel',
+        gpp: { gppString: 'DBABMA~synthetic', applicableSections: [-1] },
+        query: '&gpp=DBABMA~synthetic&gpp_sid=-1'
+      },
+      {
+        name: 'malformed GPP sections',
+        gpp: { gppString: 'DBABMA~synthetic', applicableSections: { 0: 7 } },
+        query: '&gpp=DBABMA~synthetic'
+      },
+      { name: 'empty GPP consent', gpp: { gppString: '', applicableSections: [7] }, query: '' }
+    ].forEach(testCase => {
+      it(`should return one image sync with ${testCase.name}`, function () {
+        const options = { pixelEnabled: true, iframeEnabled: true };
         const responses = [{ body: { ext: { usersync: [{ type: 'image', url: 'https://synthetic.invalid/sync' }] } } }];
         const before = JSON.stringify({ options, responses, testCase });
 
         const syncs = spec.getUserSyncs(options, responses, testCase.gdpr, testCase.usp, testCase.gpp);
 
-        expect(syncs).to.be.an('array').that.is.empty;
+        expect(syncs).to.deep.equal([{ type: 'image', url: `${SYNC_URL}${testCase.query}` }]);
         expect(JSON.stringify({ options, responses, testCase })).to.equal(before);
       });
     });

@@ -22,10 +22,11 @@ This documentation covers a proposed update; it is not yet a released version.
 
 **Important**: Publishers must include and enable `rtdModule` and
 `panxoRtdProvider`; no separate Panxo Signal tag is installed on the page. The
-provider loads the RTD implementation through Prebid. The adapter does not
-read `panxo_uid` or emit user sync. It forwards consent and the identity fields
-Prebid core leaves after activity controls (see First Party Data), and
-continues contextual bidding without a user ID.
+provider loads the RTD implementation through Prebid. The adapter reads the
+Panxo ID only where the publisher allows it (see User ID), forwards consent and
+the identity fields Prebid core leaves after activity controls (see First Party
+Data), returns one image user sync (see User Sync), and bids with or without a
+user ID.
 
 The bid adapter is tolerant of absent RTD data, but the Panxo RTD provider is a
 required publisher integration for AI classification. The provider forwards
@@ -58,6 +59,15 @@ pbjs.setConfig({
         }]
     }
 });
+```
+
+4. To let the adapter read the Panxo ID (see User ID), allow storage for the
+   bidder:
+
+```javascript
+pbjs.bidderSettings = {
+    panxo: { storageAllowed: true }
+};
 ```
 
 ## Property-key migration restriction
@@ -243,11 +253,38 @@ pbjs.setConfig({
 });
 ```
 
+# User ID
+
+The Panxo runtime that `panxoRtdProvider` loads keeps a first-party Panxo ID in
+local storage under `panxo_uid`. The key is declared in Panxo's TCF device
+storage disclosure (vendor 1527). The Panxo bidder looks up what it recorded
+for that ID: the visit's AI-referral classification, audience memberships and
+per-campaign frequency caps. The shared ID cannot replace it, because those
+records are keyed by the Panxo ID. The adapter never writes the key.
+
+The adapter reads `panxo_uid` through Prebid's storage manager and sends it as
+`user.buyeruid` only when all of the following hold:
+
+- the publisher allows storage for the bidder
+  (`pbjs.bidderSettings = { panxo: { storageAllowed: true } }`); the storage
+  manager also applies the `accessDevice` activity;
+- GDPR does not apply, or the TCF consent grants Purpose 1;
+- the `transmitUfpd` activity is allowed for the bidder, the same activity core
+  applies to `user.buyeruid`;
+- the publisher has not set `user.buyeruid` for the bidder in `ortb2`; a
+  publisher value is forwarded instead.
+
+Otherwise the request carries no user ID and Panxo still bids.
+
 # User Sync
 
-This candidate does not return user-sync pixels or iframe syncs. The Server
-registration also omits user-sync configuration. These adapter changes do not
-control independent requests made by the separately loaded RTD runtime.
+When image syncs are enabled for the bidder (Prebid allows them by default)
+and, where GDPR applies, the TCF consent grants Purpose 1, `getUserSyncs`
+returns one image sync to `https://panxo-sys.com/usersync?source=prebid`. It
+adds `gdpr`, `gdpr_consent`, `us_privacy`, `gpp` and `gpp_sid` when Prebid
+supplies them. The endpoint sets Panxo's own ID cookie on `panxo-sys.com`; with
+a US opt-out signal it expires that cookie instead. No iframe sync is returned.
+The Server registration omits user-sync configuration.
 
 # First Party Data
 
@@ -279,6 +316,8 @@ From `ortb2.user` the adapter forwards consent, `buyeruid`, `eids`,
 `ext.eids` and `data` exactly as Prebid core leaves them: core removes EIDs
 when `transmitEids` is denied and `buyeruid`/`data` when `transmitUfpd` is
 denied, and the adapter never reads User ID module values from the bid.
+When `ortb2.user` has no `buyeruid`, the stored Panxo ID may fill it (see User
+ID).
 Other user fields (`id`, `yob`, `gender`, `keywords`, other extensions) are not
 forwarded. Device IFA, hashed device identifiers and IP addresses are omitted.
 The RTD provider keeps only an own boolean
