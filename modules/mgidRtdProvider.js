@@ -3,6 +3,7 @@ import { ajax } from '../src/ajax.js';
 import { deepAccess, logError, logInfo, mergeDeep } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 /**
@@ -127,7 +128,7 @@ function getBidRequestData(reqBidsConfigObj, onDone, moduleConfig, userConsent) 
 }
 
 function getContextUrl() {
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
 
   let resultUrl = refererInfo.canonicalUrl || refererInfo.topmostLocation;
 

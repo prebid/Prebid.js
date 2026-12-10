@@ -20,6 +20,7 @@ import {
 import { fetch } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { PbPromise } from '../src/utils/promise.js';
@@ -390,7 +391,7 @@ export class IdFetchFlow {
     await loadExternalModule(this.submoduleConfig.params.externalModuleUrl);
     const fetchFlowConfig = await configCallPromise;
 
-    return this.#getExternalIntegration().fetchId5Id(fetchFlowConfig, this.submoduleConfig.params, getRefererInfo(), this.gdprConsentData, this.usPrivacyData, this.gppData);
+    return this.#getExternalIntegration().fetchId5Id(fetchFlowConfig, this.submoduleConfig.params, getRefererInfo(activityParams(MODULE_TYPE_UID, 'id5Id')), this.gdprConsentData, this.usPrivacyData, this.gppData);
   }
 
   #getExternalIntegration() {
@@ -470,7 +471,7 @@ export class IdFetchFlow {
   #createFetchRequestData() {
     const params = this.submoduleConfig.params;
     const hasGdpr = (this.gdprConsentData && typeof this.gdprConsentData.gdprApplies === 'boolean' && this.gdprConsentData.gdprApplies) ? 1 : 0;
-    const referer = getRefererInfo();
+    const referer = getRefererInfo(activityParams(MODULE_TYPE_UID, 'id5Id'));
     const signature = this.cacheIdObj ? this.cacheIdObj.signature : undefined;
     const nbPage = incrementNb(this.cacheIdObj);
     const trueLinkInfo = window.id5Bootstrap ? window.id5Bootstrap.getTrueLinkInfo() : { booted: false };

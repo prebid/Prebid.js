@@ -9,7 +9,7 @@ import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { EVENTS } from '../src/constants.js';
 import * as events from '../src/events.js';
-import { getRefererInfo } from '../src/refererDetection.js';
+import { getUnredactedRefererInfo } from '../src/refererDetection.js';
 import { targeting } from '../src/targeting.js';
 import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
 import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
@@ -32,7 +32,7 @@ const MODULE_NAME = 'gamAdServerVideo';
  */
 
 export const dep = {
-  ri: getRefererInfo
+  ri: getUnredactedRefererInfo
 };
 
 export const VAST_TAG_URI_TAGNAME = 'VASTAdTagURI';

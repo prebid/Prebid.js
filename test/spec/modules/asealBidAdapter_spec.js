@@ -6,7 +6,7 @@ import {
   HEADER_AOTTER_VERSION,
   WEB_SESSION_ID_KEY, storage
 } from 'modules/asealBidAdapter.js';
-import { getRefererInfo } from 'src/refererDetection.js';
+import { getUnredactedRefererInfo } from 'src/refererDetection.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
@@ -128,7 +128,7 @@ describe('asealBidAdapter', () => {
       ];
 
       const bidderRequest = {
-        refererInfo: getRefererInfo(),
+        refererInfo: getUnredactedRefererInfo(),
       };
 
       config.setConfig({

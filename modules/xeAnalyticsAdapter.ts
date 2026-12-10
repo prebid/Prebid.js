@@ -6,6 +6,8 @@ import { ajax, sendBeacon } from '../src/ajax.js';
 import type { GVLIDs } from '../src/consentHandler.js';
 import { EVENTS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { logError } from '../src/utils.js';
 
 const CODE = 'xe';
@@ -416,7 +418,7 @@ const withAuction = (auctionId: string, fn: (a: AuctionState) => void) => {
 
 const handlers: Record<string, (args: any) => void> = {
   [EVENTS.AUCTION_INIT](args) {
-    const refererInfo = getRefererInfo();
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, CODE));
     const auction: AuctionState = {
       id: str(args.auctionId, 64),
       ts: int(args.timestamp) || Date.now(),

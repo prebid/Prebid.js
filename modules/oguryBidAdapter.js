@@ -6,6 +6,8 @@ import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRa
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 
@@ -182,7 +184,7 @@ function onBidWon(bid) {
 
 function onTimeout(timeoutData) {
   // timeout monitoring has to report the page request() sent, so it resolves it the same way
-  const refererPage = getRefererInfo().page;
+  const refererPage = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).page;
   const ortb2Page = deepAccess(timeoutData[0], 'ortb2.site.page');
   const page = resolveSitePage(ortb2Page, refererPage) || refererPage || window.location.href;
   ajax(`${TIMEOUT_MONITORING_HOST}/bid_timeout`, null, JSON.stringify({ ...timeoutData[0], location: page }), {
