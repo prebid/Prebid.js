@@ -460,7 +460,7 @@ describe('teadsBidAdapter', () => {
       it('should add pageTitle info to payload based on open-graph title', function () {
         const testText = 'This is a title from open-graph';
         sandbox.stub(getWindowTop().document, 'title').value('');
-        sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
+        sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
 
         const request = spec.buildRequests(bidRequests, bidderRequestDefault);
         const payload = JSON.parse(request.data);
