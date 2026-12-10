@@ -296,6 +296,19 @@ describe('jixie Adapter', function () {
         });
         expect(JSON.parse(request.data)).to.have.property('mkeywords', 'episode-4,secret-topic');
       });
+
+      it('should send empty mkeywords when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const request = spec.buildRequests(bidRequests_, {
+            ...bidderRequest_,
+            refererInfo: { page: 'https://video-publisher.example/watch/123', domain: 'video-publisher.example' }
+          });
+          expect(JSON.parse(request.data)).to.have.property('mkeywords', '');
+        } finally {
+          config.resetConfig();
+        }
+      });
     });
 
     it('should attach valid params to the adserver endpoint (2)', function () {
