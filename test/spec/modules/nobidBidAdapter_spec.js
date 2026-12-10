@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import 'src/utils.js';
+import * as utils from 'src/utils.js';
 import { spec } from 'modules/nobidBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
@@ -257,6 +257,7 @@ describe('Nobid Adapter', function () {
       expect(payload.sid).to.equal(SITE_ID);
       expect(payload.pjbdr).to.equal(BIDDER_CODE);
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
+      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;
@@ -283,9 +284,15 @@ describe('Nobid Adapter', function () {
       expect(payload.ref).to.equal('');
     });
 
-    it('should not send the page title', function () {
-      const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
-      expect(JSON.parse(request.data)).to.not.have.property('tt');
+    it('should send the page title from getDocumentTitle, without the characters it strips', function () {
+      const stub = sinon.stub(utils, 'getDocumentTitle').returns('News & "views"; today');
+      try {
+        const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
+        expect(JSON.parse(request.data).tt).to.equal('News%20%20views%3B%20today');
+        expect(stub.calledWith(utils.getWindowTop())).to.be.true;
+      } finally {
+        stub.restore();
+      }
     });
 
     it('sends bid request to ad size', function () {
@@ -428,6 +435,7 @@ describe('Nobid Adapter', function () {
       expect(payload.pjbdr).to.equal('nobid');
       expect(payload.pbver).to.equal('$prebid.version$');
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
+      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;
@@ -492,6 +500,7 @@ describe('Nobid Adapter', function () {
       expect(payload.pjbdr).to.equal('nobid');
       expect(payload.sid).to.equal(SITE_ID);
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
+      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;
@@ -611,6 +620,7 @@ describe('Nobid Adapter', function () {
       const payload = JSON.parse(request.data);
       expect(payload.sid).to.equal(SITE_ID);
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
+      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;
