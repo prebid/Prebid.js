@@ -8,6 +8,8 @@ import {
   getDefinedParams,
   getUniqueIdentifierStr,
   getUserConfiguredParams,
+  getWindowSelf,
+  getWindowTop,
   groupBy,
   isArray,
   isPlainObject,
@@ -75,6 +77,7 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
+import { getDocumentTitle } from "./activities/pageDetail.ts";
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -214,6 +217,15 @@ export interface BaseBidderRequest<BIDDER extends BidderCode | null> {
    */
   timeout: number;
   refererInfo: RefererInfo;
+  /**
+   * The top window's document title; null if it is empty, cannot be read, or the publisher withholds page detail
+   * from this bidder (the `transmitPageDetail` activity). Not enumerable.
+   */
+  readonly pageTitle?: string | null;
+  /**
+   * The document title of the window Prebid runs in, under the same conditions as `pageTitle`. Not enumerable.
+   */
+  readonly frameTitle?: string | null;
   metrics: Metrics;
   gdprConsent?: ReturnType<typeof gdprDataHandler['getConsentData']>;
   uspConsent?: ReturnType<typeof uspDataHandler['getConsentData']>;
@@ -649,6 +661,12 @@ const adapterManager = {
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
+      });
+      const titleParams = s2sActivityParams ?? activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode);
+      // not enumerable, so that adapters serializing the whole request don't send titles
+      Object.defineProperties(bidderRequest, {
+        pageTitle: { get: () => getDocumentTitle(titleParams, getWindowTop()) || null },
+        frameTitle: { get: () => getDocumentTitle(titleParams, getWindowSelf()) || null },
       });
       return bidderRequest as T;
     }

@@ -253,13 +253,11 @@ describe('YieldmoAdapter', function () {
         expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: null } })).pr).to.equal('');
       });
 
-      it('should send the page title from getDocumentTitle', function () {
-        const stub = sinon.stub(utils, 'getDocumentTitle').returns('page title');
-        try {
-          expect(buildAndGetData([mockBannerBid()]).title).to.equal('page title');
-        } finally {
-          stub.restore();
-        }
+      it('should send the page title from bidderRequest.pageTitle', function () {
+        const bidderRequest = mockBidderRequest();
+        Object.defineProperty(bidderRequest, 'pageTitle', { get: () => 'page title' });
+        expect(buildAndGetData([mockBannerBid()], 0, bidderRequest).title).to.equal('page title');
+        expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest()).title).to.equal('');
       });
 
       it('should add additional information to data parameter of request', function () {

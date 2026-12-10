@@ -2723,6 +2723,53 @@ describe('adapterManager tests', function () {
         expectFull(requests([adUnit('video', VIDEO, ['appnexus'])])['appnexus:client']);
       });
 
+      describe('pageTitle / frameTitle', () => {
+        let title;
+        beforeEach(() => {
+          title = document.title;
+          document.title = 'Document title';
+        });
+        afterEach(() => {
+          document.title = title;
+        });
+
+        it('are the document titles when page detail is allowed', () => {
+          const req = requests([adUnit('banner', BANNER, ['appnexus'])])['appnexus:client'];
+          expect(req.pageTitle).to.equal('Document title');
+          expect(req.frameTitle).to.equal('Document title');
+        });
+
+        it('are null when the title is empty', () => {
+          document.title = '';
+          const req = requests([adUnit('banner', BANNER, ['appnexus'])])['appnexus:client'];
+          expect(req.pageTitle).to.be.null;
+          expect(req.frameTitle).to.be.null;
+        });
+
+        it('are not enumerable', () => {
+          const req = requests([adUnit('banner', BANNER, ['appnexus'])])['appnexus:client'];
+          expect(Object.keys(req)).to.not.include.members(['pageTitle', 'frameTitle']);
+          expect(JSON.stringify(req)).to.not.include('Document title');
+        });
+
+        it('follow the activity decision for each bidder', () => {
+          config.setConfig({
+            pageDetail: { reduce: true },
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'rubicon', allow: true }] }
+            }
+          });
+          try {
+            const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+            expect(reqs['appnexus:client'].pageTitle).to.be.null;
+            expect(reqs['appnexus:client'].frameTitle).to.be.null;
+            expect(reqs['rubicon:client'].pageTitle).to.equal('Document title');
+          } finally {
+            config.setConfig({ allowActivities: {} });
+          }
+        });
+      });
+
       describe('with pageDetail.reduce', () => {
         beforeEach(() => {
           config.setConfig({ pageDetail: { reduce: true } });

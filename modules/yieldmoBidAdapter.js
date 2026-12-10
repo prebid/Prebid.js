@@ -1,7 +1,6 @@
 import {
   deepAccess,
   deepSetValue,
-  getDocumentTitle,
   getWinDimensions,
   getWindowTop,
   isArray,
@@ -112,7 +111,7 @@ export const spec = {
       }
       if (canAccessTopWindow()) {
         serverRequest.pr = bidderRequest?.refererInfo?.ref || '';
-        serverRequest.title = getDocumentTitle(getWindowTop());
+        serverRequest.title = bidderRequest?.pageTitle ?? '';
         serverRequest.w = getWinDimensions().innerWidth;
         serverRequest.h = getWinDimensions().innerHeight;
       }
