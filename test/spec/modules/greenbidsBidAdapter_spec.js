@@ -3,6 +3,7 @@ import { newBidder } from 'src/adapters/bidderFactory.js';
 import { spec, ENDPOINT_URL } from 'modules/greenbidsBidAdapter.js';
 import { getScreenOrientation, getWindowTop } from 'src/utils.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 import { getDevicePixelRatio } from '../../../libraries/devicePixelRatio/devicePixelRatio.js';
 const AD_SCRIPT = '<script type="text/javascript" class="greenbids" async="true" src="https://greenbids.ai/settings"></script>"';
 
@@ -225,35 +226,37 @@ describe('greenbidsBidAdapter', () => {
       expect(payload.referrer).to.deep.equal('https://example.com/page.html');
     });
 
-    const originalConnection = window.navigator.connection;
-    const mockConnection = { downlink: 10 };
+    it('should add networkBandwidth info to payload', function () {
+      const originalConnection = window.navigator.connection;
+      const mockConnection = { downlink: 10 };
 
-    const setNavigatorConnection = (connection) => {
-      Object.defineProperty(window.navigator, 'connection', {
-        value: connection,
-        configurable: true,
-      });
-    };
+      const setNavigatorConnection = (connection) => {
+        Object.defineProperty(window.navigator, 'connection', {
+          value: connection,
+          configurable: true,
+        });
+      };
 
-    try {
-      setNavigatorConnection(mockConnection);
+      try {
+        setNavigatorConnection(mockConnection);
 
-      const requestWithConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
-      const payloadWithConnection = JSON.parse(requestWithConnection.data);
+        const requestWithConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payloadWithConnection = JSON.parse(requestWithConnection.data);
 
-      expect(payloadWithConnection.networkBandwidth).to.exist;
-      expect(payloadWithConnection.networkBandwidth).to.deep.equal(mockConnection.downlink.toString());
+        expect(payloadWithConnection.networkBandwidth).to.exist;
+        expect(payloadWithConnection.networkBandwidth).to.deep.equal(mockConnection.downlink.toString());
 
-      setNavigatorConnection(undefined);
+        setNavigatorConnection(undefined);
 
-      const requestWithoutConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
-      const payloadWithoutConnection = JSON.parse(requestWithoutConnection.data);
+        const requestWithoutConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payloadWithoutConnection = JSON.parse(requestWithoutConnection.data);
 
-      expect(payloadWithoutConnection.networkBandwidth).to.exist;
-      expect(payloadWithoutConnection.networkBandwidth).to.deep.equal('');
-    } finally {
-      setNavigatorConnection(originalConnection);
-    }
+        expect(payloadWithoutConnection.networkBandwidth).to.exist;
+        expect(payloadWithoutConnection.networkBandwidth).to.deep.equal('');
+      } finally {
+        setNavigatorConnection(originalConnection);
+      }
+    });
 
     it('should add pageReferrer info from bidderRequest.refererInfo.ref to payload', function () {
       const request = spec.buildRequests(bidRequests, {
@@ -420,6 +423,19 @@ describe('greenbidsBidAdapter', () => {
 
       expect(payload.pageTitle).to.exist;
       expect(payload.pageTitle).to.deep.equal(testText);
+    });
+
+    it('should send an empty pageTitle and pageDescription when transmitPageDetail is denied', function () {
+      sandbox.stub(getWindowTop().document, 'title').value('This is a title');
+      sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'This is a description' });
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const payload = JSON.parse(spec.buildRequests(bidRequests, bidderRequestDefault).data);
+        expect(payload.pageTitle).to.equal('');
+        expect(payload.pageDescription).to.equal('');
+      } finally {
+        config.resetConfig();
+      }
     });
   });
 

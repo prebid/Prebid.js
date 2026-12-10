@@ -4,7 +4,10 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getHLen } from '../libraries/navigatorData/navigatorData.js';
 import { getTimeToFirstByte } from '../libraries/timeToFirstBytesUtils/timeToFirstBytesUtils.js';
-import { getReferrerInfo, getPageTitle, getPageDescription, getConnectionDownLink } from '../libraries/pageInfosUtils/pageInfosUtils.js';
+import { getReferrerInfo, getConnectionDownLink } from '../libraries/pageInfosUtils/pageInfosUtils.js';
+import { getPageTitle, getPageDescription } from '../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
@@ -54,12 +57,13 @@ export const spec = {
       return reqObj;
     });
     const topWindow = getWindowTop();
+    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
 
     const payload = {
       referrer: getReferrerInfo(bidderRequest),
       pageReferrer: bidderRequest?.refererInfo?.ref || '',
-      pageTitle: getPageTitle().slice(0, 300),
-      pageDescription: getPageDescription().slice(0, 300),
+      pageTitle: getPageTitle(pageDetailParams).slice(0, 300),
+      pageDescription: getPageDescription(pageDetailParams).slice(0, 300),
       networkBandwidth: getConnectionDownLink(window.navigator),
       timeToFirstByte: getTimeToFirstByte(window),
       data: bids,
