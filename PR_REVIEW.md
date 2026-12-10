@@ -66,7 +66,7 @@ Follow steps above for general review process. In addition, please verify the fo
     - The page URL, referrer and domain sent to the bidder (in requests, user syncs or pixels) must come from `bidderRequest.refererInfo` (`page`, `ref`, `domain`, `topmostLocation`, and `frameLocation` only where the adapter needs the frame's own URL) or `ortb2.site`, never from `window.location`, `document.referrer`, `getWindowLocation()` or the global `getRefererInfo()`. The `pageUrl` setting and the `transmitPageDetail` activity only apply to the request's copies. See "Review guidelines" in [AGENTS.md](AGENTS.md).
     - Page position must come from bidrequest.mediaTypes.banner.pos or bidrequest.mediaTypes.video.pos
     - Eids object is to be preferred to Userids object in the bid request, as the userid object may be removed in a future version
-    - Adapters must not read `document.title` directly; use `bidderRequest.pageTitle` / `bidderRequest.frameTitle`.
+    - Adapters must not read `document.title` directly; use `getDocumentTitle(params, win)` from `src/activities/pageDetail.ts`. Flag an adapter that starts sending a page title it did not send before.
     - Global OpenRTB fields should come from bidrequest.ortb2
         - bcat, badv
     - Impression-specific OpenRTB fields should come from bidrequest.ortb2imp

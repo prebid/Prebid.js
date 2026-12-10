@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { spec } from 'modules/yieldmoBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 /* eslint no-console: ["error", { allow: ["log", "warn", "error"] }] */
 // above is used for debugging purposes only
@@ -253,11 +254,14 @@ describe('YieldmoAdapter', function () {
         expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: null } })).pr).to.equal('');
       });
 
-      it('should send the page title from bidderRequest.pageTitle', function () {
-        const bidderRequest = mockBidderRequest();
-        Object.defineProperty(bidderRequest, 'pageTitle', { get: () => 'page title' });
-        expect(buildAndGetData([mockBannerBid()], 0, bidderRequest).title).to.equal('page title');
-        expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest()).title).to.equal('');
+      it('should send the page title from getDocumentTitle, with its own activity params', function () {
+        const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('page title');
+        try {
+          expect(buildAndGetData([mockBannerBid()]).title).to.equal('page title');
+          expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'yieldmo' });
+        } finally {
+          stub.restore();
+        }
       });
 
       it('should add additional information to data parameter of request', function () {

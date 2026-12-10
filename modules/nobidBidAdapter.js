@@ -4,6 +4,9 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -150,7 +153,7 @@ function nobidBuildRequests(bids, bidderRequest) {
     var state = {};
     state['sid'] = siteId;
     state['l'] = topLocation(bidderRequest);
-    state['tt'] = encodeURIComponent(bidderRequest?.frameTitle ?? '');
+    state['tt'] = encodeURIComponent(getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE)));
     state['tt'] = state['tt'].replace(/'|;|quot;|39;|&amp;|&|#|\r\n|\r|\n|\t|\f|%0A|"|%22|%5C|%23|%26|%26|%09/gm, '');
     state['a'] = filterAdUnitsByIds(divIds, adunits || []);
     state['t'] = timestamp();

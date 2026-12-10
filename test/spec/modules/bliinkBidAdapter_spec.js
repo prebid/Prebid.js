@@ -10,6 +10,7 @@ import {
 } from 'modules/bliinkBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 /**
  * @description Mockup bidRequest
@@ -1003,16 +1004,16 @@ describe('BLIINK Adapter buildRequests', function () {
       meta.remove();
     });
 
-    it('should send the page description and the title from bidderRequest.frameTitle', () => {
-      const bidderRequest = getConfigBuildRequest('banner');
-      Object.defineProperty(bidderRequest, 'frameTitle', { get: () => 'An article' });
-      const { data } = spec.buildRequests([], bidderRequest);
-      expect(data.pageTitle).to.equal('An article');
-      expect(data.pageDescription).to.equal('An article about something');
-    });
-
-    it('should send an empty title when the request has none', () => {
-      expect(spec.buildRequests([], getConfigBuildRequest('banner')).data.pageTitle).to.equal('');
+    it('should send the page description and the title from getDocumentTitle', () => {
+      const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('An article');
+      try {
+        const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
+        expect(data.pageTitle).to.equal('An article');
+        expect(data.pageDescription).to.equal('An article about something');
+        expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'bliink' });
+      } finally {
+        stub.restore();
+      }
     });
   });
 });

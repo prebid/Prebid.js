@@ -20,6 +20,9 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { Renderer } from '../src/Renderer.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -111,7 +114,7 @@ export const spec = {
       }
       if (canAccessTopWindow()) {
         serverRequest.pr = bidderRequest?.refererInfo?.ref || '';
-        serverRequest.title = bidderRequest?.pageTitle ?? '';
+        serverRequest.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), getWindowTop());
         serverRequest.w = getWinDimensions().innerWidth;
         serverRequest.h = getWinDimensions().innerHeight;
       }
