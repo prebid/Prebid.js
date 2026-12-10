@@ -1,5 +1,5 @@
 import { getWindowTop } from '../../src/utils.js';
-import { getDocumentTitle, getPageMeta } from '../../src/activities/pageDetail.js';
+import { getDocumentTitle, getMeta, getPageDocument } from '../../src/activities/pageDetail.js';
 
 /**
  * `win`'s top window, or null if it cannot be determined (the page readers below then read this window instead).
@@ -33,7 +33,8 @@ export function getPageTitle(params, win = window) {
  * @returns {string}
  */
 export function getPageDescription(params, win = window) {
-  return getPageMeta(params, ['description', 'og:description'], topWindowOf(win), { fallbackWin: window });
+  const doc = getPageDocument(params, topWindowOf(win), { fallbackWin: window });
+  return doc ? getMeta(doc, { name: 'description' }, { property: 'og:description' }) : '';
 }
 
 /**
@@ -44,7 +45,8 @@ export function getPageDescription(params, win = window) {
  * @returns {string}
  */
 export function getPageKeywords(params, win = window) {
-  return getPageMeta(params, ['keywords'], topWindowOf(win), { fallbackWin: window });
+  const doc = getPageDocument(params, topWindowOf(win), { fallbackWin: window });
+  return doc ? getMeta(doc, { name: 'keywords' }) : '';
 }
 
 /**
