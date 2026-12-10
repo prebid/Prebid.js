@@ -27,7 +27,6 @@ describe('Referer detection', () => {
           page: 'https://example.com/some/page',
           ref: 'https://othersite.com/',
           domain: 'example.com',
-          pageUrlReduced: false,
         });
       });
 
@@ -414,6 +413,12 @@ describe('Referer detection', () => {
         expect(result.page).to.equal('https://configured.example/page');
         expect(result.frameLocation).to.equal(frameLocation);
       });
+    });
+
+    it('should be null when the own window location cannot be read', () => {
+      const win = buildWindowTree(['https://example.com/some/page']);
+      Object.defineProperty(win, 'location', { get() { throw new Error('denied'); } });
+      expect(detectReferer(win)().frameLocation).to.be.null;
     });
   });
 });

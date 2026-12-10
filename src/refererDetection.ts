@@ -288,12 +288,6 @@ export function detectReferer(win) {
        * It does not reflect the `pageUrl` setting.
        */
       frameLocation: frameLocation || null,
-      /**
-       * true when the publisher limited the page URL for this request (see the `videoPageUrl` setting):
-       * the URLs in this object have been replaced with the site's home page and the referrers removed.
-       * Adapters should not try to recover the page URL in other ways when this is set.
-       */
-      pageUrlReduced: false,
       // TODO: the "legacy" refererInfo object is provided here, for now, to accommodate
       // adapters that decided to just send it verbatim to their backend.
       legacy: {
