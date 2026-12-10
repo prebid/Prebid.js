@@ -296,9 +296,9 @@ What the activities allow depends on the publisher's build:
   (`transmitUfpd`) needs Purpose 4 consent and vendor consent; and
   `transmitEids` needs a purpose and vendor legal basis for one of Purposes 2
   to 10. An alias
-  created without `useBaseGvlid: true` has no GVL ID, so `tcfControl` denies
-  these activities for it; the alias also gets no request credentials (see
-  User Sync).
+  created with neither `useBaseGvlid: true` nor its own `gvlid` has no GVL ID,
+  so `tcfControl` denies these activities for it; the alias also gets no
+  request credentials (see User Sync).
 - With `gppControl_usnat` or `gppControl_usstates`, the GPP rules for the
   applicable US sections can deny `transmitUfpd` and `transmitEids`, for
   example after an opt-out of sale or of targeted advertising; the ID is then
@@ -329,13 +329,12 @@ Prebid core decides whether that sync fires:
 
 The endpoint sets `_psid`, Panxo's own ID cookie on `panxo-sys.com`
 (`SameSite=None; Secure`), declared in Panxo's device storage disclosure. It
-does not set or keep the cookie without valid consent; with a US opt-out
+does not set the cookie without valid consent; with a US opt-out
 signal, from a US Privacy string or from GPP with applicable US sections, it
 expires that cookie instead.
 
-`_psid` identifies the browser to Panxo for frequency capping, audiences and
-matching with the user IDs of Panxo's demand partners established by the user
-sync. Bid requests carry it only when Prebid allows request credentials: the
+Panxo uses `_psid` to recognise the browser and to match the user IDs of its
+demand partners established through user syncs. Bid requests carry it only when Prebid allows request credentials: the
 adapter leaves `withCredentials` to Prebid's `accessRequestCredentials`
 activity, which is denied when `deviceAccess` is `false` and, with
 `tcfControl` where GDPR applies, without Purpose 1 consent and vendor consent
