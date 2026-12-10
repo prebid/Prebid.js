@@ -288,7 +288,8 @@ export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requeste
 
   adUnits.forEach(adUnit => {
     const actualBidRequests = new Map();
-    adUnits.bids = adUnit.bids.map(br => getRedactor(br.bidder).bidRequest(br));
+    // the bids go through PBS to their bidder, so apply both the PBS and the bidder's decisions
+    adUnit.bids = adUnit.bids.map(br => getRedactor(br.bidder).bidRequest(getRedactor().bidRequest(br)));
     adUnit.bids.forEach((bid) => {
       if (bid.mediaTypes != null) {
         // TODO: support labels / conditional bids

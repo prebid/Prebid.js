@@ -244,7 +244,16 @@ export function ortb2TransmitRules(isAllowed = isActivityAllowed) {
       name: ACTIVITY_TRANSMIT_PAGE_URL,
       paths: ORTB_PAGE_URL_PATHS,
       applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
-    },
+    }
+  ].map(redactRule);
+}
+
+/**
+ * ORTB rules that the redactor applies to the copies it sends, but that are left out of read guards
+ * (`ortb2Guard`): their `get` returns a new object, so writes into it would not reach the guarded data.
+ */
+export function ortb2CopyTransmitRules(isAllowed = isActivityAllowed) {
+  return [
     {
       name: ACTIVITY_TRANSMIT_PAGE_URL,
       paths: ['site.content.data'],
@@ -313,7 +322,7 @@ export function redactorFactory(isAllowed = isActivityAllowed) {
   function transformers() {
     if (version !== extraPathsVersion) {
       version = extraPathsVersion;
-      redactOrtb2 = objectTransformer(ortb2TransmitRules(isAllowed).concat(extraRules(extraPaths.ortb2, isAllowed)));
+      redactOrtb2 = objectTransformer(ortb2TransmitRules(isAllowed).concat(ortb2CopyTransmitRules(isAllowed), extraRules(extraPaths.ortb2, isAllowed)));
       redactBidRequest = objectTransformer(bidRequestTransmitRules(isAllowed).concat(extraRules(extraPaths.bidRequest, isAllowed)));
     }
   }

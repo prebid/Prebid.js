@@ -1953,6 +1953,24 @@ describe('jwplayerRtdProvider', function() {
         expect(payload.imp[0].ext.prebid.imp?.jwServer?.ext?.data?.jwTargeting?.mediaID).to.not.exist;
       });
 
+      it('removes the media ids, including bidder-level ones, when denied only to PBS', function () {
+        unreg();
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ component }) =>
+          component === 'prebid.pbsBidAdapter' ? { allow: false } : undefined);
+        const payload = sendToPbs();
+        expect(payload.site.ext.data.jwTargeting).to.eql({ playerID: 'x' });
+        expect(payload.imp[0].ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+        expect(payload.imp[0].ext.prebid.imp?.jwServer?.ext?.data?.jwTargeting?.mediaID).to.not.exist;
+      });
+
+      it('removes the bidder-level media id when denied only to that bidder', function () {
+        unreg();
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) =>
+          componentName === 'jwServer' ? { allow: false } : undefined);
+        const payload = sendToPbs();
+        expect(payload.imp[0].ext.prebid.imp?.jwServer?.ext?.data?.jwTargeting?.mediaID).to.not.exist;
+      });
+
       it('keeps them when allowed', function () {
         const payload = sendToPbs();
         expect(payload.site.ext.data.jwTargeting.mediaID).to.equal('abc');

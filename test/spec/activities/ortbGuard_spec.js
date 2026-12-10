@@ -3,6 +3,7 @@ import { ACTIVITY_PARAM_COMPONENT_NAME, ACTIVITY_PARAM_COMPONENT_TYPE } from '..
 import {
   ACTIVITY_ENRICH_EIDS, ACTIVITY_ENRICH_UFPD,
   ACTIVITY_TRANSMIT_EIDS,
+  ACTIVITY_TRANSMIT_PAGE_URL,
   ACTIVITY_TRANSMIT_UFPD
 } from '../../../src/activities/activities.js';
 import { activityParams } from '../../../src/activities/activityParams.js';
@@ -22,6 +23,29 @@ describe('ortb2Guard', () => {
       } else {
         throw new Error('wrong component');
       }
+    });
+  });
+
+  describe('when transmitPageUrl is denied', () => {
+    beforeEach(() => {
+      isAllowed.callsFake((activity) => activity !== ACTIVITY_TRANSMIT_PAGE_URL);
+    });
+
+    it('hides the page URL and content identifiers from reads', () => {
+      const ortb2 = { site: { page: 'https://example.com/story', ref: 'https://ref.example/', content: { title: 'Story', language: 'en' } } };
+      const guard = ortb2Guard(ortb2, activityParams(MOD_TYPE, MOD_NAME));
+      expect(guard.site.page).to.equal('https://example.com/');
+      expect(guard.site.ref).to.not.exist;
+      expect(guard.site.content.title).to.not.exist;
+      expect(guard.site.content.language).to.equal('en');
+      expect(ortb2.site.page).to.equal('https://example.com/story');
+    });
+
+    it('lets modules add to site.content.data', () => {
+      const ortb2 = { site: { content: { data: [{ name: 'a', cids: ['id'], segment: [{ id: '1' }] }] } } };
+      const guard = ortb2Guard(ortb2, activityParams(MOD_TYPE, MOD_NAME));
+      guard.site.content.data.push({ name: 'b', segment: [{ id: '2' }] });
+      expect(ortb2.site.content.data.map(d => d.name)).to.eql(['a', 'b']);
     });
   });
 
