@@ -234,10 +234,11 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
   }
 
   const ortb2 = bidderRequest.ortb2 || {};
-  const { page, domain, ref, topmostLocation } = bidderRequest.refererInfo || {};
+  // the frame Prebid runs in: its URL and host
+  const { frameLocation, ref } = bidderRequest.refererInfo || {};
   const site = {
-    domain: domain || (topmostLocation ? parseUrl(topmostLocation, { noDecodeWholeURL: true }).hostname : ''),
-    page: page || topmostLocation || '',
+    domain: frameLocation ? parseUrl(frameLocation, { noDecodeWholeURL: true }).hostname : '',
+    page: frameLocation || '',
     ref: ref || ''
   };
 
