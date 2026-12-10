@@ -281,6 +281,23 @@ describe('AdTrueBidAdapter', function () {
         const data = JSON.parse(request.data);
         expect(data.test).to.equal(undefined);
       });
+      it('reads site.page, site.ref and site.domain from bidderRequest.refererInfo', function () {
+        const request = spec.buildRequests(bidRequests, {
+          auctionId: 'new-auction-id',
+          refererInfo: { page: 'https://video-publisher.example/watch/123', ref: 'https://referrer.example/search' }
+        });
+        const data = JSON.parse(request.data);
+        expect(data.site.page).to.equal('https://video-publisher.example/watch/123');
+        expect(data.site.ref).to.equal('https://referrer.example/search');
+        expect(data.site.domain).to.equal('video-publisher.example');
+      });
+      it('sends empty page, ref and domain without refererInfo', function () {
+        const request = spec.buildRequests(bidRequests, { auctionId: 'new-auction-id' });
+        const data = JSON.parse(request.data);
+        expect(data.site.page).to.equal('');
+        expect(data.site.ref).to.equal('');
+        expect(data.site.domain).to.equal('');
+      });
       it('Request params check', function () {
         const request = spec.buildRequests(bidRequests, {
           auctionId: 'new-auction-id'

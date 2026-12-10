@@ -380,6 +380,13 @@ describe('Ezoic adapter', function () {
       expect(payload.ezoic.pageviewEpoch).to.equal(1714752000);
     });
 
+    it('falls back to the topmost location in refererInfo, not the frame URL, when the page URL is not available', function () {
+      const request = spec.buildRequests([getBidRequest()], getBidderRequest({
+        refererInfo: { page: null, topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/player/1?ep=4' }
+      }));
+      expect(JSON.parse(request.data).page.url).to.equal('https://publisher.example/article');
+    });
+
     it('passes a single banner size to getFloor', function () {
       const getFloor = sinon.stub().returns({ currency: 'USD', floor: 0.75 });
       const request = spec.buildRequests([getBidRequest({ getFloor })], getBidderRequest());
