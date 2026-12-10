@@ -1008,7 +1008,6 @@ describe('BLIINK Adapter buildRequests', function () {
       try {
         const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
         expect(data.pageTitle).to.equal('An article');
-        expect(stub.calledWith(utils.getWindowTop())).to.be.true;
         expect(data.pageDescription).to.equal('An article about something');
       } finally {
         stub.restore();

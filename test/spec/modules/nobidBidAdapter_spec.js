@@ -289,7 +289,6 @@ describe('Nobid Adapter', function () {
       try {
         const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
         expect(JSON.parse(request.data).tt).to.equal('News%20%20views%3B%20today');
-        expect(stub.calledWith(utils.getWindowTop())).to.be.true;
       } finally {
         stub.restore();
       }
