@@ -15,15 +15,11 @@ function isBidRequestValid(bid) {
 }
 
 function getUrl(bidderRequest, url) {
-  // null when page detail is withheld
-  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
   if (!url) {
-    // TODO: this should probably look at refererInfo
-    // When page detail is withheld, don't fall back to the full location: use the request's (redacted) page instead.
-    url = doc
-      ? window.location.href // "clean" url of current web page
-      : bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
+    // TODO: this probably means refererInfo.page
+    url = bidderRequest?.refererInfo?.frameLocation || '';
   }
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
   // first look for meta data with property "og:url", then the canonical link
   const canonicalLink = (doc && getMeta(doc, { property: 'og:url' })) || bidderRequest?.refererInfo?.canonicalUrl;
   url = canonicalLink || url;

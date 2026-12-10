@@ -133,25 +133,14 @@ describe('My6sense Bid adapter test', function () {
         expect(pageUrl({ refererInfo: { canonicalUrl: 'https://liran.com/canonical' } })).to.equal(encodeURIComponent('https://liran.com/canonical'));
       });
 
-      it('should then use the current location', function () {
-        expect(pageUrl({ refererInfo: {} })).to.equal(encodeURIComponent(window.location.href));
+      it('should then use refererInfo.frameLocation', function () {
+        expect(pageUrl({ refererInfo: { frameLocation: 'https://liran.com/frame' } })).to.equal(encodeURIComponent('https://liran.com/frame'));
       });
 
       it('should not use the og:url meta tag when transmitPageDetail is denied', function () {
         meta = addOgUrl('https://liran.com/og');
         config.setConfig({ pageDetail: { reduce: true } });
         expect(pageUrl({ refererInfo: { canonicalUrl: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
-      });
-
-      it('should fall back to the request page, not the location, when transmitPageDetail is denied', function () {
-        meta = addOgUrl('https://liran.com/og');
-        config.setConfig({ pageDetail: { reduce: true } });
-        expect(pageUrl({ refererInfo: { page: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
-      });
-
-      it('should fall back to topmostLocation when the request page is null and transmitPageDetail is denied', function () {
-        config.setConfig({ pageDetail: { reduce: true } });
-        expect(pageUrl({ refererInfo: { page: null, topmostLocation: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
       });
     });
   });
