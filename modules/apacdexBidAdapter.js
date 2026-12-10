@@ -260,13 +260,13 @@ function _getBiggestSize(sizes) {
 }
 
 /**
- * Extracts the page url from given bid request, falling back to the location of the frame Prebid runs in
+ * Extracts the page url from given bid request, falling back to the topmost location Prebid could detect
  *
  * @param {*} bidderRequest
  * @returns {string}
  */
 function _extractTopWindowUrlFromBidderRequest(bidderRequest) {
-  return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation || '';
+  return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
 }
 
 /**

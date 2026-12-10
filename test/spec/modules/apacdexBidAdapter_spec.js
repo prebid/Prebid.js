@@ -269,16 +269,17 @@ describe('ApacdexBidAdapter', function () {
       expect(bidRequests.data.site.referrer).to.equal('https://video-referrer.example/search?q=clip');
     });
 
-    it('should fall back to the frame location, and send no referrer, when refererInfo has no page or ref', function () {
+    it('should fall back to the topmost location, and send no referrer, when refererInfo has no page or ref', function () {
       const bidRequests = spec.buildRequests(bidRequest, {
         ...bidderRequests,
         refererInfo: {
           page: null,
           ref: null,
+          topmostLocation: 'https://publisher.example/article',
           frameLocation: 'https://frame.example/ad.html'
         }
       });
-      expect(bidRequests.data.site.page).to.equal('https://frame.example/ad.html');
+      expect(bidRequests.data.site.page).to.equal('https://publisher.example/article');
       expect(bidRequests.data.site.referrer).to.equal('');
     });
 
