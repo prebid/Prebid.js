@@ -10,6 +10,7 @@ import { BANNER } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
 import { isArray, logError, logWarn, isFn } from '../src/utils.js';
 import { config } from '../src/config.js';
+import { cmpClient } from '../libraries/cmp/cmpClient.js';
 
 const BIDDER_CODE = 'advergic';
 const ENDPOINT_URL = 'https://pbs.avads.live/rtb/bid';
@@ -19,6 +20,14 @@ const ERROR_URL = 'https://pbs.avads.live/rtb/error';
 const SYNC_URL = 'https://pbs.avads.live/id/setuid?bidder=advergic';
 const ADAPTER_VERSION = '1.0.0';
 const GVLID: number | undefined = undefined; // TODO: Register with IAB Global Vendor List
+type TcfConsent = {
+  gdprApplies?: boolean;
+  consentString?: string;
+  addtlConsent?: string;
+};
+// Latest answer from the page's TCF CMP. Only used when Prebid supplies no GDPR consent.
+let cmpConsent: TcfConsent | undefined;
+let cmpSubscribed = false;
 /* -------------------------------------------------------------------------- */
 /*                         Public API type declarations                       */
 /* -------------------------------------------------------------------------- */
@@ -211,6 +220,57 @@ function getFirstPartyData(bidderRequest: any): FirstPartyData {
     regs: asRecord(ortb2.regs),
     source: asRecord(ortb2.source)
   };
+}
+/**
+ * Subscribe to the page's TCF CMP, once one can be found. Looking again on every call
+ * picks up a CMP that loads after the first auction.
+ */
+function subscribeToCmp(): void {
+  if (cmpSubscribed) {
+    return;
+  }
+  try {
+    const cmp = cmpClient({
+      apiName: '__tcfapi',
+      apiVersion: 2,
+      apiArgs: ['command', 'version', 'callback', 'parameter']
+    });
+    if (!cmp) {
+      return;
+    }
+    cmpSubscribed = true;
+    cmp({
+      command: 'addEventListener',
+      callback: (tcData: any, success: boolean) => {
+        if (!success || !tcData) {
+          return;
+        }
+        // Other events, such as the CMP UI being shown, carry no final choice.
+        if (tcData.gdprApplies === false || tcData.eventStatus === 'tcloaded' || tcData.eventStatus === 'useractioncomplete') {
+          cmpConsent = {
+            gdprApplies: tcData.gdprApplies,
+            consentString: tcData.tcString,
+            addtlConsent: tcData.addtlConsent
+          };
+        }
+      }
+    }).catch((error: unknown) => logWarn('Advergic: Could not read consent from the CMP', error));
+  } catch (error) {
+    logWarn('Advergic: Could not read consent from the CMP', error);
+  }
+}
+/**
+ * Consent read directly from the CMP, for pages where Prebid is not set up to provide it.
+ * A request is never delayed: it is undefined until the CMP has answered.
+ */
+function getCmpConsent(): TcfConsent | undefined {
+  subscribeToCmp();
+  return cmpConsent;
+}
+/** Forget the CMP subscription. For tests. */
+export function resetCmpConsent(): void {
+  cmpConsent = undefined;
+  cmpSubscribed = false;
 }
 /**
  * Check whether optional bidder event tracking has been disabled by the publisher.
@@ -424,24 +484,29 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       };
     }
 
+    // Prebid's consent comes first, then consent the publisher set in ortb2, then the CMP itself.
+    const publisherSetConsent = ortbRequest.regs.ext.gdpr !== undefined ||
+      asRecord(ortbRequest.user.ext).consent !== undefined;
+    const gdprConsent = bidderRequest.gdprConsent || (publisherSetConsent ? undefined : getCmpConsent());
+
     // Add GDPR consent without discarding other publisher-provided user.ext fields.
-    if (bidderRequest.gdprConsent) {
+    if (gdprConsent) {
       // Leave the flag alone when the CMP did not say: unknown is not "no".
-      if (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean') {
-        ortbRequest.regs.ext.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
+      if (typeof gdprConsent.gdprApplies === 'boolean') {
+        ortbRequest.regs.ext.gdpr = gdprConsent.gdprApplies ? 1 : 0;
       }
-      if (bidderRequest.gdprConsent.consentString) {
+      if (gdprConsent.consentString) {
         ortbRequest.user.ext = {
           ...asRecord(ortbRequest.user.ext),
-          consent: bidderRequest.gdprConsent.consentString
+          consent: gdprConsent.consentString
         };
       }
-      if (bidderRequest.gdprConsent.addtlConsent) {
+      if (gdprConsent.addtlConsent) {
         ortbRequest.user.ext = {
           ...asRecord(ortbRequest.user.ext),
           ConsentedProvidersSettings: {
             ...asRecord(asRecord(ortbRequest.user.ext).ConsentedProvidersSettings),
-            consented_providers: bidderRequest.gdprConsent.addtlConsent
+            consented_providers: gdprConsent.addtlConsent
           }
         };
       }
@@ -575,12 +640,13 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
    * Register User Sync Pixels
    * @param syncOptions Configuration object
    * @param serverResponses List of server's responses
-   * @param gdprConsent GDPR consent object
+   * @param prebidGdprConsent GDPR consent object from Prebid, if any
    * @param uspConsent US Privacy consent string
    * @param gppConsent GPP consent object
+   * @param coppa Whether the traffic is child-directed
    * @return The user syncs which should be dropped
    */
-  getUserSyncs: function (syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
+  getUserSyncs: function (syncOptions, serverResponses, prebidGdprConsent, uspConsent, gppConsent, coppa) {
     const syncs: Array<{
       type: 'iframe' | 'image';
       url: string;
@@ -589,6 +655,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (coppa || config.getConfig('coppa') === true) {
       return syncs;
     }
+    const gdprConsent: TcfConsent | undefined = prebidGdprConsent || getCmpConsent();
     // Build query parameters for consent
     const queryParams: string[] = [];
     if (gdprConsent) {
