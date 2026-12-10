@@ -57,7 +57,7 @@ export const spec = {
 
     const payload = {
       referrer: getReferrerInfo(bidderRequest),
-      pageReferrer: document.referrer,
+      pageReferrer: bidderRequest?.refererInfo?.ref || '',
       pageTitle: getPageTitle().slice(0, 300),
       pageDescription: getPageDescription().slice(0, 300),
       networkBandwidth: getConnectionDownLink(window.navigator),
