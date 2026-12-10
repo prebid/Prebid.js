@@ -38,9 +38,13 @@ function readPageDocument(params: ActivityParams, win: Window, fallbackWin: Wind
  * The content of the `<meta>` tag for `name`: Open Graph tags (`og:*`) are matched on their `property` attribute,
  * as the Open Graph protocol defines them, and all others on `name`.
  */
-function metaContent(doc: Document, name: string): string | undefined {
+function metaTag(doc: Document, name: string): HTMLMetaElement | null {
   const attr = name.startsWith('og:') ? 'property' : 'name';
-  return doc.querySelector<HTMLMetaElement>(`meta[${attr}="${name}"]`)?.content;
+  return doc.querySelector<HTMLMetaElement>(`meta[${attr}="${name}"]`);
+}
+
+function metaContent(doc: Document, name: string): string | undefined {
+  return metaTag(doc, name)?.content;
 }
 
 /**
@@ -55,7 +59,8 @@ export function getDocumentTitle(params: ActivityParams, win: Window = window, {
 
 /**
  * The content of the first `<meta>` tag in `win`'s document for one of `names`, tried in order (e.g.
- * `['description', 'og:description']`): `og:*` names match the tag's `property`, others its `name`. '' if there is none,
+ * `['description', 'og:description']`): `og:*` names match the tag's `property`, others its `name`. The first tag found
+ * is used even if its content is empty; later names are only tried when the earlier tags don't exist. '' if there is none,
  * the document cannot be read, or the `transmitPageDetail` activity is denied for `params`.
  *
  * Use this, not a direct DOM lookup, for page metadata (description, keywords, `og:*` tags) that leaves the page.
@@ -63,8 +68,9 @@ export function getDocumentTitle(params: ActivityParams, win: Window = window, {
 export function getPageMeta(params: ActivityParams, names: string[], win: Window = window, { fallbackWin }: PageDocumentOptions = {}): string {
   return readPageDocument(params, win, fallbackWin, (doc) => {
     for (const name of names) {
-      const content = metaContent(doc, name);
-      if (content) return content;
+      const tag = metaTag(doc, name);
+      // the first tag that exists wins, even with empty content, as modules' `a || b` element lookups did
+      if (tag) return tag.content;
     }
     return '';
   });

@@ -87,6 +87,12 @@ describe('getDocumentTitle', () => {
       expect(getPageMeta(params, ['keywords'], iframe.contentWindow)).to.equal('');
     });
 
+    it('uses the first tag that exists, even if its content is empty', () => {
+      addMeta('name', 'description', '');
+      addMeta('property', 'og:description', 'og description');
+      expect(getPageMeta(params, ['description', 'og:description'], iframe.contentWindow)).to.equal('');
+    });
+
     it('matches og:* tags on property and other tags on name only', () => {
       addMeta('name', 'og:url', 'https://name.example/');
       addMeta('property', 'keywords', 'property keywords');
