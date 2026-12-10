@@ -274,6 +274,14 @@ describe('RevantageBidAdapter', function () {
       expect(data.site.page).to.equal('https://video-frame.example/player?q=%E9');
     });
 
+    it('should take the domain from a frameLocation whose query mixes plain and [] keys', function () {
+      const bidderRequestNoOrtb2 = deepClone(bidderRequest);
+      delete bidderRequestNoOrtb2.ortb2;
+      bidderRequestNoOrtb2.refererInfo = { frameLocation: 'https://video-frame.example/?filter=all&filter[]=video' };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
+      expect(data.site.domain).to.equal('video-frame.example');
+    });
+
     it('should include supply chain when present in bidderRequest', function () {
       const bidderRequestWithSchain = deepClone(bidderRequest);
       bidderRequestWithSchain.schain = {

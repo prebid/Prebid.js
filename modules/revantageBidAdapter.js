@@ -237,7 +237,7 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
   // the frame Prebid runs in: its URL and host
   const { frameLocation, ref } = bidderRequest.refererInfo || {};
   const site = {
-    domain: frameLocation ? parseUrl(frameLocation, { noDecodeWholeURL: true }).hostname : '',
+    domain: frameLocation ? parseUrl(frameLocation, { noDecodeWholeURL: true, decodeSearchAsString: true }).hostname : '',
     page: frameLocation || '',
     ref: ref || ''
   };
