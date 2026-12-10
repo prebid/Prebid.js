@@ -19,7 +19,7 @@ import { convertCurrency } from '../libraries/currencyUtils/currency.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
-import { ACTIVITY_TRANSMIT_UFPD } from '../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD } from '../src/activities/activities.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 
@@ -444,13 +444,19 @@ function convertDealFloors(imp, currency) {
   });
 }
 
-function isUfpdAllowed(bidderRequest) {
-  return isActivityAllowed(ACTIVITY_TRANSMIT_UFPD,
+function isBidderActivityAllowed(activity, bidderRequest) {
+  return isActivityAllowed(activity,
     activityParams(MODULE_TYPE_BIDDER, (bidderRequest && bidderRequest.bidderCode) || BIDDER_CODE));
 }
 
 // Written by the Panxo runtime that panxoRtdProvider loads; the adapter only reads it.
-function getStoredUserId(bidderRequest) {
+// Core redaction never sees this ID, so the adapter applies the buyeruid and
+// EID activities itself; Purpose 1 is required even without tcfControl.
+function getStoredUserId(bidderRequest, regs) {
+  if (!isBidderActivityAllowed(ACTIVITY_TRANSMIT_UFPD, bidderRequest) ||
+      !isBidderActivityAllowed(ACTIVITY_TRANSMIT_EIDS, bidderRequest)) return null;
+  if (regs.coppa === 1) return null;
+  if (typeof regs.us_privacy === 'string' && regs.us_privacy.trim().charAt(2) === 'Y') return null;
   if (!hasPurpose1Consent(bidderRequest && bidderRequest.gdprConsent)) return null;
   try {
     return normalizeNonEmptyString(storage.getDataFromLocalStorage(USER_ID_KEY));
@@ -459,12 +465,10 @@ function getStoredUserId(bidderRequest) {
   }
 }
 
-function buildUser(bidderRequest) {
-  // Forward consent plus the standard identity and audience fields exactly as
-  // Prebid core leaves them after the transmitEids / transmitUfpd activity
-  // checks. Other user fields and extensions are not forwarded. Without a
-  // publisher buyeruid, the stored Panxo ID fills it under the same
-  // transmitUfpd activity that core applies to buyeruid.
+function buildUser(bidderRequest, regs) {
+  // Forward consent plus the standard identity and audience fields as Prebid
+  // core leaves them after the transmitEids / transmitUfpd activity checks.
+  // Other user fields and extensions are not forwarded.
   const user = { ext: {} };
   const fpd = deepAccess(bidderRequest, 'ortb2.user');
   if (isPlainObject(fpd)) {
@@ -475,8 +479,8 @@ function buildUser(bidderRequest) {
     const extEids = deepAccess(fpd, 'ext.eids');
     if (Array.isArray(extEids) && extEids.length > 0) user.ext.eids = cloneOrtbValue(extEids);
   }
-  if (!user.buyeruid && isUfpdAllowed(bidderRequest)) {
-    const storedId = getStoredUserId(bidderRequest);
+  if (!user.buyeruid) {
+    const storedId = getStoredUserId(bidderRequest, regs);
     if (storedId) user.buyeruid = storedId;
   }
   const rootConsent = normalizeNonEmptyString(deepAccess(bidderRequest, 'ortb2.user.consent'));
@@ -551,13 +555,10 @@ function buildRegs(bidderRequest) {
 function buildDevice(bidderRequest) {
   const fpd = deepAccess(bidderRequest, 'ortb2.device');
   const device = cloneOrtbObjectExcept(fpd, new Set([...DEVICE_ID_FIELDS, 'ext']));
-  // device.ext carries viewport hints and the Panxo RTD session context
-  // (device.ext.panxo). Core has no redaction rule for device.ext, so the
-  // Panxo user context is gated here on the same transmitUfpd activity that
-  // core applies to user first-party data.
+  // No activity control covers device.ext, and a Panxo context there could
+  // carry an identifier, so device.ext.panxo is never forwarded.
   if (isPlainObject(fpd && fpd.ext)) {
-    device.ext = cloneOrtbValue(fpd.ext);
-    if (device.ext.panxo !== undefined && !isUfpdAllowed(bidderRequest)) delete device.ext.panxo;
+    device.ext = cloneOrtbObjectExcept(fpd.ext, new Set(['panxo']));
   }
 
   // Prebid owns device detection and activity-control normalization.
@@ -579,14 +580,10 @@ function buildDevice(bidderRequest) {
 function buildSite(bidderRequest) {
   const fpd = deepAccess(bidderRequest, 'ortb2.site');
   const site = cloneOrtbObjectExcept(fpd, new Set(['page', 'ref', 'ext']));
-  // Page and referrer are inventory context, as in Prebid's FPD enrichment.
-  // A value the publisher set wins, even an empty one that suppresses the URL;
-  // refererInfo only fills a field that is absent.
+  // Core FPD enrichment fills page and ref from refererInfo unless the
+  // publisher set them; an empty publisher value suppresses the field.
   ['page', 'ref'].forEach(key => {
-    const value = isPlainObject(fpd) ? fpd[key] : undefined;
-    const url = normalizeNonEmptyString(value === undefined
-      ? deepAccess(bidderRequest, `refererInfo.${key}`)
-      : value);
+    const url = normalizeNonEmptyString(isPlainObject(fpd) ? fpd[key] : undefined);
     if (url) site[key] = url;
   });
   const ext = cloneInventoryExt(fpd && fpd.ext);
@@ -759,13 +756,18 @@ export const spec = {
         openrtbRequest.app = app;
         delete openrtbRequest.site;
       } else {
-        openrtbRequest.site = buildSite(bidderRequest);
+        // As in core's one-client rule, DOOH inventory carries no site.
+        const dooh = deepAccess(bidderRequest, 'ortb2.dooh');
+        if (!isPlainObject(dooh) || Object.keys(dooh).length === 0) {
+          openrtbRequest.site = buildSite(bidderRequest);
+        }
         delete openrtbRequest.app;
       }
 
+      const regs = buildRegs(bidderRequest);
       openrtbRequest.device = buildDevice(bidderRequest);
-      openrtbRequest.user = buildUser(bidderRequest);
-      openrtbRequest.regs = buildRegs(bidderRequest);
+      openrtbRequest.user = buildUser(bidderRequest, regs);
+      openrtbRequest.regs = regs;
       openrtbRequest.source = buildSource(bidderRequest);
       openrtbRequest.at = 1;
       openrtbRequest.cur = [auctionCurrency];
@@ -775,7 +777,7 @@ export const spec = {
         method: 'POST',
         url: `${ENDPOINT_URL}?key=${encodeURIComponent(propertyKey)}&source=prebid`,
         data: openrtbRequest,
-        options: { contentType: 'text/plain', withCredentials: false },
+        options: { contentType: 'text/plain' },
         bidderRequest: bidderRequest
       });
     });
@@ -897,8 +899,8 @@ export const spec = {
     return bids;
   },
 
-  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) {
-    if (!syncOptions || !syncOptions.pixelEnabled || !hasPurpose1Consent(gdprConsent)) return [];
+  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
+    if (!syncOptions || !syncOptions.pixelEnabled || coppa || !hasPurpose1Consent(gdprConsent)) return [];
     const params = [['source', 'prebid']];
     if (gdprConsent && typeof gdprConsent.gdprApplies === 'boolean') {
       params.push(['gdpr', gdprConsent.gdprApplies ? '1' : '0']);
@@ -911,7 +913,7 @@ export const spec = {
     if (gppString) {
       params.push(['gpp', gppString]);
       const sections = normalizeGppSections(gppConsent.applicableSections);
-      if (sections) params.push(['gpp_sid', sections.join(',')]);
+      if (sections && sections.length > 0) params.push(['gpp_sid', sections.join(',')]);
     }
     const query = params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
     return [{ type: 'image', url: `${SYNC_URL}?${query}` }];
