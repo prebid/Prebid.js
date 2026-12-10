@@ -42,14 +42,15 @@ export function getTitle(doc: Document, { ogTitle = false }: TitleOptions = {}):
 }
 
 /**
- * The `content` of the first `<meta>` tag in `doc` that matches one of `selectors`, tried in order, e.g.
+ * The `content` of the first `<meta>` tag in `doc`'s `<head>` that matches one of `selectors`, tried in order, e.g.
  * `getMeta(doc, { name: 'description' }, { property: 'og:description' })`. A matching tag with no content stops the
- * search, as a `querySelector(a) || querySelector(b)` chain does. '' if no tag matches.
+ * search, as a `querySelector(a) || querySelector(b)` chain does. '' if no tag matches. Tags outside `<head>` are
+ * ignored: meta tags belong there, and a module moved onto this helper must not start sending tags it never read.
  */
 export function getMeta(doc: Document, ...selectors: MetaSelector[]): string {
   for (const selector of selectors) {
     const [attr, value] = Object.entries(selector)[0];
-    const meta = doc.querySelector<HTMLMetaElement>(`meta[${attr}="${value.replace(/["\\]/g, '\\$&')}"]`);
+    const meta = doc.head?.querySelector<HTMLMetaElement>(`meta[${attr}="${value.replace(/["\\]/g, '\\$&')}"]`);
     if (meta) return meta.content || '';
   }
   return '';
