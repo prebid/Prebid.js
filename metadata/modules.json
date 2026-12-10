@@ -1998,6 +1998,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "lina",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "lucead",
       "aliasOf": null,
       "gvlid": null,
@@ -2027,6 +2034,13 @@
     {
       "componentType": "bidder",
       "componentName": "magicbid",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "melvad",
       "aliasOf": null,
       "gvlid": null,
       "disclosureURL": null
@@ -5634,6 +5648,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "truvid",
+      "aliasOf": null,
+      "gvlid": 862,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "resetdigital",
       "aliasOf": null,
       "gvlid": null,
@@ -6173,7 +6194,7 @@
     {
       "componentType": "userId",
       "componentName": "anonymisedId",
-      "gvlid": 1116,
+      "gvlid": null,
       "disclosureURL": null,
       "aliasOf": null
     },
@@ -6936,7 +6957,7 @@
     {
       "componentType": "analytics",
       "componentName": "iiqAnalytics",
-      "gvlid": null
+      "gvlid": 1323
     },
     {
       "componentType": "analytics",

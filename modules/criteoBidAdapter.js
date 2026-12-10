@@ -676,7 +676,8 @@ function createOutstreamVideoRenderer(bid) {
     };
 
     const outstreamConfig = bid.ext.videoPlayerConfig;
-    window.CriteoOutStream[bid.ext.videoPlayerType].play(payload, outstreamConfig);
+    const renderWindow = renderDocument?.defaultView ?? window;
+    renderWindow.CriteoOutStream[bid.ext.videoPlayerType].play(payload, outstreamConfig);
   };
 
   const renderer = Renderer.install({ url: PUBLISHER_TAG_OUTSTREAM_SRC, config: config });

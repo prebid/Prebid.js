@@ -115,7 +115,7 @@ function getOpenRTBSiteObject(bidderRequest) {
   if (!domain) return null;
 
   return {
-    page,
+    page: page,
     domain: domain,
     name: domain,
     publisher: {
