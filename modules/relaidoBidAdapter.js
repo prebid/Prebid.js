@@ -17,7 +17,7 @@ import { Renderer } from '../src/Renderer.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getPageTargetingMap, getSlotTargetingMap } from '../src/utils/gptTargeting.js';
-import { getPageMeta } from '../src/activities/pageDetail.js';
+import { getMeta, getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -298,7 +298,8 @@ function getUuid() {
 
 function getOgUrl(bidderRequest) {
   const params = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
-  return getPageMeta(params, ['og:url'], getWindowTop(), { fallbackWin: window }) || null;
+  const doc = getPageDocument(params, getWindowTop(), { fallbackWin: window });
+  return (doc && getMeta(doc, { property: 'og:url' })) || null;
 }
 
 function getCanonicalUrl(bidderRequest, isOgUrlOption) {

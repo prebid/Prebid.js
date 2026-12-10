@@ -1422,6 +1422,12 @@ describe('gumgumAdapter', function () {
         expect(bidRequest.data.ogu).to.equal('https://www.prebid.org/og');
       });
 
+      it('should only look for the og:url meta tag in the head', function () {
+        document.body.appendChild(meta);
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+
       it('should send null when there is no og:url meta tag', function () {
         meta.remove();
         const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];

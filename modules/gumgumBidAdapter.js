@@ -8,7 +8,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
-import { getPageMeta } from '../src/activities/pageDetail.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -55,7 +55,10 @@ function _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest) {
   }
 
   function getOgURL () {
-    return getPageMeta(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), ['og:url']) || null;
+    const ogURLSelector = "meta[property='og:url']";
+    const head = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.head;
+    const ogURLElement = head?.querySelector(ogURLSelector);
+    return ogURLElement ? ogURLElement.content : null;
   }
 
   function stripGGParams (url) {

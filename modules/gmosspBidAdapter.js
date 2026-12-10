@@ -2,7 +2,7 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
-import { getPageMeta } from '../src/activities/pageDetail.js';
+import { getMeta, getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
@@ -155,8 +155,7 @@ function getCurrencyType(bidderRequest) {
 
 function getUrlInfo(bidderRequest) {
   const refererInfo = bidderRequest.refererInfo;
-  const canonicalLink = refererInfo.canonicalUrl ||
-    getPageMeta(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || BIDDER_CODE), ['og:url']);
+  const canonicalLink = refererInfo.canonicalUrl || getOgUrl(bidderRequest);
 
   return {
     canonicalLink: canonicalLink,
@@ -164,6 +163,11 @@ function getUrlInfo(bidderRequest) {
     url: refererInfo.topmostLocation,
     ref: refererInfo.ref || window.document.referrer,
   };
+}
+
+function getOgUrl(bidderRequest) {
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || BIDDER_CODE));
+  return doc ? getMeta(doc, { property: 'og:url' }) : '';
 }
 
 registerBidder(spec);
