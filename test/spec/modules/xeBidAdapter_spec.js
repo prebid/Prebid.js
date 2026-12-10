@@ -225,6 +225,11 @@ describe('xeBidAdapter', () => {
       expect(location).to.have.property('isAmp').and.to.equal(false);
     });
 
+    it('should send the host of the frame location from refererInfo as whost', function () {
+      const request = JSON.parse(spec.buildRequests([defaultRequest], { refererInfo: { page: 'page', frameLocation: 'https://frame.example:8080/ad?slot=1' } }).data)[0];
+      expect(request.location.whost).to.equal('frame.example:8080');
+    });
+
     it('should build request with ortb2 info', function () {
       const ortb2Request = deepClone(defaultRequest);
       ortb2Request.ortb2 = {

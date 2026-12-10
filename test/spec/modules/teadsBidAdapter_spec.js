@@ -338,12 +338,11 @@ describe('teadsBidAdapter', () => {
       }
     });
 
-    it('should add pageReferrer info to payload', function () {
-      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+    it('should add the referrer from refererInfo to the payload as pageReferrer', function () {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequestDefault, refererInfo: { ref: 'https://referring-site.example/' } });
       const payload = JSON.parse(request.data);
 
-      expect(payload.pageReferrer).to.exist;
-      expect(payload.pageReferrer).to.deep.equal(document.referrer);
+      expect(payload.pageReferrer).to.equal('https://referring-site.example/');
     });
 
     it('should add width info to payload', function () {
@@ -445,52 +444,9 @@ describe('teadsBidAdapter', () => {
       expect(payload.device).to.deep.equal(ortb2DeviceBidderRequest.ortb2.device);
     });
 
-    describe('pageTitle', function () {
-      it('should add pageTitle info to payload based on document title', function () {
-        const testText = 'This is a title';
-        sandbox.stub(getWindowTop().document, 'title').value(testText);
-
-        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
-        const payload = JSON.parse(request.data);
-
-        expect(payload.pageTitle).to.exist;
-        expect(payload.pageTitle).to.deep.equal(testText);
-      });
-
-      it('should add pageTitle info to payload based on open-graph title', function () {
-        const testText = 'This is a title from open-graph';
-        sandbox.stub(getWindowTop().document, 'title').value('');
-        sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
-
-        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
-        const payload = JSON.parse(request.data);
-
-        expect(payload.pageTitle).to.exist;
-        expect(payload.pageTitle).to.deep.equal(testText);
-      });
-
-      it('should add pageTitle info to payload sliced on 300 first characters', function () {
-        const testText = Array(500).join('a');
-        sandbox.stub(getWindowTop().document, 'title').value(testText);
-
-        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
-        const payload = JSON.parse(request.data);
-
-        expect(payload.pageTitle).to.exist;
-        expect(payload.pageTitle).to.have.length(300);
-      });
-
-      it('should add pageTitle info to payload when fallbacking from getWindowTop()', function () {
-        const testText = 'This is a fallback title';
-        stubInaccessibleTop();
-        sandbox.stub(document, 'title').value(testText);
-
-        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
-        const payload = JSON.parse(request.data);
-
-        expect(payload.pageTitle).to.exist;
-        expect(payload.pageTitle).to.deep.equal(testText);
-      });
+    it('should not send the page title', function () {
+      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+      expect(JSON.parse(request.data)).to.not.have.property('pageTitle');
     });
 
     describe('pageDescription', function () {

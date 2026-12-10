@@ -64,8 +64,7 @@ export const spec = {
 
     const payload = {
       referrer: getReferrerInfo(bidderRequest),
-      pageReferrer: document.referrer,
-      pageTitle: getPageTitle().slice(0, 300),
+      pageReferrer: bidderRequest?.refererInfo?.ref || '',
       pageDescription: getPageDescription().slice(0, 300),
       networkBandwidth: getConnectionDownLink(),
       networkQuality: getNetworkQuality(),
@@ -235,19 +234,6 @@ function getReferrerInfo(bidderRequest) {
     ref = bidderRequest.refererInfo.page;
   }
   return ref;
-}
-
-function getPageTitle() {
-  try {
-    const topWindow = getWindowTop();
-    const ogTitle = topWindow.document.querySelector('meta[property="og:title"]');
-
-    return topWindow.document.title || (ogTitle && ogTitle.content) || '';
-  } catch (e) {
-    const ogTitle = document.querySelector('meta[property="og:title"]');
-
-    return document.title || (ogTitle && ogTitle.content) || '';
-  }
 }
 
 function getPageDescription() {
