@@ -9,6 +9,8 @@ import { logError } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -142,7 +144,7 @@ function _getRefererInfo(configParams) {
   if (configParams.refererInfo) {
     return configParams.refererInfo;
   } else {
-    return getRefererInfo();
+    return getRefererInfo(activityParams(MODULE_TYPE_UID, 'fabrickId'));
   }
 }
 

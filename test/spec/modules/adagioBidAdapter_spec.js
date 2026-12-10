@@ -142,7 +142,6 @@ describe('Adagio bid adapter', () => {
     });
 
     it('should compute organizationId and site params from global BidderSettings config', function() {
-      sandbox.stub(_internal, 'getRefererInfo').returns({ reachedTop: true });
       sandbox.stub(config, 'getConfig').withArgs('adagio').returns({
         siteId: '1000:SITE-NAME'
       });

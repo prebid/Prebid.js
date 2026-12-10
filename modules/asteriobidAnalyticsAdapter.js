@@ -6,6 +6,7 @@ import { getStorageManager } from '../src/storageManager.js';
 import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { collectUtmTagData, trimAdUnit, trimBid, trimBidderRequest } from '../libraries/asteriobidUtils/asteriobidUtils.js';
 
 /**
@@ -68,7 +69,7 @@ function collectPageInfo() {
     pageInfo.referrerDomain = parseUrl(document.referrer).hostname;
   }
 
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'asteriobid'));
   pageInfo.page = refererInfo.page;
   pageInfo.ref = refererInfo.ref;
 
