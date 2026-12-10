@@ -426,7 +426,10 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
 
     // Add GDPR consent without discarding other publisher-provided user.ext fields.
     if (bidderRequest.gdprConsent) {
-      ortbRequest.regs.ext.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
+      // Leave the flag alone when the CMP did not say: unknown is not "no".
+      if (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean') {
+        ortbRequest.regs.ext.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
+      }
       if (bidderRequest.gdprConsent.consentString) {
         ortbRequest.user.ext = {
           ...asRecord(ortbRequest.user.ext),
@@ -589,7 +592,9 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     // Build query parameters for consent
     const queryParams: string[] = [];
     if (gdprConsent) {
-      queryParams.push(`gdpr=${gdprConsent.gdprApplies ? 1 : 0}`);
+      if (typeof gdprConsent.gdprApplies === 'boolean') {
+        queryParams.push(`gdpr=${gdprConsent.gdprApplies ? 1 : 0}`);
+      }
       if (gdprConsent.consentString) {
         queryParams.push(`gdpr_consent=${encodeURIComponent(gdprConsent.consentString)}`);
       }
