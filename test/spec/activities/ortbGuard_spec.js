@@ -8,7 +8,7 @@ import {
 } from '../../../src/activities/activities.js';
 import { activityParams } from '../../../src/activities/activityParams.js';
 import { deepAccess, deepClone, deepSetValue, mergeDeep } from '../../../src/utils.js';
-import { ORTB_EIDS_PATHS, ORTB_UFPD_PATHS } from '../../../src/activities/redactor.js';
+import { addRedactedPaths, ORTB_EIDS_PATHS, ORTB_UFPD_PATHS } from '../../../src/activities/redactor.js';
 import { objectGuard, writeProtectRule } from '../../../libraries/objectGuard/objectGuard.js';
 
 describe('ortb2Guard', () => {
@@ -39,6 +39,16 @@ describe('ortb2Guard', () => {
       expect(guard.site.content.title).to.not.exist;
       expect(guard.site.content.language).to.equal('en');
       expect(ortb2.site.page).to.equal('https://example.com/story');
+    });
+
+    it('hides paths that modules add with addRedactedPaths, even after the guard was created', () => {
+      const ortb2 = { site: { ext: { data: { ortbGuardSpec: { id: 'video-1', player: 'p' } } } } };
+      ortb2Guard(ortb2, activityParams(MOD_TYPE, MOD_NAME));
+      addRedactedPaths(ACTIVITY_TRANSMIT_PAGE_DETAIL, { ortb2: ['site.ext.data.ortbGuardSpec.id'] });
+      const guard = ortb2Guard(ortb2, activityParams(MOD_TYPE, MOD_NAME));
+      expect(guard.site.ext.data.ortbGuardSpec.id).to.not.exist;
+      expect(guard.site.ext.data.ortbGuardSpec.player).to.equal('p');
+      expect(ortb2.site.ext.data.ortbGuardSpec.id).to.equal('video-1');
     });
 
     it('lets modules add to site.content.data', () => {

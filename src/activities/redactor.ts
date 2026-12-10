@@ -296,6 +296,7 @@ let extraPathsVersion = 0;
 /**
  * Adds paths that are removed from ORTB objects (`ortb2`, such as the FPD) and/or from bid requests (`bidRequest`,
  * such as `ortb2Imp` or `rtd`) when `activity` is denied, in requests to bidders and to Prebid Server alike.
+ * `ortb2` paths are also hidden from what RTD modules can read of the FPD.
  *
  * For modules that add data of their own to requests, outside the paths core already redacts for that activity.
  */
@@ -308,8 +309,15 @@ export function addRedactedPaths(activity: Activity, { ortb2 = [], bidRequest = 
   extraPathsVersion++;
 }
 
-function extraRules(paths: RedactedPaths, isAllowed) {
-  return Object.entries(paths).map(([activity, activityPaths]) => redactRule({
+export function redactedPathsVersion() {
+  return extraPathsVersion;
+}
+
+/**
+ * Redaction rules for the paths added with `addRedactedPaths`.
+ */
+export function redactedPathRules(kind: keyof typeof extraPaths, isAllowed = isActivityAllowed) {
+  return Object.entries(extraPaths[kind]).map(([activity, activityPaths]) => redactRule({
     name: activity,
     paths: [...activityPaths],
     applies: appliesWhenActivityDenied(activity, isAllowed),
@@ -322,8 +330,8 @@ export function redactorFactory(isAllowed = isActivityAllowed) {
   function transformers() {
     if (version !== extraPathsVersion) {
       version = extraPathsVersion;
-      redactOrtb2 = objectTransformer(ortb2TransmitRules(isAllowed).concat(ortb2CopyTransmitRules(isAllowed), extraRules(extraPaths.ortb2, isAllowed)));
-      redactBidRequest = objectTransformer(bidRequestTransmitRules(isAllowed).concat(extraRules(extraPaths.bidRequest, isAllowed)));
+      redactOrtb2 = objectTransformer(ortb2TransmitRules(isAllowed).concat(ortb2CopyTransmitRules(isAllowed), redactedPathRules('ortb2', isAllowed)));
+      redactBidRequest = objectTransformer(bidRequestTransmitRules(isAllowed).concat(redactedPathRules('bidRequest', isAllowed)));
     }
   }
   return function redactor(params) {
