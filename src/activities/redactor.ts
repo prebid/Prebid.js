@@ -382,8 +382,8 @@ declare module '../config' {
   interface Config {
     /**
      * Limit the page URL sent with bid requests to the site's home page, and remove the fields that identify or
-     * describe the page and its content. Equivalent to an `activityControls` rule that denies `transmitPageDetail`
-     * to every component (with default priority, so `activityControls` rules can override it).
+     * describe the page and its content. Equivalent to an `allowActivities` rule that denies `transmitPageDetail`
+     * to every component (with default priority, so `allowActivities` rules can override it).
      */
     pageDetail?: PageDetailConfig;
   }

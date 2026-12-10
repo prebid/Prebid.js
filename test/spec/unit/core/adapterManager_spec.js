@@ -46,6 +46,7 @@ import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
 import { getRefererInfo } from '../../../../src/refererDetection.js';
 import { getHomePage } from '../../../../src/activities/redactor.js';
+import 'modules/allowActivities.js';
 
 var events = require('../../../../src/events.js');
 
@@ -2771,6 +2772,35 @@ describe('adapterManager tests', function () {
           } finally {
             unreg();
           }
+        });
+      });
+
+      describe('with allowActivities', () => {
+        afterEach(() => {
+          config.setConfig({ allowActivities: {} });
+        });
+
+        it('denies transmitPageDetail to the bidders it lists', () => {
+          config.setConfig({
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'appnexus', allow: false }] }
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+
+        it('can allow it for a bidder when pageDetail.reduce is set', () => {
+          config.setConfig({
+            pageDetail: { reduce: true },
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'rubicon', allow: true }] }
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
         });
       });
 

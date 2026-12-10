@@ -205,7 +205,7 @@ function getDescriptionUrl(bid, components, prop) {
 
 /**
  * True if the publisher has opted the GAM video tag in with `pageDetail.gamVideo`, and the `transmitPageDetail`
- * activity is denied to this module (as `pageDetail.reduce` does, or an `activityControls` rule).
+ * activity is denied to this module (as `pageDetail.reduce` does, or an `allowActivities` rule).
  */
 function useHomePage() {
   return config.getConfig('pageDetail.gamVideo') === true &&

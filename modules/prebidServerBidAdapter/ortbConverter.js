@@ -206,7 +206,8 @@ const PBS_CONVERTER = ortbConverter({
         }).map(([bidder, ortb2]) => ({
           // ... but for bidder specific FPD we can use the actual bidder
           bidders: [bidder],
-          config: { ortb2: context.getRedactor(bidder).ortb2(ortb2) }
+          // the bidder's FPD goes through PBS too, so apply both the PBS and the bidder's decisions
+          config: { ortb2: context.getRedactor(bidder).ortb2(context.getRedactor().ortb2(ortb2)) }
         }));
         if (fpdConfigs.length) {
           deepSetValue(ortbRequest, 'ext.prebid.bidderconfig', fpdConfigs);

@@ -1886,7 +1886,7 @@ describe('jwplayerRtdProvider', function() {
     beforeEach(() => {
       adapterManager.bidderRegistry.jwClientA = { callBids: sinon.stub() };
       adapterManager.bidderRegistry.jwClientB = { callBids: sinon.stub() };
-      // deny to jwClientA only, as an `activityControls` rule would
+      // deny to jwClientA only, as an `allowActivities` rule would
       unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
         if (componentName === 'jwClientA') return { allow: false };
       });

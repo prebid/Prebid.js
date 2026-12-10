@@ -4218,6 +4218,17 @@ describe('S2S Adapter', function () {
         expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
         expect(bodyB.site).to.eql({ domain: 'global.example', page: 'https://global.example/', publisher: { id: 'b' }, content: { language: 'en' } });
       });
+
+      it('applies a PBS-only transmitPageDetail denial to bidder-specific FPD too', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'a' ? { allow: false } : undefined));
+        runAuction({ domain: 'global.example', page: 'https://global.example/story?id=1' });
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        expect(bodyA.site.page).to.equal('https://global.example/');
+        // the alias's own FPD has `site.keywords`
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(requestTo(ENDPOINT_B)[1].site.page).to.equal('https://global.example/story?id=1');
+      });
     });
 
     describe('ext.prebid and events', () => {
