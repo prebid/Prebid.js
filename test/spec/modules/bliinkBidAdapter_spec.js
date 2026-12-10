@@ -990,6 +990,30 @@ describe('BLIINK Adapter buildRequests', function () {
       expect(test.args.fn()).to.eql(test.want());
     });
   }
+
+  describe('page title and meta data', () => {
+    let meta;
+    beforeEach(() => {
+      meta = document.createElement('meta');
+      meta.name = 'description';
+      meta.content = 'An article about something';
+      document.head.appendChild(meta);
+    });
+    afterEach(() => {
+      meta.remove();
+    });
+
+    it('should send the page description and the title from getDocumentTitle', () => {
+      const stub = sinon.stub(utils, 'getDocumentTitle').returns('An article');
+      try {
+        const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
+        expect(data.pageTitle).to.equal('An article');
+        expect(data.pageDescription).to.equal('An article about something');
+      } finally {
+        stub.restore();
+      }
+    });
+  });
 });
 
 const getSyncOptions = (pixelEnabled = true, iframeEnabled = false) => {

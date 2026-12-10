@@ -1,4 +1,4 @@
-import { logInfo, deepAccess, logWarn, isArray, getParameterByName, getWinDimensions } from '../src/utils.js';
+import { logInfo, deepAccess, logWarn, isArray, getParameterByName, getWinDimensions, getDocumentTitle } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -105,7 +105,7 @@ function nobidBuildRequests(bids, bidderRequest) {
         ret = bidderRequest.refererInfo.page;
       } else {
         // TODO: does this fallback make sense here?
-        ret = (window.context && window.context.location && window.context.location.href) ? window.context.location.href : document.location.href;
+        ret = bidderRequest?.refererInfo?.topmostLocation || '';
       }
       return encodeURIComponent(ret.replace(/%/g, ''));
     };
@@ -150,14 +150,14 @@ function nobidBuildRequests(bids, bidderRequest) {
     var state = {};
     state['sid'] = siteId;
     state['l'] = topLocation(bidderRequest);
-    state['tt'] = encodeURIComponent(document.title);
+    state['tt'] = encodeURIComponent(getDocumentTitle());
     state['tt'] = state['tt'].replace(/'|;|quot;|39;|&amp;|&|#|\r\n|\r|\n|\t|\f|%0A|"|%22|%5C|%23|%26|%26|%09/gm, '');
     state['a'] = filterAdUnitsByIds(divIds, adunits || []);
     state['t'] = timestamp();
     state['tz'] = Math.round(new Date().getTimezoneOffset());
     state['r'] = clientDim();
     state['lang'] = (navigator.languages && navigator.languages[0]) || navigator.language || navigator.userLanguage;
-    state['ref'] = document.referrer;
+    state['ref'] = bidderRequest?.refererInfo?.ref || '';
     state['gdpr'] = gdprConsent(bidderRequest);
     state['usp'] = uspConsent(bidderRequest);
     state['pjbdr'] = (bidderRequest && bidderRequest.bidderCode) ? bidderRequest.bidderCode : 'nobid';
