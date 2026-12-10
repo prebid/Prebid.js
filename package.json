@@ -71,7 +71,7 @@
   "author": "The prebid.js contributors",
   "license": "Apache-2.0",
   "engines": {
-    "node": ">=24.14.1"
+    "node": ">=24.22.1 <25 || >=26.12.1"
   },
   "devDependencies": {
     "@babel/core": "^8.0.6",
@@ -180,5 +180,14 @@
   },
   "peerDependencies": {
     "schema-utils": "^4.3.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "core-js-pure": false,
+    "edgedriver": false,
+    "geckodriver": false,
+    "protobufjs": false,
+    "puppeteer": false,
+    "unrs-resolver": false
   }
 }
