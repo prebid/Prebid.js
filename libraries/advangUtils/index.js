@@ -105,12 +105,13 @@ export function getTopWindowReferrer(bidderRequest) {
 
 /**
  * Parses the page URL of the request: `refererInfo.page`, or `refererInfo.topmostLocation` when there is no page.
+ * `topmostLocation` is a raw browser URL, so it is parsed without decoding the whole URL (a literal `%` would throw).
  * A missing URL is not resolved against the document, which would give the URL of the frame Prebid runs in.
  * Without a URL the protocol is unknown, so it reports https and callers keep requiring secure creatives.
  */
 export function parsePageUrl(refererInfo, options = {}) {
-  const page = refererInfo?.page || refererInfo?.topmostLocation;
-  if (page) return parseUrl(page, options);
+  if (refererInfo?.page) return parseUrl(refererInfo.page, options);
+  if (refererInfo?.topmostLocation) return parseUrl(refererInfo.topmostLocation, { ...options, noDecodeWholeURL: true });
   return {
     href: '',
     protocol: 'https',

@@ -21,6 +21,12 @@ describe('advangUtils', function () {
       });
     });
 
+    it('parses a topmostLocation with a literal % without throwing', function () {
+      const parsed = parsePageUrl({ page: null, topmostLocation: 'https://frame.example/ad?label=100%' }, { decodeSearchAsString: true });
+      expect(parsed.hostname).to.equal('frame.example');
+      expect(parsed.search).to.equal('?label=100%');
+    });
+
     it('does not resolve a missing URL against the document', function () {
       [{ page: null }, { page: '', topmostLocation: null }, {}, undefined].forEach(refererInfo => {
         [{}, { decodeSearchAsString: true }].forEach(options => {
