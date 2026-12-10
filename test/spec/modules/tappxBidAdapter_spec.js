@@ -224,6 +224,21 @@ describe('Tappx bid adapter', function () {
       expect(data.imp[0].banner.h).to.be.oneOf([320, 50, 250, 480]);
     });
 
+    it('should read page_wlh from the frame location in refererInfo, but not use it as the site page', function () {
+      const br = { ...bidderRequest, refererInfo: { page: null, topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad?slot=1' } };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, br)[0].data);
+      expect(data.site.page).to.equal('https://publisher.example/article');
+      expect(data.site.ext.page_wlh).to.equal('https://frame.example/ad?slot=1');
+    });
+
+    it('should send the site ref from refererInfo.ref, and none without it', function () {
+      const refererInfo = { page: 'https://video-publisher.example/watch/123', ref: null };
+      let data = JSON.parse(spec.buildRequests(validBidRequests, { ...bidderRequest, refererInfo })[0].data);
+      expect(data.site.ref).to.equal('');
+      data = JSON.parse(spec.buildRequests(validBidRequests, { ...bidderRequest, refererInfo: { ...refererInfo, ref: 'https://referring-site.example/' } })[0].data);
+      expect(data.site.ref).to.equal('https://referring-site.example/');
+    });
+
     it('should properly build a video request', function () {
       delete validBidRequests_V[0].mediaTypes.banner;
       validBidRequests_V[0].mediaTypes.video = {};

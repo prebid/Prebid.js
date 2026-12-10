@@ -4,6 +4,7 @@ import { spec, storage } from 'modules/teadsBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { getScreenOrientation, getWindowTop } from 'src/utils.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 import { getDevicePixelRatio } from '../../../libraries/devicePixelRatio/devicePixelRatio.js';
 
 const ENDPOINT = 'https://a.teads.tv/hb/bid-request';
@@ -338,12 +339,11 @@ describe('teadsBidAdapter', () => {
       }
     });
 
-    it('should add pageReferrer info to payload', function () {
-      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+    it('should add the referrer from refererInfo to the payload as pageReferrer', function () {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequestDefault, refererInfo: { ref: 'https://referring-site.example/' } });
       const payload = JSON.parse(request.data);
 
-      expect(payload.pageReferrer).to.exist;
-      expect(payload.pageReferrer).to.deep.equal(document.referrer);
+      expect(payload.pageReferrer).to.equal('https://referring-site.example/');
     });
 
     it('should add width info to payload', function () {
@@ -490,6 +490,17 @@ describe('teadsBidAdapter', () => {
 
         expect(payload.pageTitle).to.exist;
         expect(payload.pageTitle).to.deep.equal(testText);
+      });
+
+      it('should not send pageTitle when transmitPageDetail is denied', function () {
+        sandbox.stub(getWindowTop().document, 'title').value('This is a title');
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const payload = JSON.parse(spec.buildRequests(bidRequests, bidderRequestDefault).data);
+          expect(payload.pageTitle).to.equal('');
+        } finally {
+          config.resetConfig();
+        }
       });
     });
 

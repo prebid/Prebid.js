@@ -12,6 +12,7 @@ import {
 } from '../../src/utils.js';
 import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
 import { config } from '../../src/config.js';
+import { parseDomain } from '../../src/refererDetection.js';
 import { getDNT } from '../dnt/index.js';
 import { ADAPTER_VERSION, DEFAULT_CURRENCY, DEFAULT_TTL, SUPPORTED_AD_TYPES } from './constants.js';
 import { getGlobalVarName } from '../../src/buildOptions.js';
@@ -367,7 +368,8 @@ export function buildBidMeta(adUnit) {
 }
 
 export function generateGeneralParams(generalObject, bidderRequest, adapterVersion) {
-  const domain = window.location.hostname;
+  const refererInfo = bidderRequest?.refererInfo;
+  const domain = refererInfo?.domain || parseDomain(refererInfo?.topmostLocation, { noPort: true });
   const { syncEnabled, filterSettings } = config.getConfig('userSync') || {};
   const { bidderCode } = bidderRequest;
   const generalBidParams = generalObject.params;
@@ -447,8 +449,7 @@ export function generateGeneralParams(generalObject, bidderRequest, adapterVersi
 
   if (bidderRequest && bidderRequest.refererInfo) {
     generalParams.referrer = deepAccess(bidderRequest, 'refererInfo.ref');
-    generalParams.page_url = deepAccess(bidderRequest, 'refererInfo.page') || deepAccess(window, 'location.href');
-    generalParams.site_domain = deepAccess(bidderRequest, 'refererInfo.domain') || deepAccess(window, 'location.hostname');
+    generalParams.page_url = bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation;
   }
 
   return generalParams;

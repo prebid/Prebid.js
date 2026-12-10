@@ -1,6 +1,9 @@
 import { logError, parseSizesInput, isArray, getBidIdParameter, getWinDimensions, getScreenOrientation, getWindowTop } from '../src/utils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { isAutoplayEnabled } from '../libraries/autoplayDetection/autoplay.js';
 import { getHLen } from '../libraries/navigatorData/navigatorData.js';
@@ -64,8 +67,8 @@ export const spec = {
 
     const payload = {
       referrer: getReferrerInfo(bidderRequest),
-      pageReferrer: document.referrer,
-      pageTitle: getPageTitle().slice(0, 300),
+      pageReferrer: bidderRequest?.refererInfo?.ref || '',
+      pageTitle: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), getWindowTop(), { ogTitle: true, fallbackWin: window }).slice(0, 300),
       pageDescription: getPageDescription().slice(0, 300),
       networkBandwidth: getConnectionDownLink(),
       networkQuality: getNetworkQuality(),
@@ -235,19 +238,6 @@ function getReferrerInfo(bidderRequest) {
     ref = bidderRequest.refererInfo.page;
   }
   return ref;
-}
-
-function getPageTitle() {
-  try {
-    const topWindow = getWindowTop();
-    const ogTitle = topWindow.document.querySelector('meta[property="og:title"]');
-
-    return topWindow.document.title || (ogTitle && ogTitle.content) || '';
-  } catch (e) {
-    const ogTitle = document.querySelector('meta[property="og:title"]');
-
-    return document.title || (ogTitle && ogTitle.content) || '';
-  }
 }
 
 function getPageDescription() {
