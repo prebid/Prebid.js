@@ -3,7 +3,6 @@ import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getDNT } from '../libraries/dnt/index.js';
-import { getLowestMediaTypeFloor } from '../libraries/currencyUtils/floor.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -297,7 +296,15 @@ export var spec = {
     let bidFloor = -1;
     // get lowest floor from floorModule
     if (typeof bid.getFloor === 'function') {
-      bidFloor = getLowestMediaTypeFloor(bid, impObj, [BANNER, VIDEO]);
+      [BANNER, VIDEO].forEach(mediaType => {
+        if (impObj.hasOwnProperty(mediaType)) {
+          const floorInfo = bid.getFloor({ currency: impObj.bidfloorcur, mediaType: mediaType, size: '*' });
+          if (utils.isPlainObject(floorInfo) && floorInfo.currency === impObj.bidfloorcur && !isNaN(parseInt(floorInfo.floor))) {
+            const mediaTypeFloor = parseFloat(floorInfo.floor);
+            bidFloor = (bidFloor === -1 ? mediaTypeFloor : Math.min(mediaTypeFloor, bidFloor));
+          }
+        }
+      });
     }
     // get highest from impObj.bidfllor and floor from floor module
     // as we are using Math.max, it is ok if we have not got any floor from floorModule, then value of bidFloor will be -1
