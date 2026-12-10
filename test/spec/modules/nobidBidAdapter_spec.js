@@ -257,7 +257,6 @@ describe('Nobid Adapter', function () {
       expect(payload.sid).to.equal(SITE_ID);
       expect(payload.pjbdr).to.equal(BIDDER_CODE);
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
-      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;
@@ -265,6 +264,28 @@ describe('Nobid Adapter', function () {
       expect(payload.lang).to.exist;
       expect(payload.ref).to.exist;
       expect(payload.gdpr).to.exist;
+    });
+
+    it('should read the page and the referrer from refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://video-publisher.example/watch/123', ref: 'https://video-referrer.example/list', frameLocation: 'https://video-frame.example/player' },
+        bidderCode: BIDDER_CODE
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.l).to.equal(encodeURIComponent('https://video-publisher.example/watch/123'));
+      expect(payload.ref).to.equal('https://video-referrer.example/list');
+    });
+
+    it('should fall back to refererInfo.topmostLocation, not the frame URL, when there is no page', function () {
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: null, ref: null, topmostLocation: 'https://video-publisher.example/watch/123', frameLocation: 'https://video-frame.example/player' }, bidderCode: BIDDER_CODE });
+      const payload = JSON.parse(request.data);
+      expect(payload.l).to.equal(encodeURIComponent('https://video-publisher.example/watch/123'));
+      expect(payload.ref).to.equal('');
+    });
+
+    it('should not send the page title', function () {
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
+      expect(JSON.parse(request.data)).to.not.have.property('tt');
     });
 
     it('sends bid request to ad size', function () {
@@ -590,7 +611,6 @@ describe('Nobid Adapter', function () {
       const payload = JSON.parse(request.data);
       expect(payload.sid).to.equal(SITE_ID);
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
-      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;

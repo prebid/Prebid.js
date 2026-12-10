@@ -1766,6 +1766,28 @@ describe('Media.net bid adapter', function () {
       expect(JSON.parse(requestObj.data)).to.deep.include(VALID_PAYLOAD);
     });
 
+    it('should read site.ref from bidderRequest.refererInfo when params.site has none', function () {
+      const bidRequests = deepClone(VALID_BID_REQUEST);
+      bidRequests.forEach(bid => { delete bid.params.site; });
+      const auctionData = deepClone(VALID_AUCTIONDATA);
+      auctionData.refererInfo.ref = 'https://video-referrer.example/list';
+      const data = JSON.parse(spec.buildRequests(bidRequests, auctionData).data);
+      expect(data.site.ref).to.equal('https://video-referrer.example/list');
+    });
+
+    [
+      ['an empty referrer when refererInfo has none', { ref: null }, ''],
+    ].forEach(([t, refererInfo, expected]) => {
+      it(`should send ${t} when params.site has no ref`, function () {
+        const bidRequests = deepClone(VALID_BID_REQUEST);
+        bidRequests.forEach(bid => { delete bid.params.site; });
+        const auctionData = deepClone(VALID_AUCTIONDATA);
+        auctionData.refererInfo = { ...auctionData.refererInfo, ...refererInfo };
+        const data = JSON.parse(spec.buildRequests(bidRequests, auctionData).data);
+        expect(data.site.ref).to.equal(expected);
+      });
+    });
+
     it('should accept size as a one dimensional array', function () {
       const bidReq = spec.buildRequests(BID_REQUEST_SIZE_AS_1DARRAY, VALID_AUCTIONDATA);
       expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD);

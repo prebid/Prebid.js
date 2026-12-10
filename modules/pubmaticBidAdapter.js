@@ -793,7 +793,7 @@ export const spec = {
    * @return {ServerRequest} Info describing the request to the server.
    */
   buildRequests: (validBidRequests, bidderRequest) => {
-    const { page, ref } = bidderRequest?.refererInfo || {};
+    const { page, ref, topmostLocation } = bidderRequest?.refererInfo || {};
     const { publisherId, profId, verId } = bidderRequest?.bids?.[0]?.params || {};
     pubId = publisherId?.trim() || getPublisherId(bidderRequest?.bids)?.trim();
     const wiid = generateUUID();
@@ -801,10 +801,10 @@ export const spec = {
     blockedIabCategories = [];
     allowedIabCategories = [];
     conf = {
-      pageURL: page || window.location.href,
-      refURL: ref || window.document.referrer,
+      pageURL: page || topmostLocation || '',
+      refURL: ref || '',
       pubId,
-      kadpageurl: page || window.location.href,
+      kadpageurl: page || topmostLocation || '',
       profId: profId,
       verId: verId
     };

@@ -1,5 +1,5 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { deepClone, deepAccess, logWarn, logError, triggerPixel } from '../src/utils.js';
+import { deepClone, deepAccess, logWarn, logError, parseUrl, triggerPixel } from '../src/utils.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 
 const BIDDER_CODE = 'revantage';
@@ -234,10 +234,11 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
   }
 
   const ortb2 = bidderRequest.ortb2 || {};
+  const { page, domain, ref, topmostLocation } = bidderRequest.refererInfo || {};
   const site = {
-    domain: typeof window !== 'undefined' ? window.location.hostname : '',
-    page: typeof window !== 'undefined' ? window.location.href : '',
-    ref: typeof document !== 'undefined' ? document.referrer : ''
+    domain: domain || (topmostLocation ? parseUrl(topmostLocation).hostname : ''),
+    page: page || topmostLocation || '',
+    ref: ref || ''
   };
 
   // Merge ortb2 site data

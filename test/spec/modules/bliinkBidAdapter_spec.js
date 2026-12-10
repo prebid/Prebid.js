@@ -688,7 +688,6 @@ const testsBuildRequests = [
         ect: getEffectiveConnectionType(),
         keywords: '',
         pageDescription: '',
-        pageTitle: '',
         pageUrl:
           'http://localhost:9999/integrationExamples/gpt/bliink-adapter.html',
         tags: [
@@ -732,7 +731,6 @@ const testsBuildRequests = [
         gdpr: true,
         gdprConsent: 'XXXX',
         pageDescription: '',
-        pageTitle: '',
         keywords: '',
         pageUrl:
           'http://localhost:9999/integrationExamples/gpt/bliink-adapter.html',
@@ -779,7 +777,6 @@ const testsBuildRequests = [
         uspConsent: 'uspConsent',
         gdprConsent: 'XXXX',
         pageDescription: '',
-        pageTitle: '',
         keywords: '',
         pageUrl:
           'http://localhost:9999/integrationExamples/gpt/bliink-adapter.html',
@@ -844,7 +841,6 @@ const testsBuildRequests = [
         gdpr: true,
         gdprConsent: 'XXXX',
         pageDescription: '',
-        pageTitle: '',
         keywords: '',
         pageUrl:
           'http://localhost:9999/integrationExamples/gpt/bliink-adapter.html',
@@ -923,7 +919,6 @@ const testsBuildRequests = [
         gdpr: true,
         gdprConsent: 'XXXX',
         pageDescription: '',
-        pageTitle: '',
         keywords: '',
         pageUrl:
           'http://localhost:9999/integrationExamples/gpt/bliink-adapter.html',
@@ -990,6 +985,26 @@ describe('BLIINK Adapter buildRequests', function () {
       expect(test.args.fn()).to.eql(test.want());
     });
   }
+
+  describe('page title and meta data', () => {
+    let meta;
+    beforeEach(() => {
+      meta = document.createElement('meta');
+      meta.name = 'description';
+      meta.content = 'An article about something';
+      document.head.appendChild(meta);
+    });
+    afterEach(() => {
+      meta.remove();
+    });
+
+    it('should send the page description and not the page title', () => {
+      const bidderRequest = getConfigBuildRequest('banner');
+      const { data } = spec.buildRequests([], bidderRequest);
+      expect(data).to.not.have.property('pageTitle');
+      expect(data.pageDescription).to.equal('An article about something');
+    });
+  });
 });
 
 const getSyncOptions = (pixelEnabled = true, iframeEnabled = false) => {
@@ -1160,7 +1175,6 @@ describe('BLIINK Adapter keywords & coppa true', function () {
         coppa: 1,
         gdprConsent: 'XXXX',
         pageDescription: 'Bliink, Saber, Prebid',
-        pageTitle: '',
         keywords: 'Bliink,Saber,Prebid',
         pageUrl:
           'http://localhost:9999/integrationExamples/gpt/bliink-adapter.html',

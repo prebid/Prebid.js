@@ -204,7 +204,6 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
 
   const request = {
     tags,
-    pageTitle: document.title,
     pageUrl: deepAccess(bidderRequest, 'refererInfo.page').replace(/\?.*$/, ''),
     pageDescription: getMetaValue(META_DESCRIPTION),
     keywords: getKeywords().join(','),
