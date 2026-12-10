@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { spec, storage, sfPostMessage, iframePostMessage } from 'modules/mantisBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 describe('MantisAdapter', function () {
   const sandbox = sinon.createSandbox();
@@ -221,6 +222,19 @@ describe('MantisAdapter', function () {
       const request = spec.buildRequests(bidRequests, { bidderCode: 'mantis' });
       expect(request.url).not.to.include('Mantis');
       expect(request.url).to.include('url=https%3A%2F%2Fpage.example%2F');
+    });
+
+    it('checks the title against the alias in use for bid requests and user syncs', function () {
+      const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('');
+      try {
+        spec.buildRequests(bidRequests, { bidderCode: 'mantisAlias' });
+        spec.getUserSyncs.call({ ...spec, code: 'mantisAlias' }, { iframeEnabled: true });
+        spec.getUserSyncs.call({ ...spec, code: 'mantisAlias' }, { pixelEnabled: true });
+        expect(stub.callCount).to.equal(3);
+        stub.getCalls().forEach(call => expect(call.args[0]).to.include({ componentType: 'bidder', componentName: 'mantisAlias' }));
+      } finally {
+        stub.restore();
+      }
     });
   });
 
