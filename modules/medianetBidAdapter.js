@@ -19,7 +19,7 @@ import { Renderer } from '../src/Renderer.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getViewportCoordinates } from '../libraries/viewport/viewport.js';
-import { filterBidsListByFilters, getTopWindowReferrer } from '../libraries/medianetUtils/utils.js';
+import { filterBidsListByFilters } from '../libraries/medianetUtils/utils.js';
 import { errorLogger } from '../libraries/medianetUtils/logger.js';
 import { GLOBAL_VENDOR_ID, MEDIANET, POST_ENDPOINT } from '../libraries/medianetUtils/constants.js';
 import { getGlobal } from '../src/prebidGlobal.js';
@@ -71,7 +71,7 @@ function siteDetails(site, bidderRequest) {
   const siteData = {
     domain: site.domain || urlData.domain,
     page: site.page || urlData.page,
-    ref: getTopWindowReferrer(site.ref),
+    ref: site.ref || urlData.ref || '',
     topMostLocation: urlData.topmostLocation,
     isTop: site.isTop || urlData.reachedTop
   };
