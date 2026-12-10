@@ -255,12 +255,24 @@ describe('greenbidsBidAdapter', () => {
       setNavigatorConnection(originalConnection);
     }
 
-    it('should add pageReferrer info to payload', function () {
-      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+    it('should add pageReferrer info from bidderRequest.refererInfo.ref to payload', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequestDefault,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          ref: 'https://referrer.example/search?q=video'
+        }
+      });
       const payload = JSON.parse(request.data);
 
-      expect(payload.pageReferrer).to.exist;
-      expect(payload.pageReferrer).to.deep.equal(document.referrer);
+      expect(payload.pageReferrer).to.equal('https://referrer.example/search?q=video');
+    });
+
+    it('should send an empty pageReferrer when refererInfo.ref is not available', function () {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequestDefault, refererInfo: { ref: null } });
+      const payload = JSON.parse(request.data);
+
+      expect(payload.pageReferrer).to.equal('');
     });
 
     it('should add width info to payload', function () {

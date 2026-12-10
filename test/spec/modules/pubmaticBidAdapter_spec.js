@@ -1842,6 +1842,16 @@ describe('PubMatic adapter', () => {
     expect(request.data.site.publisher.id).to.equal('5670'); // pubId from params
   });
 
+  it('should keep site.page, matching site.domain, when refererInfo has no page, and send no referrer without refererInfo.ref', () => {
+    const request = spec.buildRequests(validBidRequests, {
+      ...bidderRequest,
+      refererInfo: { page: null, ref: null, topmostLocation: 'https://video-publisher.example/watch/123', frameLocation: 'https://video-frame.example/player' },
+      ortb2: { ...bidderRequest.ortb2, site: { ...bidderRequest.ortb2.site, page: 'https://ortb2.example/page', ref: undefined, publisher: {} } }
+    });
+    expect(request.data.site.page).to.equal('https://ortb2.example/page');
+    expect(request.data.site.ref).to.not.be.ok;
+  });
+
   it('should set site.ref from refURL when not already present', () => {
     const request = spec.buildRequests(validBidRequests, bidderRequest);
     expect(request.data.site).to.exist;
