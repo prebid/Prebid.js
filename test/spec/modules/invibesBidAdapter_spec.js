@@ -238,6 +238,60 @@ describe('invibesBidAdapter:', function () {
   });
 
   describe('buildRequests', function () {
+    describe('kw (page keywords, description and title)', function () {
+      let metas, originalTitle;
+      function addMeta(name, content) {
+        const el = document.createElement('meta');
+        el.setAttribute('name', name);
+        el.setAttribute('content', content);
+        document.head.appendChild(el);
+        metas.push(el);
+      }
+      beforeEach(function () {
+        metas = [];
+        originalTitle = document.title;
+        document.title = 'Epsilon';
+      });
+      afterEach(function () {
+        metas.forEach(el => el.remove());
+        document.title = originalTitle;
+        config.resetConfig();
+      });
+
+      it('sends the keywords, description and title meta tags', function () {
+        addMeta('keywords', 'Alpha, Beta');
+        addMeta('description', 'Gamma delta.');
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Alpha,Beta,Gamma,delta,Epsilon');
+      });
+
+      it('falls back to case-insensitive and partial meta names', function () {
+        addMeta('News_Keywords', 'Alpha');
+        addMeta('Description', 'Gamma');
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Alpha,Gamma,Epsilon');
+      });
+
+      it('ignores keywords meta tags outside <head>', function () {
+        const el = document.createElement('meta');
+        el.setAttribute('name', 'keywords');
+        el.setAttribute('content', 'Body');
+        document.body.appendChild(el);
+        metas.push(el);
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Epsilon');
+      });
+
+      it('sends no kw when transmitPageDetail is denied', function () {
+        addMeta('keywords', 'Alpha, Beta');
+        addMeta('News_Keywords', 'Zeta');
+        addMeta('description', 'Gamma delta.');
+        config.setConfig({ pageDetail: { reduce: true } });
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('');
+      });
+    });
+
     it('sends preventPageViewEvent as false on first call', function () {
       const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
       expect(request.data.preventPageViewEvent).to.be.false;
