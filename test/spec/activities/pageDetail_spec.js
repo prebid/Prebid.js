@@ -116,6 +116,14 @@ describe('pageDetail', () => {
       doc = iframe.contentWindow.document;
     });
 
+    it('ignores tags outside <head>', () => {
+      const meta = doc.createElement('meta');
+      meta.setAttribute('name', 'keywords');
+      meta.setAttribute('content', 'body keywords');
+      doc.body.appendChild(meta);
+      expect(getMeta(doc, { name: 'keywords' })).to.equal('');
+    });
+
     it('returns the content of the first tag matching a selector, tried in order', () => {
       addMeta('property', 'og:description', 'og description');
       expect(getMeta(doc, { name: 'description' }, { property: 'og:description' })).to.equal('og description');
