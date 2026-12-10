@@ -45,13 +45,19 @@ describe('etarget adapter', function () {
       beforeEach(function () {
         originalTitle = document.title;
         document.title = 'A page';
-        els = [['property', 'og:url', 'https://video-publisher.example/watch/123?ep=4'], ['name', 'description', 'A description']].map(([attr, name, content]) => {
+        els = [['property', 'og:url', 'https://video-publisher.example/watch/123?ep=4'], ['name', 'description', 'A description'], ['name', 'description', 'Another description']].map(([attr, name, content]) => {
           const meta = document.createElement('meta');
           meta.setAttribute(attr, name);
           meta.content = content;
           document.head.appendChild(meta);
           return meta;
         });
+        const dual = document.createElement('meta');
+        dual.setAttribute('name', 'twitter:url');
+        dual.setAttribute('property', 'og:url');
+        dual.content = 'https://publisher.example/private';
+        document.head.appendChild(dual);
+        els.push(dual);
         const base = document.createElement('base');
         base.href = 'https://video-publisher.example/watch/123?ep=4';
         document.head.appendChild(base);
@@ -66,7 +72,7 @@ describe('etarget adapter', function () {
       it('should send them by default', function () {
         const { metaData } = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } }).data;
         assert.deepEqual(metaData['og:url'], ['https://video-publisher.example/watch/123?ep=4']);
-        assert.deepEqual(metaData.description, ['A description']);
+        assert.deepEqual(metaData.description, ['A description', 'Another description']);
         assert.deepEqual(metaData.title, ['A page']);
         assert.deepEqual(metaData.base, ['https://video-publisher.example/watch/123?ep=4']);
       });
@@ -74,10 +80,8 @@ describe('etarget adapter', function () {
       it('should not send them when transmitPageDetail is denied', function () {
         config.setConfig({ pageDetail: { reduce: true } });
         const { metaData } = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } }).data;
-        assert.notProperty(metaData, 'og:url');
-        assert.notProperty(metaData, 'description');
-        assert.deepEqual(metaData.title, ['']);
-        assert.deepEqual(metaData.base, [undefined]);
+        ['og:url', 'description', 'title', 'base'].forEach(key => assert.notProperty(metaData, key));
+        assert.deepEqual(metaData.referer, ['']);
       });
     });
 

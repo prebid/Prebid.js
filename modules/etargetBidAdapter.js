@@ -1,7 +1,6 @@
 import { deepClone, deepSetValue, isFn, isPlainObject } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { getDocumentTitle, getPageMeta } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
@@ -77,17 +76,30 @@ export const spec = {
 
     function getMetaData() {
       var mts = {};
-      var params = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+      // page meta tags, title and <base href> (often the page URL) are only collected when this bidder may
+      // transmit page detail; the collection is kept as is because getPageMeta cannot reproduce its matching
+      var pageDetailAllowed = isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
       try {
-        ['og:title', 'description', 'og:description', 'og:url', 'keywords'].forEach(function (name) {
-          var content = getPageMeta(params, [name]);
-          if (content) {
-            mts[name] = [content];
+        if (pageDetailAllowed) {
+          var hmetas = document.getElementsByTagName('meta');
+          var wnames = ['title', 'og:title', 'description', 'og:description', 'og:url', 'base', 'keywords'];
+          for (var k in hmetas) {
+            if (typeof hmetas[k] === 'object') {
+              var mname = hmetas[k].name || hmetas[k].getAttribute('property');
+              var mcont = hmetas[k].content;
+              if (!!mname && mname !== 'null' && !!mcont) {
+                if (wnames.indexOf(mname) >= 0) {
+                  if (!mts[mname]) {
+                    mts[mname] = [];
+                  }
+                  mts[mname].push(mcont);
+                }
+              }
+            }
           }
-        });
-        mts['title'] = [getDocumentTitle(params)];
-        // <base href> is often the page URL itself
-        mts['base'] = [isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params) ? (document.getElementsByTagName('base')[0] || {}).href : undefined];
+          mts['title'] = [(document.getElementsByTagName('title')[0] || []).innerHTML];
+          mts['base'] = [(document.getElementsByTagName('base')[0] || {}).href];
+        }
         mts['referer'] = [bidderRequest?.refererInfo?.frameLocation || ''];
         mts['ortb2'] = (bidderRequest.ortb2 || {});
       } catch (e) {
