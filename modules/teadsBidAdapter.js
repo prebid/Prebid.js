@@ -1,6 +1,10 @@
 import { logError, parseSizesInput, isArray, getBidIdParameter, getWinDimensions, getScreenOrientation, getWindowTop } from '../src/utils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { isAutoplayEnabled } from '../libraries/autoplayDetection/autoplay.js';
 import { getHLen } from '../libraries/navigatorData/navigatorData.js';
@@ -65,6 +69,7 @@ export const spec = {
     const payload = {
       referrer: getReferrerInfo(bidderRequest),
       pageReferrer: bidderRequest?.refererInfo?.ref || '',
+      pageTitle: getPageTitle(bidderRequest).slice(0, 300),
       pageDescription: getPageDescription().slice(0, 300),
       networkBandwidth: getConnectionDownLink(),
       networkQuality: getNetworkQuality(),
@@ -234,6 +239,25 @@ function getReferrerInfo(bidderRequest) {
     ref = bidderRequest.refererInfo.page;
   }
   return ref;
+}
+
+/**
+ * The top window's title, or its og:title; '' when the publisher withholds page detail from this bidder.
+ */
+function getPageTitle(bidderRequest) {
+  if (!isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))) {
+    return '';
+  }
+  try {
+    const topWindow = getWindowTop();
+    const ogTitle = topWindow.document.querySelector('meta[property="og:title"]');
+
+    return topWindow.document.title || (ogTitle && ogTitle.content) || '';
+  } catch (e) {
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+
+    return document.title || (ogTitle && ogTitle.content) || '';
+  }
 }
 
 function getPageDescription() {

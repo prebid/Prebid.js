@@ -4,6 +4,7 @@ import { spec, storage } from 'modules/teadsBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { getScreenOrientation, getWindowTop } from 'src/utils.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 import { getDevicePixelRatio } from '../../../libraries/devicePixelRatio/devicePixelRatio.js';
 
 const ENDPOINT = 'https://a.teads.tv/hb/bid-request';
@@ -444,9 +445,63 @@ describe('teadsBidAdapter', () => {
       expect(payload.device).to.deep.equal(ortb2DeviceBidderRequest.ortb2.device);
     });
 
-    it('should not send the page title', function () {
-      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
-      expect(JSON.parse(request.data)).to.not.have.property('pageTitle');
+    describe('pageTitle', function () {
+      it('should add pageTitle info to payload based on document title', function () {
+        const testText = 'This is a title';
+        sandbox.stub(getWindowTop().document, 'title').value(testText);
+
+        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payload = JSON.parse(request.data);
+
+        expect(payload.pageTitle).to.exist;
+        expect(payload.pageTitle).to.deep.equal(testText);
+      });
+
+      it('should add pageTitle info to payload based on open-graph title', function () {
+        const testText = 'This is a title from open-graph';
+        sandbox.stub(getWindowTop().document, 'title').value('');
+        sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
+
+        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payload = JSON.parse(request.data);
+
+        expect(payload.pageTitle).to.exist;
+        expect(payload.pageTitle).to.deep.equal(testText);
+      });
+
+      it('should add pageTitle info to payload sliced on 300 first characters', function () {
+        const testText = Array(500).join('a');
+        sandbox.stub(getWindowTop().document, 'title').value(testText);
+
+        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payload = JSON.parse(request.data);
+
+        expect(payload.pageTitle).to.exist;
+        expect(payload.pageTitle).to.have.length(300);
+      });
+
+      it('should add pageTitle info to payload when fallbacking from getWindowTop()', function () {
+        const testText = 'This is a fallback title';
+        stubInaccessibleTop();
+        sandbox.stub(document, 'title').value(testText);
+
+        const request = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payload = JSON.parse(request.data);
+
+        expect(payload.pageTitle).to.exist;
+        expect(payload.pageTitle).to.deep.equal(testText);
+      });
+
+      it('should not send pageTitle when transmitPageDetail is denied', function () {
+        sandbox.stub(getWindowTop().document, 'title').value('This is a title');
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const payload = JSON.parse(spec.buildRequests(bidRequests, bidderRequestDefault).data);
+          expect(payload.pageTitle).to.equal('');
+        } finally {
+          config.resetConfig();
+        }
+      });
     });
 
     describe('pageDescription', function () {
