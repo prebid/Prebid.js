@@ -135,6 +135,18 @@ describe('YieldmoAdapter', function () {
         expect(spec.isBidRequestValid(getBidAndExclude('mimes'))).to.be.false;
       });
 
+      it('should return false when mediaTypes.video.playerSize is an empty array', function () {
+        const bid = mockVideoBid();
+        bid.mediaTypes.video.playerSize = [];
+        expect(spec.isBidRequestValid(bid)).to.be.false;
+      });
+
+      it('should return true when mediaTypes.video.playerSize is an array of sizes', function () {
+        const bid = mockVideoBid();
+        bid.mediaTypes.video.playerSize = [[640, 480]];
+        expect(spec.isBidRequestValid(bid)).to.be.true;
+      });
+
       it('should return false when required bid.params.* is not found', function () {
         const getBidAndExclude = paramToRemove => getVideoBidWithoutParam('params', paramToRemove);
 
@@ -234,6 +246,20 @@ describe('YieldmoAdapter', function () {
         placementInfo = buildAndGetPlacementInfo(bidArray);
         expect(placementInfo).to.include('"ym_placement_id":"ym_1293871298"');
         expect(placementInfo).to.include('"ym_placement_id":"ym_0987654321"');
+      });
+
+      it('should send the referrer from bidderRequest.refererInfo as pr', function () {
+        expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: 'https://referring-site.example/' } })).pr).to.equal('https://referring-site.example/');
+        expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: null } })).pr).to.equal('');
+      });
+
+      it('should send the page title from getDocumentTitle', function () {
+        const stub = sinon.stub(utils, 'getDocumentTitle').returns('page title');
+        try {
+          expect(buildAndGetData([mockBannerBid()]).title).to.equal('page title');
+        } finally {
+          stub.restore();
+        }
       });
 
       it('should add additional information to data parameter of request', function () {
@@ -371,10 +397,6 @@ describe('YieldmoAdapter', function () {
 
       it('should not exceed max url length', () => {
         const longString = Array(8000).join('a');
-        const localWindow = utils.getWindowTop();
-
-        const originalTitle = localWindow.document.title;
-        localWindow.document.title = longString;
 
         const request = spec.buildRequests(
           [mockBannerBid()],
@@ -383,22 +405,17 @@ describe('YieldmoAdapter', function () {
               numIframes: 1,
               reachedTop: true,
               referer: longString,
+              ref: longString,
             },
           })
         )[0];
         const url = `${request.url}?${utils.parseQueryStringParameters(request.data)}`;
 
         expect(url.length).equal(8000);
-
-        localWindow.document.title = originalTitle;
       });
 
       it('should only shortcut properties rather then completely remove it', () => {
         const longString = Array(8000).join('a');
-        const localWindow = utils.getWindowTop();
-
-        const originalTitle = localWindow.document.title;
-        localWindow.document.title = `testtitle${longString}`;
 
         const request = spec.buildRequests(
           [mockBannerBid()],
@@ -406,14 +423,12 @@ describe('YieldmoAdapter', function () {
             refererInfo: {
               numIframes: 1,
               reachedTop: true,
-              title: longString,
+              ref: `https://ref.example/${longString}`,
             },
           })
         )[0];
 
-        expect(request.data.title.length).greaterThan(0);
-
-        localWindow.document.title = originalTitle;
+        expect(request.data.pr.length).greaterThan(0);
       });
 
       it('should add ats_envelope to banner bid request', function() {

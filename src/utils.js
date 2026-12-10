@@ -190,6 +190,17 @@ export function getDocument() {
   return document;
 }
 
+/**
+ * `win`'s document title, or '' if it cannot be read.
+ */
+export function getDocumentTitle(win = window) {
+  try {
+    return win.document.title || '';
+  } catch (e) {
+    return '';
+  }
+}
+
 export function canAccessWindowTop() {
   try {
     if (getWindowTop().location.href) {

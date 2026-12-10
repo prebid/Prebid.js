@@ -2228,12 +2228,25 @@ describe('IndexexchangeAdapter', function () {
       expect(deepAccess(imp, 'ext.dfp_ad_unit_code')).to.equal(AD_UNIT_CODE);
     });
 
+    it('should read site.ref and ixdiag.url from the referrer and frame location in bidderRequest.refererInfo', function () {
+      const bidderRequest = deepClone(DEFAULT_OPTION);
+      bidderRequest.refererInfo = {
+        page: 'https://video-publisher.example/watch/123?ep=4',
+        domain: 'video-publisher.example',
+        ref: 'https://referrer.example/search?q=video',
+        frameLocation: 'https://frame.example/player/1?ep=4'
+      };
+      const payload = extractPayload(spec.buildRequests(DEFAULT_BANNER_VALID_BID, bidderRequest)[0]);
+      expect(payload.site.ref).to.equal('https://referrer.example/search?q=video');
+      expect(payload.ext.ixdiag.url).to.equal('https://frame.example/player/1');
+    });
+
     it('payload should have correct format and value', function () {
       const payload = payloadData;
       expect(payload.id).to.equal(DEFAULT_BANNER_VALID_BID[0].bidderRequestId);
       expect(payload.id).to.be.a('string');
       expect(payload.site.page).to.equal(DEFAULT_OPTION.refererInfo.page);
-      expect(payload.site.ref).to.equal(document.referrer);
+      expect(payload.site.ref).to.be.undefined;
       expect(payload.ext.source).to.equal('prebid');
       expect(payload.source.ext.schain).to.deep.equal(SAMPLE_SCHAIN);
       expect(payload.imp).to.be.an('array');
@@ -3460,7 +3473,7 @@ describe('IndexexchangeAdapter', function () {
         expect(diag.mfu).to.equal(2);
         expect(diag.allu).to.equal(2);
         expect(diag.version).to.equal('$prebid.version$');
-        expect(diag.url).to.equal(window.location.href);
+        expect(diag.url).to.equal('');
         expect(diag.tagid).to.equal(DEFAULT_MULTIFORMAT_VIDEO_VALID_BID[0].params.tagId);
         expect(diag.adunitcode).to.equal(DEFAULT_MULTIFORMAT_VIDEO_VALID_BID[0].adUnitCode);
       });

@@ -102,6 +102,19 @@ describe('Utils', function () {
       expect(utils.getWindowTop({ top })).to.equal(top);
     });
 
+    it('getDocumentTitle returns the title of the given window', function () {
+      iframe.contentWindow.document.title = 'frame title';
+      expect(utils.getDocumentTitle(iframe.contentWindow)).to.equal('frame title');
+      expect(utils.getDocumentTitle(window)).to.equal(document.title);
+    });
+
+    it('getDocumentTitle returns an empty string when the document cannot be read', function () {
+      const win = {};
+      Object.defineProperty(win, 'document', { get() { throw new Error('denied'); } });
+      expect(utils.getDocumentTitle(win)).to.equal('');
+      expect(utils.getDocumentTitle({ document: {} })).to.equal('');
+    });
+
     it('do not climb out of the spec window when getWindowTop is stubbed', function () {
       const stub = sinon.stub(utils, 'getWindowTop').returns({});
       try {
