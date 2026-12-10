@@ -2,8 +2,17 @@ import { expect } from 'chai';
 import { spec } from 'modules/gmosspBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 
 const ENDPOINT = 'https://sp.gmossp-sp.jp/hb/prebid/query.ad';
+
+function addOgUrl(content) {
+  const meta = document.createElement('meta');
+  meta.setAttribute('property', 'og:url');
+  meta.setAttribute('content', content);
+  document.head.appendChild(meta);
+  return meta;
+}
 
 describe('GmosspAdapter', function () {
   const adapter = newBidder(spec);
@@ -79,6 +88,48 @@ describe('GmosspAdapter', function () {
       const requests = spec.buildRequests(bidRequests, bidderRequest);
       const result = 'tid=791e9d84-af92-4903-94da-24c7426d9d0c&bid=2b84475b5b636e&ver=$prebid.version$&sid=123456&ref=' + encodeURIComponent(document.referrer) + '&cur=JPY&';
       expect(requests[0].data).to.equal(result);
+    });
+
+    describe('meta_url', function () {
+      let meta;
+      beforeEach(function () {
+        meta = addOgUrl('https://hoge.com/og');
+      });
+      afterEach(function () {
+        meta.remove();
+        config.resetConfig();
+      });
+
+      it('should send refererInfo.canonicalUrl when present', function () {
+        const requests = spec.buildRequests(bidRequests, { refererInfo: { canonicalUrl: 'https://hoge.com/canonical' } });
+        expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/canonical') + '&');
+      });
+
+      it('should fall back to the og:url meta tag', function () {
+        const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+        expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/og') + '&');
+      });
+
+      it('should skip empty og:url meta tags and read tags outside <head>', function () {
+        meta.remove();
+        const empty = addOgUrl('');
+        meta = document.createElement('meta');
+        meta.setAttribute('property', 'og:url');
+        meta.setAttribute('content', 'https://hoge.com/body');
+        document.body.appendChild(meta);
+        try {
+          const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+          expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/body') + '&');
+        } finally {
+          empty.remove();
+        }
+      });
+
+      it('should not send the og:url meta tag when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+        expect(requests[0].data).to.not.contain('meta_url=');
+      });
     });
   });
 

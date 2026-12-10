@@ -9,7 +9,6 @@ import {
   safeJSONEncode,
   deepClone,
   deepSetValue,
-  getWindowTop,
   getWinDimensions
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
@@ -53,7 +52,6 @@ export const EVENTS = {
 };
 const OUTSTREAM = 'outstream';
 
-let pageMeta;
 let customerId;
 
 window.mnet = window.mnet || {};
@@ -75,45 +73,8 @@ function siteDetails(site, bidderRequest) {
     topMostLocation: urlData.topmostLocation,
     isTop: site.isTop || urlData.reachedTop
   };
-  if (!pageMeta) {
-    pageMeta = getPageMeta();
-  }
-  return Object.assign(siteData, pageMeta);
-}
-
-function getPageMeta() {
-  if (pageMeta) {
-    return pageMeta;
-  }
-  const canonicalUrl = getUrlFromSelector('link[rel="canonical"]', 'href');
-
-  pageMeta = Object.assign({},
-    canonicalUrl && { 'canonical_url': canonicalUrl },
-  );
-
-  return pageMeta;
-}
-
-function getUrlFromSelector(selector, attribute) {
-  const attr = getAttributeFromSelector(selector, attribute);
-  return attr && getAbsoluteUrl(attr);
-}
-
-function getAttributeFromSelector(selector, attribute) {
-  try {
-    const doc = getWindowTop().document;
-    const element = doc.querySelector(selector);
-    if (element !== null && element[attribute]) {
-      return element[attribute];
-    }
-  } catch (e) {}
-}
-
-function getAbsoluteUrl(url) {
-  const aTag = getWindowTop().document.createElement('a');
-  aTag.href = url;
-
-  return aTag.href;
+  const canonicalUrl = urlData.canonicalUrl;
+  return Object.assign(siteData, canonicalUrl && { 'canonical_url': canonicalUrl });
 }
 
 function transformSizes(sizes) {
@@ -405,10 +366,6 @@ function logEvent(event, data) {
   errorLogger(event, logData, false, loggingEndpoint).send();
 }
 
-function clearPageMeta() {
-  pageMeta = undefined;
-}
-
 function addRenderer(bid) {
   const videoContext = deepAccess(bid, 'context') || '';
   const vastTimeout = deepAccess(bid, 'vto');
@@ -571,8 +528,6 @@ export const spec = {
       logEvent(eventData, bidderRequest.bids);
     } catch (e) {}
   },
-
-  clearPageMeta,
 
   getWindowSize,
 };
