@@ -91,7 +91,8 @@ let params = {
 };
 
 function getActualUrl() {
-  if (params.actualUrl) return params.actualUrl;
+  // an explicit actualUrl, including '', overrides the page URL ('' sends no URL and no page content)
+  if (params.actualUrl != null) return params.actualUrl;
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
   return refererInfo.stack[refererInfo.stack.length - 1] || refererInfo.page;
 }
