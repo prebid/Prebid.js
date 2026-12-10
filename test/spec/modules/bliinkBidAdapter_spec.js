@@ -1003,15 +1003,16 @@ describe('BLIINK Adapter buildRequests', function () {
       meta.remove();
     });
 
-    it('should send the page description and the title from getDocumentTitle', () => {
-      const stub = sinon.stub(utils, 'getDocumentTitle').returns('An article');
-      try {
-        const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
-        expect(data.pageTitle).to.equal('An article');
-        expect(data.pageDescription).to.equal('An article about something');
-      } finally {
-        stub.restore();
-      }
+    it('should send the page description and the title from bidderRequest.frameTitle', () => {
+      const bidderRequest = getConfigBuildRequest('banner');
+      Object.defineProperty(bidderRequest, 'frameTitle', { get: () => 'An article' });
+      const { data } = spec.buildRequests([], bidderRequest);
+      expect(data.pageTitle).to.equal('An article');
+      expect(data.pageDescription).to.equal('An article about something');
+    });
+
+    it('should send an empty title when the request has none', () => {
+      expect(spec.buildRequests([], getConfigBuildRequest('banner')).data.pageTitle).to.equal('');
     });
   });
 });

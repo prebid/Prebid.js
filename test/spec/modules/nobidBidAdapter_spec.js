@@ -1,5 +1,4 @@
 import { expect } from 'chai';
-import * as utils from 'src/utils.js';
 import { spec } from 'modules/nobidBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
@@ -284,14 +283,11 @@ describe('Nobid Adapter', function () {
       expect(payload.ref).to.equal('');
     });
 
-    it('should send the page title from getDocumentTitle, without the characters it strips', function () {
-      const stub = sinon.stub(utils, 'getDocumentTitle').returns('News & "views"; today');
-      try {
-        const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
-        expect(JSON.parse(request.data).tt).to.equal('News%20%20views%3B%20today');
-      } finally {
-        stub.restore();
-      }
+    it('should send the frame title from bidderRequest.frameTitle, without the characters it strips', function () {
+      const bidderRequest = { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE };
+      Object.defineProperty(bidderRequest, 'frameTitle', { get: () => 'News & "views"; today' });
+      expect(JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data).tt).to.equal('News%20%20views%3B%20today');
+      expect(JSON.parse(spec.buildRequests(bidRequests, { ...bidderRequest }).data).tt).to.equal('');
     });
 
     it('sends bid request to ad size', function () {

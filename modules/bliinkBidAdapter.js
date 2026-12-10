@@ -1,5 +1,5 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDocumentTitle, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
+import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 export const BIDDER_CODE = 'bliink';
 const GVLID = 658;
@@ -204,7 +204,7 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
 
   const request = {
     tags,
-    pageTitle: getDocumentTitle(),
+    pageTitle: bidderRequest?.frameTitle ?? '',
     pageUrl: deepAccess(bidderRequest, 'refererInfo.page').replace(/\?.*$/, ''),
     pageDescription: getMetaValue(META_DESCRIPTION),
     keywords: getKeywords().join(','),
