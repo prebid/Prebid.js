@@ -393,7 +393,7 @@ describe('greenbidsBidAdapter', () => {
     it('should add pageTitle info to payload based on open-graph title', function () {
       const testText = 'This is a title from open-graph';
       sandbox.stub(getWindowTop().document, 'title').value('');
-      sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -427,7 +427,7 @@ describe('greenbidsBidAdapter', () => {
 
     it('should send an empty pageTitle and pageDescription when transmitPageDetail is denied', function () {
       sandbox.stub(getWindowTop().document, 'title').value('This is a title');
-      sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'This is a description' });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'This is a description' });
       config.setConfig({ pageDetail: { reduce: true } });
       try {
         const payload = JSON.parse(spec.buildRequests(bidRequests, bidderRequestDefault).data);
@@ -442,7 +442,7 @@ describe('greenbidsBidAdapter', () => {
   describe('pageDescription', function () {
     it('should add pageDescription info to payload based on open-graph description', function () {
       const testText = 'This is a description';
-      sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -453,7 +453,7 @@ describe('greenbidsBidAdapter', () => {
 
     it('should add pageDescription info to payload based on open-graph description', function () {
       const testText = 'This is a description from open-graph';
-      sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -464,7 +464,7 @@ describe('greenbidsBidAdapter', () => {
 
     it('should add pageDescription info to payload sliced on 300 first characters', function () {
       const testText = Array(500).join('a');
-      sandbox.stub(getWindowTop().document, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -476,7 +476,7 @@ describe('greenbidsBidAdapter', () => {
     it('should add pageDescription info to payload when fallbacking from getWindowTop()', function () {
       const testText = 'This is a fallback description';
       stubInaccessibleTop();
-      sandbox.stub(document, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
+      sandbox.stub(document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
