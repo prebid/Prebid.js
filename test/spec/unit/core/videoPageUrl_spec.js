@@ -1,11 +1,12 @@
 import { expect } from 'chai';
+import { config } from 'src/config.js';
 import {
   getHomePage,
+  isPageUrlReduced,
   isVideoOnly,
-  reduceBidRtd,
+  isVideoPageUrlEnabled,
   reduceContent,
   reduceOrtb2,
-  reduceOrtb2Imp,
   reduceRefererInfo
 } from '../../../../src/videoPageUrl.js';
 
@@ -18,6 +19,41 @@ describe('videoPageUrl', () => {
     [null, undefined, 'not a url', 'about:blank'].forEach(url => {
       it(`returns null for ${url}`, () => {
         expect(getHomePage(url)).to.be.null;
+      });
+    });
+  });
+
+  describe('isVideoPageUrlEnabled', () => {
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    it('is false without videoPageUrl', () => {
+      expect(isVideoPageUrlEnabled()).to.be.false;
+    });
+
+    it('is false with an invalid scope', () => {
+      config.setConfig({ videoPageUrl: { scope: 'everything' } });
+      expect(isVideoPageUrlEnabled()).to.be.false;
+    });
+
+    ['anyVideoOnly', 'allVideoOnly'].forEach(scope => {
+      it(`is true with scope ${scope}`, () => {
+        config.setConfig({ videoPageUrl: { scope } });
+        expect(isVideoPageUrlEnabled()).to.be.true;
+      });
+    });
+  });
+
+  describe('isPageUrlReduced', () => {
+    Object.entries({
+      'a reduced request': [{ refererInfo: { pageUrlReduced: true } }, true],
+      'a request that is not reduced': [{ refererInfo: { pageUrlReduced: false } }, false],
+      'a request without refererInfo': [{}, false],
+      'no request': [undefined, false],
+    }).forEach(([t, [request, expected]]) => {
+      it(`is ${expected} for ${t}`, () => {
+        expect(isPageUrlReduced(request)).to.equal(expected);
       });
     });
   });
@@ -49,14 +85,6 @@ describe('videoPageUrl', () => {
       page: 'https://example.com/canonical-story?id=1',
       domain: 'example.com',
       ref: 'https://search.example/?q=story',
-      frameLocation: 'https://frame.example/ad?slot=1',
-      frameRef: 'https://example.com/story',
-      frameBaseUrl: 'https://frame.example/base/',
-      topmostFrameRef: 'https://search.example/?q=story',
-      topReadable: true,
-      ampContextLocation: null,
-      frameTitle: 'Frame title',
-      topTitle: 'Story title',
       pageUrlReduced: false,
       legacy: {
         reachedTop: true,
@@ -82,14 +110,6 @@ describe('videoPageUrl', () => {
         page: home,
         domain: 'example.com',
         ref: null,
-        frameLocation: home,
-        frameRef: null,
-        frameBaseUrl: home,
-        topmostFrameRef: null,
-        topReadable: true,
-        ampContextLocation: null,
-        frameTitle: null,
-        topTitle: null,
         pageUrlReduced: true,
         legacy: {
           reachedTop: true,
@@ -150,36 +170,22 @@ describe('videoPageUrl', () => {
       expect(reduceOrtb2({ site: { content: { id: 'c1', len: 30 } } })).to.eql({ site: { content: { len: 30 } } });
     });
 
-    it('removes the jwplayer RTD media id from site.ext', () => {
-      const ortb2 = { site: { ext: { data: { jwTargeting: { mediaID: 'abc', playerID: 'p' }, other: 1 } } } };
-      expect(reduceOrtb2(ortb2)).to.eql({ site: { ext: { data: { jwTargeting: { playerID: 'p' }, other: 1 } } } });
-      expect(ortb2.site.ext.data.jwTargeting.mediaID).to.equal('abc');
-    });
-  });
-
-  describe('reduceOrtb2Imp', () => {
-    it('removes the jwplayer RTD media id without modifying the original', () => {
-      const imp = { ext: { gpid: 'g', data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } };
-      expect(reduceOrtb2Imp(imp)).to.eql({ ext: { gpid: 'g', data: { jwTargeting: { playerDivId: 'p' } } } });
-      expect(imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+    it('keeps site.ext', () => {
+      expect(reduceOrtb2({ site: { ext: { data: { other: 1 } } } })).to.eql({ site: { ext: { data: { other: 1 } } } });
     });
 
-    it('returns ortb2Imp without a media id as is', () => {
-      const imp = { ext: { gpid: 'g' } };
-      expect(reduceOrtb2Imp(imp)).to.equal(imp);
-    });
-  });
-
-  describe('reduceBidRtd', () => {
-    it('removes jwplayer targeting without modifying the original', () => {
-      const rtd = Object.freeze({ jwplayer: Object.freeze({ targeting: { content: { id: 'jw_abc' } }, other: 1 }), x: { y: 1 } });
-      expect(reduceBidRtd(rtd)).to.eql({ jwplayer: { other: 1 }, x: { y: 1 } });
-      expect(rtd.jwplayer.targeting).to.exist;
-    });
-
-    it('returns rtd without jwplayer targeting as is', () => {
-      const rtd = { x: { y: 1 } };
-      expect(reduceBidRtd(rtd)).to.equal(rtd);
+    it('can be extended with an after hook', () => {
+      function removeExtData(next, ortb2) {
+        next({ ...ortb2, site: { ...ortb2.site, ext: {} } });
+      }
+      reduceOrtb2.after(removeExtData);
+      try {
+        expect(reduceOrtb2({ site: { page: 'https://example.com/a', ext: { data: { other: 1 } } } })).to.eql({
+          site: { page: 'https://example.com/', ext: {} }
+        });
+      } finally {
+        reduceOrtb2.getHooks({ hook: removeExtData }).remove();
+      }
     });
   });
 

@@ -44,7 +44,7 @@ import {
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
 import { getRefererInfo } from '../../../../src/refererDetection.js';
-import { getHomePage, shouldReducePageUrl } from '../../../../src/videoPageUrl.js';
+import { getHomePage, isPageUrlReduced, reduceOrtb2, shouldReducePageUrl } from '../../../../src/videoPageUrl.js';
 
 var events = require('../../../../src/events.js');
 
@@ -2749,25 +2749,33 @@ describe('adapterManager tests', function () {
           expectReduced(reqs['rubicon:client']);
         });
 
-        it('removes the jwplayer RTD media id from the bids of reduced requests', () => {
-          const units = mixedAdUnits();
-          units.forEach(unit => {
-            unit.ortb2Imp = { ext: { data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } };
-          });
-          const reqs = requests(units);
-          reqs['appnexus:client'].bids.forEach(bid => expect(bid.ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' }));
-          expect(reqs['rubicon:client'].bids[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+        it('lets modules see the decision from an after hook on makeBidRequests', () => {
+          const seen = [];
+          function hookFn(next, bidderRequests) {
+            bidderRequests.forEach(req => seen.push([req.bidderCode, isPageUrlReduced(req)]));
+            next(bidderRequests);
+          }
+          adapterManager.makeBidRequests.after(hookFn);
+          try {
+            requests(mixedAdUnits());
+          } finally {
+            adapterManager.makeBidRequests.getHooks({ hook: hookFn }).remove();
+          }
+          expect(seen).to.have.deep.members([['appnexus', true], ['rubicon', false]]);
         });
 
-        it('removes the jwplayer RTD targeting, which carries the content id, from the bids of reduced requests', () => {
-          const units = mixedAdUnits();
-          units.forEach(unit => unit.bids.forEach(bid => {
-            bid.rtd = { jwplayer: { targeting: { segments: ['s1'], content: { id: 'jw_abc' } } }, other: { a: 1 } };
-          }));
-          const reqs = requests(units);
-          reqs['appnexus:client'].bids.forEach(bid => expect(bid.rtd).to.eql({ jwplayer: {}, other: { a: 1 } }));
-          expect(reqs['rubicon:client'].bids[0].rtd.jwplayer.targeting.content.id).to.equal('jw_abc');
-          expect(units[0].bids[0].rtd.jwplayer.targeting.content.id).to.equal('jw_abc');
+        it('applies modules\' after hooks on reduceOrtb2 to reduced requests only', () => {
+          function hookFn(next, ortb2) {
+            next({ ...ortb2, site: { ...ortb2.site, ext: { hooked: true } } });
+          }
+          reduceOrtb2.after(hookFn);
+          try {
+            const reqs = requests(mixedAdUnits());
+            expect(reqs['appnexus:client'].ortb2.site.ext).to.eql({ hooked: true });
+            expect(reqs['rubicon:client'].ortb2.site.ext).to.not.exist;
+          } finally {
+            reduceOrtb2.getHooks({ hook: hookFn }).remove();
+          }
         });
       });
 
@@ -2812,16 +2820,6 @@ describe('adapterManager tests', function () {
           ]);
           expectReduced(reqs['appnexus:s2s']);
           expectReduced(reqs['rubicon:s2s']);
-        });
-
-        it('removes the jwplayer RTD media id from the PBS ad units and bids of reduced requests', () => {
-          config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
-          const units = [adUnit('video', VIDEO, ['rubicon'])];
-          units[0].ortb2Imp = { ext: { data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } };
-          const req = requests(units)['rubicon:s2s'];
-          expect(req.adUnitsS2SCopy[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
-          expect(req.bids[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
-          expect(units[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
         });
 
         it('applies "allVideoOnly" over all the ad units in the PBS request', () => {

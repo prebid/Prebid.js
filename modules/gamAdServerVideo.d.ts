@@ -77,6 +77,16 @@ export interface GamVideoParams {
  */
 export function buildGamVideoUrl(options: RequireAtLeastOne<GamVideoOptions, 'params' | 'url'>): string | undefined;
 
+declare module '../src/videoPageUrl' {
+  interface VideoPageUrlConfig {
+    /**
+     * If true, the GAM video ad server module uses the home page for the `url` and `description_url`
+     * parameters of video-only ad units. Defaults to false.
+     */
+    gamVideo?: boolean;
+  }
+}
+
 declare module '../src/prebidGlobal' {
   interface PrebidJS {
     adServers?: {

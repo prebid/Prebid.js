@@ -19,7 +19,7 @@ import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
 import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
-import { getHomePage, useGamVideoHomePage } from '../src/videoPageUrl.js';
+import { getHomePage, isVideoOnly, isVideoPageUrlEnabled } from '../src/videoPageUrl.js';
 
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
@@ -199,10 +199,17 @@ function getDescriptionUrl(bid, components, prop, adUnit) {
 }
 
 /**
+ * True if the publisher has set `videoPageUrl.gamVideo` (with a valid `videoPageUrl.scope`) and the ad unit is video-only.
+ */
+function useHomePage(adUnit) {
+  return config.getConfig('videoPageUrl.gamVideo') === true && isVideoPageUrlEnabled() && isVideoOnly(adUnit?.mediaTypes);
+}
+
+/**
  * The site's home page instead of `url` when the publisher has set `videoPageUrl.gamVideo` and the ad unit is video-only.
  */
 function getPageUrl(adUnit, url) {
-  return useGamVideoHomePage(adUnit?.mediaTypes) ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+  return useHomePage(adUnit) ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
 }
 
 /**

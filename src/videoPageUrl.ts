@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { logWarn } from './utils.js';
+import { hook } from './hook.js';
 import type { RefererInfo } from './refererDetection.js';
 import type { ORTBRequest } from './types/ortb/request.d.ts';
 import type { DeepPartial } from './types/objects.d.ts';
@@ -19,11 +20,6 @@ export interface VideoPageUrlConfig {
    * An ad unit is video-only when its `mediaTypes` has `video` and no other media type.
    */
   scope: VideoPageUrlScope;
-  /**
-   * If true, the GAM video ad server module uses the home page for the `url` and `description_url`
-   * parameters of video-only ad units. Defaults to false.
-   */
-  gamVideo?: boolean;
 }
 
 declare module './config' {
@@ -37,6 +33,13 @@ declare module './config' {
 }
 
 const SCOPES = Object.values(VIDEO_PAGE_URL_SCOPES) as string[];
+
+/**
+ * Returns true if `videoPageUrl` is configured with a valid scope.
+ */
+export function isVideoPageUrlEnabled(): boolean {
+  return SCOPES.includes(config.getConfig('videoPageUrl')?.scope);
+}
 
 config.getConfig('videoPageUrl', ({ videoPageUrl }) => {
   if (videoPageUrl != null && !SCOPES.includes(videoPageUrl.scope)) {
@@ -66,11 +69,6 @@ export function shouldReducePageUrl(mediaTypes: Array<object | null | undefined>
   }
 }
 
-export function useGamVideoHomePage(mediaTypes: object | null | undefined): boolean {
-  const { scope, gamVideo } = config.getConfig('videoPageUrl') ?? {} as Partial<VideoPageUrlConfig>;
-  return gamVideo === true && SCOPES.includes(scope) && isVideoOnly(mediaTypes);
-}
-
 /**
  * The origin of `url` with a trailing slash, e.g. 'https://example.com/'; null if it has none.
  */
@@ -94,13 +92,6 @@ export function reduceRefererInfo(refererInfo: RefererInfo): RefererInfo {
     location: toHome(refererInfo.location),
     canonicalUrl: toHome(refererInfo.canonicalUrl),
     ref: null,
-    frameLocation: toHome(refererInfo.frameLocation),
-    frameRef: null,
-    frameBaseUrl: toHome(refererInfo.frameBaseUrl),
-    topmostFrameRef: null,
-    ampContextLocation: toHome(refererInfo.ampContextLocation),
-    frameTitle: null,
-    topTitle: null,
     pageUrlReduced: true,
     stack,
     legacy: {
@@ -114,8 +105,7 @@ export function reduceRefererInfo(refererInfo: RefererInfo): RefererInfo {
 
 /**
  * `site.content` fields removed when the page URL is reduced: the content URL, and the fields that name, describe
- * or identify the specific content item (as written, for example, by the Video Module's player providers or by
- * RTD modules).
+ * or identify the specific content item.
  */
 export const REMOVED_CONTENT_FIELDS = [
   'id', 'url', 'title', 'description', 'keywords', 'kwarray',
@@ -159,39 +149,26 @@ export function reduceContent(content: any): any {
 }
 
 /**
- * Returns a copy of a bid's `rtd` without `jwplayer.targeting`, which the jwplayer RTD module adds to bids
- * (deprecated, read by some adapters) and which carries the content id. Its segments are still in `site.content.data`.
+ * Returns true if the page URL was limited for this bidder request (or Prebid Server request), because
+ * the publisher's `videoPageUrl` setting applies to it.
+ *
+ * Modules that add data identifying the page or its content to requests outside of the ORTB fields that core reduces
+ * (see `reduceOrtb2`) should check this, for example from an `after` hook on `makeBidRequests`, and leave that
+ * data out of the requests for which it returns true.
  */
-export function reduceBidRtd(rtd: Record<string, any>): Record<string, any> {
-  if (rtd?.jwplayer?.targeting == null) return rtd;
-  const { targeting, ...jwplayer } = rtd.jwplayer;
-  return { ...rtd, jwplayer };
+export function isPageUrlReduced(request: { refererInfo?: Partial<RefererInfo> } | null | undefined): boolean {
+  return request?.refererInfo?.pageUrlReduced === true;
 }
 
 /**
- * Returns a copy of `ext` without `data.jwTargeting.mediaID`, the video id publishers give the jwplayer RTD module
- * in `site.ext` or `ortb2Imp.ext`. The player ids are kept.
+ * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref`, search or keywords, and its
+ * `content` reduced by `reduceContent`.
+ *
+ * Core applies it to the FPD of every reduced bidder request, and to the FPD sent to Prebid Server for a reduced
+ * Prebid Server request. Modules that write identifying data of their own into the FPD can add an `after` hook
+ * that removes it from the result.
  */
-function reduceJwTargeting(ext: any): any {
-  if (ext?.data?.jwTargeting?.mediaID == null) return ext;
-  const { mediaID, ...jwTargeting } = ext.data.jwTargeting;
-  return { ...ext, data: { ...ext.data, jwTargeting } };
-}
-
-/**
- * Returns a copy of an ad unit's or bid's `ortb2Imp` without the video id given to the jwplayer RTD module.
- */
-export function reduceOrtb2Imp<T>(ortb2Imp: T): T {
-  const ext = (ortb2Imp as any)?.ext;
-  const reduced = reduceJwTargeting(ext);
-  return reduced === ext ? ortb2Imp : { ...ortb2Imp, ext: reduced };
-}
-
-/**
- * Returns a copy of `ortb2` whose `site` has the home page as `page`, no `ref`, search or keywords, its `content`
- * reduced by `reduceContent`, and no jwplayer RTD `mediaID` in `site.ext.data.jwTargeting`.
- */
-export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallbackHome?: string | null): T {
+export const reduceOrtb2 = hook('sync', function (ortb2: DeepPartial<ORTBRequest>, fallbackHome?: string | null): DeepPartial<ORTBRequest> {
   if (ortb2?.site == null) return ortb2;
   const { ref, search, keywords, kwarray, content, ...site } = ortb2.site as any;
   if (site.page != null) {
@@ -201,8 +178,5 @@ export function reduceOrtb2<T extends DeepPartial<ORTBRequest>>(ortb2: T, fallba
   if (content != null) {
     site.content = reduceContent(content);
   }
-  if (site.ext != null) {
-    site.ext = reduceJwTargeting(site.ext);
-  }
   return { ...ortb2, site };
-}
+}, 'reducePageUrlOrtb2');

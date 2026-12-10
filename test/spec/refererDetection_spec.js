@@ -27,6 +27,7 @@ describe('Referer detection', () => {
           page: 'https://example.com/some/page',
           ref: 'https://othersite.com/',
           domain: 'example.com',
+          pageUrlReduced: false,
         });
       });
 
@@ -400,90 +401,6 @@ describe('Referer detection', () => {
       });
     });
   });
-
-  describe('frameLocation and frameRef', () => {
-    Object.entries({
-      'on the top window': [['https://example.com/some/page'], 'https://example.com/some/page', 'https://othersite.com/'],
-      'in a friendly iframe': [['https://example.com/some/page', 'https://example.com/other/page'], 'https://example.com/other/page', 'https://example.com/some/page'],
-      'in a cross-origin iframe': [['https://example.com/some/page', 'https://safe.frame/ad?x=1'], 'https://safe.frame/ad?x=1', 'https://example.com/some/page'],
-    }).forEach(([t, [urls, frameLocation, frameRef]]) => {
-      it(`should be the own window's location and referrer ${t}`, () => {
-        config.setConfig({ pageUrl: 'https://configured.example/page' });
-        const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
-        expect(result.frameLocation).to.equal(frameLocation);
-        expect(result.frameRef).to.equal(frameRef);
-        expect(result.pageUrlReduced).to.be.false;
-      });
-    });
-
-    Object.entries({
-      'on the top window': [['https://example.com/page'], 'https://othersite.com/', true],
-      'in friendly iframes': [['https://example.com/page', 'https://example.com/frame1', 'https://example.com/frame2'], 'https://othersite.com/', true],
-      'in a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad'], 'https://example.com/page', false],
-      'in a friendly iframe inside a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad', 'https://safe.frame/inner'], 'https://example.com/page', false],
-      'in a same-origin iframe inside a cross-origin iframe': [['https://example.com/page', 'https://safe.frame/ad', 'https://example.com/inner'], 'https://othersite.com/', true],
-    }).forEach(([t, [urls, topmostFrameRef, topReadable]]) => {
-      it(`should set topmostFrameRef and topReadable ${t}`, () => {
-        const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
-        expect(result.topmostFrameRef).to.equal(topmostFrameRef);
-        expect(result.topReadable).to.equal(topReadable);
-      });
-    });
-
-    it('uses an empty top referrer when the top is readable across a cross-origin parent', () => {
-      const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad', 'https://example.com/inner'], '');
-      const result = detectReferer(win)();
-      expect(result.topReadable).to.be.true;
-      expect(result.ref).to.be.null;
-      expect(result.topmostFrameRef).to.be.null;
-    });
-
-    it('should stop walking up at a window that is its own parent, even if it is not the reported top', () => {
-      const top = { location: {} };
-      Object.defineProperty(top, 'document', { get() { throw new Error('cross-origin'); } });
-      const win = { location: { href: 'https://example.com/page' }, document: { referrer: 'https://othersite.com/' }, top };
-      win.parent = win;
-      const result = detectReferer(win)();
-      expect(result.topmostFrameRef).to.equal('https://othersite.com/');
-    });
-
-    it('should set frameBaseUrl and ampContextLocation from the own window', () => {
-      const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad']);
-      win.document.baseURI = 'https://example.com/base/';
-      win.context = { location: { href: 'https://amp.example/article' } };
-      const result = detectReferer(win)();
-      expect(result.frameBaseUrl).to.equal('https://example.com/base/');
-      expect(result.ampContextLocation).to.equal('https://amp.example/article');
-    });
-
-    it('should set frameBaseUrl and ampContextLocation to null when not available', () => {
-      const result = detectReferer(buildWindowTree(['https://example.com/page']))();
-      expect(result.frameBaseUrl).to.be.null;
-      expect(result.ampContextLocation).to.be.null;
-    });
-
-    it('should set frameTitle and topTitle when the top window is readable', () => {
-      const win = buildWindowTree(['https://example.com/page', 'https://example.com/frame']);
-      win.document.title = 'Frame title';
-      win.top.document.title = 'Top title';
-      const result = detectReferer(win)();
-      expect(result.frameTitle).to.equal('Frame title');
-      expect(result.topTitle).to.equal('Top title');
-    });
-
-    it('should set topTitle to null when the top window is not readable', () => {
-      const win = buildWindowTree(['https://example.com/page', 'https://safe.frame/ad']);
-      win.document.title = 'Frame title';
-      const result = detectReferer(win)();
-      expect(result.frameTitle).to.equal('Frame title');
-      expect(result.topTitle).to.be.null;
-    });
-
-    it('should be null when the referrer is empty', () => {
-      const result = detectReferer(buildWindowTree(['https://example.com/some/page'], ''))();
-      expect(result.frameRef).to.be.null;
-    });
-  });
 });
 
 describe('ensureProtocol', () => {
@@ -619,24 +536,6 @@ describe('cacheWithLocation', () => {
       cached();
       expect(cached()).to.eql(RESULT);
       canonical = 'bar';
-      expect(cached()).to.eql(RESULT);
-      expect(fn.callCount).to.eql(2);
-    });
-
-    it('should not cache when the base URL changes', () => {
-      win.document.baseURI = 'https://example.com/a/';
-      cached();
-      expect(cached()).to.eql(RESULT);
-      win.document.baseURI = 'https://example.com/b/';
-      expect(cached()).to.eql(RESULT);
-      expect(fn.callCount).to.eql(2);
-    });
-
-    it('should not cache when the document title changes', () => {
-      win.document.title = 'first';
-      cached();
-      expect(cached()).to.eql(RESULT);
-      win.document.title = 'second';
       expect(cached()).to.eql(RESULT);
       expect(fn.callCount).to.eql(2);
     });

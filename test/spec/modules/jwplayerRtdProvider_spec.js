@@ -17,6 +17,8 @@ import {
 } from 'modules/jwplayerRtdProvider.js';
 import { server } from 'test/mocks/xhr.js';
 import { deepClone } from '../../../src/utils.js';
+import { config } from '../../../src/config.js';
+import adapterManager from '../../../src/adapterManager.js';
 
 describe('jwplayerRtdProvider', function() {
   const testIdForSuccess = 'test_id_for_success';
@@ -1847,6 +1849,101 @@ describe('jwplayerRtdProvider', function() {
         expect(bid1).to.not.have.property('rtd');
         expect(bid2).to.not.have.property('rtd');
         expect(bid3).to.not.have.property('rtd');
+      });
+    });
+  });
+
+  describe('when the page URL is reduced (videoPageUrl)', function () {
+    const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
+    const BANNER = { banner: { sizes: [[300, 250]] } };
+    const TARGETING = { segments: ['s1'], content: { id: 'jw_abc' } };
+
+    function adUnit(code, mediaTypes, bidders) {
+      return {
+        code,
+        transactionId: code,
+        mediaTypes,
+        ortb2Imp: { ext: { data: { jwTargeting: { mediaID: 'abc', playerDivId: 'p' } } } },
+        bids: bidders.map(bidder => ({ bidder, params: {}, rtd: { jwplayer: { targeting: TARGETING }, other: { a: 1 } } }))
+      };
+    }
+
+    function fragments() {
+      return { global: { site: { page: 'https://example.com/story', ext: { data: { jwTargeting: { mediaID: 'abc', playerID: 'x' } } } } }, bidder: {} };
+    }
+
+    function requests(adUnits, ortb2Fragments = fragments()) {
+      return Object.fromEntries(
+        adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 1000, [], ortb2Fragments)
+          .map(req => [`${req.bidderCode}:${req.src}`, req])
+      );
+    }
+
+    beforeEach(() => {
+      config.setConfig({ videoPageUrl: { scope: 'anyVideoOnly' } });
+      adapterManager.bidderRegistry.jwClientA = { callBids: sinon.stub() };
+      adapterManager.bidderRegistry.jwClientB = { callBids: sinon.stub() };
+    });
+
+    afterEach(() => {
+      delete adapterManager.bidderRegistry.jwClientA;
+      delete adapterManager.bidderRegistry.jwClientB;
+      config.setConfig({ s2sConfig: { enabled: false } });
+      config.resetConfig();
+    });
+
+    it('removes the targeting and the media ids from reduced bidder requests only', function () {
+      const units = [adUnit('video', VIDEO, ['jwClientA']), adUnit('banner', BANNER, ['jwClientA', 'jwClientB'])];
+      const reqs = requests(units);
+      const reduced = reqs['jwClientA:client'];
+      expect(reduced.refererInfo.pageUrlReduced).to.be.true;
+      reduced.bids.forEach(bid => {
+        expect(bid.rtd).to.eql({ jwplayer: {}, other: { a: 1 } });
+        expect(bid.ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+      });
+      expect(reduced.ortb2.site.ext.data.jwTargeting).to.eql({ playerID: 'x' });
+
+      const full = reqs['jwClientB:client'];
+      expect(full.refererInfo.pageUrlReduced).to.be.false;
+      expect(full.bids[0].rtd.jwplayer.targeting).to.eql(TARGETING);
+      expect(full.bids[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+      expect(full.ortb2.site.ext.data.jwTargeting.mediaID).to.equal('abc');
+
+      // the ad units are not modified
+      expect(units[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+      expect(units[0].bids[0].rtd.jwplayer.targeting).to.eql(TARGETING);
+    });
+
+    it('leaves requests as they are when videoPageUrl does not apply', function () {
+      config.resetConfig();
+      const req = requests([adUnit('video', VIDEO, ['jwClientA'])])['jwClientA:client'];
+      expect(req.bids[0].rtd.jwplayer.targeting).to.eql(TARGETING);
+      expect(req.bids[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
+      expect(req.ortb2.site.ext.data.jwTargeting.mediaID).to.equal('abc');
+    });
+
+    describe('with Prebid Server', function () {
+      beforeEach(() => {
+        config.setConfig({ s2sConfig: { enabled: true, adapter: 'mockS2S', bidders: ['jwServer'] } });
+        adapterManager.bidderRegistry.mockS2S = { callBids: sinon.stub() };
+      });
+
+      afterEach(() => {
+        delete adapterManager.bidderRegistry.mockS2S;
+      });
+
+      it('removes the media ids from the PBS ad units and the FPD sent to PBS', function () {
+        const units = [adUnit('video', VIDEO, ['jwServer'])];
+        const ortb2Fragments = fragments();
+        const reqs = Object.values(requests(units, ortb2Fragments));
+        const req = reqs.find(r => r.bidderCode === 'jwServer');
+        expect(req.adUnitsS2SCopy[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+        adapterManager.callBids(units, reqs, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
+        const sent = adapterManager.bidderRegistry.mockS2S.callBids.args[0][0];
+        expect(sent.ortb2Fragments.global.site.ext.data.jwTargeting).to.eql({ playerID: 'x' });
+        expect(sent.ad_units[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+        expect(ortb2Fragments.global.site.ext.data.jwTargeting.mediaID).to.equal('abc');
+        expect(units[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
       });
     });
   });

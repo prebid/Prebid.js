@@ -239,43 +239,6 @@ export function detectReferer(win) {
       page = `${page}${location.substring(location.indexOf('?'))}`;
     }
 
-    let frameLocation: string;
-    let frameRef: string;
-    let frameBaseUrl: string;
-    let ampContextLocation: string;
-    let frameTitle: string;
-    try {
-      frameLocation = win.location.href;
-      frameRef = win.document.referrer;
-      frameBaseUrl = win.document.baseURI;
-      ampContextLocation = win.context?.location?.href;
-      frameTitle = win.document.title;
-    } catch (e) {}
-
-    // Prefer the top document when readable, even if an intermediate parent is cross-origin.
-    let topmostFrameRef: string;
-    let topReadable = false;
-    let topTitle: string;
-    try {
-      topReadable = top.document != null;
-      topTitle = top.document.title;
-    } catch (e) {}
-    if (topReadable) {
-      topmostFrameRef = ref;
-    } else {
-      // stop at `top`, at a window that is its own parent (the real top), or after maxNestedIframes levels
-      for (let w = win, levels = 0; w != null; levels++) {
-        try {
-          topmostFrameRef = w.document.referrer;
-        } catch (e) {
-          break;
-        }
-        const parent = getParentWindow(w);
-        if (w === top || parent === w || levels >= maxNestedIframes) break;
-        w = parent;
-      }
-    }
-
     return {
       /**
        * True if the top window is accessible.
@@ -315,42 +278,6 @@ export function detectReferer(win) {
        */
       ref: ref || null,
       /**
-       * the location of the window Prebid runs in (`window.location.href`). Unlike `page`, this is the
-       * iframe's own URL when Prebid runs in an iframe, and does not reflect the `pageUrl` setting.
-       */
-      frameLocation: frameLocation || null,
-      /**
-       * the referrer of the window Prebid runs in (`document.referrer`), or null if empty. Unlike `ref`,
-       * this is usually the embedding page's URL when Prebid runs in an iframe.
-       */
-      frameRef: frameRef || null,
-      /**
-       * the base URL of the window Prebid runs in (`document.baseURI`), which relative URLs resolve against.
-       * It differs from `frameLocation` when the page has a `<base href>`, and in `about:srcdoc` / `about:blank` iframes.
-       */
-      frameBaseUrl: frameBaseUrl || null,
-      /**
-       * the referrer (`document.referrer`) of the top window when readable, otherwise of the highest readable frame
-       * when walking up from its own window.
-       */
-      topmostFrameRef: topmostFrameRef || null,
-      /**
-       * true if the top window's document can be read. When true, `ref` is the top window's referrer (null if empty).
-       */
-      topReadable,
-      /**
-       * in an AMP ad iframe, the location AMP reports in `window.context.location`; null otherwise.
-       */
-      ampContextLocation: ampContextLocation || null,
-      /**
-       * the title (`document.title`) of the window Prebid runs in, or null if empty.
-       */
-      frameTitle: frameTitle || null,
-      /**
-       * the title (`document.title`) of the top window, or null if empty or the top window can't be read.
-       */
-      topTitle: topTitle || null,
-      /**
        * true when the publisher limited the page URL for this request (see the `videoPageUrl` setting):
        * the URLs in this object have been replaced with the site's home page and the referrers removed.
        * Adapters should not try to recover the page URL in other ways when this is set.
@@ -374,20 +301,16 @@ export function detectReferer(win) {
 
 // cache result of fn (= referer info) as long as:
 // - we are the top window
-// - canonical URL tag, window location, document title and base URL have not changed
+// - canonical URL tag and window location have not changed
 export function cacheWithLocation(fn, win = window) {
   if (getWindowTop(win) !== win) return fn;
-  let canonical, href, title, base, value;
+  let canonical, href, value;
   return function () {
     const newCanonical = getCanonicalUrl(win.document);
     const newHref = win.location.href;
-    const newTitle = win.document.title;
-    const newBase = win.document.baseURI;
-    if (canonical !== newCanonical || newHref !== href || newTitle !== title || newBase !== base) {
+    if (canonical !== newCanonical || newHref !== href) {
       canonical = newCanonical;
       href = newHref;
-      title = newTitle;
-      base = newBase;
       value = fn();
     }
     return value;
