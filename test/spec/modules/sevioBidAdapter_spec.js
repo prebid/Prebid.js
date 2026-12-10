@@ -70,7 +70,11 @@ describe('sevioBidAdapter', function () {
       }
     };
 
-    const request = spec.buildRequests(bidRequests, bidderRequests);
+    let request;
+    before(function () {
+      request = spec.buildRequests(bidRequests, bidderRequests);
+    });
+
     it('sends bid request to our endpoint via POST', function () {
       expect(request[0].method).to.equal('POST');
       expect(request[1].method).to.equal('POST');
@@ -387,6 +391,25 @@ describe('sevioBidAdapter', function () {
       expect(out[0].data.context[0].text).to.equal('OG Title');
 
       meta.remove();
+    });
+
+    it('sends an empty title and description when transmitPageDetail is denied', () => {
+      const topDoc = utils.getWindowTop().document;
+      topDoc.title = 'Doc Title';
+      const meta = topDoc.createElement('meta');
+      meta.setAttribute('name', 'description');
+      meta.setAttribute('content', 'Doc Description');
+      topDoc.head.appendChild(meta);
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const out = spec.buildRequests([mkBid()], baseBidderRequest);
+        expect(out[0].data.context[0].text).to.equal('');
+        expect(out[0].data.context[1].text).to.equal('');
+      } finally {
+        config.resetConfig();
+        meta.remove();
+        topDoc.title = '';
+      }
     });
 
     it('getPageTitle cross-origin fallback (window.top throws) uses local document.*', function () {

@@ -5,6 +5,8 @@ import { parseDomain } from "../src/refererDetection.js";
 import { BANNER, NATIVE } from "../src/mediaTypes.js";
 import { config } from "../src/config.js";
 import { getDomComplexity, getPageDescription, getPageTitle } from "../libraries/fpdUtils/pageInfo.js";
+import { activityParams } from "../src/activities/activityParams.js";
+import { MODULE_TYPE_BIDDER } from "../src/activities/modules.js";
 import { getBrowserLanguage } from "../libraries/fpdUtils/deviceInfo.js";
 import * as converter from '../libraries/ortbConverter/converter.js';
 import { getWindowTop } from '../src/utils.js';
@@ -305,6 +307,7 @@ export const spec = {
     const userLanguage = getUserLanguage(bidderRequest);
     const screenDimensions = getScreenDimensions(bidderRequest);
     const pageReferer = getPageReferrer(bidderRequest);
+    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
 
     if (bidRequests.length === 0) {
       return [];
@@ -379,10 +382,10 @@ export const spec = {
         pageReferer,
         context: [{
           source: "title",
-          text: getPageTitle().slice(0, 300)
+          text: getPageTitle(pageDetailParams).slice(0, 300)
         }, {
           source: "meta:description",
-          text: getPageDescription().slice(0, 300)
+          text: getPageDescription(pageDetailParams).slice(0, 300)
         }],
         domComplexity: getDomComplexity(document),
         device: bidderRequest?.ortb2?.device || {},
