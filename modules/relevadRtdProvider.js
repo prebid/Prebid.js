@@ -11,6 +11,8 @@ import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'RelevadRTDModule';
@@ -40,7 +42,7 @@ export function getBidRequestData(reqBidsConfigObj, onDone, moduleConfig, userCo
   moduleConfig.params.partnerid = moduleConfig.params.partnerid ? moduleConfig.params.partnerid : 1;
 
   const adunitInfo = reqBidsConfigObj.adUnits.map(adunit => { return [adunit.code, adunit.bids.map(bid => { return [bid.bidder, bid.params]; })]; });
-  serverData.page = moduleConfig.params.actualUrl || getRefererInfo().page || '';
+  serverData.page = moduleConfig.params.actualUrl || getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).page || '';
   const url = (RELEVAD_API_DOMAIN + '/apis/rweb2/' +
                 '?url=' + encodeURIComponent(serverData.page) +
                 '&au=' + encodeURIComponent(JSON.stringify(adunitInfo)) +
@@ -332,7 +334,7 @@ function onAuctionEnd(auctionDetails, config, userConsent) {
     gdprc: encodeURIComponent(userConsent?.gdpr?.consentString || ''),
   };
   if (!config.dryrun) {
-    data.page = serverData?.page || config?.params?.actualUrl || getRefererInfo().page || '';
+    data.page = serverData?.page || config?.params?.actualUrl || getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).page || '';
   }
 
   sendBids(data, config);

@@ -2,6 +2,8 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
 import { getAllOrtbKeywords } from '../libraries/keywords/keywords.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
   buildUrl,
   deepAccess,
@@ -316,7 +318,7 @@ function safeDeepAccess(obj, path) {
 }
 
 function getPageUrl(refererInfo, window) {
-  refererInfo = refererInfo || getRefererInfo();
+  refererInfo = refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
   let pageUrl = refererInfo.canonicalUrl || safeDeepAccess(window, 'top.location.href') || deepAccess(window, 'location.href');
   // Ensure the protocol is present (looks like sometimes the extracted pageUrl misses it)
   if (pageUrl != null) {
