@@ -305,7 +305,7 @@ function getBidAdapter() {
     const site = bidderRequest.ortb2.site || {};
 
     site.domain = site.domain || config.publisherDomain || window.location.hostname;
-    site.page = site.page || config.pageUrl || window.location.href;
+    site.page = site.page || config.pageUrl || bidderRequest.refererInfo?.page || bidderRequest.refererInfo?.topmostLocation || '';
 
     const referer = bidderRequest.refererInfo && bidderRequest.refererInfo.referer;
     if (!site.ref && referer) {

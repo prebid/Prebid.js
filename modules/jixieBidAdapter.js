@@ -140,7 +140,7 @@ function createRenderer_(bidAd, scriptUrl, createFcn) {
   return renderer;
 }
 
-function getMiscDims_() {
+function getMiscDims_(bidderRequest) {
   const ret = {
     pageurl: '',
     domain: '',
@@ -148,11 +148,8 @@ function getMiscDims_() {
     mkeywords: ''
   };
   try {
-    // TODO: this should pick refererInfo from bidderRequest
-    const refererInfo_ = getRefererInfo();
-    // TODO: does the fallback make sense here?
-    const url_ = refererInfo_?.page || window.location.href;
-    ret.pageurl = url_;
+    const refererInfo_ = bidderRequest?.refererInfo;
+    ret.pageurl = refererInfo_?.page || refererInfo_?.topmostLocation || '';
     ret.domain = refererInfo_?.domain || window.location.host;
     ret.device = getDevice_();
     const keywords = document.getElementsByTagName('meta')['keywords'];
@@ -209,7 +206,7 @@ export const spec = {
 
     const ids = fetchIds_(jxCfg);
     let eids = [];
-    const miscDims = internal.getMiscDims();
+    const miscDims = internal.getMiscDims(bidderRequest);
     const schain = deepAccess(validBidRequests[0], 'ortb2.source.ext.schain');
 
     const eids1 = validBidRequests[0].userIdAsEids;

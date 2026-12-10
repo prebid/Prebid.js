@@ -24,7 +24,7 @@ const adPartnerHandlers = {
 function handleReqORTB2Dot4(validBidRequest, endpointUrl, bidderRequest) {
   utils.logInfo(`Calling endpoint for ortb_2_4:`, endpointUrl);
   const gdprConsent = getGdprConsentChoice(bidderRequest);
-  const envParams = getEnvParams();
+  const envParams = getEnvParams(bidderRequest);
 
   // Make a dynamic bid request to the ad partner's endpoint
   const bidRequestData = {
@@ -309,7 +309,7 @@ function getUrl(adPartner, bid) {
   return endpointUrlMapping[adPartner] ? endpointUrlMapping[adPartner] : 'defaultEndpoint';
 }
 
-function getEnvParams() {
+function getEnvParams(bidderRequest) {
   const envParams = {
     lang: '',
     userAgent: '',
@@ -321,7 +321,7 @@ function getEnvParams() {
 
   // TODO: all of this is already in first party data
   envParams.domain = window.location.hostname;
-  envParams.page = window.location.protocol + '//' + window.location.host + window.location.pathname;
+  envParams.page = (bidderRequest?.refererInfo?.frameLocation || '').split(/[?#]/)[0];
   envParams.lang = navigator.language.indexOf('-') > -1
     ? navigator.language.split('-')[0]
     : navigator.language;

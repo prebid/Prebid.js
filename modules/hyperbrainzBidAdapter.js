@@ -356,9 +356,9 @@ function buildSite(bidderRequest) {
   const firstBid = bidderRequest.bids && bidderRequest.bids[0];
 
   return {
-    page: bidderRequest.refererInfo?.page || window.location.href,
+    page: bidderRequest.refererInfo?.page || bidderRequest.refererInfo?.topmostLocation || '',
     domain: bidderRequest.refererInfo?.domain || window.location.hostname,
-    ref: bidderRequest.refererInfo?.ref || document.referrer,
+    ref: bidderRequest.refererInfo?.ref || '',
     publisher: {
       id: firstBid?.params?.publisherId || undefined,
     },

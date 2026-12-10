@@ -231,6 +231,20 @@ describe('lemmaDigitalBidAdapter', function () {
         expect(data.source.ext.schain).to.deep.equal(bidRequests[0].ortb2.source.ext.schain);
       });
 
+      Object.entries({
+        'the frame URL': [{
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        }, 'https://frame.example/player/1?ep=4', 'frame.example']
+      }).forEach(([t, [refererInfo, page, domain]]) => {
+        it(`Request site.page and site.domain come from ${t} in bidderRequest.refererInfo`, function () {
+          const request = spec.buildRequests(bidRequests, { refererInfo });
+          const data = JSON.parse(request.data);
+          expect(data.site.page).to.equal(page);
+          expect(data.site.domain).to.equal(domain);
+        });
+      });
+
       it('Set sizes from mediaTypes object', function () {
         const newBannerRequest = utils.deepClone(bidRequests);
         delete newBannerRequest[0].sizes;

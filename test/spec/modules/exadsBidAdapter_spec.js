@@ -194,6 +194,19 @@ describe('exadsBidAdapterTest', function () {
         expect(requestItem.method).to.equal('POST');
       });
     });
+
+    Object.entries({
+      'the frame URL from bidderRequest.refererInfo': [{
+        page: 'https://video-publisher.example/watch/123?ep=4',
+        frameLocation: 'https://frame.example/player/1?ep=4#t=10'
+      }, 'https://frame.example/player/1']
+    }).forEach(([t, [refererInfo, expected]]) => {
+      it(`should set site.page to ${t}`, function () {
+        const requests = spec.buildRequests(bidRequests, { refererInfo });
+        const payload = JSON.parse(requests[0].data);
+        expect(payload.site.page).to.equal(expected);
+      });
+    });
   });
 
   describe('while interpreting bid response', function () {
