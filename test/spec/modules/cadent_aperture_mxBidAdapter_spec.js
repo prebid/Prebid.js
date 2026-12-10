@@ -288,6 +288,37 @@ describe('cadent_aperture_mx Adapter', function () {
         expect(request.site).to.have.property('ref', 'https://referrer.com');
       });
 
+      it('reads site information from bidderRequest.refererInfo, with an empty ref when it has none', function () {
+        const refererInfo = {
+          reachedTop: true,
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: null
+        };
+        request = spec.buildRequests(bidderRequest.bids, { ...bidderRequest, refererInfo });
+        request = JSON.parse(request.data);
+        expect(request.site).to.have.property('domain', 'video-publisher.example');
+        expect(request.site).to.have.property('page', 'https://video-publisher.example/watch/123');
+        expect(request.site).to.have.property('ref', '');
+      });
+
+      it('sends no referrer without refererInfo.ref', function () {
+        const refererInfo = {
+          reachedTop: false,
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: null
+        };
+        let site = JSON.parse(spec.buildRequests(bidderRequest.bids, { ...bidderRequest, refererInfo }).data).site;
+        expect(site).to.have.property('ref', '');
+        site = JSON.parse(spec.buildRequests(bidderRequest.bids, {
+          ...bidderRequest,
+          refererInfo: { ...refererInfo, page: 'https://video-publisher.example/' }
+        }).data).site;
+        expect(site).to.have.property('page', 'https://video-publisher.example/');
+        expect(site).to.have.property('ref', '');
+      });
+
       it('builds correctly formatted request banner object', function () {
         const bidRequestWithBanner = utils.deepClone(bidderRequest.bids);
         const request = spec.buildRequests(bidRequestWithBanner, bidderRequest);
