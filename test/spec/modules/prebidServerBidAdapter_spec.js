@@ -35,7 +35,7 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
-import { ACTIVITY_TRANSMIT_PAGE_URL, ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../../../src/activities/modules.js';
 import { ACTIVITY_PARAM_S2S_NAME } from '../../../src/activities/params.js';
 import {
@@ -4201,8 +4201,8 @@ describe('S2S Adapter', function () {
         expect(bodyB.user?.keywords).to.not.exist;
       });
 
-      it('limits the page URL in the requests of the servers and bidders transmitPageUrl is denied to', () => {
-        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test',
+      it('limits the page URL in the requests of the servers and bidders transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
           params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' || params.component === `bidder.${ALIAS}` ? { allow: false } : undefined));
         const site = {
           domain: 'global.example',

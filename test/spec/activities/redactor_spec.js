@@ -4,7 +4,7 @@ import {
   ORTB_IPV4_PATHS,
   ORTB_IPV6_PATHS,
   ORTB_UFPD_PATHS,
-  ORTB_PAGE_URL_PATHS,
+  ORTB_PAGE_DETAIL_PATHS,
   REFERER_INFO_URL_PATHS,
   addRedactedPaths,
   getHomePage,
@@ -17,7 +17,7 @@ import {
   ACTIVITY_TRANSMIT_EIDS,
   ACTIVITY_TRANSMIT_PRECISE_GEO, ACTIVITY_TRANSMIT_TID,
   ACTIVITY_TRANSMIT_UFPD,
-  ACTIVITY_TRANSMIT_PAGE_URL
+  ACTIVITY_TRANSMIT_PAGE_DETAIL
 } from '../../../src/activities/activities.js';
 import { deepAccess, deepSetValue } from '../../../src/utils.js';
 import { activityParams } from '../../../src/activities/activityParams.js';
@@ -328,10 +328,10 @@ describe('redactor', () => {
     });
   });
 
-  describe('transmitPageUrl', () => {
-    testAllowDeny(ACTIVITY_TRANSMIT_PAGE_URL, (allowed) => {
+  describe('transmitPageDetail', () => {
+    testAllowDeny(ACTIVITY_TRANSMIT_PAGE_DETAIL, (allowed) => {
       describe('.ortb2', () => {
-        testPropertiesAreRemoved(() => redactor.ortb2, ORTB_PAGE_URL_PATHS, allowed);
+        testPropertiesAreRemoved(() => redactor.ortb2, ORTB_PAGE_DETAIL_PATHS, allowed);
 
         it(`should ${allowed ? 'NOT ' : ''}replace site.page with the home page`, () => {
           const ortb2 = { site: { page: 'https://example.com/news/story?id=1#top', domain: 'example.com' } };
@@ -465,10 +465,10 @@ describe('redactor', () => {
     const BID_PATH = 'ortb2Imp.ext.data.redactorSpec.id';
 
     before(() => {
-      addRedactedPaths(ACTIVITY_TRANSMIT_PAGE_URL, { ortb2: [ORTB_PATH], bidRequest: [BID_PATH] });
+      addRedactedPaths(ACTIVITY_TRANSMIT_PAGE_DETAIL, { ortb2: [ORTB_PATH], bidRequest: [BID_PATH] });
     });
 
-    testAllowDeny(ACTIVITY_TRANSMIT_PAGE_URL, (allowed) => {
+    testAllowDeny(ACTIVITY_TRANSMIT_PAGE_DETAIL, (allowed) => {
       testPropertiesAreRemoved(() => redactor.ortb2, [ORTB_PATH], allowed);
       testPropertiesAreRemoved(() => redactor.bidRequest, [BID_PATH], allowed);
     });
@@ -495,28 +495,28 @@ describe('getHomePage', () => {
   });
 });
 
-describe('pageUrlReduction config', () => {
+describe('pageDetail config', () => {
   const params = () => activityParams('bidder', 'mockBidder');
 
   afterEach(() => {
     config.resetConfig();
   });
 
-  it('allows transmitPageUrl when not set', () => {
-    expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_URL, params())).to.be.true;
+  it('allows transmitPageDetail when not set', () => {
+    expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params())).to.be.true;
   });
 
-  [false, 'true', 1].forEach(enabled => {
-    it(`allows transmitPageUrl when enabled is ${JSON.stringify(enabled)}`, () => {
-      config.setConfig({ pageUrlReduction: { enabled } });
-      expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_URL, params())).to.be.true;
+  [false, 'true', 1].forEach(reduce => {
+    it(`allows transmitPageDetail when reduce is ${JSON.stringify(reduce)}`, () => {
+      config.setConfig({ pageDetail: { reduce } });
+      expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params())).to.be.true;
     });
   });
 
-  it('denies transmitPageUrl to every component when enabled is true', () => {
-    config.setConfig({ pageUrlReduction: { enabled: true } });
+  it('denies transmitPageDetail to every component when reduce is true', () => {
+    config.setConfig({ pageDetail: { reduce: true } });
     [params(), activityParams('analytics', 'mockAnalytics'), activityParams('prebid', 'gamAdServerVideo')].forEach(p => {
-      expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_URL, p)).to.be.false;
+      expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, p)).to.be.false;
     });
   });
 });

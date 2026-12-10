@@ -22,7 +22,7 @@ const videojs = require('video.js').default;
 // built later, in the auction. These specs run the Video Module hook with the real jwplayer and videojs providers,
 // then build and send the bid requests with the FPD the hook produced, to a client bidder and through the
 // Prebid Server adapter.
-describe('pageUrlReduction with the Video Module', () => {
+describe('pageDetail with the Video Module', () => {
   const MEDIA_ID = 'abc123';
 
   function jwplayerProvider() {
@@ -93,7 +93,7 @@ describe('pageUrlReduction with the Video Module', () => {
       built = Object.fromEntries(bidderRequests.map(req => [`${req.bidderCode}:${req.src}`, req]));
       adapterManager.callBids(adUnits, bidderRequests, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
       sentToPbs = JSON.parse(server.requests.find(req => req.url.startsWith('https://pbs.example/')).requestBody);
-    }, 'pageUrlReductionTestRequestBids');
+    }, 'pageDetailTestRequestBids');
     const pbVideo = PbVideo(
       videoCore,
       (key, cb) => cb ? cb({ video: { providers: [] } }) : undefined,
@@ -144,7 +144,7 @@ describe('pageUrlReduction with the Video Module', () => {
   }
 
   describe('jwplayer', () => {
-    it('sends the content ids, url, title and keywords when pageUrlReduction is not set', () => {
+    it('sends the content ids, url, title and keywords when pageDetail is not set', () => {
       run('jw').forEach(content => {
         expect(content).to.include({ id: `jw_${MEDIA_ID}`, url: 'https://cdn.example.com/videos/abc123.mp4', title: 'Video title', keywords: 'tag1,tag2' });
         expect(content.data[0].cids).to.eql([MEDIA_ID]);
@@ -152,8 +152,8 @@ describe('pageUrlReduction with the Video Module', () => {
       });
     });
 
-    it('removes the content ids, url, title and keywords, and keeps the other attributes, when pageUrlReduction is enabled', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true } });
+    it('removes the content ids, url, title and keywords, and keeps the other attributes, when pageDetail.reduce is true', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
       run('jw').forEach(content => {
         expect(content).to.eql({
           cat: ['IAB1'],
@@ -172,15 +172,15 @@ describe('pageUrlReduction with the Video Module', () => {
   });
 
   describe('videojs', () => {
-    it('sends the content id, title and description when pageUrlReduction is not set', () => {
+    it('sends the content id, title and description when pageDetail is not set', () => {
       run('vjs').forEach(content => {
         expect(content).to.include({ id: 'vjs-video-1', title: 'Video title', description: 'Video description', album: 'Album', artist: 'Artist' });
         expect(content.url).to.exist;
       });
     });
 
-    it('removes the content id, url, title, description, album and artist when pageUrlReduction is enabled', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true } });
+    it('removes the content id, url, title, description, album and artist when pageDetail.reduce is true', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
       run('vjs').forEach(content => {
         ['id', 'url', 'title', 'description', 'album', 'artist'].forEach(field => {
           expect(content).to.not.have.property(field);

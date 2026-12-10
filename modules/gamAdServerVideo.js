@@ -22,7 +22,7 @@ import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
 import { getHomePage } from '../src/activities/redactor.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
 import { activityParams } from '../src/activities/activityParams.js';
-import { ACTIVITY_TRANSMIT_PAGE_URL } from '../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'gamAdServerVideo';
@@ -204,12 +204,12 @@ function getDescriptionUrl(bid, components, prop) {
 }
 
 /**
- * True if the publisher has opted the GAM video tag in with `pageUrlReduction.gamVideo`, and the `transmitPageUrl`
- * activity is denied to this module (as `pageUrlReduction.enabled` does, or an `activityControls` rule).
+ * True if the publisher has opted the GAM video tag in with `pageDetail.gamVideo`, and the `transmitPageDetail`
+ * activity is denied to this module (as `pageDetail.reduce` does, or an `activityControls` rule).
  */
 function useHomePage() {
-  return config.getConfig('pageUrlReduction.gamVideo') === true &&
-    !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_URL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
+  return config.getConfig('pageDetail.gamVideo') === true &&
+    !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
 }
 
 /**

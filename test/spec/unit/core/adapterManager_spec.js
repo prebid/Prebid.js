@@ -33,7 +33,7 @@ import {
   ACTIVITY_ACCESS_REQUEST_CREDENTIALS,
   ACTIVITY_FETCH_BIDS,
   ACTIVITY_REPORT_ANALYTICS,
-  ACTIVITY_TRANSMIT_PAGE_URL
+  ACTIVITY_TRANSMIT_PAGE_DETAIL
 } from '../../../../src/activities/activities.js';
 import { reset as resetAdUnitCounters } from '../../../../src/adUnits.js';
 import {
@@ -2627,7 +2627,7 @@ describe('adapterManager tests', function () {
       });
     });
 
-    describe('transmitPageUrl / pageUrlReduction', () => {
+    describe('transmitPageDetail / pageDetail', () => {
       const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
       const BANNER = { banner: { sizes: [[300, 250]] } };
       const PAGE = 'https://example.com/news/story?id=1';
@@ -2717,14 +2717,14 @@ describe('adapterManager tests', function () {
         expect(reqs['rubicon:client'].ortb2.site.content.title).to.equal('Bidder title');
       });
 
-      it('leaves requests untouched when pageUrlReduction.enabled is not true', () => {
-        config.setConfig({ pageUrlReduction: { enabled: false } });
+      it('leaves requests untouched when pageDetail.reduce is not true', () => {
+        config.setConfig({ pageDetail: { reduce: false } });
         expectFull(requests([adUnit('video', VIDEO, ['appnexus'])])['appnexus:client']);
       });
 
-      describe('with pageUrlReduction.enabled', () => {
+      describe('with pageDetail.reduce', () => {
         beforeEach(() => {
-          config.setConfig({ pageUrlReduction: { enabled: true } });
+          config.setConfig({ pageDetail: { reduce: true } });
         });
 
         it('reduces every request, whatever the media types of its ad units', () => {
@@ -2761,7 +2761,7 @@ describe('adapterManager tests', function () {
         });
 
         it('can be overridden for a bidder by a higher-priority activity rule', () => {
-          const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) => {
+          const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
             if (componentName === 'rubicon') return { allow: true };
           }, 1);
           try {
@@ -2774,8 +2774,8 @@ describe('adapterManager tests', function () {
         });
       });
 
-      it('reduces requests for the bidders an activity rule denies transmitPageUrl to', () => {
-        const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) => {
+      it('reduces requests for the bidders an activity rule denies transmitPageDetail to', () => {
+        const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
           if (componentName === 'appnexus') return { allow: false };
         });
         try {

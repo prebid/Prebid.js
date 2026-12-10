@@ -17,7 +17,7 @@ import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
-import { ACTIVITY_TRANSMIT_PAGE_URL } from '../../../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 /**
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
@@ -107,7 +107,7 @@ describe('The DFP video support module', function () {
     });
   });
 
-  describe('pageUrlReduction.gamVideo', () => {
+  describe('pageDetail.gamVideo', () => {
     const PAGE = 'https://example.com/news/story?id=1';
     const HOME = encodeURIComponent('https://example.com/');
 
@@ -130,34 +130,34 @@ describe('The DFP video support module', function () {
     });
 
     it('does not change url or description_url without gamVideo', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true } });
+      config.setConfig({ pageDetail: { reduce: true } });
       expectFull(getQueryParams());
     });
 
-    it('does not change url or description_url when transmitPageUrl is allowed', () => {
-      config.setConfig({ pageUrlReduction: { gamVideo: true } });
+    it('does not change url or description_url when transmitPageDetail is allowed', () => {
+      config.setConfig({ pageDetail: { gamVideo: true } });
       expectFull(getQueryParams());
     });
 
-    it('uses the home page for url and description_url when enabled', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+    it('uses the home page for url and description_url when reduce is set', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
       expectHome(getQueryParams());
     });
 
     it('uses the home page for ad units that are not video-only too', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
       adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
       expectHome(getQueryParams());
     });
 
     it('uses the home page for description_url when given an ad server url', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
       const prm = getQueryParams({ params: undefined, url: 'https://some-example-url.com' });
       expect(prm.description_url).to.eql(HOME);
     });
 
     it('keeps a publisher-supplied description_url', () => {
-      config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
       const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page' } });
       expect(prm.description_url).to.eql('https://example.com/video-page');
     });
@@ -168,19 +168,19 @@ describe('The DFP video support module', function () {
         unreg();
       });
 
-      it('uses the home page when a rule denies transmitPageUrl to prebid.gamAdServerVideo', () => {
-        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ component }) => {
+      it('uses the home page when a rule denies transmitPageDetail to prebid.gamAdServerVideo', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
           if (component === 'prebid.gamAdServerVideo') return { allow: false };
         });
-        config.setConfig({ pageUrlReduction: { gamVideo: true } });
+        config.setConfig({ pageDetail: { gamVideo: true } });
         expectHome(getQueryParams());
       });
 
       it('keeps the page when a higher-priority rule allows it', () => {
-        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ component }) => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
           if (component === 'prebid.gamAdServerVideo') return { allow: true };
         }, 1);
-        config.setConfig({ pageUrlReduction: { enabled: true, gamVideo: true } });
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
         expectFull(getQueryParams());
       });
     });

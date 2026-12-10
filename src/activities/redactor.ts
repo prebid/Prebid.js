@@ -4,7 +4,7 @@ import { isActivityAllowed, registerActivityControl } from './rules.js';
 import {
   type Activity,
   ACTIVITY_TRANSMIT_EIDS,
-  ACTIVITY_TRANSMIT_PAGE_URL,
+  ACTIVITY_TRANSMIT_PAGE_DETAIL,
   ACTIVITY_TRANSMIT_PRECISE_GEO,
   ACTIVITY_TRANSMIT_TID,
   ACTIVITY_TRANSMIT_UFPD
@@ -35,13 +35,13 @@ export const ORTB_CONTENT_ID_FIELDS = [
   'series', 'season', 'episode', 'artist', 'album', 'isrc'
 ];
 /**
- * ORTB paths removed when `transmitPageUrl` is denied (`site.page` is replaced with the site's home page,
+ * ORTB paths removed when `transmitPageDetail` is denied (`site.page` is replaced with the site's home page,
  * and `site.content.data` loses its content ids).
  */
-export const ORTB_PAGE_URL_PATHS = ['site.ref', 'site.search', 'site.keywords', 'site.kwarray', 'site.content.ext.description']
+export const ORTB_PAGE_DETAIL_PATHS = ['site.ref', 'site.search', 'site.keywords', 'site.kwarray', 'site.content.ext.description']
   .concat(ORTB_CONTENT_ID_FIELDS.map(f => `site.content.${f}`));
 /**
- * `refererInfo` URLs replaced with the site's home page when `transmitPageUrl` is denied.
+ * `refererInfo` URLs replaced with the site's home page when `transmitPageDetail` is denied.
  */
 export const REFERER_INFO_URL_PATHS = ['page', 'topmostLocation', 'location', 'canonicalUrl', 'frameLocation', 'legacy.referer', 'legacy.canonicalUrl'];
 
@@ -233,17 +233,17 @@ export function ortb2TransmitRules(isAllowed = isActivityAllowed) {
       applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_TID, isAllowed),
     },
     {
-      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      name: ACTIVITY_TRANSMIT_PAGE_DETAIL,
       paths: ['site.page'],
-      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_DETAIL, isAllowed),
       get(val) {
         return getHomePage(val) ?? undefined;
       }
     },
     {
-      name: ACTIVITY_TRANSMIT_PAGE_URL,
-      paths: ORTB_PAGE_URL_PATHS,
-      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      name: ACTIVITY_TRANSMIT_PAGE_DETAIL,
+      paths: ORTB_PAGE_DETAIL_PATHS,
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_DETAIL, isAllowed),
     }
   ].map(redactRule);
 }
@@ -255,9 +255,9 @@ export function ortb2TransmitRules(isAllowed = isActivityAllowed) {
 export function ortb2CopyTransmitRules(isAllowed = isActivityAllowed) {
   return [
     {
-      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      name: ACTIVITY_TRANSMIT_PAGE_DETAIL,
       paths: ['site.content.data'],
-      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_DETAIL, isAllowed),
       get: redactContentData
     }
   ].map(redactRule);
@@ -267,23 +267,23 @@ export function refererInfoTransmitRules(isAllowed = isActivityAllowed) {
   const toHome = (url) => getHomePage(url) ?? null;
   return [
     {
-      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      name: ACTIVITY_TRANSMIT_PAGE_DETAIL,
       paths: REFERER_INFO_URL_PATHS,
-      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_DETAIL, isAllowed),
       get: toHome
     },
     {
-      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      name: ACTIVITY_TRANSMIT_PAGE_DETAIL,
       paths: ['stack', 'legacy.stack'],
-      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_DETAIL, isAllowed),
       get(stack) {
         return Array.isArray(stack) ? stack.map(url => url == null ? url : toHome(url)) : undefined;
       }
     },
     {
-      name: ACTIVITY_TRANSMIT_PAGE_URL,
+      name: ACTIVITY_TRANSMIT_PAGE_DETAIL,
       paths: ['ref'],
-      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_URL, isAllowed),
+      applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PAGE_DETAIL, isAllowed),
       get: () => null
     }
   ].map(redactRule);
@@ -369,28 +369,28 @@ registerActivityControl(ACTIVITY_TRANSMIT_TID, 'enableTIDs config', () => {
   }
 });
 
-export interface PageUrlReductionConfig {
+export interface PageDetailConfig {
   /**
-   * If true, deny the `transmitPageUrl` activity to every component: requests to bidders and to Prebid Server
+   * If true, deny the `transmitPageDetail` activity to every component: requests to bidders and to Prebid Server
    * get the site's home page instead of the page URL, and no referrer, keywords or content identifiers
    * (such as the content's title, URL or id). Defaults to false.
    */
-  enabled?: boolean;
+  reduce?: boolean;
 }
 
 declare module '../config' {
   interface Config {
     /**
      * Limit the page URL sent with bid requests to the site's home page, and remove the fields that identify or
-     * describe the page and its content. Equivalent to an `activityControls` rule that denies `transmitPageUrl`
+     * describe the page and its content. Equivalent to an `activityControls` rule that denies `transmitPageDetail`
      * to every component (with default priority, so `activityControls` rules can override it).
      */
-    pageUrlReduction?: PageUrlReductionConfig;
+    pageDetail?: PageDetailConfig;
   }
 }
 
-registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'pageUrlReduction config', () => {
-  if (config.getConfig('pageUrlReduction')?.enabled === true) {
-    return { allow: false, reason: 'pageUrlReduction is enabled' };
+registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'pageDetail config', () => {
+  if (config.getConfig('pageDetail')?.reduce === true) {
+    return { allow: false, reason: 'pageDetail.reduce is true' };
   }
 });

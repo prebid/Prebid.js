@@ -3,7 +3,7 @@ import { ACTIVITY_PARAM_COMPONENT_NAME, ACTIVITY_PARAM_COMPONENT_TYPE } from '..
 import {
   ACTIVITY_ENRICH_EIDS, ACTIVITY_ENRICH_UFPD,
   ACTIVITY_TRANSMIT_EIDS,
-  ACTIVITY_TRANSMIT_PAGE_URL,
+  ACTIVITY_TRANSMIT_PAGE_DETAIL,
   ACTIVITY_TRANSMIT_UFPD
 } from '../../../src/activities/activities.js';
 import { activityParams } from '../../../src/activities/activityParams.js';
@@ -26,9 +26,9 @@ describe('ortb2Guard', () => {
     });
   });
 
-  describe('when transmitPageUrl is denied', () => {
+  describe('when transmitPageDetail is denied', () => {
     beforeEach(() => {
-      isAllowed.callsFake((activity) => activity !== ACTIVITY_TRANSMIT_PAGE_URL);
+      isAllowed.callsFake((activity) => activity !== ACTIVITY_TRANSMIT_PAGE_DETAIL);
     });
 
     it('hides the page URL and content identifiers from reads', () => {

@@ -20,7 +20,7 @@ import { deepClone } from '../../../src/utils.js';
 import { config } from '../../../src/config.js';
 import adapterManager from '../../../src/adapterManager.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
-import { ACTIVITY_TRANSMIT_PAGE_URL } from '../../../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 import 'modules/prebidServerBidAdapter/index.js';
 
 describe('jwplayerRtdProvider', function() {
@@ -1856,7 +1856,7 @@ describe('jwplayerRtdProvider', function() {
     });
   });
 
-  describe('when transmitPageUrl is denied (pageUrlReduction)', function () {
+  describe('when transmitPageDetail is denied (pageDetail)', function () {
     const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
     const TARGETING = { segments: ['s1'], content: { id: 'jw_abc' } };
 
@@ -1887,7 +1887,7 @@ describe('jwplayerRtdProvider', function() {
       adapterManager.bidderRegistry.jwClientA = { callBids: sinon.stub() };
       adapterManager.bidderRegistry.jwClientB = { callBids: sinon.stub() };
       // deny to jwClientA only, as an `activityControls` rule would
-      unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) => {
+      unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
         if (componentName === 'jwClientA') return { allow: false };
       });
     });
@@ -1946,7 +1946,7 @@ describe('jwplayerRtdProvider', function() {
 
       it('removes the media ids from the request to PBS when denied to it', function () {
         unreg();
-        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', () => ({ allow: false }));
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', () => ({ allow: false }));
         const payload = sendToPbs();
         expect(payload.site.ext.data.jwTargeting).to.eql({ playerID: 'x' });
         expect(payload.imp[0].ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
@@ -1955,7 +1955,7 @@ describe('jwplayerRtdProvider', function() {
 
       it('removes the media ids, including bidder-level ones, when denied only to PBS', function () {
         unreg();
-        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ component }) =>
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) =>
           component === 'prebid.pbsBidAdapter' ? { allow: false } : undefined);
         const payload = sendToPbs();
         expect(payload.site.ext.data.jwTargeting).to.eql({ playerID: 'x' });
@@ -1965,7 +1965,7 @@ describe('jwplayerRtdProvider', function() {
 
       it('removes the bidder-level media id when denied only to that bidder', function () {
         unreg();
-        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_URL, 'test', ({ componentName }) =>
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) =>
           componentName === 'jwServer' ? { allow: false } : undefined);
         const payload = sendToPbs();
         expect(payload.imp[0].ext.prebid.imp?.jwServer?.ext?.data?.jwTargeting?.mediaID).to.not.exist;
