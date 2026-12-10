@@ -1,7 +1,7 @@
 import { getWinDimensions, logInfo, getParentWindow, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { getDocumentTitle, getPageMeta } from '../src/activities/pageDetail.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
@@ -780,9 +780,10 @@ function getKeywords(params) {
   }
 
   function gmeta(metaName, prefix) {
-    let content = getPageMeta(params, [metaName]);
-    if (!content && isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) {
-      // case-insensitive and partial name matches, which getPageMeta does not support
+    let content = '';
+    // getPageMeta cannot express this lookup (<head> only, case-insensitive, partial names), so it is read here,
+    // gated on the same activity
+    if (isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) {
       const headTag = document.getElementsByTagName('head')[0];
       const metaTag = headTag ? headTag.getElementsByTagName('meta') : [];
       for (let i = 0; i < metaTag.length; i++) {

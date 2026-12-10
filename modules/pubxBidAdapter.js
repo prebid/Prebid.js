@@ -62,7 +62,8 @@ export const spec = {
    * @returns {Array} User sync pixels
    */
   getUserSyncs: function (syncOptions, serverResponses) {
-    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE);
+    // `this` is the (possibly aliased) spec that registers the syncs
+    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE);
     const kwContents = getPageMeta(pageDetailParams, ['keywords']);
     let kwString;
     let kwEnc = '';

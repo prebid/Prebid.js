@@ -3,6 +3,7 @@ import { spec } from 'modules/pubxBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 describe('pubxAdapter', function () {
   const adapter = newBidder(spec);
@@ -135,6 +136,16 @@ describe('pubxAdapter', function () {
     it('returns pd with the description truncated to 60 characters', function () {
       const syncs = spec.getUserSyncs({ iframeEnabled: true });
       expect(syncs[0].url).to.include(`pd=${encodeURIComponent(descriptionText.substr(0, 60))}&`);
+    });
+
+    it('checks transmitPageDetail for the alias that registers the syncs', function () {
+      const titleStub = sandbox.stub(pageDetail, 'getDocumentTitle').returns('');
+      const metaStub = sandbox.stub(pageDetail, 'getPageMeta').returns('');
+      spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true });
+      spec.getUserSyncs({ iframeEnabled: true });
+      expect(titleStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
+      expect(metaStub.firstCall.args[0]).to.include({ componentName: 'pubxAlias' });
+      expect(titleStub.secondCall.args[0]).to.include({ componentName: 'pubx' });
     });
 
     it('does not send keywords, description or title when transmitPageDetail is denied', function () {

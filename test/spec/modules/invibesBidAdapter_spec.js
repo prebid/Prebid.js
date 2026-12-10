@@ -270,6 +270,16 @@ describe('invibesBidAdapter:', function () {
         expect(request.data.kw).to.equal('Alpha,Gamma,Epsilon');
       });
 
+      it('ignores keywords meta tags outside <head>', function () {
+        const el = document.createElement('meta');
+        el.setAttribute('name', 'keywords');
+        el.setAttribute('content', 'Body');
+        document.body.appendChild(el);
+        metas.push(el);
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Epsilon');
+      });
+
       it('sends no kw when transmitPageDetail is denied', function () {
         addMeta('keywords', 'Alpha, Beta');
         addMeta('News_Keywords', 'Zeta');
