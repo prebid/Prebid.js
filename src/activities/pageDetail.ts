@@ -7,65 +7,60 @@ export interface PageDocumentOptions {
   fallbackWin?: Window;
 }
 
-export interface DocumentTitleOptions extends PageDocumentOptions {
+export interface TitleOptions {
   /** When the document has no title, use its `og:title` meta tag. */
   ogTitle?: boolean;
 }
 
+export type DocumentTitleOptions = PageDocumentOptions & TitleOptions;
+
+export type MetaSelector = { name: string } | { property: string };
+
 /**
- * Runs `read` on the first readable document among `win` and `fallbackWin`; '' if neither can be read or the
- * `transmitPageDetail` activity is denied for `params`.
+ * The document to read page detail (title, meta tags, ...) from, for data that leaves the page: `win`'s, or
+ * `fallbackWin`'s if `win`'s cannot be read. `null` if neither can be read, or if the `transmitPageDetail` activity
+ * is denied for `params` (the component that will send it, e.g.
+ * `activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode)`).
+ *
+ * Meant for reads only; use `document` for anything else.
  */
-function readPageDocument(params: ActivityParams, win: Window, fallbackWin: Window | undefined, read: (doc: Document) => string): string {
-  if (!isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) return '';
+export function getPageDocument(params: ActivityParams, win: Window = window, { fallbackWin }: PageDocumentOptions = {}): Document | null {
+  if (!isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) return null;
   for (const w of fallbackWin ? [win, fallbackWin] : [win]) {
-    let doc: Document;
     try {
-      doc = w.document;
+      return w.document;
     } catch (e) {
-      continue; // not readable; try the fallback window, if any
+      // not readable; try the fallback window, if any
     }
-    try {
-      return read(doc) || '';
-    } catch (e) {
-      return '';
-    }
+  }
+  return null;
+}
+
+/** `doc`'s title, or with `ogTitle`, its `og:title` meta tag when it has none. */
+export function getTitle(doc: Document, { ogTitle = false }: TitleOptions = {}): string {
+  return doc.title || (ogTitle && getMeta(doc, { property: 'og:title' })) || '';
+}
+
+/**
+ * The `content` of the first `<meta>` tag in `doc` that matches one of `selectors`, tried in order, e.g.
+ * `getMeta(doc, { name: 'description' }, { property: 'og:description' })`. A matching tag with no content stops the
+ * search, as a `querySelector(a) || querySelector(b)` chain does. '' if no tag matches.
+ */
+export function getMeta(doc: Document, ...selectors: MetaSelector[]): string {
+  for (const selector of selectors) {
+    const [attr, value] = Object.entries(selector)[0];
+    const meta = doc.querySelector<HTMLMetaElement>(`meta[${attr}="${value.replace(/["\\]/g, '\\$&')}"]`);
+    if (meta) return meta.content || '';
   }
   return '';
 }
 
 /**
- * The content of the `<meta>` tag for `name`: Open Graph tags (`og:*`) are matched on their `property` attribute,
- * as the Open Graph protocol defines them, and all others on `name`.
- */
-function metaContent(doc: Document, name: string): string | undefined {
-  const attr = name.startsWith('og:') ? 'property' : 'name';
-  return doc.querySelector<HTMLMetaElement>(`meta[${attr}="${name}"]`)?.content;
-}
-
-/**
- * `win`'s document title, or '' if it cannot be read or the `transmitPageDetail` activity is denied for `params`
- * (the component that will send it, e.g. `activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode)`).
+ * `getTitle` of `getPageDocument`; '' if there is no document to read.
  *
  * Core deliberately does not put the title on the bid request: a module only sends it if it asks for it here.
  */
-export function getDocumentTitle(params: ActivityParams, win: Window = window, { ogTitle = false, fallbackWin }: DocumentTitleOptions = {}): string {
-  return readPageDocument(params, win, fallbackWin, (doc) => doc.title || (ogTitle && metaContent(doc, 'og:title')));
-}
-
-/**
- * The content of the first `<meta>` tag in `win`'s document for one of `names`, tried in order (e.g.
- * `['description', 'og:description']`): `og:*` names match the tag's `property`, others its `name`. '' if there is none,
- * the document cannot be read, or the `transmitPageDetail` activity is denied for `params`.
- *
- * Use this, not a direct DOM lookup, for page metadata (description, keywords, `og:*` tags) that leaves the page.
- */
-export function getPageMeta(params: ActivityParams, names: string[], win: Window = window, { fallbackWin }: PageDocumentOptions = {}): string {
-  return readPageDocument(params, win, fallbackWin, (doc) => {
-    for (const name of names) {
-      const content = metaContent(doc, name);
-      if (content) return content;
-    }
-    return '';
-  });
+export function getDocumentTitle(params: ActivityParams, win: Window = window, { ogTitle, fallbackWin }: DocumentTitleOptions = {}): string {
+  const doc = getPageDocument(params, win, { fallbackWin });
+  return doc ? getTitle(doc, { ogTitle }) : '';
 }
