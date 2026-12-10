@@ -148,6 +148,11 @@ describe('My6sense Bid adapter test', function () {
         config.setConfig({ pageDetail: { reduce: true } });
         expect(pageUrl({ refererInfo: { page: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
       });
+
+      it('should fall back to topmostLocation when the request page is null and transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        expect(pageUrl({ refererInfo: { page: null, topmostLocation: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
+      });
     });
   });
   describe('test bid responses', function () {

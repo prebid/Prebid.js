@@ -23,7 +23,7 @@ function getUrl(bidderRequest, url) {
     // When page detail is withheld, don't fall back to the full location: use the request's (redacted) page instead.
     url = isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)
       ? window.location.href // "clean" url of current web page
-      : bidderRequest?.refererInfo?.page || '';
+      : bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
   }
   // first look for meta data with property "og:url", then the canonical link
   const canonicalLink = getPageMeta(params, ['og:url']) || bidderRequest?.refererInfo?.canonicalUrl;
