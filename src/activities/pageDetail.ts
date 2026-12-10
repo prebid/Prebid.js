@@ -34,8 +34,13 @@ function readPageDocument(params: ActivityParams, win: Window, fallbackWin: Wind
   return '';
 }
 
+/**
+ * The content of the `<meta>` tag for `name`: Open Graph tags (`og:*`) are matched on their `property` attribute,
+ * as the Open Graph protocol defines them, and all others on `name`.
+ */
 function metaContent(doc: Document, name: string): string | undefined {
-  return (doc.querySelector<HTMLMetaElement>(`meta[name="${name}"]`) ?? doc.querySelector<HTMLMetaElement>(`meta[property="${name}"]`))?.content;
+  const attr = name.startsWith('og:') ? 'property' : 'name';
+  return doc.querySelector<HTMLMetaElement>(`meta[${attr}="${name}"]`)?.content;
 }
 
 /**
@@ -49,9 +54,9 @@ export function getDocumentTitle(params: ActivityParams, win: Window = window, {
 }
 
 /**
- * The content of the first `<meta>` tag in `win`'s document whose `name` or `property` is one of `names`, tried in
- * order (e.g. `['description', 'og:description']`); '' if there is none, the document cannot be read, or the
- * `transmitPageDetail` activity is denied for `params`.
+ * The content of the first `<meta>` tag in `win`'s document for one of `names`, tried in order (e.g.
+ * `['description', 'og:description']`): `og:*` names match the tag's `property`, others its `name`. '' if there is none,
+ * the document cannot be read, or the `transmitPageDetail` activity is denied for `params`.
  *
  * Use this, not a direct DOM lookup, for page metadata (description, keywords, `og:*` tags) that leaves the page.
  */

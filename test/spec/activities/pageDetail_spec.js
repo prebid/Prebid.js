@@ -44,6 +44,14 @@ describe('getDocumentTitle', () => {
     doc.head.appendChild(meta);
     expect(getDocumentTitle(params, iframe.contentWindow)).to.equal('');
     expect(getDocumentTitle(params, iframe.contentWindow, { ogTitle: true })).to.equal('og title');
+    meta.remove();
+    const nameOnly = doc.createElement('meta');
+    nameOnly.setAttribute('name', 'og:title');
+    nameOnly.setAttribute('content', 'name og title');
+    doc.head.appendChild(nameOnly);
+    expect(getDocumentTitle(params, iframe.contentWindow, { ogTitle: true })).to.equal('');
+    nameOnly.remove();
+    doc.head.appendChild(meta);
     doc.title = 'frame title';
     expect(getDocumentTitle(params, iframe.contentWindow, { ogTitle: true })).to.equal('frame title');
   });
@@ -71,11 +79,18 @@ describe('getDocumentTitle', () => {
       iframe.contentWindow.document.head.appendChild(meta);
     }
 
-    it('returns the first named meta tag that has content, by name or property', () => {
+    it('returns the first named meta tag that has content', () => {
       addMeta('property', 'og:description', 'og description');
       expect(getPageMeta(params, ['description', 'og:description'], iframe.contentWindow)).to.equal('og description');
       addMeta('name', 'description', 'description');
       expect(getPageMeta(params, ['description', 'og:description'], iframe.contentWindow)).to.equal('description');
+      expect(getPageMeta(params, ['keywords'], iframe.contentWindow)).to.equal('');
+    });
+
+    it('matches og:* tags on property and other tags on name only', () => {
+      addMeta('name', 'og:url', 'https://name.example/');
+      addMeta('property', 'keywords', 'property keywords');
+      expect(getPageMeta(params, ['og:url'], iframe.contentWindow)).to.equal('');
       expect(getPageMeta(params, ['keywords'], iframe.contentWindow)).to.equal('');
     });
 
