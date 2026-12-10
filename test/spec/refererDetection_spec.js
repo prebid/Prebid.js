@@ -1,5 +1,17 @@
 /* eslint-disable prebid/no-window-top -- fake window trees */
-import { cacheWithLocation, detectReferer, ensureProtocol, parseDomain } from 'src/refererDetection.js';
+import {
+  cacheWithLocation,
+  detectReferer,
+  ensureProtocol,
+  getRefererInfo,
+  getUnredactedRefererInfo,
+  parseDomain
+} from 'src/refererDetection.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from 'src/activities/modules.js';
+import { getHomePage } from 'src/activities/redactor.js';
 import { config } from 'src/config.js';
 import { expect } from 'chai';
 
@@ -568,5 +580,52 @@ describe('cacheWithLocation', () => {
       expect(cached()).to.eql(RESULT);
       expect(fn.callCount).to.eql(2);
     });
+  });
+});
+
+describe('getRefererInfo', () => {
+  let params, unregister;
+  beforeEach(() => {
+    params = activityParams(MODULE_TYPE_ANALYTICS, 'someAnalytics');
+  });
+  afterEach(() => {
+    unregister?.();
+    unregister = undefined;
+  });
+
+  function denyPageDetail(componentName) {
+    unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (p) => {
+      if (p.componentName === componentName) return { allow: false };
+    });
+  }
+
+  it('throws without activity params', () => {
+    // eslint-disable-next-line prebid/referer-info-params
+    expect(() => getRefererInfo()).to.throw(/activity params/);
+  });
+
+  it('returns the referer info as is when transmitPageDetail is allowed', () => {
+    expect(getRefererInfo(params)).to.eql(getUnredactedRefererInfo());
+  });
+
+  it('returns a copy', () => {
+    const refererInfo = getRefererInfo(params);
+    expect(refererInfo).to.not.equal(getUnredactedRefererInfo());
+    refererInfo.page = 'https://changed.example/';
+    expect(getUnredactedRefererInfo().page).to.not.equal('https://changed.example/');
+  });
+
+  it('reduces the page when transmitPageDetail is denied for the component', () => {
+    denyPageDetail('someAnalytics');
+    const unredacted = getUnredactedRefererInfo();
+    const refererInfo = getRefererInfo(params);
+    expect(refererInfo.page).to.equal(getHomePage(unredacted.page));
+    expect(refererInfo.ref).to.equal(null);
+    expect(refererInfo.domain).to.equal(unredacted.domain);
+  });
+
+  it('does not reduce the page for other components', () => {
+    denyPageDetail('otherAnalytics');
+    expect(getRefererInfo(params)).to.eql(getUnredactedRefererInfo());
   });
 });

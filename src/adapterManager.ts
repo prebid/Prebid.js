@@ -40,7 +40,7 @@ import {
   incrementBidderWinsCounter,
   incrementRequestsCounter
 } from './adUnits.js';
-import { getRefererInfo, type RefererInfo } from './refererDetection.js';
+import { getUnredactedRefererInfo, type RefererInfo } from './refererDetection.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS, gdprDataHandler, gppDataHandler, uspDataHandler, type GVLIDs } from './consentHandler.js';
 import * as events from './events.js';
 import { EVENTS, S2S } from './constants.js';
@@ -637,7 +637,7 @@ const adapterManager = {
     if (config.getConfig('bidderSequence') === RANDOM) {
       clientBidders = shuffle(clientBidders);
     }
-    const refererInfo = getRefererInfo();
+    const refererInfo = getUnredactedRefererInfo();
 
     const bidRequests: BidderRequest<any>[] = [];
 

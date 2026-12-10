@@ -1,5 +1,5 @@
 import { hook } from '../hook.js';
-import { getRefererInfo, parseDomain } from '../refererDetection.js';
+import { getUnredactedRefererInfo, parseDomain } from '../refererDetection.js';
 import { findRootDomain } from './rootDomain.js';
 import {
   deepSetValue,
@@ -19,7 +19,7 @@ import { CLIENT_SECTIONS, clientSectionChecker, hasSection } from './oneClient.j
 import { getViewportSize } from '../../libraries/viewport/viewport.js';
 
 export const dep = {
-  getRefererInfo,
+  getRefererInfo: getUnredactedRefererInfo,
   findRootDomain,
   getWindowTop,
   getWindowSelf,

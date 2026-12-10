@@ -44,7 +44,7 @@ import {
 } from '../../../../src/eventTrackers.js';
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
-import { getRefererInfo } from '../../../../src/refererDetection.js';
+import { getUnredactedRefererInfo } from '../../../../src/refererDetection.js';
 import { getHomePage } from '../../../../src/activities/redactor.js';
 import 'modules/allowActivities.js';
 
@@ -2139,8 +2139,8 @@ describe('adapterManager tests', function () {
           { code: 'one', bids: [{ bidder: 'mockBidder1' }] }
         ];
         const reqs = makeBidRequests();
-        expect(reqs[0].refererInfo).to.not.equal(getRefererInfo());
-        expect(reqs[0].refererInfo).to.eql(getRefererInfo());
+        expect(reqs[0].refererInfo).to.not.equal(getUnredactedRefererInfo());
+        expect(reqs[0].refererInfo).to.eql(getUnredactedRefererInfo());
       });
 
       describe('with multiple s2s configs', () => {
@@ -2680,12 +2680,12 @@ describe('adapterManager tests', function () {
         expect(req.ortb2.site).to.eql(REDUCED_SITE);
         expect(Object.isFrozen(req.ortb2)).to.be.true;
         req.bids.forEach(bid => expect(bid.ortb2).to.equal(req.ortb2));
-        const home = getHomePage(getRefererInfo().page);
+        const home = getHomePage(getUnredactedRefererInfo().page);
         expect(req.refererInfo).to.include({ page: home, ref: null });
         ['topmostLocation', 'location', 'canonicalUrl', 'frameLocation'].forEach(field => {
           expect([null, home]).to.include(req.refererInfo[field]);
         });
-        expect(req.refererInfo.frameLocation).to.equal(getHomePage(getRefererInfo().frameLocation));
+        expect(req.refererInfo.frameLocation).to.equal(getHomePage(getUnredactedRefererInfo().frameLocation));
         req.refererInfo.stack.concat(req.refererInfo.legacy.stack).forEach(url => {
           expect([null, home]).to.include(url);
         });
@@ -2697,16 +2697,16 @@ describe('adapterManager tests', function () {
         expect(req.ortb2.site.ref).to.equal(FULL_SITE.ref);
         expect(req.ortb2.site.search).to.equal(req.bidderCode === 'rubicon' ? 'video=bidder' : FULL_SITE.search);
         expect(req.ortb2.site.content.url).to.equal(FULL_SITE.content.url);
-        expect(req.refererInfo).to.eql(getRefererInfo());
+        expect(req.refererInfo).to.eql(getUnredactedRefererInfo());
       }
 
       let refererInfo;
       beforeEach(() => {
-        refererInfo = utils.deepClone(getRefererInfo());
+        refererInfo = utils.deepClone(getUnredactedRefererInfo());
       });
 
       afterEach(() => {
-        expect(getRefererInfo()).to.eql(refererInfo);
+        expect(getUnredactedRefererInfo()).to.eql(refererInfo);
         config.setConfig({ s2sConfig: { enabled: false } });
         config.resetConfig();
       });

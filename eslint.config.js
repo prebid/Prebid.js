@@ -315,6 +315,8 @@ module.exports = [
     },
     rules: {
       'prebid/no-window-top': 'error',
+      // the GAM video tag goes to the publisher's own ad server; it applies transmitPageDetail only with pageDetail.gamVideo
+      'prebid/referer-info-params': ['error', { allowUnredacted: ['modules/gamAdServerVideo.js'] }],
     }
   },
   {

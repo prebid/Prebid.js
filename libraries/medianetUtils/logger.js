@@ -4,11 +4,13 @@ import {
   ANALYTICS_VERSION, BID_SUCCESS,
   EVENT_PIXEL_URL, LOG_APPR,
   LOGGING_TOPICS,
-  mnetGlobals, POST_ENDPOINT,
+  MEDIANET, mnetGlobals, POST_ENDPOINT,
   PREBID_VERSION
 } from './constants.js';
 import { noCredsAjax as ajax, sendBeacon } from '../../src/ajax.js';
 import { getRefererInfo } from '../../src/refererDetection.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS, MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 import { getGlobal } from '../../src/prebidGlobal.js';
 
 export function shouldLogAPPR(auctionData, adUnitId) {
@@ -24,7 +26,8 @@ export function shouldLogAPPR(auctionData, adUnitId) {
 // common error logger for medianet analytics and bid adapter
 export function errorLogger(event, data = undefined, analytics = true, loggingEndpoint = POST_ENDPOINT) {
   const { name, cid, value, relatedData, logData, project } = isPlainObject(event) ? { ...event, logData: data } : { name: event, relatedData: data };
-  const refererInfo = mnetGlobals.refererInfo || getRefererInfo();
+  const refererInfo = mnetGlobals.refererInfo ||
+    getRefererInfo(analytics ? activityParams(MODULE_TYPE_ANALYTICS, 'medianetAnalytics') : activityParams(MODULE_TYPE_BIDDER, MEDIANET));
   const errorData = Object.assign({},
     {
       logid: 'kfk',
