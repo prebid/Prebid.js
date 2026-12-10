@@ -6,6 +6,9 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { parseDomain } from '../src/refererDetection.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -289,12 +292,13 @@ function buildOneRequest(validBidRequests, bidderRequest) {
     site.ext.page_wlh = bidderRequest?.refererInfo?.frameLocation || '-';
     publisher.name = bundle;
     publisher.domain = bundle;
-    const sitename = document.getElementsByTagName('meta')['title'];
+    const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+    const sitename = doc?.getElementsByTagName('meta')['title'];
     if (sitename && sitename.content) {
       site.name = sitename.content;
     }
     tagid = `${site.name}_typeAdBanVid_${getOs()}`;
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+    const keywords = doc?.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       site.keywords = keywords.content;
     }

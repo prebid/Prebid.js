@@ -9,6 +9,9 @@ import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { isWebdriverEnabled, isSeleniumDetected } from '../libraries/webdriver/webdriver.js';
 import { buildNativeRequest, parseNativeResponse } from '../libraries/nativeAssetsUtils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const storage = getStorageManager({ bidderCode: 'datablocks' });
 
@@ -257,7 +260,7 @@ export const spec = {
     }
 
     // ADD META KEYWORDS IF FOUND
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+    const keywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || 'datablocks'))?.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       site.keywords = keywords.content;
     }

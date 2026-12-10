@@ -1,5 +1,6 @@
 import { assert } from 'chai';
 import { spec, _checkParamDataType, _getHostInfo, _extractPageUrl } from 'modules/tappxBidAdapter.js';
+import { config } from 'src/config.js';
 
 const c_BIDREQUEST = {
   data: {
@@ -229,6 +230,36 @@ describe('Tappx bid adapter', function () {
       const data = JSON.parse(spec.buildRequests(validBidRequests, br)[0].data);
       expect(data.site.page).to.equal('https://publisher.example/article');
       expect(data.site.ext.page_wlh).to.equal('https://frame.example/ad?slot=1');
+    });
+
+    describe('page meta tags', function () {
+      let metas;
+      beforeEach(function () {
+        metas = [['title', 'Site Name'], ['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+          const meta = document.createElement('meta');
+          meta.name = name;
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+      });
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        config.resetConfig();
+      });
+
+      it('should send the title and keywords meta tags as site.name and site.keywords', function () {
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        assert.equal(data.site.name, 'Site Name');
+        assert.equal(data.site.keywords, 'kw-one,kw-two');
+      });
+
+      it('should not send them when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        assert.notEqual(data.site.name, 'Site Name');
+        assert.notProperty(data.site, 'keywords');
+      });
     });
 
     it('should send the site ref from refererInfo.ref, and none without it', function () {

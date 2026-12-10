@@ -20,7 +20,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { Renderer } from '../src/Renderer.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 import { getDNT } from '../libraries/dnt/index.js';
-import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { getDocumentTitle, getPageDocument, getMeta } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -95,7 +95,7 @@ export const spec = {
         page_url: bidderRequest.refererInfo.page,
         bust: new Date().getTime().toString(),
         dnt: getDNT(),
-        description: getPageDescription(),
+        description: getPageDescription(bidderRequest),
         tmax: bidderRequest.timeout || 400,
         userConsent: JSON.stringify({
           // case of undefined, stringify will remove param
@@ -395,14 +395,9 @@ function createNewVideoBid(response, bidRequest) {
 /**
  * get page description
  */
-function getPageDescription() {
-  if (document.querySelector('meta[name="description"]')) {
-    return document
-      .querySelector('meta[name="description"]')
-      .getAttribute('content') || ''; // Value of the description metadata from the publisher's page.
-  } else {
-    return '';
-  }
+function getPageDescription(bidderRequest) {
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+  return doc ? getMeta(doc, { name: 'description' }) : ''; // Value of the description metadata from the publisher's page.
 }
 
 /**
@@ -581,7 +576,7 @@ function openRtbSite(bidRequest, bidderRequest) {
     result.ref = bidderRequest.refererInfo.ref;
   }
 
-  const keywords = document.getElementsByTagName('meta')['keywords'];
+  const keywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.getElementsByTagName('meta')['keywords'];
   if (keywords && keywords.content) {
     result.keywords = keywords.content;
   }

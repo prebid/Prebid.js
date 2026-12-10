@@ -264,6 +264,40 @@ describe('YieldmoAdapter', function () {
         }
       });
 
+      describe('page meta tags', function () {
+        let metas;
+        beforeEach(function () {
+          metas = [['description', 'page description'], ['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+            const meta = document.createElement('meta');
+            meta.name = name;
+            meta.content = content;
+            document.head.appendChild(meta);
+            return meta;
+          });
+        });
+        afterEach(function () {
+          metas.forEach(meta => meta.remove());
+          config.resetConfig();
+        });
+
+        it('should send the description and (video) keywords meta tags, reading the document through getPageDocument with its own activity params', function () {
+          const spy = sinon.spy(pageDetail, 'getPageDocument');
+          try {
+            expect(buildAndGetData([mockBannerBid()]).description).to.equal('page description');
+            expect(buildAndGetData([mockVideoBid()]).site.keywords).to.equal('kw-one,kw-two');
+            spy.getCalls().forEach(call => expect(call.args[0]).to.include({ componentType: 'bidder', componentName: 'yieldmo' }));
+          } finally {
+            spy.restore();
+          }
+        });
+
+        it('should send neither when transmitPageDetail is denied', function () {
+          config.setConfig({ pageDetail: { reduce: true } });
+          expect(buildAndGetData([mockBannerBid()]).description).to.equal('');
+          expect(buildAndGetData([mockVideoBid()]).site).to.not.have.property('keywords');
+        });
+      });
+
       it('should add additional information to data parameter of request', function () {
         const data = buildAndGetData([mockBannerBid()]);
         expect(data.hasOwnProperty('page_url')).to.be.true;

@@ -153,6 +153,16 @@ describe('eightpodBidAdapter', function () {
       const result = getPageKeywords();
       expect(result).to.equal('');
     });
+
+    it('should return an empty string when transmitPageDetail is denied', function() {
+      const fakeTopWindow = { document: { querySelector: () => ({ content: 'keyword1,keyword2' }) } };
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        expect(getPageKeywords({ top: fakeTopWindow })).to.equal('');
+      } finally {
+        config.resetConfig();
+      }
+    });
   });
 
   describe('parseUserAgent function', function() {
