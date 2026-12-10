@@ -32,16 +32,20 @@ export function delay(delayMs = 0): Promise<void> {
  * This is not a real time guarantee. Nothing in JS preempts a running task, so a single long task
  * still pushes the continuation past `delayMs`; what this bounds is the wait by the longest blocking
  * task rather than by the whole backlog of ready work.
+ *
+ * It also never resolves later than `delay(delayMs)` would: some `postTask` implementations (seen in
+ * Firefox) can run a delayed task only after a longer timer that is already pending.
  */
 export function urgentDelay(delayMs = 0): Promise<void> {
   const scheduler = (window as any).scheduler;
   if (typeof scheduler?.postTask === 'function') {
     try {
-      return PbPromise.resolve(
+      const task = PbPromise.resolve(
         scheduler.postTask(() => {}, { priority: 'user-blocking', delay: delayMs })
         // a task can only be aborted through a signal, which is not used here; resolve regardless so
         // that callers racing against this never stall on a rejection
-      ).catch(() => {}) as Promise<void>;
+      ).catch(() => {});
+      return PbPromise.race([task, delay(delayMs)]) as Promise<void>;
     } catch (e) {
       // options rejected by this implementation of postTask; fall back to a timer
     }

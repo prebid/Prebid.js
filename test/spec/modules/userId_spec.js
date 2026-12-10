@@ -2713,10 +2713,10 @@ describe('User ID', function () {
             }
           });
 
-          startAuctionHook(auctionSpy, { adUnits });
+          startAuctionHook(auctionSpy, { adUnits }, { getIds: () => new Promise(() => {}) });
           await clearStack();
 
-          sinon.assert.calledWith(postTask, sinon.match.func, { priority: 'user-blocking', delay: 33 });
+          sinon.assert.calledWith(postTask, sinon.match.func, sinon.match({ priority: 'user-blocking', delay: 33 }));
           sinon.assert.notCalled(auctionSpy);
         } finally {
           if (scheduler == null) {
