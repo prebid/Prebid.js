@@ -2687,7 +2687,7 @@ describe('adapterManager tests', function () {
         const home = getHomePage(getRefererInfo().page);
         expect(req.refererInfo).to.not.equal(getRefererInfo());
         expect(req.refererInfo).to.include({ page: home, ref: null });
-        ['topmostLocation', 'location', 'canonicalUrl'].forEach(field => {
+        ['topmostLocation', 'location', 'canonicalUrl', 'frameLocation'].forEach(field => {
           expect([null, home]).to.include(req.refererInfo[field]);
         });
         req.refererInfo.stack.concat(req.refererInfo.legacy.stack).forEach(url => {

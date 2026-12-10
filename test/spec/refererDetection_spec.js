@@ -401,6 +401,21 @@ describe('Referer detection', () => {
       });
     });
   });
+
+  describe('frameLocation', () => {
+    Object.entries({
+      'on the top window': [['https://example.com/some/page'], 'https://example.com/some/page'],
+      'in a friendly iframe': [['https://example.com/some/page', 'https://example.com/other/page'], 'https://example.com/other/page'],
+      'in a cross-origin iframe': [['https://example.com/some/page', 'https://safe.frame/ad?x=1'], 'https://safe.frame/ad?x=1'],
+    }).forEach(([t, [urls, frameLocation]]) => {
+      it(`should be the own window's location, regardless of pageUrl, ${t}`, () => {
+        config.setConfig({ pageUrl: 'https://configured.example/page' });
+        const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
+        expect(result.page).to.equal('https://configured.example/page');
+        expect(result.frameLocation).to.equal(frameLocation);
+      });
+    });
+  });
 });
 
 describe('ensureProtocol', () => {

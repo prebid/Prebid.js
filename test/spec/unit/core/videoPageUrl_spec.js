@@ -85,6 +85,7 @@ describe('videoPageUrl', () => {
       page: 'https://example.com/canonical-story?id=1',
       domain: 'example.com',
       ref: 'https://search.example/?q=story',
+      frameLocation: 'https://frame.example/ad?slot=1',
       pageUrlReduced: false,
       legacy: {
         reachedTop: true,
@@ -110,6 +111,7 @@ describe('videoPageUrl', () => {
         page: home,
         domain: 'example.com',
         ref: null,
+        frameLocation: home,
         pageUrlReduced: true,
         legacy: {
           reachedTop: true,
@@ -124,9 +126,10 @@ describe('videoPageUrl', () => {
     });
 
     it('keeps unavailable URLs as null', () => {
-      const reduced = reduceRefererInfo({ ...refererInfo, location: null, canonicalUrl: null });
+      const reduced = reduceRefererInfo({ ...refererInfo, location: null, canonicalUrl: null, frameLocation: null });
       expect(reduced.location).to.be.null;
       expect(reduced.canonicalUrl).to.be.null;
+      expect(reduced.frameLocation).to.be.null;
     });
   });
 

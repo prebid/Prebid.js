@@ -239,6 +239,11 @@ export function detectReferer(win) {
       page = `${page}${location.substring(location.indexOf('?'))}`;
     }
 
+    let frameLocation: string;
+    try {
+      frameLocation = win.location.href;
+    } catch (e) {}
+
     return {
       /**
        * True if the top window is accessible.
@@ -277,6 +282,12 @@ export function detectReferer(win) {
        * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions)
        */
       ref: ref || null,
+      /**
+       * the location of the window Prebid runs in (`window.location.href`): its own iframe's URL when it runs in one,
+       * as distinct from `page`. Use `page` for the page URL; this is only for adapters that need the frame's own URL.
+       * It does not reflect the `pageUrl` setting.
+       */
+      frameLocation: frameLocation || null,
       /**
        * true when the publisher limited the page URL for this request (see the `videoPageUrl` setting):
        * the URLs in this object have been replaced with the site's home page and the referrers removed.
