@@ -135,7 +135,8 @@ describe('pageDetail with the Video Module', () => {
       adUnits: [{
         code: 'video',
         transactionId: 'video',
-        mediaTypes: { video: { context: 'instream', playerSize: [640, 480] } },
+        // banner too: without the VIDEO feature, PBS sends nothing for a video-only unit
+        mediaTypes: { video: { context: 'instream', playerSize: [640, 480] }, banner: { sizes: [[300, 250]] } },
         video: { divId },
         bids: [{ bidder: 'vpuClient', params: {} }, { bidder: 'vpuServer', params: {} }]
       }]

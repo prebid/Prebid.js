@@ -1934,7 +1934,8 @@ describe('jwplayerRtdProvider', function() {
       });
 
       function sendToPbs() {
-        const units = [adUnit('video', VIDEO, ['jwServer'])];
+        // banner too: without the VIDEO feature, PBS sends nothing for a video-only unit
+        const units = [adUnit('video', { ...VIDEO, banner: { sizes: [[300, 250]] } }, ['jwServer'])];
         // a bidder-level ortb2Imp override, sent to PBS as imp.ext.prebid.imp.<bidder>
         units[0].bids[0].ortb2Imp = { ext: { data: { jwTargeting: { mediaID: 'bidder-level' } } } };
         const ortb2Fragments = fragments();
