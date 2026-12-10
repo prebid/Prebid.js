@@ -400,6 +400,24 @@ describe('Advergic adapter', () => {
       expect(request.data.regs.ext.gdpr).to.equal(0);
     });
 
+    it('should drop the GDPR "no" that Prebid assumed when the CMP did not answer', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.ortb2 = { ...bidderRequest.ortb2, regs: { ext: { gdpr: 0 } } };
+      bidderRequest.gdprConsent = { gdprApplies: false, vendorData: undefined };
+
+      expect(buildRequest(BASE_BID, bidderRequest).data.regs.ext).to.not.have.property('gdpr');
+
+      const [sync] = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, [], bidderRequest.gdprConsent);
+      expect(new URL(sync.url).searchParams.has('gdpr')).to.equal(false);
+    });
+
+    it('should keep a GDPR "no" that came from the CMP', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.gdprConsent = { gdprApplies: false, vendorData: { gdprApplies: false } };
+
+      expect(buildRequest(BASE_BID, bidderRequest).data.regs.ext.gdpr).to.equal(0);
+    });
+
     describe('GDPR consent read from the CMP', () => {
       const answer = (tcData, success = true) => sinon.spy((command, version, callback) => callback(tcData, success));
       const loaded = { eventStatus: 'tcloaded', gdprApplies: true, tcString: 'CMP-STRING', addtlConsent: '1~vendor' };

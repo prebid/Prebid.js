@@ -24,6 +24,7 @@ type TcfConsent = {
   gdprApplies?: boolean;
   consentString?: string;
   addtlConsent?: string;
+  vendorData?: { gdprApplies?: boolean };
 };
 // Latest answer from the page's TCF CMP. Only used when Prebid supplies no GDPR consent.
 let cmpConsent: TcfConsent | undefined;
@@ -267,6 +268,14 @@ function getCmpConsent(): TcfConsent | undefined {
   subscribeToCmp();
   return cmpConsent;
 }
+/**
+ * Whether Prebid filled in `gdprApplies: false` itself because the CMP gave no answer.
+ * consentManagementTcf always sets `vendorData`, to what the CMP actually returned.
+ */
+function isAssumedNoGdpr(consent: TcfConsent): boolean {
+  return consent.gdprApplies === false && 'vendorData' in consent &&
+    typeof consent.vendorData?.gdprApplies !== 'boolean';
+}
 /** Forget the CMP subscription. For tests. */
 export function resetCmpConsent(): void {
   cmpConsent = undefined;
@@ -491,8 +500,13 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
 
     // Add GDPR consent without discarding other publisher-provided user.ext fields.
     if (gdprConsent) {
-      // Leave the flag alone when the CMP did not say: unknown is not "no".
-      if (typeof gdprConsent.gdprApplies === 'boolean') {
+      // Send the flag only when something actually said so: unknown is not "no".
+      if (isAssumedNoGdpr(gdprConsent)) {
+        // Prebid also copies its assumed value into ortb2.
+        if (ortbRequest.regs.ext.gdpr === 0) {
+          delete ortbRequest.regs.ext.gdpr;
+        }
+      } else if (typeof gdprConsent.gdprApplies === 'boolean') {
         ortbRequest.regs.ext.gdpr = gdprConsent.gdprApplies ? 1 : 0;
       }
       if (gdprConsent.consentString) {
@@ -659,7 +673,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     // Build query parameters for consent
     const queryParams: string[] = [];
     if (gdprConsent) {
-      if (typeof gdprConsent.gdprApplies === 'boolean') {
+      if (typeof gdprConsent.gdprApplies === 'boolean' && !isAssumedNoGdpr(gdprConsent)) {
         queryParams.push(`gdpr=${gdprConsent.gdprApplies ? 1 : 0}`);
       }
       if (gdprConsent.consentString) {
