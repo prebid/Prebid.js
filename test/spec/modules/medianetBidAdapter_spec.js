@@ -1849,24 +1849,21 @@ describe('Media.net bid adapter', function () {
       expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD_WITH_USERIDASEIDS);
     });
 
-    describe('build requests: when page meta-data is available', () => {
-      beforeEach(() => {
-        spec.clearPageMeta();
+    describe('build requests: canonical URL', () => {
+      it('should pass the canonical URL from refererInfo', () => {
+        const auctionData = deepClone(VALID_AUCTIONDATA);
+        auctionData.refererInfo.canonicalUrl = 'http://localhost:9999/canonical-test';
+        const bidReq = spec.buildRequests(VALID_BID_REQUEST, auctionData);
+        expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD_PAGE_META);
       });
 
-      it('should pass canonical, twitter and fb parameters if available', () => {
+      it('should not read the canonical link from the page when refererInfo has none (e.g. redacted)', () => {
         const documentStub = sandbox.stub(utils.getWindowTop().document, 'querySelector');
         documentStub.withArgs('link[rel="canonical"]').returns({
           href: 'http://localhost:9999/canonical-test'
         });
-        documentStub.withArgs('meta[property="og:url"]').returns({
-          content: 'http://localhost:9999/fb-test'
-        });
-        documentStub.withArgs('meta[name="twitter:url"]').returns({
-          content: 'http://localhost:9999/twitter-test'
-        });
         const bidReq = spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA);
-        expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD_PAGE_META);
+        expect(JSON.parse(bidReq.data).site).to.not.have.property('canonical_url');
       });
     });
   });

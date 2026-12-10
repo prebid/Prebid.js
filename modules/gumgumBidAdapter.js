@@ -8,6 +8,9 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getPageMeta } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -33,7 +36,7 @@ const invalidRequestIds = {};
 let pageViewId = null;
 
 // TODO: potential 0 values for browserParams sent to ad server
-function _getBrowserParams(topWindowUrl, mosttopLocation) {
+function _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest) {
   const paramRegex = paramName => new RegExp(`[?#&](${paramName}=(.*?))($|&)`, 'i');
 
   let browserParams;
@@ -52,12 +55,7 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
   }
 
   function getOgURL () {
-    let ogURL;
-    const ogURLSelector = "meta[property='og:url']";
-    const head = document && document.getElementsByTagName('head')[0];
-    const ogURLElement = head.querySelector(ogURLSelector);
-    ogURL = ogURLElement ? ogURLElement.content : null;
-    return ogURL;
+    return getPageMeta(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), ['og:url']) || null;
   }
 
   function stripGGParams (url) {
@@ -629,7 +627,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     data.tId = tId;
     Object.assign(
       data,
-      _getBrowserParams(topWindowUrl, mosttopLocation),
+      _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest),
       _getDeviceData(bidderRequest?.ortb2),
     );
 

@@ -17,6 +17,9 @@ import { Renderer } from '../src/Renderer.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getPageTargetingMap, getSlotTargetingMap } from '../src/utils/gptTargeting.js';
+import { getPageMeta } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'relaido';
 const BIDDER_DOMAIN = 'api.relaido.jp';
@@ -106,7 +109,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     });
   }
 
-  const canonicalUrl = getCanonicalUrl(bidderRequest.refererInfo?.canonicalUrl, isOgUrlOption);
+  const canonicalUrl = getCanonicalUrl(bidderRequest, isOgUrlOption);
 
   const data = JSON.stringify({
     version: ADAPTER_VERSION,
@@ -293,19 +296,15 @@ function getUuid() {
   return newId;
 }
 
-function getOgUrl() {
-  try {
-    const ogURLElement = getWindowTop().document.querySelector('meta[property="og:url"]');
-    return ogURLElement ? ogURLElement.content : null;
-  } catch (e) {
-    const ogURLElement = document.querySelector('meta[property="og:url"]');
-    return ogURLElement ? ogURLElement.content : null;
-  }
+function getOgUrl(bidderRequest) {
+  const params = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  return getPageMeta(params, ['og:url'], getWindowTop(), { fallbackWin: window }) || null;
 }
 
-function getCanonicalUrl(canonicalUrl, isOgUrlOption) {
+function getCanonicalUrl(bidderRequest, isOgUrlOption) {
+  const canonicalUrl = bidderRequest.refererInfo?.canonicalUrl;
   if (!canonicalUrl) {
-    return (isOgUrlOption) ? getOgUrl() : null;
+    return (isOgUrlOption) ? getOgUrl(bidderRequest) : null;
   }
   return canonicalUrl;
 }
