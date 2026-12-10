@@ -1,7 +1,7 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
-import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { getDocumentTitle, getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 export const BIDDER_CODE = 'bliink';
@@ -80,8 +80,8 @@ export function getMetaList(name) {
   ];
 }
 
-export function getOneMetaValue(query) {
-  const metaEl = document.querySelector(query);
+export function getOneMetaValue(query, doc = document) {
+  const metaEl = doc.querySelector(query);
 
   if (metaEl && metaEl.content) {
     return metaEl.content;
@@ -90,11 +90,17 @@ export function getOneMetaValue(query) {
   return null;
 }
 
-export function getMetaValue(name) {
+/**
+ * @param {string} name
+ * @param {Document|null} doc the document from getPageDocument; '' when null
+ * @returns {string}
+ */
+export function getMetaValue(name, doc) {
+  if (!doc) return '';
   const metaList = getMetaList(name);
   for (let i = 0; i < metaList.length; i++) {
     const meta = metaList[i];
-    const metaValue = getOneMetaValue(`meta[${meta.key}=${meta.value}]`);
+    const metaValue = getOneMetaValue(`meta[${meta.key}=${meta.value}]`, doc);
     if (metaValue) {
       return metaValue;
     }
@@ -102,8 +108,8 @@ export function getMetaValue(name) {
   return '';
 }
 
-export function getKeywords() {
-  const metaKeywords = getMetaValue(META_KEYWORDS);
+export function getKeywords(doc) {
+  const metaKeywords = getMetaValue(META_KEYWORDS, doc);
   if (metaKeywords) {
     const keywords = [
       ...metaKeywords.split(','),
@@ -205,12 +211,14 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
     return request;
   });
 
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  const pageDoc = getPageDocument(pageDetailParams);
   const request = {
     tags,
-    pageTitle: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), getWindowSelf()),
+    pageTitle: getDocumentTitle(pageDetailParams, getWindowSelf()),
     pageUrl: deepAccess(bidderRequest, 'refererInfo.page').replace(/\?.*$/, ''),
-    pageDescription: getMetaValue(META_DESCRIPTION),
-    keywords: getKeywords().join(','),
+    pageDescription: getMetaValue(META_DESCRIPTION, pageDoc),
+    keywords: getKeywords(pageDoc).join(','),
     ect: getEffectiveConnectionType(),
   };
 
