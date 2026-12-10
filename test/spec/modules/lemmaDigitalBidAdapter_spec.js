@@ -232,10 +232,15 @@ describe('lemmaDigitalBidAdapter', function () {
       });
 
       Object.entries({
-        'the frame URL': [{
+        'the page, not the frame URL,': [{
           page: 'https://video-publisher.example/watch/123?ep=4',
           frameLocation: 'https://frame.example/player/1?ep=4'
-        }, 'https://frame.example/player/1?ep=4', 'frame.example']
+        }, 'https://video-publisher.example/watch/123?ep=4', 'video-publisher.example'],
+        'the topmost location when there is no page': [{
+          page: null,
+          topmostLocation: 'https://video-publisher.example/watch/123',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        }, 'https://video-publisher.example/watch/123', 'video-publisher.example']
       }).forEach(([t, [refererInfo, page, domain]]) => {
         it(`Request site.page and site.domain come from ${t} in bidderRequest.refererInfo`, function () {
           const request = spec.buildRequests(bidRequests, { refererInfo });

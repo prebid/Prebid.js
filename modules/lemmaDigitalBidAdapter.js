@@ -148,7 +148,7 @@ export var spec = {
    */
   _setRefURL: (refererInfo) => {
     var conf = {};
-    conf.pageURL = (refererInfo && refererInfo.referer) ? refererInfo.referer : (refererInfo?.frameLocation || '');
+    conf.pageURL = (refererInfo && refererInfo.referer) ? refererInfo.referer : (refererInfo?.page || refererInfo?.topmostLocation || '');
     if (refererInfo && refererInfo.referer) {
       conf.refURL = refererInfo.referer;
     } else {

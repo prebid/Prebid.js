@@ -321,7 +321,7 @@ function getEnvParams(bidderRequest) {
 
   // TODO: all of this is already in first party data
   envParams.domain = window.location.hostname;
-  envParams.page = (bidderRequest?.refererInfo?.frameLocation || '').split(/[?#]/)[0];
+  envParams.page = (bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '').split(/[?#]/)[0];
   envParams.lang = navigator.language.indexOf('-') > -1
     ? navigator.language.split('-')[0]
     : navigator.language;

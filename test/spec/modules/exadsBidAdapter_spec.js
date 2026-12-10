@@ -196,10 +196,15 @@ describe('exadsBidAdapterTest', function () {
     });
 
     Object.entries({
-      'the frame URL from bidderRequest.refererInfo': [{
-        page: 'https://video-publisher.example/watch/123?ep=4',
+      'the page from bidderRequest.refererInfo, not the frame URL, without query or hash': [{
+        page: 'https://video-publisher.example/watch/123?ep=4#t=10',
         frameLocation: 'https://frame.example/player/1?ep=4#t=10'
-      }, 'https://frame.example/player/1']
+      }, 'https://video-publisher.example/watch/123'],
+      'the topmost location when there is no page': [{
+        page: null,
+        topmostLocation: 'https://video-publisher.example/watch/123?ep=4',
+        frameLocation: 'https://frame.example/player/1?ep=4#t=10'
+      }, 'https://video-publisher.example/watch/123']
     }).forEach(([t, [refererInfo, expected]]) => {
       it(`should set site.page to ${t}`, function () {
         const requests = spec.buildRequests(bidRequests, { refererInfo });
