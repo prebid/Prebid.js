@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec, storage, sfPostMessage, iframePostMessage } from 'modules/mantisBidAdapter.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 
 describe('MantisAdapter', function () {
   const sandbox = sinon.createSandbox();
@@ -192,6 +193,34 @@ describe('MantisAdapter', function () {
       delete window.context.canonicalUrl;
 
       window.context = oldContext;
+    });
+  });
+
+  describe('page title', function () {
+    const bidRequests = [{ bidder: 'mantis', params: { property: '10433394', zone: 'zone' }, sizes: [[300, 250]], bidId: 'b1' }];
+
+    beforeEach(function () {
+      window.mantis_link = true;
+      sandbox.stub(utils, 'getWindowTop').returns({
+        document: { title: 'Mantis Title', referrer: 'https://ref.example/', location: { href: 'https://page.example/' } }
+      });
+    });
+
+    afterEach(function () {
+      delete window.mantis_link;
+      config.resetConfig();
+    });
+
+    it('sends the top window title when transmitPageDetail is allowed', function () {
+      const request = spec.buildRequests(bidRequests, { bidderCode: 'mantis' });
+      expect(request.url).to.include('title=Mantis%20Title');
+    });
+
+    it('sends an empty title when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const request = spec.buildRequests(bidRequests, { bidderCode: 'mantis' });
+      expect(request.url).not.to.include('Mantis');
+      expect(request.url).to.include('url=https%3A%2F%2Fpage.example%2F');
     });
   });
 

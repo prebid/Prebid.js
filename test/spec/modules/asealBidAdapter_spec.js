@@ -176,6 +176,13 @@ describe('asealBidAdapter', () => {
         webSessionId: TEST_WEB_SESSION_ID,
       });
     });
+
+    it('should send an empty dt when transmitPageDetail is denied', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {})[0];
+      expect(request.data.payload.meta.dt).to.equal('');
+      expect(request.data.payload.meta.dl).to.equal(w.location.href);
+    });
   });
 
   describe('interpretResponse', () => {

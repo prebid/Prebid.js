@@ -3,6 +3,9 @@ import { isPlainObject, getWindowTop, getParentWindow } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -196,7 +199,7 @@ function getFloorPrice(bid, currency) {
  * making request data be used commonly banner and native
  * @see https://docs.prebid.org/dev-docs/bidder-adaptor.html#location-and-referrers
  */
-function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
+function makeCommonRequestData(bid, geparameter, refererInfo, sua, bidderCode) {
   const gpid = utils.deepAccess(bid, 'ortb2Imp.ext.gpid');
   const schain = utils.deepAccess(bid, 'ortb2.source.ext.schain');
   const currency = bid.params.hasOwnProperty('currency') ? bid.params.currency : DEFAULT_CURRENCY;
@@ -221,7 +224,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
     ...(floorPrice !== undefined && floorPrice !== null ? { fl_pr: floorPrice } : {}),
   };
 
-  const pageTitle = document.title;
+  const pageTitle = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE));
   if (pageTitle) {
     data.title = encodeURIComponentIncludeSingleQuotation(pageTitle);
   }
@@ -319,8 +322,8 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
 /**
  * making request data for banner
  */
-function makeBannerRequestData(bid, geparameter, refererInfo, sua) {
-  const data = makeCommonRequestData(bid, geparameter, refererInfo, sua);
+function makeBannerRequestData(bid, geparameter, refererInfo, sua, bidderCode) {
+  const data = makeCommonRequestData(bid, geparameter, refererInfo, sua, bidderCode);
 
   // this query is not used in nad endpoint but used in ad_call endpoint
   if (hasParamsNotBlankString(geparameter, GEPARAMS_KEY.BUNDLE)) {
@@ -432,7 +435,7 @@ export const spec = {
       serverRequests.push({
         method: 'GET',
         url: BANNER_ENDPOINT,
-        data: makeBannerRequestData(bid, geparameter, bidderRequest?.refererInfo, sua),
+        data: makeBannerRequestData(bid, geparameter, bidderRequest?.refererInfo, sua, bidderRequest?.bidderCode),
         bid: bid,
       });
     });
