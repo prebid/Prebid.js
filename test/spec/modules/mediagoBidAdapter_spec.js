@@ -614,6 +614,13 @@ describe('mediago Bid Adapter Tests', function () {
         expect(getPageDescription(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top OG Desc');
       });
 
+      it('should return an empty description, not og:description, when the description tag is present but empty', function() {
+        const querySelector = sandbox.stub();
+        querySelector.withArgs('meta[name="description"]').returns({ content: '' });
+        querySelector.withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' });
+        expect(getPageDescription(pageDetailParams(), { top: { document: { querySelector } } })).to.equal('');
+      });
+
       it('should fallback to current document on top access exception', function() {
         sandbox.stub(document, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'Current Desc' });
         const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
