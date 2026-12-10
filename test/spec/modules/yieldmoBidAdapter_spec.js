@@ -253,8 +253,13 @@ describe('YieldmoAdapter', function () {
         expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: null } })).pr).to.equal('');
       });
 
-      it('should not send the page title', function () {
-        expect(buildAndGetData([mockBannerBid()])).to.not.have.property('title');
+      it('should send the page title from getDocumentTitle', function () {
+        const stub = sinon.stub(utils, 'getDocumentTitle').returns('page title');
+        try {
+          expect(buildAndGetData([mockBannerBid()]).title).to.equal('page title');
+        } finally {
+          stub.restore();
+        }
       });
 
       it('should add additional information to data parameter of request', function () {
@@ -264,6 +269,7 @@ describe('YieldmoAdapter', function () {
         expect(data.hasOwnProperty('pr')).to.be.true;
         expect(data.dnt).to.be.false;
         expect(data.hasOwnProperty('description')).to.be.true;
+        expect(data.hasOwnProperty('title')).to.be.true;
         expect(data.hasOwnProperty('h')).to.be.true;
         expect(data.hasOwnProperty('w')).to.be.true;
         expect(data.hasOwnProperty('pubcid')).to.be.true;

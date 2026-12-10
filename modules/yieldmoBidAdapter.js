@@ -1,6 +1,7 @@
 import {
   deepAccess,
   deepSetValue,
+  getDocumentTitle,
   getWinDimensions,
   getWindowTop,
   isArray,
@@ -47,7 +48,7 @@ const OPENRTB_VIDEO_BIDPARAMS = ['mimes', 'startdelay', 'placement', 'plcmt', 's
 const OPENRTB_VIDEO_SITEPARAMS = ['name', 'domain', 'cat', 'keywords'];
 const VAST_TIMEOUT = 15000;
 const MAX_BANNER_REQUEST_URL_LENGTH = 8000;
-const BANNER_REQUEST_PROPERTIES_TO_REDUCE = ['description', 'pr', 'page_url'];
+const BANNER_REQUEST_PROPERTIES_TO_REDUCE = ['description', 'title', 'pr', 'page_url'];
 
 export const spec = {
   code: BIDDER_CODE,
@@ -111,6 +112,7 @@ export const spec = {
       }
       if (canAccessTopWindow()) {
         serverRequest.pr = bidderRequest?.refererInfo?.ref || '';
+        serverRequest.title = getDocumentTitle(getWindowTop());
         serverRequest.w = getWinDimensions().innerWidth;
         serverRequest.h = getWinDimensions().innerHeight;
       }
