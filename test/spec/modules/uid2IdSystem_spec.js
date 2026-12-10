@@ -334,6 +334,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(refreshedToken);
               expectModuleStorageToContain(initialToken, refreshedToken);
             } else {
               expectModuleStorageEmptyOrMissing();
@@ -493,6 +494,7 @@ describe(`UID2 module`, function () {
 
                 await runAuction();
                 if (apiSucceeds) {
+                  await waitForStoredToken(clientSideGeneratedToken);
                   expectModuleStorageToContain(undefined, clientSideGeneratedToken, scenario.identity);
                 } else {
                   expectModuleStorageEmptyOrMissing();
@@ -677,6 +679,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(clientSideGeneratedToken);
               expectModuleStorageToContain(undefined, clientSideGeneratedToken, { email: testCase.normalizedEmail });
             } else {
               expectModuleStorageEmptyOrMissing();
