@@ -91,7 +91,7 @@ export const spec = {
         }
         mts['title'] = [(document.getElementsByTagName('title')[0] || []).innerHTML];
         mts['base'] = [(document.getElementsByTagName('base')[0] || {}).href];
-        mts['referer'] = [document.location.href];
+        mts['referer'] = [bidderRequest?.refererInfo?.frameLocation || ''];
         mts['ortb2'] = (bidderRequest.ortb2 || {});
       } catch (e) {
         mts.error = e;

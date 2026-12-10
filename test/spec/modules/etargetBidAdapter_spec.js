@@ -27,6 +27,36 @@ describe('etarget adapter', function () {
       assert.lengthOf(parsedUrl.items, 7);
     });
 
+    Object.entries({
+      'the frame URL from bidderRequest.refererInfo': [{
+        page: 'https://video-publisher.example/watch/123?ep=4',
+        frameLocation: 'https://frame.example/player/1?ep=4'
+      }, 'https://frame.example/player/1?ep=4']
+    }).forEach(([t, [refererInfo, expected]]) => {
+      it(`should send ${t} in metaData`, function () {
+        const request = spec.buildRequests([bids[0]], { refererInfo });
+        assert.deepEqual(request.data.metaData.referer, [expected]);
+      });
+    });
+
+    describe('page meta tags', function () {
+      let meta;
+      beforeEach(function () {
+        meta = document.createElement('meta');
+        meta.setAttribute('property', 'og:url');
+        meta.content = 'https://video-publisher.example/watch/123?ep=4';
+        document.head.appendChild(meta);
+      });
+      afterEach(function () {
+        meta.remove();
+      });
+
+      it('should send them by default', function () {
+        const request = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } });
+        assert.deepEqual(request.data.metaData['og:url'], ['https://video-publisher.example/watch/123?ep=4']);
+      });
+    });
+
     it('should be an object', function () {
       const request = spec.buildRequests(bids);
       assert.isNotNull(request.metaData);
