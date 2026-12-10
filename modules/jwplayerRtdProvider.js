@@ -110,9 +110,13 @@ export function makeBidRequestsHook(next, bidderRequests) {
       if (bid.rtd != null) bid.rtd = removeTargeting(bid.rtd);
       if (bid.ortb2Imp != null) bid.ortb2Imp = removeMediaIdFromOrtb2Imp(bid.ortb2Imp);
     });
-    // a Prebid Server request's own copy of the ad units, whose `ortb2Imp` goes into its imps
+    // a Prebid Server request's own copy of the ad units: their `ortb2Imp` goes into its imps, and their bids'
+    // `ortb2Imp` into the bidder-level imp overrides (`imp.ext.prebid.imp.<bidder>`)
     (bidderRequest.adUnitsS2SCopy || []).forEach(adUnit => {
       if (adUnit.ortb2Imp != null) adUnit.ortb2Imp = removeMediaIdFromOrtb2Imp(adUnit.ortb2Imp);
+      (adUnit.bids || []).forEach(bid => {
+        if (bid.ortb2Imp != null) bid.ortb2Imp = removeMediaIdFromOrtb2Imp(bid.ortb2Imp);
+      });
     });
   });
   next(bidderRequests);

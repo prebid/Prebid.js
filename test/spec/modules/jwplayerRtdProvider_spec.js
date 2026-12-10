@@ -1934,6 +1934,8 @@ describe('jwplayerRtdProvider', function() {
 
       it('removes the media ids from the PBS ad units and the FPD sent to PBS', function () {
         const units = [adUnit('video', VIDEO, ['jwServer'])];
+        // a bidder-level ortb2Imp override, sent to PBS as imp.ext.prebid.imp.<bidder>
+        units[0].bids[0].ortb2Imp = { ext: { data: { jwTargeting: { mediaID: 'bidder-level' } } } };
         const ortb2Fragments = fragments();
         const reqs = Object.values(requests(units, ortb2Fragments));
         const req = reqs.find(r => r.bidderCode === 'jwServer');
@@ -1942,6 +1944,8 @@ describe('jwplayerRtdProvider', function() {
         const sent = adapterManager.bidderRegistry.mockS2S.callBids.args[0][0];
         expect(sent.ortb2Fragments.global.site.ext.data.jwTargeting).to.eql({ playerID: 'x' });
         expect(sent.ad_units[0].ortb2Imp.ext.data.jwTargeting).to.eql({ playerDivId: 'p' });
+        expect(sent.ad_units[0].bids[0].ortb2Imp.ext.data.jwTargeting).to.eql({});
+        expect(units[0].bids[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('bidder-level');
         expect(ortb2Fragments.global.site.ext.data.jwTargeting.mediaID).to.equal('abc');
         expect(units[0].ortb2Imp.ext.data.jwTargeting.mediaID).to.equal('abc');
       });
