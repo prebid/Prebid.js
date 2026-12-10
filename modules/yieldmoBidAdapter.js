@@ -1,6 +1,7 @@
 import {
   deepAccess,
   deepSetValue,
+  getDocumentTitle,
   getWinDimensions,
   getWindowTop,
   isArray,
@@ -45,7 +46,6 @@ const OUTSTREAM_VIDEO_PLAYER_URL = 'https://prebid-outstream.yieldmo.com/bundle.
 const OPENRTB_VIDEO_BIDPARAMS = ['mimes', 'startdelay', 'placement', 'plcmt', 'skipafter', 'protocols', 'api',
   'playbackmethod', 'maxduration', 'minduration', 'pos', 'skip', 'skippable'];
 const OPENRTB_VIDEO_SITEPARAMS = ['name', 'domain', 'cat', 'keywords'];
-const LOCAL_WINDOW = getWindowTop();
 const VAST_TIMEOUT = 15000;
 const MAX_BANNER_REQUEST_URL_LENGTH = 8000;
 const BANNER_REQUEST_PROPERTIES_TO_REDUCE = ['description', 'title', 'pr', 'page_url'];
@@ -111,8 +111,8 @@ export const spec = {
         serverRequest.gpc = gpc;
       }
       if (canAccessTopWindow()) {
-        serverRequest.pr = (LOCAL_WINDOW.document && LOCAL_WINDOW.document.referrer) || '';
-        serverRequest.title = LOCAL_WINDOW.document.title || '';
+        serverRequest.pr = bidderRequest?.refererInfo?.ref || '';
+        serverRequest.title = getDocumentTitle(getWindowTop());
         serverRequest.w = getWinDimensions().innerWidth;
         serverRequest.h = getWinDimensions().innerHeight;
       }
@@ -684,7 +684,7 @@ function validateVideoParams(bid) {
     validate('params.placementId', val => !isEmpty(val), paramRequired);
 
     validate('video.playerSize',
-      val => isArrayOfNums(val, 2) || (isArray(val) && val.every(v => isArrayOfNums(v, 2))),
+      val => isArrayOfNums(val, 2) || (isArray(val) && val.length > 0 && val.every(v => isArrayOfNums(v, 2))),
       paramInvalid, 'array of 2 integers, ex: [640,480] or [[640,480]]');
 
     validate('video.mimes', val => isDefined(val), paramRequired);

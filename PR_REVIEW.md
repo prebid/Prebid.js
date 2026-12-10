@@ -66,6 +66,7 @@ Follow steps above for general review process. In addition, please verify the fo
     - Page position must come from bidrequest.mediaTypes.banner.pos or bidrequest.mediaTypes.video.pos
     - Eids object is to be preferred to Userids object in the bid request, as the userid object may be removed in a future version
     - Adapters that need the URL of the frame Prebid runs in, as distinct from the page, must read `bidderRequest.refererInfo.frameLocation`, not `window.location`. For the page URL, use `refererInfo.page`.
+    - Adapters must not read `document.title` directly; use `getDocumentTitle(win)` from `src/utils.js`.
     - Global OpenRTB fields should come from bidrequest.ortb2
         - bcat, badv
     - Impression-specific OpenRTB fields should come from bidrequest.ortb2imp
