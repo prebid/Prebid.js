@@ -1,7 +1,7 @@
 import { logError, parseSizesInput, isArray, getBidIdParameter, getWinDimensions, getScreenOrientation, getWindowTop } from '../src/utils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { getDocumentTitle, getPageMeta } from '../src/activities/pageDetail.js';
+import { getDocumentTitle, getMeta, getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -70,7 +70,7 @@ export const spec = {
       referrer: getReferrerInfo(bidderRequest),
       pageReferrer: bidderRequest?.refererInfo?.ref || '',
       pageTitle: getDocumentTitle(pageDetailParams, topWindow, { ogTitle: true, fallbackWin: window }).slice(0, 300),
-      pageDescription: getPageMeta(pageDetailParams, ['description', 'og:description'], topWindow, { fallbackWin: window }).slice(0, 300),
+      pageDescription: getPageDescription(pageDetailParams, topWindow).slice(0, 300),
       networkBandwidth: getConnectionDownLink(),
       networkQuality: getNetworkQuality(),
       timeToFirstByte: getTimeToFirstByte(window),
@@ -239,6 +239,11 @@ function getReferrerInfo(bidderRequest) {
     ref = bidderRequest.refererInfo.page;
   }
   return ref;
+}
+
+function getPageDescription(params, topWindow) {
+  const doc = getPageDocument(params, topWindow, { fallbackWin: window });
+  return doc ? getMeta(doc, { name: 'description' }, { property: 'og:description' }) : '';
 }
 
 function getConnectionDownLink() {

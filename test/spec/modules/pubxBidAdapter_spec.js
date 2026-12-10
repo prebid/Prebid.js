@@ -139,13 +139,11 @@ describe('pubxAdapter', function () {
     });
 
     it('checks transmitPageDetail for the alias that registers the syncs', function () {
-      const titleStub = sandbox.stub(pageDetail, 'getDocumentTitle').returns('');
-      const metaStub = sandbox.stub(pageDetail, 'getPageMeta').returns('');
+      const docStub = sandbox.stub(pageDetail, 'getPageDocument').returns(null);
       spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true });
       spec.getUserSyncs({ iframeEnabled: true });
-      expect(titleStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
-      expect(metaStub.firstCall.args[0]).to.include({ componentName: 'pubxAlias' });
-      expect(titleStub.secondCall.args[0]).to.include({ componentName: 'pubx' });
+      expect(docStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
+      expect(docStub.secondCall.args[0]).to.include({ componentName: 'pubx' });
     });
 
     it('does not send keywords, description or title when transmitPageDetail is denied', function () {

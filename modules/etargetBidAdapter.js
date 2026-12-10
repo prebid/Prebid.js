@@ -1,10 +1,9 @@
 import { deepClone, deepSetValue, isFn, isPlainObject } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
-import { isActivityAllowed } from '../src/activities/rules.js';
-import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 
 const BIDDER_CODE = 'etarget';
 const GVL_ID = 29;
@@ -76,12 +75,12 @@ export const spec = {
 
     function getMetaData() {
       var mts = {};
-      // page meta tags, title and <base href> (often the page URL) are only collected when this bidder may
-      // transmit page detail; the collection is kept as is because getPageMeta cannot reproduce its matching
-      var pageDetailAllowed = isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+      // page meta tags, title and <base href> (often the page URL): null, and none of them sent, when this bidder may
+      // not transmit page detail
+      var doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
       try {
-        if (pageDetailAllowed) {
-          var hmetas = document.getElementsByTagName('meta');
+        if (doc) {
+          var hmetas = doc.getElementsByTagName('meta');
           var wnames = ['title', 'og:title', 'description', 'og:description', 'og:url', 'base', 'keywords'];
           for (var k in hmetas) {
             if (typeof hmetas[k] === 'object') {
@@ -97,8 +96,8 @@ export const spec = {
               }
             }
           }
-          mts['title'] = [(document.getElementsByTagName('title')[0] || []).innerHTML];
-          mts['base'] = [(document.getElementsByTagName('base')[0] || {}).href];
+          mts['title'] = [(doc.getElementsByTagName('title')[0] || []).innerHTML];
+          mts['base'] = [(doc.getElementsByTagName('base')[0] || {}).href];
         }
         mts['referer'] = [bidderRequest?.refererInfo?.frameLocation || ''];
         mts['ortb2'] = (bidderRequest.ortb2 || {});

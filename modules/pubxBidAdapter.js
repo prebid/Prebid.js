@@ -1,6 +1,6 @@
 import { deepSetValue, deepAccess } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { getDocumentTitle, getPageMeta } from '../src/activities/pageDetail.js';
+import { getMeta, getPageDocument, getTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -64,12 +64,13 @@ export const spec = {
   getUserSyncs: function (syncOptions, serverResponses) {
     // `this` is the (possibly aliased) spec that registers the syncs
     const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE);
-    const kwContents = getPageMeta(pageDetailParams, ['keywords']);
+    const pageDoc = getPageDocument(pageDetailParams);
+    const kwContents = pageDoc ? getMeta(pageDoc, { name: 'keywords' }) : '';
     let kwString;
     let kwEnc = '';
-    let titleContent = getDocumentTitle(pageDetailParams);
+    let titleContent = pageDoc ? getTitle(pageDoc) : '';
     let titleEnc = '';
-    let descContent = getPageMeta(pageDetailParams, ['description']);
+    let descContent = pageDoc ? getMeta(pageDoc, { name: 'description' }) : '';
     let descEnc = '';
     const pageUrl = location.href.replace(/\?.*$/, '');
     const pageEnc = encodeURIComponent(pageUrl);

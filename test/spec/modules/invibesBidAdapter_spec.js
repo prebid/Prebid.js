@@ -239,7 +239,7 @@ describe('invibesBidAdapter:', function () {
 
   describe('buildRequests', function () {
     describe('kw (page keywords, description and title)', function () {
-      let metas;
+      let metas, originalTitle;
       function addMeta(name, content) {
         const el = document.createElement('meta');
         el.setAttribute('name', name);
@@ -249,10 +249,12 @@ describe('invibesBidAdapter:', function () {
       }
       beforeEach(function () {
         metas = [];
-        sandbox.stub(document, 'title').value('Epsilon');
+        originalTitle = document.title;
+        document.title = 'Epsilon';
       });
       afterEach(function () {
         metas.forEach(el => el.remove());
+        document.title = originalTitle;
         config.resetConfig();
       });
 

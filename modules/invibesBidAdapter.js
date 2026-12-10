@@ -1,11 +1,9 @@
 import { getWinDimensions, logInfo, getParentWindow, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
-import { isActivityAllowed } from '../src/activities/rules.js';
-import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -171,7 +169,7 @@ function buildRequest(bidRequests, bidderRequest) {
 
     oi: invibes.optIn,
 
-    kw: getKeywords(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || CONSTANTS.BIDDER_CODE)),
+    kw: getKeywords(getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || CONSTANTS.BIDDER_CODE))),
     purposes: invibes.purposes.toString(),
     li: invibes.legitimateInterests.toString(),
 
@@ -757,8 +755,11 @@ invibes.getCookie = function (name) {
   return storage.getCookie(name);
 };
 
-function getKeywords(params) {
+function getKeywords(doc) {
+  if (!doc) return '';
   const cap = 300;
+  const headTag = doc.getElementsByTagName('head')[0];
+  const metaTag = headTag ? headTag.getElementsByTagName('meta') : [];
 
   function parse(str, cap) {
     let parsedStr = str.replace(/[<>~|\\"`!@#$%^&*()=+?]/g, '');
@@ -779,31 +780,41 @@ function getKeywords(params) {
     return parsedStr;
   }
 
-  function gmeta(metaName, prefix) {
-    let content = '';
-    // getPageMeta cannot express this lookup (<head> only, case-insensitive, partial names), so it is read here,
-    // gated on the same activity
-    if (isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) {
-      const headTag = document.getElementsByTagName('head')[0];
-      const metaTag = headTag ? headTag.getElementsByTagName('meta') : [];
-      for (let i = 0; i < metaTag.length; i++) {
-        const name = metaTag[i].name && metaTag[i].name.toLowerCase();
-        if (name === metaName) {
-          content = metaTag[i].content;
-          break;
-        } else if (name && name.indexOf(metaName) > -1) {
-          content = metaTag[i].content;
-        }
-      }
-    }
-    return parse(prefix + ',' + (content || ''), cap);
+  function gt(cap, prefix) {
+    cap = cap || 300;
+    prefix = prefix || '';
+    const title = doc.title || headTag
+      ? headTag.getElementsByTagName('title')[0]
+        ? headTag.getElementsByTagName('title')[0].innerHTML
+        : ''
+      : '';
+
+    return parse(prefix + ',' + title, cap);
   }
 
-  let kw = gmeta('keywords', '');
+  function gmeta(metaName, cap, prefix) {
+    metaName = metaName || 'keywords';
+    cap = cap || 100;
+    prefix = prefix || '';
+    let fallbackKw = prefix;
+
+    for (let i = 0; i < metaTag.length; i++) {
+      if (metaTag[i].name && metaTag[i].name.toLowerCase() === metaName.toLowerCase()) {
+        const kw = prefix + ',' + metaTag[i].content || '';
+        return parse(kw, cap);
+      } else if (metaTag[i].name && metaTag[i].name.toLowerCase().indexOf(metaName.toLowerCase()) > -1) {
+        fallbackKw = prefix + ',' + metaTag[i].content || '';
+      }
+    }
+
+    return parse(fallbackKw, cap);
+  }
+
+  let kw = gmeta('keywords', cap);
   if (!kw || kw.length < cap - 8) {
-    kw = gmeta('description', kw);
+    kw = gmeta('description', cap, kw);
     if (!kw || kw.length < cap - 8) {
-      kw = parse(kw + ',' + getDocumentTitle(params), cap);
+      kw = gt(cap, kw);
     }
   }
   return kw;
