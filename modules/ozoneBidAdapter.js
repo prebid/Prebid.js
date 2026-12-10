@@ -317,7 +317,7 @@ export const spec = {
     const userExtEids = deepAccess(validBidRequests, '0.userIdAsEids', []);
     mergeDeep(ozoneRequest.site, {
       'publisher': { 'id': htmlParams.publisherId },
-      'page': getRefererInfo().page,
+      'page': bidderRequest?.refererInfo?.page,
       'id': htmlParams.siteId
     });
     ozoneRequest.test = config.getConfig('debug') ? 1 : 0;
