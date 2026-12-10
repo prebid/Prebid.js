@@ -236,7 +236,7 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
   const ortb2 = bidderRequest.ortb2 || {};
   const { page, domain, ref, topmostLocation } = bidderRequest.refererInfo || {};
   const site = {
-    domain: domain || (topmostLocation ? parseUrl(topmostLocation).hostname : ''),
+    domain: domain || (topmostLocation ? parseUrl(topmostLocation, { noDecodeWholeURL: true }).hostname : ''),
     page: page || topmostLocation || '',
     ref: ref || ''
   };

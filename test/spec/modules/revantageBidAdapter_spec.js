@@ -272,6 +272,20 @@ describe('RevantageBidAdapter', function () {
       expect(data.site.ref).to.equal('');
     });
 
+    it('should take the fallback domain from a topmostLocation that is not valid URI encoding', function () {
+      const bidderRequestNoOrtb2 = deepClone(bidderRequest);
+      delete bidderRequestNoOrtb2.ortb2;
+      bidderRequestNoOrtb2.refererInfo = {
+        page: null,
+        domain: null,
+        ref: null,
+        topmostLocation: 'https://video-publisher.example/watch?q=%E9'
+      };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
+      expect(data.site.domain).to.equal('video-publisher.example');
+      expect(data.site.page).to.equal('https://video-publisher.example/watch?q=%E9');
+    });
+
     it('should include supply chain when present in bidderRequest', function () {
       const bidderRequestWithSchain = deepClone(bidderRequest);
       bidderRequestWithSchain.schain = {
