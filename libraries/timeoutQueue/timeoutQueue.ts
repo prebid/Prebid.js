@@ -1,6 +1,11 @@
+import { urgentDelay } from '../../src/utils/promise.js';
+
+export const dep = {
+  delay: urgentDelay
+};
+
 export interface TimeoutQueueItem {
   onResume: () => void;
-  timerId: ReturnType<typeof setTimeout>;
 }
 
 export interface TimeoutQueue {
@@ -12,19 +17,18 @@ export function timeoutQueue(): TimeoutQueue {
   const queue = new Set<TimeoutQueueItem>();
   return {
     submit(timeout: number, onResume: () => void, onTimeout: () => void) {
-      const item: TimeoutQueueItem = {
-        onResume,
-        timerId: setTimeout(() => {
-          queue.delete(item);
-          onTimeout();
-        }, timeout)
-      };
+      const item: TimeoutQueueItem = { onResume };
       queue.add(item);
+      // the delay cannot be cancelled: once the item is resumed, its timeout does nothing
+      dep.delay(timeout).then(() => {
+        if (queue.delete(item)) {
+          onTimeout();
+        }
+      });
     },
     resume() {
       for (const item of queue) {
         queue.delete(item);
-        clearTimeout(item.timerId);
         item.onResume();
       }
     }

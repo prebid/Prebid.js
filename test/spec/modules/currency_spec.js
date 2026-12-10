@@ -16,6 +16,7 @@ import { createBid } from '../../../src/bidfactory.js';
 import * as utils from 'src/utils.js';
 import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
 import { server } from '../../mocks/xhr.js';
+import { stubTimeoutQueueDelay } from '../../helpers/timeoutQueue.js';
 import * as events from 'src/events.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 
@@ -679,6 +680,7 @@ describe('currency', function () {
     beforeEach(function() {
       sandbox = sinon.createSandbox();
       clock = sinon.useFakeTimers(1046952000000); // 2003-03-06T12:00:00Z
+      stubTimeoutQueueDelay(sandbox);
       logWarnSpy = sinon.spy(utils, 'logWarn');
     });
 
