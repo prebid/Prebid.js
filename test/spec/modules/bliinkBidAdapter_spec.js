@@ -10,6 +10,7 @@ import {
 } from 'modules/bliinkBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 /**
  * @description Mockup bidRequest
@@ -1004,11 +1005,12 @@ describe('BLIINK Adapter buildRequests', function () {
     });
 
     it('should send the page description and the title from getDocumentTitle', () => {
-      const stub = sinon.stub(utils, 'getDocumentTitle').returns('An article');
+      const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('An article');
       try {
         const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
         expect(data.pageTitle).to.equal('An article');
         expect(data.pageDescription).to.equal('An article about something');
+        expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'bliink' });
       } finally {
         stub.restore();
       }

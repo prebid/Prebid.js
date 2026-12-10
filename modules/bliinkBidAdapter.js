@@ -1,6 +1,9 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDocumentTitle, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
+import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 export const BIDDER_CODE = 'bliink';
 const GVLID = 658;
 export const BLIINK_ENDPOINT_ENGINE = 'https://engine.bliink.io/prebid';
@@ -204,7 +207,7 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
 
   const request = {
     tags,
-    pageTitle: getDocumentTitle(),
+    pageTitle: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), getWindowSelf()),
     pageUrl: deepAccess(bidderRequest, 'refererInfo.page').replace(/\?.*$/, ''),
     pageDescription: getMetaValue(META_DESCRIPTION),
     keywords: getKeywords().join(','),

@@ -1,6 +1,6 @@
 import { expect } from 'chai';
-import * as utils from 'src/utils.js';
 import { spec } from 'modules/nobidBidAdapter.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 
@@ -285,10 +285,11 @@ describe('Nobid Adapter', function () {
     });
 
     it('should send the page title from getDocumentTitle, without the characters it strips', function () {
-      const stub = sinon.stub(utils, 'getDocumentTitle').returns('News & "views"; today');
+      const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('News & "views"; today');
       try {
         const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
         expect(JSON.parse(request.data).tt).to.equal('News%20%20views%3B%20today');
+        expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: BIDDER_CODE });
       } finally {
         stub.restore();
       }

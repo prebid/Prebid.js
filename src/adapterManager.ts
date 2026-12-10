@@ -644,6 +644,8 @@ const adapterManager = {
     function addOrtb2<T extends BidderRequest<any>>(bidderRequest: Partial<T>, s2sActivityParams?): T {
       const [fpd, redact] = mergeBidderFpd(bidderRequest.auctionId, bidderRequest.bidderCode, s2sActivityParams);
       bidderRequest.ortb2 = fpd;
+      // redaction is in place, and `refererInfo` is shared with the other requests
+      bidderRequest.refererInfo = redact.refererInfo(deepClone(bidderRequest.refererInfo));
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
