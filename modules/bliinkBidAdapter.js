@@ -1,9 +1,11 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
-import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { getDocumentTitle, getPageMeta } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 export const BIDDER_CODE = 'bliink';
 const GVLID = 658;
 export const BLIINK_ENDPOINT_ENGINE = 'https://engine.bliink.io/prebid';
@@ -90,11 +92,21 @@ export function getOneMetaValue(query) {
   return null;
 }
 
-export function getMetaValue(name) {
+/**
+ * @param {string} name
+ * @param {Object} params activity params of the bidder that will send the value
+ * @returns {string} the first matching meta tag value, or '' if there is none or `transmitPageDetail` is denied
+ */
+export function getMetaValue(name, params) {
   const metaList = getMetaList(name);
   for (let i = 0; i < metaList.length; i++) {
     const meta = metaList[i];
-    const metaValue = getOneMetaValue(`meta[${meta.key}=${meta.value}]`);
+    const value = meta.value.replace(/'/g, '');
+    // getPageMeta reads <meta name> and <meta property="og:*">; the other (partial, twitter:/article: property)
+    // selectors are read directly, gated on the same activity
+    const metaValue = (meta.key === 'name' || (meta.key === 'property' && value.startsWith('og:')))
+      ? getPageMeta(params, [value])
+      : isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params) && getOneMetaValue(`meta[${meta.key}=${meta.value}]`);
     if (metaValue) {
       return metaValue;
     }
@@ -102,8 +114,8 @@ export function getMetaValue(name) {
   return '';
 }
 
-export function getKeywords() {
-  const metaKeywords = getMetaValue(META_KEYWORDS);
+export function getKeywords(params) {
+  const metaKeywords = getMetaValue(META_KEYWORDS, params);
   if (metaKeywords) {
     const keywords = [
       ...metaKeywords.split(','),
@@ -205,12 +217,13 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
     return request;
   });
 
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
   const request = {
     tags,
-    pageTitle: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), getWindowSelf()),
+    pageTitle: getDocumentTitle(pageDetailParams, getWindowSelf()),
     pageUrl: deepAccess(bidderRequest, 'refererInfo.page').replace(/\?.*$/, ''),
-    pageDescription: getMetaValue(META_DESCRIPTION),
-    keywords: getKeywords().join(','),
+    pageDescription: getMetaValue(META_DESCRIPTION, pageDetailParams),
+    keywords: getKeywords(pageDetailParams).join(','),
     ect: getEffectiveConnectionType(),
   };
 

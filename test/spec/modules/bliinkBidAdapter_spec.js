@@ -1015,6 +1015,46 @@ describe('BLIINK Adapter buildRequests', function () {
         stub.restore();
       }
     });
+
+    it('should not send the page description or keywords when transmitPageDetail is denied', () => {
+      const keywords = document.createElement('meta');
+      keywords.name = 'news_keywords';
+      keywords.content = 'Bliink, Prebid';
+      document.head.appendChild(keywords);
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
+        expect(data.pageDescription).to.equal('');
+        expect(data.keywords).to.equal('');
+      } finally {
+        config.resetConfig();
+        keywords.remove();
+      }
+    });
+
+    it('should send keywords from a twitter: property meta tag', () => {
+      const keywords = document.createElement('meta');
+      keywords.setAttribute('property', 'twitter:keywords');
+      keywords.content = 'Bliink, Twitter';
+      document.head.appendChild(keywords);
+      try {
+        expect(spec.buildRequests([], getConfigBuildRequest('banner')).data.keywords).to.equal('Bliink,Twitter');
+      } finally {
+        keywords.remove();
+      }
+    });
+
+    it('should send keywords from a partial meta name match', () => {
+      const keywords = document.createElement('meta');
+      keywords.name = 'news_keywords';
+      keywords.content = 'Bliink, Prebid';
+      document.head.appendChild(keywords);
+      try {
+        expect(spec.buildRequests([], getConfigBuildRequest('banner')).data.keywords).to.equal('Bliink,Prebid');
+      } finally {
+        keywords.remove();
+      }
+    });
   });
 });
 
