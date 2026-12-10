@@ -142,6 +142,12 @@ describe('My6sense Bid adapter test', function () {
         config.setConfig({ pageDetail: { reduce: true } });
         expect(pageUrl({ refererInfo: { canonicalUrl: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
       });
+
+      it('should fall back to the request page, not the location, when transmitPageDetail is denied', function () {
+        meta = addOgUrl('https://liran.com/og');
+        config.setConfig({ pageDetail: { reduce: true } });
+        expect(pageUrl({ refererInfo: { page: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
+      });
     });
   });
   describe('test bid responses', function () {

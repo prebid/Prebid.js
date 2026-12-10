@@ -4,6 +4,8 @@ import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getPageMeta } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 
 const BIDDER_CODE = 'my6sense';
 const END_POINT = 'https://hb.mynativeplatform.com/pub2/web/v1.15.0/hbwidget.json';
@@ -15,13 +17,16 @@ function isBidRequestValid(bid) {
 }
 
 function getUrl(bidderRequest, url) {
-  // TODO: this should probably look at refererInfo
+  const params = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
   if (!url) {
-    url = window.location.href;// "clean" url of current web page
+    // TODO: this should probably look at refererInfo
+    // When page detail is withheld, don't fall back to the full location: use the request's (redacted) page instead.
+    url = isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)
+      ? window.location.href // "clean" url of current web page
+      : bidderRequest?.refererInfo?.page || '';
   }
   // first look for meta data with property "og:url", then the canonical link
-  const canonicalLink = getPageMeta(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), ['og:url']) ||
-    bidderRequest?.refererInfo?.canonicalUrl;
+  const canonicalLink = getPageMeta(params, ['og:url']) || bidderRequest?.refererInfo?.canonicalUrl;
   url = canonicalLink || url;
   return encodeURIComponent(url).toString();
 }
