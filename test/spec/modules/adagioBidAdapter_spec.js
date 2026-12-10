@@ -798,8 +798,7 @@ describe('Adagio bid adapter', () => {
         const bidderRequest = new BidderRequestBuilder().build();
         bidderRequest.ortb2 = { regs: { coppa: 1 } };
 
-        sandbox.stub(config, 'getConfig')
-          .withArgs('userSync').returns({ syncEnabled: true });
+        bidderRequest.syncOptions = { syncEnabled: true };
 
         const requests = spec.buildRequests([bid01], bidderRequest);
 
@@ -1006,9 +1005,7 @@ describe('Adagio bid adapter', () => {
       it('should send the UsIfr flag set to "true" in the request', function () {
         const bidderRequest = new BidderRequestBuilder().build();
 
-        sandbox.stub(config, 'getConfig')
-          .withArgs('userSync')
-          .returns({ syncEnabled: true });
+        bidderRequest.syncOptions = { syncEnabled: true };
 
         sandbox.stub(userSync, 'canBidderRegisterSync')
           .withArgs('iframe', 'adagio')
@@ -1026,9 +1023,7 @@ describe('Adagio bid adapter', () => {
       it('should send the UsIfr flag set to "false" in the request', function () {
         const bidderRequest = new BidderRequestBuilder().build();
 
-        sandbox.stub(config, 'getConfig')
-          .withArgs('userSync')
-          .returns({ syncEnabled: true });
+        bidderRequest.syncOptions = { syncEnabled: true };
 
         sandbox.stub(userSync, 'canBidderRegisterSync')
           .withArgs('iframe', 'adagio')

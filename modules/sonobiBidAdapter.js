@@ -1,7 +1,6 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { parseSizesInput, logError, generateUUID, isEmpty, deepAccess, logWarn, logMessage, isFn, isPlainObject, parseQueryStringParameters, getWinDimensions } from '../src/utils.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { Renderer } from '../src/Renderer.js';
 import { userSync } from '../src/userSync.js';
 import { bidderSettings } from '../src/bidderSettings.js';
@@ -108,8 +107,8 @@ export const spec = {
       payload.fpd = JSON.stringify(fpd);
     }
 
-    if (config.getConfig('userSync') && config.getConfig('userSync').syncsPerBidder) {
-      payload.us = config.getConfig('userSync').syncsPerBidder;
+    if (bidderRequest.syncOptions?.syncsPerBidder) {
+      payload.us = bidderRequest.syncOptions.syncsPerBidder;
     }
 
     // use userSync's internal function to determine if we can drop an iframe sync pixel

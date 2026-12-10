@@ -2,7 +2,6 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { VIDEO } from '../src/mediaTypes.js';
 import { deepAccess } from '../src/utils.js';
-import { config } from '../src/config.js';
 import { userSync } from '../src/userSync.js';
 
 /**
@@ -143,10 +142,11 @@ function getVideoMetadata(bidRequest, bidderRequest) {
 /**
  * Check if user sync is enabled for Dailymotion
  *
+ * @param {Object} bidderRequest The bidder request, carrying the user sync settings in `syncOptions`
  * @return boolean True if user sync is enabled
  */
-function isUserSyncEnabled() {
-  const syncEnabled = deepAccess(config.getConfig('userSync'), 'syncEnabled');
+function isUserSyncEnabled(bidderRequest) {
+  const syncEnabled = bidderRequest?.syncOptions?.syncEnabled;
 
   if (!syncEnabled) return false;
 
@@ -252,7 +252,7 @@ export const spec = {
           api_key: bid.params.apiKey,
           ts: bid.params.dmTs,
         },
-        userSyncEnabled: isUserSyncEnabled(),
+        userSyncEnabled: isUserSyncEnabled(bidderRequest),
         request: {
           adUnitCode: deepAccess(bid, 'adUnitCode', ''),
           auctionId: deepAccess(bid, 'auctionId', ''),

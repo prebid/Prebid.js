@@ -1,6 +1,5 @@
 import { timestamp, deepAccess, isStr, deepClone, isPlainObject } from '../src/utils.js';
 import { getOrigin } from '../libraries/getOrigin/index.js';
-import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 
@@ -26,11 +25,7 @@ export const spec = {
         ? bidderRequest.refererInfo.stack
         : [];
 
-    const spb =
-      config.getConfig('userSync') &&
-      config.getConfig('userSync').syncsPerBidder
-        ? config.getConfig('userSync').syncsPerBidder
-        : 5;
+    const spb = bidderRequest.syncOptions?.syncsPerBidder || 5;
 
     function extractUserIdsFromEids(eids) {
       const result = {};
