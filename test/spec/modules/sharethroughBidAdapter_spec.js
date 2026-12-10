@@ -514,7 +514,7 @@ describe('sharethrough adapter spec', function () {
         });
 
         it('should fall back to the topmost location from refererInfo, not the frame URL, for site domain and page', () => {
-          const openRtbReq = spec.buildRequests(bidRequests, bidderRequest)[0].data;
+          const openRtbReq = spec.buildRequests(bidRequests, { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, page: null, domain: null } })[0].data;
           expect(openRtbReq.site.domain).to.equal('publisher.example');
           expect(openRtbReq.site.page).to.equal('https://publisher.example/article');
         });

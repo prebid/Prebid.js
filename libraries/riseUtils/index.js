@@ -368,7 +368,8 @@ export function buildBidMeta(adUnit) {
 }
 
 export function generateGeneralParams(generalObject, bidderRequest, adapterVersion) {
-  const domain = window.location.hostname;
+  const refererInfo = bidderRequest?.refererInfo;
+  const domain = refererInfo?.domain || parseDomain(refererInfo?.topmostLocation, { noPort: true });
   const { syncEnabled, filterSettings } = config.getConfig('userSync') || {};
   const { bidderCode } = bidderRequest;
   const generalBidParams = generalObject.params;
@@ -449,7 +450,6 @@ export function generateGeneralParams(generalObject, bidderRequest, adapterVersi
   if (bidderRequest && bidderRequest.refererInfo) {
     generalParams.referrer = deepAccess(bidderRequest, 'refererInfo.ref');
     generalParams.page_url = bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation;
-    generalParams.site_domain = bidderRequest.refererInfo.domain || parseDomain(bidderRequest.refererInfo?.topmostLocation, { noPort: true });
   }
 
   return generalParams;

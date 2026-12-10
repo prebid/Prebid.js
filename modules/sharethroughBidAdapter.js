@@ -79,8 +79,8 @@ export const sharethroughAdapterSpec = {
       cur: ['USD'],
       tmax: timeout,
       site: {
-        domain: deepAccess(bidderRequest, 'refererInfo.domain', parseDomain(bidderRequest?.refererInfo?.topmostLocation, { noPort: true })),
-        page: deepAccess(bidderRequest, 'refererInfo.page', bidderRequest?.refererInfo?.topmostLocation),
+        domain: bidderRequest?.refererInfo?.domain || parseDomain(bidderRequest?.refererInfo?.topmostLocation, { noPort: true }),
+        page: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation,
         ref: deepAccess(bidderRequest, 'refererInfo.ref'),
         ...firstPartyData.site,
       },

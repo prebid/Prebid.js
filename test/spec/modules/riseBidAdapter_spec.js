@@ -185,10 +185,12 @@ describe('riseAdapter', function () {
       let request = spec.buildRequests(bidRequests, { ...bidderRequest, refererInfo: { page: 'https://video-publisher.example/watch/123', domain: 'video-publisher.example', ref: 'https://referring-site.example/', frameLocation: 'https://frame.example/ad?slot=1' } });
       expect(request.data.params.page_url).to.equal('https://video-publisher.example/watch/123');
       expect(request.data.params.site_domain).to.equal('video-publisher.example');
+      expect(request.data.params.publisher_name).to.equal('video-publisher.example');
       expect(request.data.params.referrer).to.equal('https://referring-site.example/');
       request = spec.buildRequests(bidRequests, { ...bidderRequest, refererInfo: { page: null, domain: null, topmostLocation: 'https://publisher.example:8080/article', frameLocation: 'https://frame.example/ad?slot=1' } });
       expect(request.data.params.page_url).to.equal('https://publisher.example:8080/article');
       expect(request.data.params.site_domain).to.equal('publisher.example');
+      expect(request.data.params.publisher_name).to.equal('publisher.example');
     });
 
     it('sends the is_wrapper parameter to ENDPOINT via POST', function() {
