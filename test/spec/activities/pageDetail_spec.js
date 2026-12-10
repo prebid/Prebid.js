@@ -1,4 +1,4 @@
-import { getDocumentTitle } from '../../../src/activities/pageDetail.js';
+import { getDocumentTitle, getPageMeta } from '../../../src/activities/pageDetail.js';
 import { activityParams } from '../../../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../../../src/activities/modules.js';
 import { config } from '../../../src/config.js';
@@ -61,5 +61,36 @@ describe('getDocumentTitle', () => {
     config.setConfig({ pageDetail: { reduce: true } });
     expect(getDocumentTitle(params, iframe.contentWindow)).to.equal('');
     expect(getDocumentTitle(params, iframe.contentWindow, { ogTitle: true, fallbackWin: window })).to.equal('');
+  });
+
+  describe('getPageMeta', () => {
+    function addMeta(attr, name, content) {
+      const meta = iframe.contentWindow.document.createElement('meta');
+      meta.setAttribute(attr, name);
+      meta.setAttribute('content', content);
+      iframe.contentWindow.document.head.appendChild(meta);
+    }
+
+    it('returns the first named meta tag that has content, by name or property', () => {
+      addMeta('property', 'og:description', 'og description');
+      expect(getPageMeta(params, ['description', 'og:description'], iframe.contentWindow)).to.equal('og description');
+      addMeta('name', 'description', 'description');
+      expect(getPageMeta(params, ['description', 'og:description'], iframe.contentWindow)).to.equal('description');
+      expect(getPageMeta(params, ['keywords'], iframe.contentWindow)).to.equal('');
+    });
+
+    it('reads fallbackWin only when win cannot be read', () => {
+      addMeta('name', 'keywords', 'a, b');
+      const unreadable = {};
+      Object.defineProperty(unreadable, 'document', { get() { throw new Error('denied'); } });
+      expect(getPageMeta(params, ['keywords'], unreadable)).to.equal('');
+      expect(getPageMeta(params, ['keywords'], unreadable, { fallbackWin: iframe.contentWindow })).to.equal('a, b');
+    });
+
+    it('returns an empty string when transmitPageDetail is denied', () => {
+      addMeta('name', 'keywords', 'a, b');
+      config.setConfig({ pageDetail: { reduce: true } });
+      expect(getPageMeta(params, ['keywords'], iframe.contentWindow)).to.equal('');
+    });
   });
 });
