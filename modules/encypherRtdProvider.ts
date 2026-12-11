@@ -3,6 +3,9 @@ import { fetcherFactory } from '../src/ajax.js';
 import { gdprDataHandler, gppDataHandler, type AllConsentData } from '../src/consentHandler.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { RTDProviderConfig, RtdProviderSpec } from './rtdModule/spec.ts';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 
 const REAL_TIME_MODULE = 'realTimeData';
 export const MODULE_NAME = 'encypher';
@@ -112,7 +115,9 @@ function decodeJson(segment: string): unknown {
 
 /** Canonical page URL under the generated v1 URL profile. */
 export function getCanonicalUrl(): string {
-  const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  // The canonical link is page detail: null when transmitPageDetail is denied for this module.
+  // You may prefer refererInfo.canonicalUrl (core-detected, top window); this keeps the value read so far.
+  const link = getPageDocument(activityParams(MODULE_TYPE_RTD, MODULE_NAME))?.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   const raw = (link && link.href) ? link.href : window.location.href;
   const parsed = new URL(raw, window.location.href);
   parsed.hash = '';

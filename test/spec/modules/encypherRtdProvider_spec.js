@@ -811,6 +811,20 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     }
   });
 
+  it('does not read the canonical link when transmitPageDetail is denied', () => {
+    const canonical = addCanonical(STORY_URL, cleanups);
+    assert.strictEqual(getCanonicalUrl(), STORY_URL);
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      const denied = getCanonicalUrl();
+      assert.notStrictEqual(denied, STORY_URL);
+      canonical.parentNode.removeChild(canonical);
+      assert.strictEqual(denied, getCanonicalUrl(), 'denied behaves as if the page had no canonical link');
+    } finally {
+      config.resetConfig();
+    }
+  });
+
   it('does no work when RTD core supplies no auction budget', () => {
     const auction = prepareAuction(makeAuction());
     const original = structuredClone(auction);
