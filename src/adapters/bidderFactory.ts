@@ -166,7 +166,8 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
     gdprConsent: null | ConsentDataForKey<typeof CONSENT_GDPR>,
     uspConsent: null | ConsentDataForKey<typeof CONSENT_USP>,
     gppConsent: null | ConsentDataForKey<typeof CONSENT_GPP>,
-    coppa: boolean
+    coppa: boolean,
+    refererInfo?: ClientBidderRequest<BIDDER>['refererInfo']
   ) => UserSync[];
   alwaysHasCapacity?: boolean;
 }
@@ -324,7 +325,7 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         done();
         config.runWithBidder(spec.code, () => {
           events.emit(EVENTS.BIDDER_DONE, bidderRequest);
-          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent);
+          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent, bidderRequest.refererInfo);
         });
       }
 
@@ -399,8 +400,8 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
     return false;
   }
 
-  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent) {
-    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent);
+  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent, refererInfo?) {
+    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent, refererInfo);
   }
 
   function filterAndWarn(bid) {
@@ -624,13 +625,13 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   });
 }, 'processBidderRequests');
 
-export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent) {
+export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent, refererInfo?) {
   const aliasSyncEnabled = config.getConfig('userSync.aliasSyncEnabled');
   if (spec.getUserSyncs && (aliasSyncEnabled || !adapterManager.aliasRegistry[spec.code])) {
     let syncs = spec.getUserSyncs({
       iframeEnabled: userSync.canBidderRegisterSync('iframe', spec.code),
       pixelEnabled: userSync.canBidderRegisterSync('image', spec.code),
-    }, responses, gdprConsent, uspConsent, gppConsent, coppaDataHandler.getCoppa());
+    }, responses, gdprConsent, uspConsent, gppConsent, coppaDataHandler.getCoppa(), refererInfo);
     if (syncs) {
       if (!Array.isArray(syncs)) {
         syncs = [syncs];

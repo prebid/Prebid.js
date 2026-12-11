@@ -6,6 +6,7 @@ import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getUniqueIdentifierStr, deepSetValue, logInfo } from '../src/utils.js';
 import { fetch } from '../src/ajax.js';
+import { getBidderDomain } from '../libraries/pageInfosUtils/bidderPageInfo.js';
 
 export const dep = {
   fetch
@@ -71,7 +72,7 @@ function buildRequests(bidRequests, bidderRequest) {
     url: `${endpointUrl}/go/prebid/sra`,
     data: JSON.stringify({
       request_id: bidderRequest.bidderRequestId,
-      domain: location.hostname,
+      domain: bidderRequest?.refererInfo?.domain,
       bid_requests: bidRequests.map(bidRequest => {
         return {
           bid_id: bidRequest.bidId,
@@ -113,12 +114,12 @@ function interpretResponse(serverResponse, bidRequest) {
   return { bids };
 }
 
-function report(type, data) {
+function report(type, data, bid) {
   // noinspection JSCheckFunctionSignatures
   return dep.fetch(`${endpointUrl}/go/report/${type}`, {
     body: JSON.stringify({
       ...data,
-      domain: location.hostname,
+      domain: getBidderDomain(bid),
     }),
     method: 'POST',
     contentType: 'text/plain',
@@ -146,7 +147,7 @@ function onBidWon(bid) {
     }
   }
 
-  return report('impression', data);
+  return report('impression', data, bid);
 }
 
 function onTimeout(timeoutData) {

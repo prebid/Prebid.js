@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { dep, spec } from 'modules/luceadBidAdapter.js';
 import sinon from 'sinon';
 import { newBidder } from 'src/adapters/bidderFactory.js';
+import { auctionManager } from 'src/auctionManager.js';
 
 describe('Lucead Adapter', () => {
   describe('inherited functions', function () {
@@ -55,6 +56,16 @@ describe('Lucead Adapter', () => {
       }
     });
 
+    it('reports the domain from the winning bid request', function () {
+      sandbox.stub(dep, 'fetch').resolves();
+      sandbox.stub(auctionManager.index, 'getBidderRequest').returns({ refererInfo: { domain: 'publisher.example' } });
+      spec.onBidWon({ requestId: 'bid-one' });
+      expect(JSON.parse(dep.fetch.firstCall.args[1].body).domain).to.equal('publisher.example');
+      auctionManager.index.getBidderRequest.returns(undefined);
+      spec.onBidWon({ requestId: 'missing' });
+      expect(JSON.parse(dep.fetch.secondCall.args[1].body)).not.to.have.property('domain');
+    });
+
     afterEach(function () {
       sandbox.restore();
     });
@@ -82,6 +93,12 @@ describe('Lucead Adapter', () => {
     it('should have a post method', function () {
       const request = spec.buildRequests(bidRequests, bidderRequest);
       expect(request.method).to.equal('POST');
+    });
+
+    it('takes the domain from the bidder request', function () {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequest, refererInfo: { domain: 'publisher.example' } });
+      expect(JSON.parse(request.data).domain).to.equal('publisher.example');
+      expect(JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data)).not.to.have.property('domain');
     });
 
     it('should contains a request id equals to the bid id', function () {

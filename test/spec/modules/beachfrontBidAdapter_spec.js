@@ -31,6 +31,47 @@ describe('BeachfrontAdapter', function () {
     ];
   });
 
+  [VIDEO_ENDPOINT, BANNER_ENDPOINT].forEach(endpoint => {
+    it(`uses request page information for ${endpoint}`, function () {
+      const bid = bidRequests[0];
+      bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+      const refererInfo = { domain: 'publisher.example:8443', page: 'https://publisher.example:8443/story?secret=1' };
+      const data = spec.buildRequests([bid], { refererInfo })[0].data;
+      expect(data.domain).to.equal(refererInfo.domain);
+      if (endpoint === VIDEO_ENDPOINT) {
+        expect(data.site.domain).to.equal(refererInfo.domain);
+        expect(data.site.page).to.equal(refererInfo.page);
+      } else {
+        expect(data.page).to.equal(refererInfo.page);
+      }
+    });
+
+    [null, '/relative/path'].forEach(page => {
+      it(`does not resolve an unavailable page against the browser for ${endpoint}`, function () {
+        const bid = bidRequests[0];
+        bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+        const data = spec.buildRequests([bid], { refererInfo: { domain: 'publisher.example', page } })[0].data;
+        expect(data.domain).to.equal('publisher.example');
+        if (endpoint === VIDEO_ENDPOINT) {
+          expect(data.site.page).to.equal('');
+          expect(data.imp[0].secure).to.equal(1);
+        } else {
+          expect(data.page).to.equal('');
+          expect(data.search).to.equal('');
+          expect(data.secure).to.equal(1);
+        }
+      });
+    });
+
+    it(`uses topmostLocation when page is unavailable for ${endpoint}`, function () {
+      const bid = bidRequests[0];
+      bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+      const refererInfo = { domain: 'publisher.example', page: null, topmostLocation: 'https://publisher.example/article?x=1' };
+      const data = spec.buildRequests([bid], { refererInfo })[0].data;
+      expect(endpoint === VIDEO_ENDPOINT ? data.site.page : data.page).to.equal(refererInfo.topmostLocation);
+    });
+  });
+
   describe('spec.isBidRequestValid', function () {
     it('should return true when the required params are passed', function () {
       const bidRequest = bidRequests[0];
@@ -154,14 +195,15 @@ describe('BeachfrontAdapter', function () {
         const topLocation = parseUrl('http://www.example.com?foo=bar', { decodeSearchAsString: true });
         const bidderRequest = {
           refererInfo: {
-            page: topLocation.href
+            page: topLocation.href,
+            domain: topLocation.hostname
           }
         };
         const requests = spec.buildRequests([bidRequest], bidderRequest);
         const data = requests[0].data;
         expect(data.isPrebid).to.equal(true);
         expect(data.appId).to.equal(bidRequest.params.appId);
-        expect(data.domain).to.equal(document.location.hostname);
+        expect(data.domain).to.equal(topLocation.hostname);
         expect(data.id).to.be.a('string');
         expect(data.imp[0].video).to.deep.contain({ w: width, h: height, mimes: DEFAULT_MIMES });
         expect(data.imp[0].bidfloor).to.equal(bidRequest.params.bidfloor);
@@ -373,7 +415,8 @@ describe('BeachfrontAdapter', function () {
         const topLocation = parseUrl('http://www.example.com?foo=bar', { decodeSearchAsString: true });
         const bidderRequest = {
           refererInfo: {
-            page: topLocation.href
+            page: topLocation.href,
+            domain: topLocation.hostname
           }
         };
         const requests = spec.buildRequests([bidRequest], bidderRequest);
@@ -555,7 +598,8 @@ describe('BeachfrontAdapter', function () {
         bidRequest.mediaTypes = { video: {} };
         const bidderRequest = {
           refererInfo: {
-            page: 'http://example.com/page.html'
+            page: 'http://example.com/page.html',
+            domain: 'example.com'
           },
           ortb2
         };

@@ -25,7 +25,8 @@ describe('bidUtilsCommon', function () {
 
   const bidderRequest = {
     refererInfo: {
-      referer: 'test.com'
+      domain: 'publisher.example:8443',
+      page: 'https://publisher.example:8443/articles/hello?secret=1#fragment'
     }
   };
 
@@ -49,6 +50,16 @@ describe('bidUtilsCommon', function () {
 
   describe('buildRequests', function () {
     let serverRequest = spec.buildRequests([bid], bidderRequest);
+    it('uses the request domain and pathname, including a redacted or missing page', function () {
+      const build = refererInfo => spec.buildRequests([bid], { refererInfo }).data;
+      expect(build(bidderRequest.refererInfo)).to.include({ host: 'publisher.example:8443', page: '/articles/hello' });
+      expect(build({ domain: 'publisher.example', page: 'https://publisher.example/' })).to.include({ host: 'publisher.example', page: '/' });
+      expect(build({ domain: 'publisher.example', page: null }).page).to.be.undefined;
+      expect(build({ page: null, topmostLocation: 'https://publisher.example/fallback?secret=1' }).page).to.equal('/fallback');
+      expect(build({ page: null, topmostLocation: 'https://publisher.example/' }).page).to.equal('/');
+      expect(build({ domain: null, page: '/relative' }).host).to.be.null;
+      expect(build({ page: '/relative' }).page).to.be.undefined;
+    });
     it('Creates a ServerRequest object with method, URL and data', function () {
       expect(serverRequest).to.exist;
       expect(serverRequest.method).to.exist;

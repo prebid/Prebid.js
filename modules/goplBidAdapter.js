@@ -231,19 +231,6 @@ const getContentLanguage = () => {
 };
 
 /**
- * Get host name of the top level html object
- * @returns {string} host name
- */
-const getTopHost = () => {
-  try {
-    const topWindow = getWindowTop();
-    return topWindow.location.host;
-  } catch (err) {
-    logWarn('Could not read host from top-level window', err);
-  }
-};
-
-/**
  * Get Bid parameters - returns bid params from Object, or 1el array
  * @param {*} bidParams - bid (bidWon), or array of bids (timeout)
  * @returns {object} params object
@@ -386,7 +373,7 @@ const handleMessage = (event) => {
   window.removeEventListener('message', handleMessage);
 };
 
-const getUserSyncs = (syncOptions, _, gdprConsent = {}) => {
+const getUserSyncs = (syncOptions, _, gdprConsent = {}, uspConsent, gppConsent, coppa, refererInfo) => {
   const { iframeEnabled, pixelEnabled } = syncOptions;
   const { gdprApplies, consentString = '' } = gdprConsent;
   let mySyncs = [];
@@ -400,7 +387,7 @@ const getUserSyncs = (syncOptions, _, gdprConsent = {}) => {
   } else if (pixelEnabled) {
     mySyncs.push({
       type: 'image',
-      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${getTopHost() || ''}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
+      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${encodeURIComponent(refererInfo?.domain || '')}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
     });
   }
   return mySyncs;

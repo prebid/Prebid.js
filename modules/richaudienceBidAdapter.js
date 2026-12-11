@@ -4,9 +4,7 @@ import { config } from '../src/config.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
-import { getRefererInfo } from '../src/refererDetection.js';
-import { activityParams } from '../src/activities/activityParams.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getBidderDomain } from '../libraries/pageInfosUtils/bidderPageInfo.js';
 
 /**
  * @typedef {import('./richaudienceBidAdapter.d.ts').RichaudienceBidParams} RichaudienceBidParams
@@ -166,7 +164,7 @@ export const spec = {
    * @param {gdprConsent} GDPR consent object
    * @returns {Array}
    */
-  getUserSyncs: function (syncOptions, responses, gdprConsent, uspConsent, gppConsent) {
+  getUserSyncs: function (syncOptions, responses, gdprConsent, uspConsent, gppConsent, coppa, refererInfo) {
     const syncs = [];
 
     var rand = Math.floor(Math.random() * 9999999999);
@@ -199,7 +197,7 @@ export const spec = {
       });
     }
 
-    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
+    const referer = raiGetReferer(refererInfo);
 
     if (syncOptions.pixelEnabled && referer != null && syncs.length === 0 && raiSync.raiImage !== 'exclude') {
       let syncUrl = `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=${referer}`;
@@ -350,9 +348,7 @@ function raiGetTimeoutURL(data) {
 
   url = url.replace('[timeout_publisher]', timeout);
   url = url.replace('[placement_hash]', params[0].pid);
-  if (document.location.host != null) {
-    url = url.replace('[domain]', document.location.host);
-  }
+  url = url.replace('[domain]', encodeURIComponent(getBidderDomain(data) || ''));
   return url;
 }
 

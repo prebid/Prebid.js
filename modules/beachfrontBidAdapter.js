@@ -236,6 +236,18 @@ function isBannerBidValid(bid) {
   return isBannerBid(bid) && getBannerBidParam(bid, 'appId') && getBannerBidParam(bid, 'bidfloor');
 }
 
+function getPageLocation(bidderRequest) {
+  const refererInfo = bidderRequest?.refererInfo;
+  const page = refererInfo?.page || refererInfo?.topmostLocation;
+  try {
+    const url = refererInfo?.page ? decodeURIComponent(page) : page;
+    if (url && /^https?:$/.test(new URL(url).protocol)) {
+      return getTopWindowLocation(bidderRequest);
+    }
+  } catch (e) {}
+  return getTopWindowLocation({});
+}
+
 function createVideoRequestData(bid, bidderRequest) {
   const sizes = getVideoSizes(bid);
   const firstSize = getFirstSize(sizes);
@@ -243,12 +255,12 @@ function createVideoRequestData(bid, bidderRequest) {
   const appId = getVideoBidParam(bid, 'appId');
   const bidfloor = getVideoBidFloor(bid);
   const tagid = getVideoBidParam(bid, 'tagid');
-  const topLocation = getTopWindowLocation(bidderRequest);
+  const topLocation = getPageLocation(bidderRequest);
   const ortb2 = deepClone(bidderRequest.ortb2);
   const payload = {
     isPrebid: true,
     appId: appId,
-    domain: document.location.hostname,
+    domain: bidderRequest?.refererInfo?.domain,
     id: getUniqueIdentifierStr(),
     imp: [{
       video: Object.assign({
@@ -265,7 +277,7 @@ function createVideoRequestData(bid, bidderRequest) {
     site: {
       ...deepAccess(ortb2, 'site', {}),
       page: topLocation.href,
-      domain: topLocation.hostname
+      domain: bidderRequest?.refererInfo?.domain
     },
     device: {
       ua: navigator.userAgent,
@@ -310,7 +322,7 @@ function createVideoRequestData(bid, bidderRequest) {
 }
 
 function createBannerRequestData(bids, bidderRequest) {
-  const topLocation = getTopWindowLocation(bidderRequest);
+  const topLocation = getPageLocation(bidderRequest);
   const topReferrer = bidderRequest.refererInfo?.ref;
   const slots = bids.map(bid => {
     return {
@@ -326,7 +338,7 @@ function createBannerRequestData(bids, bidderRequest) {
     slots: slots,
     ortb2: ortb2,
     page: topLocation.href,
-    domain: topLocation.hostname,
+    domain: bidderRequest?.refererInfo?.domain,
     search: topLocation.search,
     secure: topLocation.protocol.indexOf('https') === 0 ? 1 : 0,
     referrer: topReferrer,

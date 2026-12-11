@@ -1101,6 +1101,12 @@ describe('gopl adapter functionality', function () {
     it('should not throw when the top-level host cannot be read for pixel sync', function () {
       expect(() => spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {})).to.not.throw();
     });
+
+    it('uses the originating request domain for pixel syncs', function () {
+      const sync = refererInfo => spec.getUserSyncs({ pixelEnabled: true }, [], {}, undefined, undefined, undefined, refererInfo)[0].url;
+      expect(sync({ domain: 'publisher.example:8443' })).to.include('host=publisher.example%3A8443&');
+      expect(sync({})).to.include('host=&');
+    });
   });
 
   describe('interpretResponse', function () {

@@ -4,6 +4,7 @@ import { fetch } from '../src/ajax.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
+import { getBidderDomain } from '../libraries/pageInfosUtils/bidderPageInfo.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -33,7 +34,7 @@ function reportEvents(eventType, eventData) {
   }
 
   const payload = JSON.stringify({
-    domain: location.hostname,
+    domain: getBidderDomain(eventData),
     prebidVersion: '$prebid.version$',
     eventType: eventType,
     eventPayload: eventData

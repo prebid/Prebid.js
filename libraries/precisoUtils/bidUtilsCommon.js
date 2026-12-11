@@ -6,6 +6,7 @@ import {
   triggerPixel
 } from '../../src/utils.js';
 import { BANNER, VIDEO, NATIVE } from '../../src/mediaTypes.js';
+import { getPagePath } from '../pageInfosUtils/bidderPageInfo.js';
 
 function isBidResponseValid(bid) {
   if (!bid.requestId || !bid.cpm || !bid.creativeId ||
@@ -48,15 +49,14 @@ export function isBidRequestValid(bid) {
 
 export const buildBidRequests = (adurl) => (validBidRequests = [], bidderRequest) => {
   const winTop = getWindowTop();
-  const location = winTop.location;
   const placements = [];
 
   const request = {
     deviceWidth: winTop.screen.width,
     deviceHeight: winTop.screen.height,
     language: (navigator && navigator.language) ? navigator.language.split('-')[0] : '',
-    host: location.host,
-    page: location.pathname,
+    host: bidderRequest?.refererInfo?.domain,
+    page: getPagePath(bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation),
     placements: placements
   };
   consentCheck(bidderRequest, request);

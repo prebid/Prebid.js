@@ -9,6 +9,7 @@ import { NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 import { hook } from '../../../src/hook.js';
 import { config } from '../../../src/config.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
+import { auctionManager } from 'src/auctionManager.js';
 import 'modules/consentManagementTcf.js';
 import 'modules/consentManagementUsp.js';
 import 'modules/consentManagementGpp.js';
@@ -35,6 +36,19 @@ describe('The inmobi bidding adapter', function () {
     utilsMock.restore();
     sandbox.restore();
     ajaxStub.restore();
+  });
+
+  it('reports each event using the domain of its own bidder request', function () {
+    const lookup = sandbox.stub(auctionManager.index, 'getBidderRequest');
+    lookup.callsFake(({ requestId }) => ({ refererInfo: { domain: `${requestId}.example` } }));
+    ['onBidWon', 'onSetTargeting', 'onAdRenderSucceeded'].forEach(method => {
+      spec[method]({ requestId: method, meta: { loggingPercentage: 100 } });
+      expect(JSON.parse(server.requests.at(-1).requestBody).domain).to.equal(`${method}.example`);
+    });
+    spec.onTimeout([{ bidId: 'timeout' }]);
+    expect(JSON.parse(server.requests.at(-1).requestBody).domain).to.equal('timeout.example');
+    spec.onBidderError({ bidderRequest: { refererInfo: { domain: 'error.example' } } });
+    expect(JSON.parse(server.requests.at(-1).requestBody).domain).to.equal('error.example');
   });
 
   describe('onBidWon', function () {
@@ -69,7 +83,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onBidWon`;
       const expectedPayload = JSON.stringify({
-        domain: location.hostname,
+        domain: undefined,
         eventPayload: bid.meta
       });
       // assert statements
@@ -147,7 +161,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onBidderError`;
       const expectedPayload = JSON.stringify({
-        domain: location.hostname,
+        domain: undefined,
         eventPayload: bid
       });
       // assert statements
@@ -195,7 +209,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onAdRenderSucceeded`;
       const expectedPayload = JSON.stringify({
-        domain: location.hostname,
+        domain: undefined,
         eventPayload: bid.meta
       });
       // assert statements
@@ -267,7 +281,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onTimeout`;
       const expectedPayload = JSON.stringify({
-        domain: location.hostname,
+        domain: undefined,
         eventPayload: bid
       });
       // assert statements
@@ -322,7 +336,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onSetTargeting`;
       const expectedPayload = JSON.stringify({
-        domain: location.hostname,
+        domain: undefined,
         eventPayload: bid.meta
       });
       // assert statements

@@ -908,6 +908,16 @@ describe('nextMillenniumBidAdapterTests', () => {
   }
 
   describe('check parameters group_id or placement_id', function() {
+    it('uses the bidder request page and domain in the site and group placement', function () {
+      const refererInfo = { domain: 'publisher.example:8443', page: 'https://publisher.example:8443/', ref: null };
+      const data = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo })[0].data);
+      expect(data.site).to.include(refererInfo);
+      expect(data.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;publisher.example:8443');
+      const missing = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo: {} })[0].data);
+      expect(missing.site).not.to.have.property('page');
+      expect(missing.site).not.to.have.property('domain');
+      expect(missing.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;');
+    });
     let numberTest = 0;
     for (const test of bidRequestDataGI) {
       it(`test - ${++numberTest}`, () => {
@@ -1165,7 +1175,7 @@ describe('nextMillenniumBidAdapterTests', () => {
     const tests = [
       {
         title: 'test - 1',
-        bidderRequest: { bidderRequestId: 'mock-uuid', timeout: 1200 },
+        bidderRequest: { bidderRequestId: 'mock-uuid', timeout: 1200, refererInfo: { domain: 'example.com', page: 'http://example.com' } },
         bidRequests: [
           {
             adUnitCode: 'test-div',

@@ -5,6 +5,7 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { ortb25Translator } from '../libraries/ortb2.5Translator/translator.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
+import { getBidderDomain } from '../libraries/pageInfosUtils/bidderPageInfo.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -284,7 +285,7 @@ export const spec = {
    * @param {Bid} bid - The bid object
    */
   onSetTargeting: (bid) => {
-    report('onSetTargeting', bid?.meta);
+    report('onSetTargeting', bid?.meta, bid);
   },
 
   /**
@@ -293,7 +294,7 @@ export const spec = {
    * @param {Bid} bid - The bid that successfully rendered.
    */
   onAdRenderSucceeded: (bid) => {
-    report('onAdRenderSucceeded', bid?.meta);
+    report('onAdRenderSucceeded', bid?.meta, bid);
   },
 
   /**
@@ -311,7 +312,7 @@ export const spec = {
    * @param {Bid} bid - The bid that won the auction.
    */
   onBidWon: (bid) => {
-    report('onBidWon', bid?.meta);
+    report('onBidWon', bid?.meta, bid);
   }
 
 };
@@ -320,7 +321,7 @@ function isReportingAllowed(loggingPercentage) {
   return loggingPercentage !== 0;
 }
 
-function report(type, data) {
+function report(type, data, event = data) {
   if (!data) {
     return;
   }
@@ -328,7 +329,7 @@ function report(type, data) {
     return;
   }
   const payload = JSON.stringify({
-    domain: location.hostname,
+    domain: getBidderDomain(event),
     eventPayload: data
   });
 

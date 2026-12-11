@@ -3,6 +3,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { buildUserSyncs, interpretResponse, isBidRequestValid, getBidFloor, consentCheck } from '../libraries/precisoUtils/bidUtilsCommon.js';
+import { getPagePath } from '../libraries/pageInfosUtils/bidderPageInfo.js';
 
 const BIDDER_CODE = 'logan';
 const GVLID = 1518;
@@ -21,15 +22,14 @@ export const spec = {
     validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
 
     const winTop = getWindowTop();
-    const location = winTop.location;
     const placements = [];
     const request = {
       deviceWidth: winTop.screen.width,
       deviceHeight: winTop.screen.height,
       language: (navigator && navigator.language) ? navigator.language.split('-')[0] : '',
       secure: 1,
-      host: location.host,
-      page: location.pathname,
+      host: bidderRequest?.refererInfo?.domain,
+      page: getPagePath(bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation),
       placements: placements
     };
 

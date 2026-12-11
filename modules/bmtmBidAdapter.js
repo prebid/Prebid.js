@@ -153,9 +153,9 @@ registerBidder(spec);
 function buildSite(bidderRequest) {
   // TODO: should name/domain be the domain?
   const site = {
-    name: window.location.hostname,
+    name: bidderRequest?.refererInfo?.domain,
     publisher: {
-      domain: window.location.hostname,
+      domain: bidderRequest?.refererInfo?.domain,
     }
   };
 
