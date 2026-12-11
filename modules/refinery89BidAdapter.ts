@@ -1,6 +1,5 @@
 import { type BidderSpec, type ExtendedResponse, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { deepAccess, deepClone, deepSetValue, isEmpty, logWarn, shuffle } from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
@@ -41,7 +40,8 @@ const GVLID = 1264;
 const PBS_HOST = 'https://pbs.refinery89.com';
 const ENDPOINT = `${PBS_HOST}/openrtb2/auction`;
 const COOKIE_SYNC_ENDPOINT = `${PBS_HOST}/cookie_sync`;
-// copy of prebid-universal-creative 1.17.2 dist/load-cookie.html, hosted by Refinery89
+// prebid-universal-creative load-cookie.html hosted by Refinery89, patched to also forward
+// us_privacy, gpp, gpp_sid and gdpr=0 to /cookie_sync
 const COOKIE_SYNC_IFRAME = 'https://tags.refinery89.com/prebid/load-cookie.html';
 const MAX_SYNC_COUNT = 10;
 // PBS reports its own cache call in ext.responsetimemillis next to the bidders
@@ -145,14 +145,10 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (!syncOptions.iframeEnabled || coppa) {
       return [];
     }
-    // bidders the publisher excluded from (iframe) syncs also apply to the PBS bidders we sync for them
-    const filter = config.getConfig('userSync.filterSettings');
-    const iframeFilter = filter?.iframe || filter?.all;
-    const excluded = iframeFilter?.filter === 'exclude' && Array.isArray(iframeFilter.bidders) ? iframeFilter.bidders : [];
     const bidders: string[] = [];
     serverResponses.forEach(({ body }) => {
       Object.keys(body?.ext?.responsetimemillis || {}).forEach(bidder => {
-        if (bidder !== PBS_CACHE_KEY && !excluded.includes(bidder) && !syncedBidders[bidder] && !bidders.includes(bidder)) {
+        if (bidder !== PBS_CACHE_KEY && !syncedBidders[bidder] && !bidders.includes(bidder)) {
           bidders.push(bidder);
         }
       });

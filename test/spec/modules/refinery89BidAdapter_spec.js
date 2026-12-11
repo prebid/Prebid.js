@@ -1,7 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/refinery89BidAdapter.ts';
 import { parseUrl } from 'src/utils.js';
-import { config } from 'src/config.js';
 import 'modules/priceFloors.js';
 
 const ENDPOINT = 'https://pbs.refinery89.com/openrtb2/auction';
@@ -301,22 +300,6 @@ describe('Refinery89 Bid Adapter', () => {
 
     it('should not sync without iframes', () => {
       expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, syncResponse(['appnexus']))).to.deep.equal([]);
-    });
-
-    it('should leave out the bidders the publisher excluded from iframe syncs', () => {
-      try {
-        config.setConfig({ userSync: { filterSettings: { all: { bidders: ['excluded_a'], filter: 'exclude' } } } });
-        let [sync] = spec.getUserSyncs({ iframeEnabled: true }, syncResponse(['excluded_a', 'allowed_a']));
-        expect(parseUrl(sync.url).search.bidders).to.equal('allowed_a');
-        config.setConfig({ userSync: { filterSettings: { iframe: { bidders: ['excluded_b'], filter: 'exclude' } } } });
-        [sync] = spec.getUserSyncs({ iframeEnabled: true }, syncResponse(['excluded_b', 'excluded_a']));
-        expect(parseUrl(sync.url).search.bidders).to.equal('excluded_a');
-        config.setConfig({ userSync: { filterSettings: { iframe: { bidders: ['included_c'], filter: 'include' } } } });
-        [sync] = spec.getUserSyncs({ iframeEnabled: true }, syncResponse(['other_c']));
-        expect(parseUrl(sync.url).search.bidders).to.equal('other_c');
-      } finally {
-        config.resetConfig();
-      }
     });
 
     it('should not sync when COPPA applies', () => {
