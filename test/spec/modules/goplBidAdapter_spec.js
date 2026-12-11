@@ -1104,6 +1104,8 @@ describe('gopl adapter functionality', function () {
       const [sync] = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {});
       expect(sync.url).to.include('host=publisher.example&');
       expect(getRefererInfo.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'gopl' });
+      spec.getUserSyncs.call({ ...spec, code: 'sspBC' }, { iframeEnabled: false, pixelEnabled: true }, [], {});
+      expect(getRefererInfo.secondCall.args[0]).to.include({ componentType: 'bidder', componentName: 'sspBC' });
     });
   });
 

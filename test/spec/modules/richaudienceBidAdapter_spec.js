@@ -1331,6 +1331,16 @@ describe('Richaudience adapter tests', function () {
   });
 
   describe('userSync', function () {
+    it('reads the referer with the registered code, so alias page-detail rules apply', function () {
+      const getRefererInfo = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://publisher.example/page' });
+      try {
+        spec.getUserSyncs.call({ ...spec, code: 'ra' }, { iframeEnabled: false, pixelEnabled: true }, [], {});
+        expect(getRefererInfo.lastCall.args[0]).to.include({ componentType: 'bidder', componentName: 'ra' });
+      } finally {
+        getRefererInfo.restore();
+      }
+    });
+
     let sandbox;
     beforeEach(function () {
       sandbox = sinon.createSandbox();

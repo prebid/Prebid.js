@@ -199,7 +199,8 @@ export const spec = {
       });
     }
 
-    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
+    // `this.code` is the alias when registered as one, so alias-specific activity rules apply
+    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE)));
 
     if (syncOptions.pixelEnabled && referer != null && syncs.length === 0 && raiSync.raiImage !== 'exclude') {
       let syncUrl = `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=${referer}`;
