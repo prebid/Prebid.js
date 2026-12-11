@@ -117,7 +117,7 @@ export const spec = {
 registerBidder(spec);
 
 function getPage(bidderRequest) {
-  return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || window.location.href;
+  return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || bidderRequest?.refererInfo?.topmostLocation;
 }
 
 function getEndpoint() {

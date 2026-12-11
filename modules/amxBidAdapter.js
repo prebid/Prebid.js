@@ -35,7 +35,13 @@ const POST_TRACKING_ENDPOINT = TRACKING_BASE + 'e';
 const AMUID_KEY = '__amuidpb';
 
 function getLocation(request) {
-  return parseUrl(request.refererInfo?.topmostLocation || window.location.href);
+  const url = request.refererInfo?.topmostLocation;
+  if (url) {
+    return parseUrl(url);
+  }
+  // never parse an empty URL: parseUrl would resolve it against the browser's location
+  const domain = request.refererInfo?.domain || '';
+  return { href: '', host: domain, hostname: domain };
 }
 
 function getTimeoutSize(timeoutData) {

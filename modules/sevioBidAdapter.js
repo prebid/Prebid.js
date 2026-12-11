@@ -43,24 +43,10 @@ const getReferrerInfo = (bidderRequest) => {
 
 const isUsablePageUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
 
-const getTopWindowUrl = () => {
-  try {
-    return utils.canAccessWindowTop() ? utils.getWindowTop().location.href : '';
-  } catch {
-    return '';
-  }
-};
-
 const getPageUrl = (bidderRequest) => {
   const page = bidderRequest?.refererInfo?.page;
 
-  if (isUsablePageUrl(page)) {
-    return page;
-  }
-
-  const topWindowUrl = getTopWindowUrl();
-
-  return isUsablePageUrl(topWindowUrl) ? topWindowUrl : '';
+  return isUsablePageUrl(page) ? page : '';
 };
 
 const isUsableDimension = (value) => typeof value === 'number' && isFinite(value) && value > 0;

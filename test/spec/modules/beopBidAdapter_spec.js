@@ -191,6 +191,27 @@ describe('BeOp Bid Adapter tests', () => {
       expect(payload.url).to.exist;
       expect(payload.url).to.equal('https://test.te');
     });
+
+    it('should take the page url from refererInfo when there is no canonical url', function () {
+      let request = spec.buildRequests(bidRequests, {
+        refererInfo: { canonicalUrl: null, page: 'https://publisher.example/article.html' }
+      });
+      expect(JSON.parse(request.data).url).to.equal('https://publisher.example/article.html');
+
+      request = spec.buildRequests(bidRequests, {
+        refererInfo: { canonicalUrl: null, page: null, topmostLocation: 'https://topmost.example/article.html' }
+      });
+      expect(JSON.parse(request.data).url).to.equal('https://topmost.example/article.html');
+    });
+
+    it('should not fall back to the browser location for the page url', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { canonicalUrl: null, page: null, topmostLocation: null }
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.url).to.not.equal(window.location.href);
+      expect(payload.url == null).to.be.true;
+    });
   });
 
   describe('interpretResponse', function() {

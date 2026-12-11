@@ -919,19 +919,17 @@ describe('sevioBidAdapter', function () {
       expect(out[0].data.pageDomain).to.equal('www.example.com');
     });
 
-    it('derives the domain from the resolved page URL when referer detection reports none', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://host.example.com/page' } });
-
+    it('derives the domain from refererInfo.page when referer detection reports none', function () {
       const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc', domain: null }
+        refererInfo: { page: 'https://host.example.com/page', domain: null }
       });
       expect(out[0].data.pageUrl).to.equal('https://host.example.com/page');
       expect(out[0].data.pageDomain).to.equal('host.example.com');
     });
 
     it('sends an empty string when there is no page to take a domain from', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
+      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://host.example.com/page' } });
 
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc', domain: null }
@@ -1055,23 +1053,23 @@ describe('sevioBidAdapter', function () {
       expect(canAccessWindowTop.called).to.equal(false);
     });
 
-    it('reads the top window when page is an about: URL (srcdoc/blank iframe)', function () {
+    it('does not fall back to the top window when page is an about: URL (srcdoc/blank iframe)', function () {
       sandbox.stub(utils, 'canAccessWindowTop').returns(true);
       sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
 
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc' }
       });
-      expect(out[0].data.pageUrl).to.equal('https://example.com/host-page');
-      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+      expect(out[0].data.pageUrl).to.equal('');
+      expect(out[0].data.xPageUrl).to.equal('');
     });
 
-    it('reads the top window when referer detection reports no page', function () {
+    it('does not fall back to the top window when referer detection reports no page', function () {
       sandbox.stub(utils, 'canAccessWindowTop').returns(true);
       sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
 
       const out = spec.buildRequests([bid()], { refererInfo: { page: null } });
-      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+      expect(out[0].data.xPageUrl).to.equal('');
     });
 
     it('ignores topmostLocation, which may be an intermediate frame rather than the page', function () {
@@ -1105,7 +1103,6 @@ describe('sevioBidAdapter', function () {
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc' }
       });
-      expect(utils.getWindowTop.threw()).to.equal(true);
       expect(out[0].data.xPageUrl).to.equal('');
     });
 

@@ -117,17 +117,16 @@ export const onTimeout = function (timeoutDataArray) {
   }
 };
 
+function getPageUrl(refererInfo) {
+  return refererInfo?.page || refererInfo?.topmostLocation;
+}
+
 function getPageUrlFromRequest(validBidRequest, bidderRequest) {
-  return (bidderRequest.refererInfo && bidderRequest.refererInfo.page)
-    ? bidderRequest.refererInfo.page
-    : window.location.href;
+  return getPageUrl(bidderRequest.refererInfo);
 }
 
 function getPageUrlFromRefererInfo() {
-  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
-  return (refererInfo && refererInfo.page)
-    ? refererInfo.page
-    : window.location.href;
+  return getPageUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
 }
 
 function getPurposeStatus(purposeData, purposeField, purposeNumber) {

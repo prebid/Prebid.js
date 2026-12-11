@@ -293,17 +293,34 @@ describe('AmxBidAdapter', () => {
       expect(data.ri.c).to.equal(sampleBidderRequest.refererInfo.canonicalUrl);
     });
 
-    it('if prebid is in an iframe, will use the frame url as domain, if the topmost is not avialable', () => {
+    it('if the topmost location is not available, will use refererInfo.domain, not the browser location', () => {
       const { data } = spec.buildRequests([sampleBidRequestBase], {
         ...sampleBidderRequest,
         refererInfo: {
           location: null,
           topmostLocation: null,
+          domain: 'publisher.example',
           ref: 'http://search-traffic-source.com',
         },
       });
-      expect(data.do).to.equal(window.location.hostname);
+      expect(data.do).to.equal('publisher.example');
+      expect(data.b).to.equal('publisher.example');
+      expect(data.u).to.equal('');
       expect(data.re).to.equal('http://search-traffic-source.com');
+    });
+
+    it('sends no domain or page if refererInfo has neither the topmost location nor a domain', () => {
+      const { data } = spec.buildRequests([sampleBidRequestBase], {
+        ...sampleBidderRequest,
+        refererInfo: {
+          location: null,
+          topmostLocation: null,
+          ref: null,
+        },
+      });
+      expect(data.do).to.equal('');
+      expect(data.b).to.equal('');
+      expect(data.u).to.equal('');
     });
 
     it('if prebid is in an iframe, will use the topmost url as domain', () => {
