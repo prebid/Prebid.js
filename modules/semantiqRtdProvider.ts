@@ -7,7 +7,7 @@ import type { XHR } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { generateUUID, logError, logInfo, logWarn, mergeDeep, runBackgroundTask, uniques } from '../src/utils.js';
+import { generateUUID, getWindowLocation, logError, logInfo, logWarn, mergeDeep, runBackgroundTask, uniques } from '../src/utils.js';
 import { isPlainObject } from '../src/utils/objects.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { ORTBRequest } from '../src/types/ortb/request.d.ts';
@@ -161,6 +161,16 @@ const getPageUrl = (): string => {
     // no frame URL (e.g. an about:blank frame with page detail reduced)
     return '';
   }
+};
+
+/**
+ * Identifies the current page for page impression tracking: the frame's own origin and path.
+ * It stays on the page and is never sent; getPageUrl is what is sent.
+ */
+const getPageKey = (): string => {
+  const { origin, pathname } = getWindowLocation();
+
+  return origin + pathname;
 };
 
 let currentPage: string | null = null;
@@ -377,10 +387,11 @@ const init = (): boolean => true;
  * Sends a page impression once per page load, or once per page with `trackSpaPages`.
  */
 const trackPageImpression = (params: SemantiqRtdParams) => {
+  const pageKey = getPageKey();
   const page = getPageUrl();
 
-  if (page !== currentPage) {
-    currentPage = page;
+  if (pageKey !== currentPage) {
+    currentPage = pageKey;
     currentPageVisit += 1;
     isCurrentPageTracked = false;
   }
