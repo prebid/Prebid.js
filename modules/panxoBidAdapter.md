@@ -14,24 +14,22 @@ Panxo is a specialized SSP for AI-referred traffic monetization. This adapter en
 
 `panxoBidAdapter` has been published in Prebid.js since version 10.23. The
 Panxo provider, `panxoRtdProvider`, has been published since version 10.25.
-This proposal updates only the bid adapter. The RTD provider is reviewed in
-a separate PR; the adapter accepts absent or legacy RTD signals and filters
-the Panxo namespace independently. The core `rtdModule` is unchanged.
-
-This documentation covers a proposed update; it is not yet a released version.
+The adapter accepts absent or legacy RTD signals and filters the Panxo
+namespace independently of the provider version.
 
 **Important**: Publishers must include and enable `rtdModule` and
 `panxoRtdProvider`; no separate Panxo Signal tag is installed on the page. The
-provider loads the RTD implementation through Prebid. This candidate no longer
-reads `panxo_uid`, forwards EIDs or emits user sync. It preserves existing
-OpenRTB consent fields and continues contextual bidding without a user ID.
+provider loads the RTD implementation through Prebid. The adapter reads the
+Panxo ID only where the publisher allows it (see User ID), forwards consent and
+the identity fields Prebid core leaves after activity controls (see First Party
+Data), returns one image user sync (see User Sync), and bids with or without a
+user ID.
 
 The bid adapter is tolerant of absent RTD data, but the Panxo RTD provider is a
 required publisher integration for AI classification. The provider forwards
 only the coarse AI visit flag `{ai: true}` through `site.ext.data.panxo`;
 false, missing or invalid `ai` values produce `{}`. It discards the bridge's
-legacy device/user payloads and richer site context. The bidder independently
-excludes those identity channels.
+legacy device/user payloads and richer site context.
 Use `waitForIt: true` plus an appropriate `auctionDelay` when those RTD signals
 must be present in the first auction. When the publisher supplies explicit
 `app` inventory, the adapter preserves App as the sole channel and moves this
@@ -50,7 +48,7 @@ gulp build --modules=panxoBidAdapter,rtdModule,panxoRtdProvider
 ```javascript
 pbjs.setConfig({
     realTimeData: {
-        auctionDelay: 1500,
+        auctionDelay: 300,
         dataProviders: [{
             name: 'panxo',
             waitForIt: true,
@@ -60,24 +58,36 @@ pbjs.setConfig({
 });
 ```
 
+4. To let the adapter read the Panxo ID (see User ID), allow local storage for
+   the bidder. Merge the setting into the existing `bidderSettings`; assigning
+   a new object would drop the `standard` and other bidders' settings:
+
+```javascript
+pbjs.bidderSettings = pbjs.bidderSettings || {};
+pbjs.bidderSettings.panxo = Object.assign({}, pbjs.bidderSettings.panxo, {
+    storageAllowed: ['html5']
+});
+```
+
+   For an alias of `panxo`, Prebid reads `storageAllowed` from the `panxo`
+   entry (or `standard`), not from the alias's own entry.
+
 ## Property-key migration restriction
 
-This candidate does not support migration of path-scoped zone keys. The
-ordinary `/openrtb/2.6/bid` receiver rejects a key whose trusted zone
+The adapter does not support path-scoped zone keys. The
+`/openrtb/2.6/bid` receiver rejects a key whose trusted zone
 configuration has a non-root `pathPrefix`, even if a caller supplies
-`site.page`. Both JS and PBS intentionally omit `site.page` and `site.ref`;
-full URLs or pathnames that may contain identifiers must not be restored as a
-workaround.
+`site.page`. The page URL is forwarded as inventory context only; it is not an
+authorization input for path-scoped keys.
 
-Before migrating an existing `propertyKey`, confirm its trusted inventory
-scope and exclude non-root zone keys from this update. An ordinary host-based
+Before moving an existing `propertyKey` to this adapter, confirm its trusted
+inventory scope; non-root zone keys are not supported. An ordinary host-based
 property or root-zone success does not prove section membership. Root-zone
 keys retain their host, device and other authorization checks. An unknown key
 scope is not evidence of compatibility; do not silently substitute a host or
 root-zone key to make a request bid.
 
-Contact Panxo before migrating a path-scoped key; this update does not support
-that configuration.
+Contact Panxo before moving a path-scoped key to this adapter.
 
 # Bid Params
 
@@ -153,7 +163,7 @@ var adUnits = [{
         pbjs.que.push(function() {
             pbjs.setConfig({
                 realTimeData: {
-                    auctionDelay: 1500,
+                    auctionDelay: 300,
                     dataProviders: [{
                         name: 'panxo',
                         waitForIt: true,
@@ -192,8 +202,10 @@ var adUnits = [{
 
 The adapter handles banner, video and native impressions using OpenRTB 2.6.
 Web inventory uses `site`; in-app inventory uses `app`. CTV uses `app`, video
-and the connected-TV `device.devicetype`. CTV and in-app are inventory contexts,
-not additional media types. Unsupported audio receives no bid.
+and the connected-TV `device.devicetype`. A request with a non-empty
+`ortb2.dooh` carries `dooh` and no `site`, as Prebid core keeps only one of
+`dooh`, `app` and `site`. CTV and in-app are inventory contexts, not additional
+media types. Unsupported audio receives no bid.
 
 Video serving requires the publisher's Prebid renderer/cache configuration.
 The synthetic fixtures exercise these request shapes; they do not certify
@@ -210,7 +222,9 @@ This adapter supports:
 - **GDPR/TCF 2.0**: Consent string is passed in bid requests. GVL ID: 1527
 - **CCPA/US Privacy**: USP string is passed in bid requests  
 - **GPP**: Global Privacy Platform strings are supported
-- **COPPA**: Child-directed content flags are respected
+- **COPPA**: `regs.coppa` is passed in bid requests. With `coppa: true` in the
+  Prebid config, the adapter sends no stored Panxo ID and returns no user
+  sync; a `regs.coppa` set only in `ortb2` also stops the stored ID
 
 The adapter transports well-formed GDPR, USP and GPP signals without inventing
 missing consent. Malformed optional fragments are omitted while other valid
@@ -244,23 +258,112 @@ pbjs.setConfig({
 });
 ```
 
+# User ID
+
+The Panxo runtime that `panxoRtdProvider` loads writes a first-party Panxo ID
+to local storage under `panxo_uid`. The runtime writes the key itself, outside
+Prebid's storage manager, so `storageAllowed`, the `accessDevice` activity and
+`storageControl` govern only the adapter's read of the key, not that write. The
+key is declared in Panxo's TCF device storage disclosure (vendor 1527). The
+Panxo bidder looks up what it recorded for that ID: the visit's AI-referral
+classification, audience memberships and per-campaign frequency caps. The
+shared ID cannot replace it, because those records are keyed by the Panxo ID.
+The adapter never writes the key.
+
+The adapter reads `panxo_uid` and sends it as `user.buyeruid` only when all of
+the following hold. The adapter checks these itself, whatever modules the
+publisher's build includes:
+
+- `ortb2.user.buyeruid` is not set, globally or for the bidder; a publisher
+  value is forwarded instead;
+- the `transmitUfpd` and `transmitEids` activities are allowed for the bidder
+  code, the activities core applies to `user.buyeruid` and to EIDs;
+- `regs.coppa` is not set;
+- the US Privacy string, if any, does not signal an opt-out of sale (third
+  character `Y`);
+- GDPR does not apply, or the TCF consent grants Purpose 1. This check does
+  not need `tcfControl` and is not relaxed by its exceptions, such as
+  `vendorExceptions` or `enforcePurpose: false`.
+
+Prebid's storage manager then reads the key only when the publisher allows
+local storage for the bidder (step 4 of Prerequisites) and the `accessDevice`
+activity is allowed. Prebid logs a denied read only in debug mode.
+
+What the activities allow depends on the publisher's build:
+
+- With `tcfControl`, where GDPR applies, reading the key (`accessDevice`)
+  needs Purpose 1 consent and vendor consent for Panxo (1527); sending it
+  (`transmitUfpd`) needs Purpose 4 consent and vendor consent; and
+  `transmitEids` needs a purpose and vendor legal basis for one of Purposes 2
+  to 10. An alias
+  created with neither `useBaseGvlid: true` nor its own `gvlid` has no GVL ID,
+  so `tcfControl` denies these activities for it; the alias also gets no
+  request credentials (see User Sync).
+- With `gppControl_usnat` or `gppControl_usstates`, the GPP rules for the
+  applicable US sections can deny `transmitUfpd` and `transmitEids`, for
+  example after an opt-out of sale or of targeted advertising; the ID is then
+  not sent. The adapter has no GPP check of its own and relies on these core
+  activity controls.
+
+Otherwise the request carries no user ID and Panxo still bids.
+
 # User Sync
 
-This candidate does not return user-sync pixels or iframe syncs. The Server
-registration also omits user-sync configuration. These adapter changes do not
-control independent requests made by the separately loaded RTD runtime.
+`getUserSyncs` returns one image sync to
+`https://panxo-sys.com/usersync?source=prebid` when image syncs are enabled for
+the bidder, COPPA does not apply and, where GDPR applies, the TCF consent
+grants Purpose 1. It adds `gdpr`, `gdpr_consent`, `us_privacy`, `gpp` and
+`gpp_sid` when Prebid supplies them. No iframe sync is returned. The Server
+registration omits user-sync configuration.
+
+Prebid core decides whether that sync fires:
+
+- image syncs are enabled for every bidder by default, but a publisher
+  `userSync.filterSettings` list can leave Panxo out;
+- an alias gets no sync unless `userSync.aliasSyncEnabled` is set;
+- Prebid fires no user syncs on Safari, Firefox or Chrome on iOS, or when
+  cookies are disabled;
+- the `syncUser` activity applies: with `tcfControl` it needs Purpose 1
+  consent and vendor consent where GDPR applies, and the GPP control modules
+  can deny it for a US opt-out.
+
+The endpoint sets `_psid`, Panxo's own ID cookie on `panxo-sys.com`
+(`SameSite=None; Secure`), declared in Panxo's device storage disclosure. It
+does not set the cookie without valid consent; with a US opt-out
+signal, from a US Privacy string or from GPP with applicable US sections, it
+expires that cookie instead.
+
+Panxo uses `_psid` to recognise the browser and to match the user IDs of its
+demand partners established through user syncs. Bid requests carry it only when Prebid allows request credentials: the
+adapter leaves `withCredentials` to Prebid's `accessRequestCredentials`
+activity, which is denied when `deviceAccess` is `false` and, with
+`tcfControl` where GDPR applies, without Purpose 1 consent and vendor consent
+for Panxo. Without `tcfControl`, only `deviceAccess` and the endpoint's
+consent rule above limit the cookie. The bid endpoint answers with the page's
+origin and `Access-Control-Allow-Credentials: true`, so Prebid can read the
+response to a credentialed request, which stays a simple `text/plain` POST
+with no preflight.
 
 # First Party Data
 
-The candidate preserves normalized site/app context except `site.page` and
-`site.ref`, remaining root device fields, regulation and supply-chain data,
-and per-bid media, placement, PMP and floor fields. It omits top-level request
-`ext`, all `device.ext` and all `imp.ext` from the outgoing request. Page/ref
-are not restored from browser referer data. This intentionally removes GPID,
-impression transaction IDs, viewport extensions and other metadata contained
-there; it narrows the earlier passthrough behavior. Currency controls are
-consumed locally before request extensions are omitted. The PBS adapter also
-extracts its property key before omitting impression extensions.
+The adapter preserves normalized site/app context, including the full
+`site.page` and `site.ref` URLs, which Prebid's first-party-data enrichment
+fills from the page for web inventory, `site.content`, categories, keywords
+and `site.ext.data`. An empty or `null` `site.page` or `site.ref` set by the
+publisher suppresses that field; the adapter does not restore it from
+`refererInfo`. It also preserves remaining root
+device fields, regulation and supply-chain data, and per-bid media, placement,
+PMP and floor fields. `ortb2Imp.ext` is forwarded as `imp.ext`, so the GPID
+(`imp.ext.gpid`), `imp.ext.data` (including `pbadslot` and ad-server data) and
+the impression transaction ID reach the bidder. Transaction IDs are forwarded
+only as left by Prebid core after the `transmitTid` activity check (see
+`enableTIDs`); the adapter never substitutes `auctionId` or `transactionId`.
+`mediaTypes.banner.pos` populates `imp.banner.pos` unless
+`ortb2Imp.banner.pos` is set. `device.ext` (e.g. viewport hints) is forwarded
+without `device.ext.panxo`, which the adapter always drops: no activity
+control covers `device.ext`, and the Panxo RTD provider does not write it. The
+adapter omits top-level request `ext`. Currency controls are consumed locally
+before request extensions are omitted.
 
 Media objects, consent, billing and computed floors/currencies retain their
 existing behavior. Publisher inputs and other bidders are not rewritten.
@@ -268,11 +371,16 @@ The JS and Server adapters independently retain only a strict boolean `ai`
 inside `site.ext.data.panxo` or `app.ext.data.panxo`. They omit legacy IDs,
 history, memberships, links and richer data in that namespace, including
 RTD context transferred to an app request.
-The candidate retains
-only existing consent fields from `ortb2.user`. User IDs, buyer IDs, EIDs,
-audience memberships and arbitrary user extensions are omitted. Device IFA,
-hashed device identifiers, IP addresses and the legacy `device.ext.panxo`
-envelope are omitted as well. The RTD provider keeps only an own boolean
+From `ortb2.user` the adapter forwards consent, `buyeruid`, `eids`,
+`ext.eids` and `data` as Prebid core leaves them, trimming `buyeruid` and
+omitting empty arrays: core removes EIDs when `transmitEids` is denied and
+`buyeruid`/`data` when `transmitUfpd` is denied, and the adapter never reads
+User ID module values from the bid.
+When `ortb2.user` has no `buyeruid`, the stored Panxo ID may fill it (see User
+ID).
+Other user fields (`id`, `yob`, `gender`, `keywords`, other extensions) are not
+forwarded. Device IFA, hashed device identifiers and IP addresses are omitted.
+The RTD provider keeps only an own boolean
 `ai: true` as `{ai: true}`, omitting `src`, `conf`, `seg`, `co`, `topics` and
 arbitrary `context`. This classifies the visit, not whether a page is public
 or about AI. Descriptor checks avoid executing getters without authenticating
