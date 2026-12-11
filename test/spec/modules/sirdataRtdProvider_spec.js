@@ -181,6 +181,75 @@ describe('sirdataRtdProvider', function () {
       addSegmentData(firstReqBidsConfigObj, firstData, adUnits, function() { return true; });
       expect(firstReqBidsConfigObj.ortb2Fragments.global.user.data[0].ext.segtax).to.equal(4);
     });
+
+    it('shares publisher data with every listed bidder, including the first one, and not with unlisted bidders', function () {
+      sirdataSubmodule.init({
+        params: {
+          partnerId: 1,
+          key: 1,
+          setGptKeyValues: false,
+          bidders: [{ bidder: 'smartadserver' }, { bidder: 'ix' }]
+        }
+      });
+
+      const adUnits = [{
+        bids: [{ bidder: 'smartadserver' }, { bidder: 'ix' }, { bidder: 'rubicon' }]
+      }];
+      const reqBidsConfigObj = {
+        adUnits: adUnits,
+        ortb2Fragments: { global: {}, bidder: {} }
+      };
+      const data = {
+        segments: [111111, 222222],
+        segtaxid: 4,
+        cattaxid: null,
+        contextual_categories: {}
+      };
+
+      addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+      const expectedSegments = [{ id: '111111' }, { id: '222222' }];
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.smartadserver.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.ix.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.rubicon).to.be.undefined;
+    });
+
+    it('sets the sd_rtd key-value on GPT slots, including the GPT curation segments', function () {
+      const originalGoogletag = window.googletag;
+      const targetingCalls = [];
+      const slot = { setConfig: (config) => targetingCalls.push(config) };
+      window.googletag = {
+        cmd: { push: (fn) => fn() },
+        pubads: () => ({ getSlots: () => [slot] })
+      };
+      try {
+        sirdataSubmodule.init({
+          params: {
+            partnerId: 1,
+            key: 1,
+            setGptKeyValues: true,
+            gptCurationId: 27449,
+            bidders: []
+          }
+        });
+        const adUnits = [{ bids: [{ bidder: 'appnexus' }] }];
+        const reqBidsConfigObj = { adUnits: adUnits, ortb2Fragments: { global: {} } };
+        const data = {
+          segments: [111111],
+          contextual_categories: { '333333': 100 },
+          shared_taxonomy: {
+            '27449': { segments: [444444], contextual_categories: { '666666': 100 } }
+          }
+        };
+
+        addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+        expect(targetingCalls).to.have.length(1);
+        expect(targetingCalls[0].targeting.sd_rtd).to.include.members(['111111', '333333', '444444', '666666']);
+      } finally {
+        window.googletag = originalGoogletag;
+      }
+    });
   });
 
   describe('Get Segments And Categories', function () {
