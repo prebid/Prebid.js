@@ -5,7 +5,6 @@ import * as utils from 'src/utils.js';
 const { getWindowTop, getParentWindow, getFrameElement } = utils;
 
 // Vite scans this before replacing the namespace with its writable test facade.
-// Authored by Codex, an AI bot.
 // eslint-disable-next-line no-import-assign
 Object.assign(utils, {
   getWindowTop(win = window) {
