@@ -74,20 +74,15 @@ describe('colombiaBidAdapter', function () {
       expect(request[0].url).to.equal(ENDPOINT);
     });
 
-    it('takes _u from refererInfo.page', function () {
+    it('takes _u from refererInfo.frameLocation', function () {
       const req = spec.buildRequests(bidRequests, {
-        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' }
+        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad' }
       });
-      expect(req[0].data[0]._u).to.equal('https://publisher.example/article');
-    });
-
-    it('falls back to refererInfo.topmostLocation for _u', function () {
-      const req = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: 'https://publisher.example/top' } });
-      expect(req[0].data[0]._u).to.equal('https://publisher.example/top');
+      expect(req[0].data[0]._u).to.equal('https://frame.example/ad');
     });
 
     it('does not fall back to the browser location for _u', function () {
-      const req = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null } });
+      const req = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null, frameLocation: null } });
       expect(req[0].data[0]._u).to.equal('');
       expect(request[0].data[0]._u).to.equal('');
     });

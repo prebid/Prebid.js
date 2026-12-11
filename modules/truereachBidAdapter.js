@@ -1,6 +1,7 @@
 import { deepAccess, getUniqueIdentifierStr } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const SUPPORTED_AD_TYPES = [BANNER];
 const BIDDER_CODE = 'truereach';
@@ -118,9 +119,11 @@ function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
     adH = adSizes[0][1];
   }
 
-  const refererInfo = bidderRequest?.refererInfo;
-  const domain = refererInfo?.domain || '';
-  const page = (refererInfo?.page || refererInfo?.topmostLocation || '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  // the frame's own host and location without the scheme, as before (window.location); you may prefer
+  // refererInfo.domain and refererInfo.page (the page) here
+  const frameLocation = bidderRequest?.refererInfo?.frameLocation || '';
+  const domain = getFrameLocationPart(bidderRequest?.refererInfo, 'host') || '';
+  const page = frameLocation.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
 
   const defaultParams = {
     id: getUniqueIdentifierStr(),

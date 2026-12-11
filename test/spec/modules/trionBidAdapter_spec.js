@@ -53,7 +53,7 @@ const TRION_BID_RESPONSE = {
 
 const getPublisherUrl = function () {
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, 'trion'));
-  return refererInfo.page || refererInfo.topmostLocation || '';
+  return (refererInfo.reachedTop ? refererInfo.topmostLocation : refererInfo.ref) || '';
 };
 
 describe('Trion adapter tests', function () {
@@ -135,27 +135,27 @@ describe('Trion adapter tests', function () {
       expect(bidUrlParams).to.include('vers=$prebid.version$');
     });
 
-    it('should take the url from refererInfo.page', function () {
+    it('should take the url from refererInfo.topmostLocation when the top was reached', function () {
       const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
         ...TRION_BIDDER_REQUEST,
-        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' }
+        refererInfo: { reachedTop: true, page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' }
       });
       const bidUrlParams = bidRequests[0].data;
       expect(bidUrlParams).to.include('url=https://publisher.example/article&');
     });
 
-    it('should fall back to refererInfo.topmostLocation for the url', function () {
+    it('should fall back to refererInfo.ref for the url when the top was not reached', function () {
       const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
         ...TRION_BIDDER_REQUEST,
-        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top' }
+        refererInfo: { reachedTop: false, page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/top', ref: 'https://search.example/' }
       });
-      expect(bidRequests[0].data).to.include('url=https://publisher.example/top&');
+      expect(bidRequests[0].data).to.include('url=https://search.example/&');
     });
 
     it('should not fall back to the browser location for the url', function () {
       const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
         ...TRION_BIDDER_REQUEST,
-        refererInfo: { page: null, topmostLocation: null }
+        refererInfo: { reachedTop: true, page: null, topmostLocation: null, ref: null }
       });
       expect(bidRequests[0].data).to.not.include('url=');
       expect(spec.buildRequests(TRION_BID_REQUEST)[0].data).to.not.include('url=');
@@ -372,7 +372,7 @@ describe('Trion adapter tests', function () {
       try {
         const aliasUrl = spec.getUserSyncs.call({ ...spec, code: 'trionAlias' }, { iframeEnabled: true })[0].url;
         const trionUrl = spec.getUserSyncs({ iframeEnabled: true })[0].url;
-        const page = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, 'trion')).page;
+        const page = getPublisherUrl();
         expect(trionUrl).to.include('&u=' + page);
         expect(aliasUrl).to.include('&u=' + new URL(page).origin + '/');
         expect(aliasUrl).to.not.include('&u=' + page);

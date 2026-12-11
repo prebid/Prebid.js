@@ -243,15 +243,20 @@ describe('Engageya adapter', function () {
       expect(new URL(request.url).searchParams.get('url')).to.equal('https://publisher.example/article');
     });
 
-    it('Request pageUrl - fall back to refererInfo.topmostLocation', function () {
-      const request = spec.buildRequests(bidRequests, {
-        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top?a=1' }
+    it('Request pageUrl - fall back to refererInfo.ref in an iframe, else refererInfo.frameLocation', function () {
+      const inIframe = window.self !== utils.getWindowTop();
+      let request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad?a=1', ref: 'https://search.example/' }
       })[0];
-      expect(request.url).to.include('&url=' + encodeURIComponent('https://publisher.example/top?a=1') + '&');
+      expect(request.url).to.include('&url=' + encodeURIComponent(inIframe ? 'https://search.example/' : 'https://frame.example/ad?a=1') + '&');
+      request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad?a=1', ref: null }
+      })[0];
+      expect(request.url).to.include('&url=' + encodeURIComponent('https://frame.example/ad?a=1') + '&');
     });
 
     it('Request pageUrl - no fallback to the browser location', function () {
-      const request = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null } })[0];
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null, frameLocation: null, ref: null } })[0];
       expect(new URL(request.url).searchParams.get('url')).to.equal('');
       expect(new URL(spec.buildRequests(bidRequests)[0].url).searchParams.get('url')).to.equal('');
     });

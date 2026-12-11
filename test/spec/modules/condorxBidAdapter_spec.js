@@ -210,14 +210,18 @@ describe('CondorX Bid Adapter Tests', function () {
       expect(request.url).to.include('&s=publisher.example&');
     });
 
-    it('should fall back to refererInfo.topmostLocation for the legacy url', function () {
-      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top' };
-      const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
-      expect(request.url).to.include('&u=' + encodeURIComponent('https://publisher.example/top') + '&');
+    it('should fall back to refererInfo.ref in an iframe, else refererInfo.frameLocation, for the legacy url', function () {
+      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' };
+      const expected = utils.inIframe() ? 'https://search.example/' : 'https://frame.example/ad';
+      let request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=' + encodeURIComponent(expected) + '&');
+      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: null };
+      request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=' + encodeURIComponent('https://frame.example/ad') + '&');
     });
 
     it('should not fall back to the browser location for the legacy url', function () {
-      bidderRequest.refererInfo = { page: null, topmostLocation: null };
+      bidderRequest.refererInfo = { page: null, topmostLocation: null, frameLocation: null, ref: null };
       const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
       expect(request.url).to.include('&u=&');
       expect(request.url).to.not.include(encodeURIComponent(window.location.href));

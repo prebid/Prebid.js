@@ -77,7 +77,8 @@ export const spec = {
 };
 
 export function getPageUrl(bidderRequest) {
-  return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
+  // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+  return bidderRequest?.refererInfo?.frameLocation || '';
 }
 
 const handleConsent = (consentValue) => {

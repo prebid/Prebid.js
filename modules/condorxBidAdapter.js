@@ -1,5 +1,5 @@
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
-import { createTrackPixelHtml } from '../src/utils.js';
+import { createTrackPixelHtml, inIframe } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
@@ -65,8 +65,11 @@ function getBidderRequestUrl(bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  const topmostLocation = bidderRequest?.refererInfo?.topmostLocation;
-  return topmostLocation ? encodeURIComponent(topmostLocation) : '';
+  // as before: the referrer in an iframe, else the frame's own location. refererInfo has no frame referrer, so
+  // that case sends refererInfo.ref; you may prefer refererInfo.topmostLocation (the top window) here
+  const refererInfo = bidderRequest?.refererInfo;
+  const pageUrl = inIframe() && refererInfo?.ref ? refererInfo.ref : refererInfo?.frameLocation;
+  return encodeURIComponent(pageUrl || '');
 }
 
 function getTileImageUrl(tile) {

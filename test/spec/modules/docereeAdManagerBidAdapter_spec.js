@@ -183,17 +183,13 @@ describe('docereeadmanager', function () {
   });
 
   describe('getPageUrl', function () {
-    it('should return refererInfo.page', function () {
-      const result = getPageUrl({ refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' } });
-      expect(result).to.equal('https://publisher.example/article');
-    });
-
-    it('should fall back to refererInfo.topmostLocation', function () {
-      expect(getPageUrl({ refererInfo: { page: null, topmostLocation: 'https://publisher.example/top' } })).to.equal('https://publisher.example/top');
+    it('should return refererInfo.frameLocation', function () {
+      const result = getPageUrl({ refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad' } });
+      expect(result).to.equal('https://frame.example/ad');
     });
 
     it('should not fall back to the browser location', function () {
-      expect(getPageUrl({ refererInfo: { page: null, topmostLocation: null } })).to.equal('');
+      expect(getPageUrl({ refererInfo: { page: 'https://publisher.example/article', frameLocation: null } })).to.equal('');
       expect(getPageUrl()).to.equal('');
     });
   });
@@ -229,7 +225,7 @@ describe('docereeadmanager', function () {
         }
       };
       const payload = getPayload(bid, data, buildRequests);
-      expect(getPayload(bid, data, { ...buildRequests, refererInfo: { page: 'https://publisher.example/article' } }).data.pageurl).to.equal('https://publisher.example/article');
+      expect(getPayload(bid, data, { ...buildRequests, refererInfo: { page: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad' } }).data.pageurl).to.equal('https://frame.example/ad');
 
       const payloadData = payload.data;
       expect(payloadData).to.have.all.keys(

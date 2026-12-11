@@ -51,8 +51,7 @@ export const spec = {
 
     const imps = [];
     const getReferer = function() {
-      const refererInfo = bidderRequest?.refererInfo;
-      return refererInfo?.page || refererInfo?.topmostLocation || null;
+      return window === getWindowTop() ? window.location.href : getParentWindow(window) === getWindowTop() ? document.referrer : null;
     };
     const getOrigins = function() {
       var ori = [window.location.protocol + '//' + window.location.hostname];

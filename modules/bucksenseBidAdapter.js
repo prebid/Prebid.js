@@ -58,7 +58,8 @@ export const spec = {
         'pub_id': location.host,
         'pl_id': '' + params.placementId,
         'secure': (location.protocol === 'https:') ? 1 : 0,
-        'href': encodeURI(bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || ''),
+        // the frame's own location, as before (location.href); you may prefer refererInfo.page (the page) here
+        'href': encodeURI(bidderRequest?.refererInfo?.frameLocation || ''),
         'bid_id': bid.bidId,
         'params': params,
         'sizes': sizes,

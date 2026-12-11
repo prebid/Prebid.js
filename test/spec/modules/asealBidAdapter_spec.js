@@ -128,8 +128,9 @@ describe('asealBidAdapter', () => {
 
       const bidderRequest = {
         refererInfo: {
-          page: 'https://publisher.example/article?id=1',
+          page: 'https://publisher.example/canonical',
           topmostLocation: 'https://publisher.example/article?id=1',
+          frameLocation: 'https://frame.example/ad',
           ref: 'https://search.example/?q=aseal',
         },
       };
@@ -187,16 +188,17 @@ describe('asealBidAdapter', () => {
       expect(request.data.payload.meta.dl).to.equal('');
     });
 
-    it('should take dl from refererInfo.topmostLocation when page is missing', () => {
+    it('should take dl from refererInfo.frameLocation when the top window is not accessible', () => {
+      utils.getWindowTop.returns({ get location() { throw new Error('cross-origin'); } });
       const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {
-        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top', ref: null }
+        refererInfo: { page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: null }
       })[0];
-      expect(request.data.payload.meta.dl).to.equal('https://publisher.example/top');
+      expect(request.data.payload.meta.dl).to.equal('https://frame.example/ad');
     });
 
     it('should not fall back to the browser location or referrer when refererInfo fields are null', () => {
       const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {
-        refererInfo: { page: null, topmostLocation: null, ref: null }
+        refererInfo: { page: null, topmostLocation: null, frameLocation: null, ref: null }
       })[0];
       const { dl, dr, drs, drt } = request.data.payload.meta;
       expect([dl, dr, drs, drt]).to.deep.equal(['', '', '', '']);

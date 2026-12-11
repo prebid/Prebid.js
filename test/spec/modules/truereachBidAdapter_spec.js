@@ -58,26 +58,20 @@ describe('truereachBidAdapterTests', function () {
       sizes: [[300, 250]]
     }];
 
-    it('takes them from refererInfo, without the scheme in page', function () {
+    it('takes them from refererInfo.frameLocation, without the scheme in page', function () {
       const request = spec.buildRequests(bidRequestData, {
         refererInfo: {
           domain: 'publisher.example',
-          page: 'https://publisher.example/article?id=1#top',
-          topmostLocation: 'https://publisher.example/top'
+          page: 'https://publisher.example/article',
+          topmostLocation: 'https://publisher.example/top',
+          frameLocation: 'https://frame.example:8443/ad?id=1#top'
         }
       });
-      expect(request.data.site).to.deep.equal({ domain: 'publisher.example', page: 'publisher.example/article?id=1#top' });
-    });
-
-    it('falls back to refererInfo.topmostLocation for page', function () {
-      const request = spec.buildRequests(bidRequestData, {
-        refererInfo: { domain: 'publisher.example', page: null, topmostLocation: 'https://publisher.example/top' }
-      });
-      expect(request.data.site.page).to.equal('publisher.example/top');
+      expect(request.data.site).to.deep.equal({ domain: 'frame.example:8443', page: 'frame.example:8443/ad?id=1#top' });
     });
 
     it('does not fall back to the browser location', function () {
-      const request = spec.buildRequests(bidRequestData, { refererInfo: { domain: null, page: null, topmostLocation: null } });
+      const request = spec.buildRequests(bidRequestData, { refererInfo: { domain: 'publisher.example', page: 'https://publisher.example/article', frameLocation: null } });
       expect(request.data.site).to.deep.equal({ domain: '', page: '' });
     });
   });

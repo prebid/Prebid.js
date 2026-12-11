@@ -49,26 +49,6 @@ describe('Bid Glass Adapter', function () {
     it('sets withCredentials to false', function () {
       expect(request.options.withCredentials).to.equal(false);
     });
-
-    it('takes ref from refererInfo.page', function () {
-      const req = spec.buildRequests(bidRequests, {
-        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' }
-      });
-      expect(JSON.parse(req.data).ref).to.equal('https://publisher.example/article');
-    });
-
-    it('falls back to refererInfo.topmostLocation for ref', function () {
-      const req = spec.buildRequests(bidRequests, {
-        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top' }
-      });
-      expect(JSON.parse(req.data).ref).to.equal('https://publisher.example/top');
-    });
-
-    it('does not fall back to the browser location for ref', function () {
-      const req = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null } });
-      expect(JSON.parse(req.data).ref).to.equal(null);
-      expect(JSON.parse(spec.buildRequests(bidRequests).data).ref).to.equal(null);
-    });
   });
 
   describe('interpretResponse', function () {

@@ -91,23 +91,16 @@ describe('Bucksense Adapter', function() {
       expect(request[0].data).to.exist;
     });
 
-    it('takes href from refererInfo.page', function () {
-      bidRequestObj.refererInfo.page = 'https://publisher.example/a b';
+    it('takes href from refererInfo.frameLocation', function () {
+      bidRequestObj.refererInfo.page = 'https://publisher.example/article';
       bidRequestObj.refererInfo.topmostLocation = 'https://publisher.example/top';
+      bidRequestObj.refererInfo.frameLocation = 'https://frame.example/a b';
       var request = spec.buildRequests([bid], bidRequestObj);
-      expect(request[0].data.href).to.equal('https://publisher.example/a%20b');
-    });
-
-    it('falls back to refererInfo.topmostLocation for href', function () {
-      bidRequestObj.refererInfo.page = null;
-      bidRequestObj.refererInfo.topmostLocation = 'https://publisher.example/top';
-      var request = spec.buildRequests([bid], bidRequestObj);
-      expect(request[0].data.href).to.equal('https://publisher.example/top');
+      expect(request[0].data.href).to.equal('https://frame.example/a%20b');
     });
 
     it('does not fall back to the browser location for href', function () {
-      bidRequestObj.refererInfo.page = null;
-      bidRequestObj.refererInfo.topmostLocation = null;
+      bidRequestObj.refererInfo.frameLocation = null;
       var request = spec.buildRequests([bid], bidRequestObj);
       expect(request[0].data.href).to.equal('');
     });

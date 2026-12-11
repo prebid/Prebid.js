@@ -47,7 +47,8 @@ export const spec = {
         t: 'i',
         d: HOST_NAME,
         fpc: params.fpc,
-        _u: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '',
+        // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+        _u: bidderRequest?.refererInfo?.frameLocation || '',
         mediaTypes: Object.assign({}, mediaTypes, bidRequest.mediaTypes)
       };
       if (params.keywords) payload.keywords = params.keywords;

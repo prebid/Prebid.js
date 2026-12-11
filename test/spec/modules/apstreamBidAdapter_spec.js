@@ -80,23 +80,16 @@ describe('AP Stream adapter', function() {
       assert.ok(request.data);
     });
 
-    it('should take med and ref from refererInfo', function() {
+    it('should take med from refererInfo.frameLocation and ref from refererInfo.ref', function() {
       const data = spec.buildRequests(validBidRequests, {
-        refererInfo: { page: 'https://publisher.example/a?b=1', topmostLocation: 'https://publisher.example/top', ref: 'https://search.example/' }
+        refererInfo: { page: 'https://publisher.example/a?b=1', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad?b=1', ref: 'https://search.example/' }
       })[0].data;
-      assert.equal(data.med, encodeURIComponent('https://publisher.example/a?b=1'));
+      assert.equal(data.med, encodeURIComponent('https://frame.example/ad?b=1'));
       assert.equal(data.ref, 'https://search.example/');
     });
 
-    it('should fall back to refererInfo.topmostLocation for med', function() {
-      const data = spec.buildRequests(validBidRequests, {
-        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top', ref: null }
-      })[0].data;
-      assert.equal(data.med, encodeURIComponent('https://publisher.example/top'));
-    });
-
     it('should not fall back to the browser location or referrer', function() {
-      const data = spec.buildRequests(validBidRequests, { refererInfo: { page: null, topmostLocation: null, ref: null } })[0].data;
+      const data = spec.buildRequests(validBidRequests, { refererInfo: { page: null, topmostLocation: null, frameLocation: null, ref: null } })[0].data;
       assert.equal(data.med, '');
       assert.equal(data.ref, '');
     });
