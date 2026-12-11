@@ -31,6 +31,8 @@ const defaultBidderRequest = {
   uspConsent: 'uspConsentString',
   refererInfo: {
     ref: REFERRER,
+    topmostLocation: 'https://publisher.example/article',
+    frameLocation: 'https://frame.example/ad?slot=1',
   },
   timeout: 1200,
   auctionId: AUCTION_ID
@@ -110,7 +112,7 @@ describe('smaatoBidAdapterTest', () => {
           w: 300
         }
       ],
-      topframe: 0,
+      topframe: 1,
     };
 
     describe('common', () => {
@@ -301,6 +303,15 @@ describe('smaatoBidAdapterTest', () => {
         expect(req.site.page).to.exist.and.to.be.a('string');
         expect(req.site.ref).to.equal(REFERRER);
         expect(req.site.publisher.id).to.equal('publisherId');
+      });
+
+      it('reads the site id from the frame location, and the page and domain fallbacks from the topmost location, in refererInfo', () => {
+        const reqs = spec.buildRequests([singleBannerBidRequest], defaultBidderRequest);
+
+        const req = extractPayloadOfFirstAndOnlyRequest(reqs);
+        expect(req.site.id).to.equal('frame.example');
+        expect(req.site.domain).to.equal('publisher.example');
+        expect(req.site.page).to.equal('https://publisher.example/article');
       });
 
       it('sends correct site from ortb2', () => {
@@ -578,57 +589,57 @@ describe('smaatoBidAdapterTest', () => {
       });
     });
 
-    describe('buildRequests for video imps', () => {
-      const VIDEO_OUTSTREAM_PREBID_MEDIATYPE = {
-        context: 'outstream',
-        playerSize: [[768, 1024]],
-        mimes: ['video/mp4', 'video/quicktime', 'video/3gpp', 'video/x-m4v'],
-        minduration: 5,
-        maxduration: 30,
-        startdelay: 0,
-        linearity: 1,
-        protocols: [7],
-        skip: 1,
-        skipmin: 5,
-        api: [7],
-        ext: { rewarded: 0 }
-      };
-      const VIDEO_OUTSTREAM_OPENRTB_IMP = {
-        mimes: ['video/mp4', 'video/quicktime', 'video/3gpp', 'video/x-m4v'],
-        minduration: 5,
-        startdelay: 0,
-        linearity: 1,
-        h: 1024,
-        maxduration: 30,
-        skip: 1,
-        protocols: [7],
-        ext: {
-          rewarded: 0
-        },
-        skipmin: 5,
-        api: [7],
-        w: 768
-      };
-      const singleVideoBidRequest = {
-        bidder: 'smaato',
-        params: {
-          publisherId: 'publisherId',
-          adspaceId: 'adspaceId'
-        },
-        mediaTypes: {
-          video: VIDEO_OUTSTREAM_PREBID_MEDIATYPE
-        },
-        adUnitCode: '/19968336/header-bid-tag-0',
-        transactionId: 'transactionId',
-        bidId: 'bidId',
-        bidderRequestId: 'bidderRequestId',
-        src: 'client',
-        bidRequestsCount: 1,
-        bidderRequestsCount: 1,
-        bidderWinsCount: 0
-      };
+    if (FEATURES.VIDEO) {
+      describe('buildRequests for video imps', () => {
+        const VIDEO_OUTSTREAM_PREBID_MEDIATYPE = {
+          context: 'outstream',
+          playerSize: [[768, 1024]],
+          mimes: ['video/mp4', 'video/quicktime', 'video/3gpp', 'video/x-m4v'],
+          minduration: 5,
+          maxduration: 30,
+          startdelay: 0,
+          linearity: 1,
+          protocols: [7],
+          skip: 1,
+          skipmin: 5,
+          api: [7],
+          ext: { rewarded: 0 }
+        };
+        const VIDEO_OUTSTREAM_OPENRTB_IMP = {
+          mimes: ['video/mp4', 'video/quicktime', 'video/3gpp', 'video/x-m4v'],
+          minduration: 5,
+          startdelay: 0,
+          linearity: 1,
+          h: 1024,
+          maxduration: 30,
+          skip: 1,
+          protocols: [7],
+          ext: {
+            rewarded: 0
+          },
+          skipmin: 5,
+          api: [7],
+          w: 768
+        };
+        const singleVideoBidRequest = {
+          bidder: 'smaato',
+          params: {
+            publisherId: 'publisherId',
+            adspaceId: 'adspaceId'
+          },
+          mediaTypes: {
+            video: VIDEO_OUTSTREAM_PREBID_MEDIATYPE
+          },
+          adUnitCode: '/19968336/header-bid-tag-0',
+          transactionId: 'transactionId',
+          bidId: 'bidId',
+          bidderRequestId: 'bidderRequestId',
+          src: 'client',
+          bidRequestsCount: 1,
+          bidderRequestsCount: 1,
+          bidderWinsCount: 0
+        };
 
-      if (FEATURES.VIDEO) {
         it('sends correct video imps', () => {
           const reqs = spec.buildRequests([singleVideoBidRequest], defaultBidderRequest);
 
@@ -697,8 +708,8 @@ describe('smaatoBidAdapterTest', () => {
           expect(JSON.parse(reqs[1].data).imp[0].banner).to.not.exist;
           expect(JSON.parse(reqs[1].data).imp[0].video).to.deep.equal(VIDEO_OUTSTREAM_OPENRTB_IMP);
         });
-      }
-    });
+      });
+    }
 
     if (FEATURES.NATIVE) {
       describe('buildRequests for native imps', () => {
@@ -795,7 +806,7 @@ describe('smaatoBidAdapterTest', () => {
             },
             {
               id: 12,
-              require: 0,
+              required: 0,
               data: {
                 type: 10
               }

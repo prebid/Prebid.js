@@ -1,8 +1,9 @@
 import { expect } from 'chai';
 import { spec } from 'modules/theAdxBidAdapter.js';
+import { config } from 'src/config.js';
 
 describe('TheAdxAdapter', function () {
-  describe('getUserSyncs', () => {
+  it('getUserSyncs should return iframe and image syncs from the response', () => {
     const USER_SYNC_IFRAME_URL = 'https://ssp.theadx.com/async_usersync_iframe.html';
     const USER_SYNC_IMAGE_URL = 'https://ssp.theadx.com/async_usersync_image.gif';
 
@@ -108,6 +109,34 @@ describe('TheAdxAdapter', function () {
       expect(result.url).to.not.be.null;
 
       expect(result.url).to.include('tagid=' + placementId);
+    });
+
+    describe('page meta tags', function () {
+      let metas;
+      beforeEach(function () {
+        metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+          const meta = document.createElement('meta');
+          meta.name = name;
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+      });
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        config.resetConfig();
+      });
+
+      it('should send the keywords meta tag as site.keywords', function () {
+        const payload = JSON.parse(spec.buildRequests([sampleBidRequest], sampleBidderRequest).pop().data);
+        expect(payload.site.keywords).to.equal('kw-one,kw-two');
+      });
+
+      it('should not send site.keywords when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const payload = JSON.parse(spec.buildRequests([sampleBidRequest], sampleBidderRequest).pop().data);
+        expect(payload.site).to.not.have.property('keywords');
+      });
     });
 
     it('uses the bidId id as the openRtb request ID', function () {
@@ -362,28 +391,13 @@ describe('TheAdxAdapter', function () {
       expect(mediaTypes.video).to.not.be.undefined;
     });
 
-    it('add eids to request', function () {
+    it('does not add ids from a raw bid.userId to the request', function () {
       const localBidRequest = JSON.parse(JSON.stringify(sampleBidRequest));
 
       const results = spec.buildRequests([localBidRequest], sampleBidderRequest);
       const result = results.pop();
       const payload = JSON.parse(result.data);
-      expect(payload).to.not.be.null;
-      expect(payload.ext).to.not.be.null;
-
-      expect(payload.ext.uid2).to.not.be.null;
-      expect(payload.ext.uid2.length).to.greaterThan(0);
-
-      expect(payload.ext.id5id).to.not.be.null;
-      expect(payload.ext.id5id.length).to.greaterThan(0);
-      expect(payload.ext.id5_linktype).to.not.be.null;
-      expect(payload.ext.id5_linktype.length).to.greaterThan(0);
-
-      expect(payload.ext.netid).to.not.be.null;
-      expect(payload.ext.netid.length).to.greaterThan(0);
-
-      expect(payload.ext.sharedid).to.not.be.null;
-      expect(payload.ext.sharedid.length).to.greaterThan(0);
+      expect(payload).to.not.have.property('ext');
     });
   });
 

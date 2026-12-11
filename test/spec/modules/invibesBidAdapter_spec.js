@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { config } from 'src/config.js';
 import { resetInvibes, spec, storage } from 'modules/invibesBidAdapter.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { getWindowTop } from '../../../src/utils.js';
 
 describe('invibesBidAdapter:', function () {
   const BIDDER_CODE = 'invibes';
@@ -132,11 +133,7 @@ describe('invibesBidAdapter:', function () {
         [400, 300],
         [125, 125]
       ],
-      transactionId: 't1',
-      userId: {
-        pubcid: 'pub-cid-code',
-        pubProvidedId: 'pub-provided-id'
-      }
+      transactionId: 't1'
     }, {
       bidId: 'b2',
       bidder: BIDDER_CODE,
@@ -234,13 +231,67 @@ describe('invibesBidAdapter:', function () {
           }
         };
 
-        top.window.invibes.bidResponse = { prop: 'prop' };
+        getWindowTop().invibes.bidResponse = { prop: 'prop' };
         expect(spec.isBidRequestValid(validBid)).to.be.true;
       });
     });
   });
 
   describe('buildRequests', function () {
+    describe('kw (page keywords, description and title)', function () {
+      let metas, originalTitle;
+      function addMeta(name, content) {
+        const el = document.createElement('meta');
+        el.setAttribute('name', name);
+        el.setAttribute('content', content);
+        document.head.appendChild(el);
+        metas.push(el);
+      }
+      beforeEach(function () {
+        metas = [];
+        originalTitle = document.title;
+        document.title = 'Epsilon';
+      });
+      afterEach(function () {
+        metas.forEach(el => el.remove());
+        document.title = originalTitle;
+        config.resetConfig();
+      });
+
+      it('sends the keywords, description and title meta tags', function () {
+        addMeta('keywords', 'Alpha, Beta');
+        addMeta('description', 'Gamma delta.');
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Alpha,Beta,Gamma,delta,Epsilon');
+      });
+
+      it('falls back to case-insensitive and partial meta names', function () {
+        addMeta('News_Keywords', 'Alpha');
+        addMeta('Description', 'Gamma');
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Alpha,Gamma,Epsilon');
+      });
+
+      it('ignores keywords meta tags outside <head>', function () {
+        const el = document.createElement('meta');
+        el.setAttribute('name', 'keywords');
+        el.setAttribute('content', 'Body');
+        document.body.appendChild(el);
+        metas.push(el);
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('Epsilon');
+      });
+
+      it('sends no kw when transmitPageDetail is denied', function () {
+        addMeta('keywords', 'Alpha, Beta');
+        addMeta('News_Keywords', 'Zeta');
+        addMeta('description', 'Gamma delta.');
+        config.setConfig({ pageDetail: { reduce: true } });
+        const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
+        expect(request.data.kw).to.equal('');
+      });
+    });
+
     it('sends preventPageViewEvent as false on first call', function () {
       const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
       expect(request.data.preventPageViewEvent).to.be.false;
@@ -281,7 +332,7 @@ describe('invibesBidAdapter:', function () {
 
     it('generates a visitId of length 32', function () {
       spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
-      expect(top.window.invibes.visitId.length).to.equal(32);
+      expect(getWindowTop().invibes.visitId.length).to.equal(32);
     });
 
     it('sends bid request to custom endpoint via GET', function () {
@@ -426,8 +477,8 @@ describe('invibesBidAdapter:', function () {
     });
 
     it('has capped ids if local storage variable is correctly formatted', function () {
-      top.window.invibes.optIn = 1;
-      top.window.invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
+      getWindowTop().invibes.optIn = 1;
+      getWindowTop().invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
       const now = new Date().getTime();
       localStorage.ivvcap = JSON.stringify({
         9731: [1, now + (24 * 60 * 60 * 1000)]
@@ -514,9 +565,9 @@ describe('invibesBidAdapter:', function () {
       expect(JSON.parse(request.data.bidParamsJson).adUnitCodes).to.contain(bidRequests[1].adUnitCode);
     });
 
-    it('sends all Placement Ids and userId', function () {
+    it('does not send a raw userId', function () {
       const request = spec.buildRequests(bidRequestsWithUserId, bidderRequestWithPageInfo);
-      expect(JSON.parse(request.data.bidParamsJson).userId).to.exist;
+      expect(JSON.parse(request.data.bidParamsJson)).to.not.have.property('userId');
     });
 
     it('sends undefined lid when no cookie', function () {
@@ -527,14 +578,14 @@ describe('invibesBidAdapter:', function () {
     });
 
     it('sends pushed cids if they exist', function () {
-      top.window.invibes.pushedCids = { 981: [] };
+      getWindowTop().invibes.pushedCids = { 981: [] };
       const request = spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
       expect(request.data.pcids).to.contain(981);
     });
 
     it('sends lid when comes on cookie', function () {
-      top.window.invibes.optIn = 1;
-      top.window.invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
+      getWindowTop().invibes.optIn = 1;
+      getWindowTop().invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
       global.document.cookie = 'ivbsdid={"id":"dvdjkams6nkq","cr":' + Date.now() + ',"hc":0}';
       const bidderRequest = {
         gdprConsent: {
@@ -555,8 +606,8 @@ describe('invibesBidAdapter:', function () {
     });
 
     it('does not send handIid when it doesnt exist in cookie', function () {
-      top.window.invibes.optIn = 1;
-      top.window.invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
+      getWindowTop().invibes.optIn = 1;
+      getWindowTop().invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
       sandbox.stub(storage, 'getCookie').returns(null);
       const bidderRequest = {
         gdprConsent: {
@@ -577,8 +628,8 @@ describe('invibesBidAdapter:', function () {
     });
 
     it('sends handIid when comes on cookie', function () {
-      top.window.invibes.optIn = 1;
-      top.window.invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
+      getWindowTop().invibes.optIn = 1;
+      getWindowTop().invibes.purposes = [true, false, false, false, false, false, false, false, false, false];
       global.document.cookie = 'handIid=abcdefghijkk';
       const bidderRequest = {
         gdprConsent: {
@@ -1461,7 +1512,7 @@ describe('invibesBidAdapter:', function () {
     });
 
     it('returns an iframe with params if enabled', function () {
-      top.window.invibes.optIn = 1;
+      getWindowTop().invibes.optIn = 1;
       spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
 
       const response = spec.getUserSyncs({ iframeEnabled: true });
@@ -1471,7 +1522,7 @@ describe('invibesBidAdapter:', function () {
     });
 
     it('returns an iframe with params including if enabled', function () {
-      top.window.invibes.optIn = 1;
+      getWindowTop().invibes.optIn = 1;
       spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
 
       global.document.cookie = 'ivbsdid={"id":"dvdjkams6nkq","cr":' + Date.now() + ',"hc":0}';
@@ -1486,7 +1537,7 @@ describe('invibesBidAdapter:', function () {
 
     it('returns an iframe with params including if enabled read from LocalStorage', function () {
       spec.buildRequests(bidRequests, bidderRequestWithPageInfo);
-      top.window.invibes.optIn = 1;
+      getWindowTop().invibes.optIn = 1;
 
       localStorage.ivbsdid = 'dvdjkams6nkq';
       SetBidderAccess();
@@ -1514,15 +1565,15 @@ describe('invibesBidAdapter:', function () {
       };
 
       const request = spec.buildRequests(bidRequests, bidderRequest);
-      expect(top.window.invibes.optIn).to.equal(2);
-      expect(top.window.invibes.GdprModuleInstalled).to.be.false;
-      expect(top.window.invibes.UspModuleInstalled).to.be.true;
+      expect(getWindowTop().invibes.optIn).to.equal(2);
+      expect(getWindowTop().invibes.GdprModuleInstalled).to.be.false;
+      expect(getWindowTop().invibes.UspModuleInstalled).to.be.true;
       var index;
-      for (index = 0; index < top.window.invibes.purposes.length; ++index) {
-        expect(top.window.invibes.purposes[index]).to.be.true;
+      for (index = 0; index < getWindowTop().invibes.purposes.length; ++index) {
+        expect(getWindowTop().invibes.purposes[index]).to.be.true;
       }
-      for (index = 0; index < top.window.invibes.legitimateInterests.length; ++index) {
-        expect(top.window.invibes.legitimateInterests[index]).to.be.true;
+      for (index = 0; index < getWindowTop().invibes.legitimateInterests.length; ++index) {
+        expect(getWindowTop().invibes.legitimateInterests[index]).to.be.true;
       }
       expect(request.data.tc).to.not.exist;
       expect(request.data.uspc).to.equal(bidderRequest.uspConsent);

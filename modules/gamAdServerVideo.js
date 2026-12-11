@@ -9,7 +9,7 @@ import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { EVENTS } from '../src/constants.js';
 import * as events from '../src/events.js';
-import { getRefererInfo } from '../src/refererDetection.js';
+import { getUnredactedRefererInfo } from '../src/refererDetection.js';
 import { targeting } from '../src/targeting.js';
 import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
 import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
@@ -19,13 +19,20 @@ import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
 import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
+import { getHomePage } from '../src/activities/redactor.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
+
+const MODULE_NAME = 'gamAdServerVideo';
 
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
  */
 
 export const dep = {
-  ri: getRefererInfo
+  ri: getUnredactedRefererInfo
 };
 
 export const VAST_TAG_URI_TAGNAME = 'VASTAdTagURI';
@@ -65,7 +72,7 @@ export function buildGamVideoUrl(options) {
   const derivedParams = {
     correlator: Date.now(),
     sz: parseSizesInput(adUnit?.mediaTypes?.video?.playerSize).join('|'),
-    url: encodeURIComponent(location.href),
+    url: encodeURIComponent(getPageUrl(location.href)),
   };
 
   const urlSearchComponent = urlComponents.search;
@@ -193,7 +200,23 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
  * @return {string | undefined} The encoded vast url if it exists, or undefined
  */
 function getDescriptionUrl(bid, components, prop) {
-  return components?.[prop]?.description_url || encodeURIComponent(dep.ri().page);
+  return components?.[prop]?.description_url || encodeURIComponent(getPageUrl(dep.ri().page));
+}
+
+/**
+ * True if the publisher has opted the GAM video tag in with `pageDetail.gamVideo`, and the `transmitPageDetail`
+ * activity is denied to this module (as `pageDetail.reduce` does, or an `allowActivities` rule).
+ */
+function useHomePage() {
+  return config.getConfig('pageDetail.gamVideo') === true &&
+    !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
+}
+
+/**
+ * The site's home page instead of `url` when `useHomePage()` is true.
+ */
+function getPageUrl(url) {
+  return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
 }
 
 /**

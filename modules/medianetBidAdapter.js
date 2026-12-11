@@ -8,7 +8,8 @@ import {
   logInfo,
   safeJSONEncode,
   deepClone,
-  deepSetValue, getWindowTop
+  deepSetValue,
+  getWinDimensions
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
@@ -17,9 +18,9 @@ import { Renderer } from '../src/Renderer.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getViewportCoordinates } from '../libraries/viewport/viewport.js';
-import { filterBidsListByFilters, getTopWindowReferrer } from '../libraries/medianetUtils/utils.js';
+import { filterBidsListByFilters } from '../libraries/medianetUtils/utils.js';
 import { errorLogger } from '../libraries/medianetUtils/logger.js';
-import { GLOBAL_VENDOR_ID, MEDIANET } from '../libraries/medianetUtils/constants.js';
+import { GLOBAL_VENDOR_ID, MEDIANET, POST_ENDPOINT } from '../libraries/medianetUtils/constants.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import { getMinSize } from '../libraries/sizeUtils/sizeUtils.js';
@@ -36,6 +37,7 @@ const BIDDER_CODE = MEDIANET;
 const TRUSTEDSTACK_CODE = 'trustedstack';
 const BID_URL = 'https://prebid.media.net/rtb/prebid';
 const TRUSTEDSTACK_URL = 'https://prebid.trustedstack.com/rtb/trustedstack';
+const TRUSTEDSTACK_LOG_URL = 'https://navvy.trustedstack.com/log';
 const PLAYER_URL = 'https://prebid.media.net/video/bundle.js';
 const SLOT_VISIBILITY = {
   NOT_DETERMINED: 0,
@@ -50,7 +52,6 @@ export const EVENTS = {
 };
 const OUTSTREAM = 'outstream';
 
-let pageMeta;
 let customerId;
 
 window.mnet = window.mnet || {};
@@ -68,49 +69,12 @@ function siteDetails(site, bidderRequest) {
   const siteData = {
     domain: site.domain || urlData.domain,
     page: site.page || urlData.page,
-    ref: getTopWindowReferrer(site.ref),
+    ref: site.ref || urlData.ref || '',
     topMostLocation: urlData.topmostLocation,
     isTop: site.isTop || urlData.reachedTop
   };
-  if (!pageMeta) {
-    pageMeta = getPageMeta();
-  }
-  return Object.assign(siteData, pageMeta);
-}
-
-function getPageMeta() {
-  if (pageMeta) {
-    return pageMeta;
-  }
-  const canonicalUrl = getUrlFromSelector('link[rel="canonical"]', 'href');
-
-  pageMeta = Object.assign({},
-    canonicalUrl && { 'canonical_url': canonicalUrl },
-  );
-
-  return pageMeta;
-}
-
-function getUrlFromSelector(selector, attribute) {
-  const attr = getAttributeFromSelector(selector, attribute);
-  return attr && getAbsoluteUrl(attr);
-}
-
-function getAttributeFromSelector(selector, attribute) {
-  try {
-    const doc = getWindowTop().document;
-    const element = doc.querySelector(selector);
-    if (element !== null && element[attribute]) {
-      return element[attribute];
-    }
-  } catch (e) {}
-}
-
-function getAbsoluteUrl(url) {
-  const aTag = getWindowTop().document.createElement('a');
-  aTag.href = url;
-
-  return aTag.href;
+  const canonicalUrl = urlData.canonicalUrl;
+  return Object.assign(siteData, canonicalUrl && { 'canonical_url': canonicalUrl });
 }
 
 function transformSizes(sizes) {
@@ -164,7 +128,6 @@ function extParams(bidRequest, bidderRequests) {
   const params = deepAccess(bidRequest, 'params');
   const gdpr = deepAccess(bidderRequests, 'gdprConsent');
   const uspConsent = deepAccess(bidderRequests, 'uspConsent');
-  const userId = deepAccess(bidRequest, 'userId');
   const sChain = deepAccess(bidRequest, 'ortb2.source.ext.schain') || {};
   const windowSize = spec.getWindowSize();
   const gdprApplies = !!(gdpr && gdpr.gdprApplies);
@@ -180,7 +143,6 @@ function extParams(bidRequest, bidderRequests) {
     uspApplies && { usp_consent_string: uspConsent || '' },
     { coppa_applies: coppaApplies },
     windowSize.w !== -1 && windowSize.h !== -1 && { screen: windowSize },
-    userId && { user_id: userId },
     getGlobal().medianetGlobals.analyticsEnabled && { analytics: true },
     !isEmpty(sChain) && { schain: sChain },
     {
@@ -312,7 +274,7 @@ function getOverlapArea(topLeft1, bottomRight1, topLeft2, bottomRight2) {
 }
 
 function normalizeCoordinates(coordinates) {
-  const { scrollX, scrollY } = window;
+  const { scrollX, scrollY } = getWinDimensions(window);
   return {
     top_left: {
       x: coordinates.top_left.x + scrollX,
@@ -392,14 +354,16 @@ function getLoggingData(bids) {
   return logData;
 }
 
+function getLoggingEndpoint(bidder) {
+  return bidder === TRUSTEDSTACK_CODE ? TRUSTEDSTACK_LOG_URL : POST_ENDPOINT;
+}
+
 function logEvent(event, data) {
   const logData = getLoggingData(data);
   event.cid = customerId;
-  errorLogger(event, logData, false).send();
-}
-
-function clearPageMeta() {
-  pageMeta = undefined;
+  const bidder = data?.[0]?.bidder;
+  const loggingEndpoint = getLoggingEndpoint(bidder);
+  errorLogger(event, logData, false, loggingEndpoint).send();
 }
 
 function addRenderer(bid) {
@@ -523,7 +487,7 @@ export const spec = {
       const eventData = {
         name: EVENTS.TIMEOUT_EVENT_NAME,
         value: timeoutData.length,
-        relatedData: timeoutData[0].timeout || config.getConfig('bidderTimeout')
+        relatedData: timeoutData[0].timeout
       };
       logEvent(eventData, timeoutData);
     } catch (e) {}
@@ -564,8 +528,6 @@ export const spec = {
       logEvent(eventData, bidderRequest.bids);
     } catch (e) {}
   },
-
-  clearPageMeta,
 
   getWindowSize,
 };

@@ -4,6 +4,7 @@ const neostandard = require('neostandard')
 const globals = require('globals');
 const prebid = require('./plugins/eslint/index.js');
 const chaiFriendly = require('eslint-plugin-chai-friendly');
+const mochaPlugin = require('eslint-plugin-mocha').default;
 const {includeIgnoreFile} = require('@eslint/compat');
 const path = require('path');
 const _ = require('lodash');
@@ -25,7 +26,6 @@ function sourcePattern(name) {
 
 const allowedImports = {
   modules: [
-    'crypto-js',
     'live-connect' // Maintained by LiveIntent : https://github.com/liveintent-berlin/live-connect/
   ],
   src: [
@@ -48,6 +48,17 @@ const allowedImports = {
   ],
   creative: [],
 }
+
+const restrictedLogFunctions = [
+  {
+    selector: "FunctionDeclaration[id.name=/^log(Message|Info|Warn|Error|Result)$/]",
+    message: "Defining a function named 'logResult', 'logMessage', 'logInfo', 'logWarn', or 'logError' is not allowed."
+  },
+  {
+    selector: "VariableDeclarator[id.name=/^log(Message|Info|Warn|Error|Result)$/][init.type=/FunctionExpression|ArrowFunctionExpression/]",
+    message: "Assigning a function to 'logResult', 'logMessage', 'logInfo', 'logWarn', or 'logError' is not allowed."
+  },
+];
 
 function noGlobals(names) {
   return {
@@ -133,6 +144,7 @@ module.exports = [
       'prebid/no-redundant-validated-condition': 'error',
       'no-console': 'error',
       'prebid/no-extra-function-args': 'error',
+      'prebid/no-deep-access-import': 'warn',
       'space-before-function-paren': 'off',
       '@stylistic/space-before-function-paren': 'off',
       'import/no-unresolved': 'error',
@@ -151,17 +163,7 @@ module.exports = [
         includeTypes: true,
       }],
       'prebid/no-implicit-operand-conversion': 'error',
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: "FunctionDeclaration[id.name=/^log(Message|Info|Warn|Error|Result)$/]",
-          message: "Defining a function named 'logResult, 'logMessage', 'logInfo', 'logWarn', or 'logError' is not allowed."
-        },
-        {
-          selector: "VariableDeclarator[id.name=/^log(Message|Info|Warn|Error|Result)$/][init.type=/FunctionExpression|ArrowFunctionExpression/]",
-          message: "Assigning a function to 'logResult', 'logMessage', 'logInfo', 'logWarn', or 'logError' is not allowed."
-        },
-      ],
+      'no-restricted-syntax': ['error', ...restrictedLogFunctions],
       'no-restricted-imports': [
         'error', {
           patterns: [
@@ -239,7 +241,8 @@ module.exports = [
     const {globals, props} = noGlobals({
       require: 'use import instead',
       ...Object.fromEntries(['localStorage', 'sessionStorage'].map(k => [k, 'use storageManager instead'])),
-      XMLHttpRequest: 'use ajax.js instead'
+      XMLHttpRequest: 'use ajax.js instead',
+      fetch: 'use fetch from ajax.js instead'
     })
     return {
       files: sourcePattern(path),
@@ -255,6 +258,11 @@ module.exports = [
         'no-restricted-properties': [
           'error',
           ...props,
+          ...['globalThis', 'self'].map(object => ({
+            object,
+            property: 'fetch',
+            message: 'use fetch from ajax.js instead'
+          })),
           {
             property: 'cookie',
             object: 'document',
@@ -298,7 +306,27 @@ module.exports = [
     }
   }),
   {
-    files: ['**/*BidAdapter.js'],
+    // creative/ is built on its own, without src/utils.js
+    files: ['src', 'modules', 'libraries', 'test'].flatMap(sourcePattern),
+    // test/vitest is the harness around the spec frames; e2e specs run in the page under test
+    ignores: ['test/spec/creative/**', 'test/vitest/**', 'test/spec/e2e/**'],
+    plugins: {
+      prebid,
+    },
+    rules: {
+      'prebid/no-window-top': 'error',
+      // the GAM video tag goes to the publisher's own ad server; it applies transmitPageDetail only with pageDetail.gamVideo
+      'prebid/referer-info-params': ['error', { allowUnredacted: ['modules/gamAdServerVideo.js'] }],
+    }
+  },
+  {
+    files: [
+      '**/*BidAdapter.{js,mjs,ts,mts}',
+      '**/*BidAdapter/**/*.{js,mjs,ts,mts}'
+    ],
+    ignores: [
+      'modules/prebidServerBidAdapter/**/*'
+    ],
     rules: {
       'no-restricted-imports': [
         'error', {
@@ -311,9 +339,27 @@ module.exports = [
     }
   },
   {
+    files: [
+      'modules/**/*BidAdapter.{js,mjs,ts,mts}',
+      'modules/**/*RtdProvider.{js,mjs,ts,mts}',
+      'modules/**/*AnalyticsAdapter.{js,mjs,ts,mts}'
+    ],
+    ignores: [
+      'modules/adagioRtdProvider.js',
+      'modules/contxtfulRtdProvider.js'
+    ],
+    plugins: {
+      prebid
+    },
+    rules: {
+      'prebid/no-synchronous-layout-read': 'error',
+    }
+  },
+  {
     files: sourcePattern('test'),
     plugins: {
-      'chai-friendly': chaiFriendly
+      'chai-friendly': chaiFriendly,
+      'mocha': mochaPlugin
     },
     languageOptions: {
       globals: {
@@ -326,6 +372,19 @@ module.exports = [
       'no-template-curly-in-string': 'off',
       'no-unused-expressions': 'off',
       'chai-friendly/no-unused-expressions': 'error',
+      // Mocha silently ignores it()/describe()/hooks called while a test or hook is running: their
+      // assertions never run, and the spec still passes (#16043). This rule doesn't report a hook
+      // (e.g. after()) registered inside a test; see AGENTS.md.
+      'mocha/no-nested-tests': 'error',
+      // overrides the source folders' list rather than extending it
+      'no-restricted-syntax': [
+        'error',
+        ...restrictedLogFunctions,
+        ...['Literal[value=/localhost:9876/]', 'TemplateElement[value.raw=/localhost:9876/]'].map(selector => ({
+          selector,
+          message: 'The test page is not always localhost:9876; take it from window.location or getRefererInfo(), or use another URL for fixtures.'
+        }))
+      ],
       // tests were not subject to many rules and they are now a nightmare. rules below this line should be removed over time
       'no-undef': 'off',
       'no-useless-escape': 'off',
@@ -364,6 +423,8 @@ module.exports = [
       'no-restricted-imports': [
         'error',
         {
+          // Approved files intentionally clear inherited no-restricted-imports patterns.
+          // The BidAdapter restriction above is the authoritative block for events.js/adloader.js.
           patterns: []
         }
       ],

@@ -9,6 +9,8 @@ import {
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 const additionalData = new WeakMap();
@@ -46,9 +48,6 @@ export const buildRequests = function (validBidRequests, bidderRequest) {
     method: 'POST',
     url: bidderEndpoint,
     data: buildOpenRtbBidRequestPayload(validBidRequests, bidderRequest),
-    options: {
-      contentType: 'application/json'
-    },
     bidderRequest
   };
 };
@@ -125,7 +124,7 @@ function getPageUrlFromRequest(validBidRequest, bidderRequest) {
 }
 
 function getPageUrlFromRefererInfo() {
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
   return (refererInfo && refererInfo.page)
     ? refererInfo.page
     : window.location.href;

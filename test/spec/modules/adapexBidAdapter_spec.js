@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
+import { server } from 'test/mocks/xhr.js';
 import { config } from 'src/config.js';
 import { isValid, newBidder } from 'src/adapters/bidderFactory.js';
 import adapterManager from 'src/adapterManager.js';
@@ -675,24 +676,19 @@ describe('adapexBidAdapter', function () {
       expect(spec.getUserSyncs({ iframeEnabled: true }, undefined)).to.be.empty;
     });
 
-    it('serves the server-baked iframe sync from sync.adapex.io, keeping path and query', function () {
+    it('serves the server-baked iframe sync unchanged', function () {
       const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response({ sync: BOTH })]);
-      expect(syncs).to.deep.equal([{ type: 'iframe', url: 'https://sync.adapex.io/sync?seat=Gmtb&gdpr=1&type=iframe' }]);
+      expect(syncs).to.deep.equal([{ type: 'iframe', url: SERVER_IFRAME }]);
     });
 
     it('picks the image entry when only pixels are enabled', function () {
       const syncs = spec.getUserSyncs({ pixelEnabled: true }, [response({ sync: BOTH })]);
-      expect(syncs).to.deep.equal([{ type: 'image', url: 'https://sync.adapex.io/sync?seat=Gmtb&gdpr=1&type=image' }]);
+      expect(syncs).to.deep.equal([{ type: 'image', url: SERVER_IMAGE }]);
     });
 
     it('falls back to any enabled entry when the preferred type is absent', function () {
       const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response({ sync: [{ type: 'image', url: SERVER_IMAGE }] })]);
-      expect(syncs).to.deep.equal([{ type: 'image', url: 'https://sync.adapex.io/sync?seat=Gmtb&gdpr=1&type=image' }]);
-    });
-
-    it('leaves an already-Adapex URL unchanged', function () {
-      const url = 'https://sync.adapex.io/sync?seat=Gmtb';
-      expect(spec.getUserSyncs({ iframeEnabled: true }, [response({ sync: [{ type: 'iframe', url }] })])[0].url).to.equal(url);
+      expect(syncs).to.deep.equal([{ type: 'image', url: SERVER_IMAGE }]);
     });
 
     it('never reads the sync header: a no-bid without body sync emits nothing', function () {
@@ -712,7 +708,7 @@ describe('adapexBidAdapter', function () {
       expect(headerReads).to.equal(0);
     });
 
-    it('rejects non-HTTPS sync URLs before pinning the origin', function () {
+    it('rejects non-HTTPS sync URLs', function () {
       ['javascript:alert(1)', 'data:text/plain,hello', 'http://px-us-e.floxis.tech/sync'].forEach((url) => {
         expect(spec.getUserSyncs({ iframeEnabled: true }, [response({ sync: [{ type: 'iframe', url }] })])).to.be.empty;
       });
@@ -721,7 +717,7 @@ describe('adapexBidAdapter', function () {
     it('uses the next usable sync when the preferred entry has an invalid URL', function () {
       const sync = [{ type: 'iframe', url: 'not a url' }, ...BOTH];
       expect(spec.getUserSyncs({ iframeEnabled: true }, [response({ sync })])).to.deep.equal([
-        { type: 'iframe', url: 'https://sync.adapex.io/sync?seat=Gmtb&gdpr=1&type=iframe' }
+        { type: 'iframe', url: SERVER_IFRAME }
       ]);
     });
 
@@ -730,21 +726,16 @@ describe('adapexBidAdapter', function () {
       expect(spec.getUserSyncs({ iframeEnabled: true }, [noBid])).to.have.lengthOf(1);
     });
 
-    it('emits one sync per seat and dedupes URLs that rewrite to the same Adapex URL', function () {
+    it('emits one sync per seat and dedupes identical URLs', function () {
       const syncs = spec.getUserSyncs({ iframeEnabled: true }, [
         response({ sync: [{ type: 'iframe', url: 'https://px-us-e.floxis.tech/sync?seat=Gmtb' }] }),
-        response({ sync: [{ type: 'iframe', url: 'https://px-eu.floxis.tech/sync?seat=Gmtb' }] }),
+        response({ sync: [{ type: 'iframe', url: 'https://px-us-e.floxis.tech/sync?seat=Gmtb' }] }),
         response({ sync: [{ type: 'iframe', url: 'https://px-us-e.floxis.tech/sync?seat=Seat2' }] })
       ]);
       expect(syncs.map((s) => s.url)).to.deep.equal([
-        'https://sync.adapex.io/sync?seat=Gmtb',
-        'https://sync.adapex.io/sync?seat=Seat2'
+        'https://px-us-e.floxis.tech/sync?seat=Gmtb',
+        'https://px-us-e.floxis.tech/sync?seat=Seat2'
       ]);
-    });
-
-    it('never emits a floxis.tech sync', function () {
-      const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response({ sync: BOTH })]);
-      syncs.forEach((s) => expect(s.url).to.not.include('floxis'));
     });
   });
 
@@ -800,35 +791,43 @@ describe('adapexBidAdapter', function () {
 
   describe('telemetry', function () {
     let politeStub;
+    let backgroundStub;
 
     beforeEach(function () {
       politeStub = sinon.stub(utils, 'politeTriggerPixel');
+      backgroundStub = sinon.stub(utils, 'runBackgroundTask').callsFake((task) => task());
     });
 
     afterEach(function () {
       politeStub.restore();
+      backgroundStub.restore();
       config.resetConfig();
     });
+
+    const timeoutUrls = () => server.requests.map(({ url }) => url);
 
     it('sends no telemetry when the publisher disables it', function () {
       config.setConfig({ adapex: { enableTelemetry: false } });
       spec.onTimeout([{ params: { seat: 'Gmtb' }, timeout: 2000 }]);
       spec.onBidderError({ error: { status: 500 }, bidderRequest: { bids: [validBannerBid] } });
       expect(politeStub.called).to.be.false;
+      expect(server.requests).to.be.empty;
       expect(spec.buildRequests([validBannerBid], bidderRequest)).to.have.lengthOf(1);
     });
 
     it('sends telemetry by default', function () {
       spec.onTimeout([{ params: { seat: 'Gmtb' }, timeout: 2000 }]);
       spec.onBidderError({ error: { status: 500 }, bidderRequest: { bids: [validBannerBid] } });
-      expect(politeStub.calledTwice).to.be.true;
-      expect(politeStub.firstCall.args[0]).to.include('https://sync.adapex.io/event?event=timeout');
+      expect(timeoutUrls()).to.have.lengthOf(1);
+      expect(timeoutUrls()[0]).to.include('https://sync.adapex.io/event?event=timeout');
+      expect(politeStub.calledOnce).to.be.true;
+      expect(politeStub.firstCall.args[0]).to.include('https://sync.adapex.io/event?event=bidder-error');
     });
 
     it('sends telemetry when the publisher enables it explicitly', function () {
       config.setConfig({ adapex: { enableTelemetry: true } });
       spec.onTimeout([{ params: { seat: 'Gmtb' }, timeout: 2000 }]);
-      expect(politeStub.calledOnce).to.be.true;
+      expect(server.requests).to.have.lengthOf(1);
     });
 
     [false, true].forEach((enableTIDs) => {
@@ -838,15 +837,18 @@ describe('adapexBidAdapter', function () {
           const unregister = registerActivityControl(ACTIVITY_TRANSMIT_TID, 'adapex test', () => ({ allow: false }));
           const rawId = 'private-auction-id';
           try {
+            let urls;
             if (event === 'timeout') {
               adapterManager.callTimedOutBidders([{ code: validBannerBid.adUnitCode, bids: [{ bidder: 'adapex', params: validBannerBid.params }] }],
                 [{ bidder: 'adapex', adUnitCode: validBannerBid.adUnitCode, auctionId: rawId }], 2000);
+              urls = timeoutUrls();
             } else {
               adapterManager.callBidderError('adapex', { status: 500 }, { auctionId: rawId, bids: [validBannerBid] });
+              urls = politeStub.getCalls().map(({ args }) => args[0]);
             }
-            expect(politeStub.calledOnce).to.be.true;
-            expect(politeStub.firstCall.args[0]).not.to.include(rawId);
-            expect(politeStub.firstCall.args[0]).not.to.match(/[?&]auctionId=/);
+            expect(urls).to.have.lengthOf(1);
+            expect(urls[0]).not.to.include(rawId);
+            expect(urls[0]).not.to.match(/[?&]auctionId=/);
           } finally {
             unregister();
           }
@@ -870,24 +872,34 @@ describe('adapexBidAdapter', function () {
           { code: 'timeout-unit-2', bids: [{ bidder: 'adapex', params: { seat: 'Seat2' } }] }
         ];
         adapterManager.callTimedOutBidders(adUnits, adUnits.map(({ code }) => ({ bidder: 'adapex', adUnitCode: code, auctionId: 'private-auction' })), 2000);
-        expect(politeStub.getCalls().map(({ args }) => args)).to.deep.equal([
-          ['https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e&duration=2000', 'omit'],
-          ['https://sync.adapex.io/event?event=timeout&seat=Seat2&region=us-e&duration=2000', 'omit']
+        expect(timeoutUrls()).to.deep.equal([
+          'https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e&duration=2000',
+          'https://sync.adapex.io/event?event=timeout&seat=Seat2&region=us-e&duration=2000'
         ]);
       });
 
       it('beacons cookieless to sync.adapex.io', function () {
         spec.onTimeout([{ params: { seat: 'Gmtb', region: 'eu' }, timeout: 2000, auctionId: 'a1' }]);
-        expect(politeStub.calledOnce).to.be.true;
-        expect(politeStub.firstCall.args).to.deep.equal([
-          'https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e&duration=2000',
-          'omit'
+        expect(server.requests).to.have.lengthOf(1);
+        const request = server.requests[0].fetch.request;
+        expect(request.url).to.equal('https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e&duration=2000');
+        expect(request.credentials).to.equal('omit');
+        expect(request.keepalive).to.be.true;
+        expect(politeStub.called).to.be.false;
+      });
+
+      it('carries the timed-out bidIds it sent', function () {
+        const bid = { ...validBannerBid, bidId: 'adpx-t-1' };
+        spec.buildRequests([bid], bidderRequest);
+        spec.onTimeout([{ bidId: bid.bidId, params: [bid.params], timeout: 2000 }]);
+        expect(timeoutUrls()).to.deep.equal([
+          'https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e&duration=2000&bidIds=adpx-t-1'
         ]);
       });
 
       it('omits absent dimensions', function () {
         spec.onTimeout([{ params: { seat: 'Gmtb' } }]);
-        expect(politeStub.firstCall.args[0]).to.equal('https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e');
+        expect(timeoutUrls()[0]).to.equal('https://sync.adapex.io/event?event=timeout&seat=Gmtb&region=us-e');
       });
 
       it('dedupes per seat and skips entries without a seat', function () {
@@ -898,13 +910,13 @@ describe('adapexBidAdapter', function () {
           { params: {}, timeout: 1 },
           { timeout: 1 }
         ]);
-        expect(politeStub.callCount).to.equal(2);
+        expect(server.requests).to.have.lengthOf(2);
       });
 
       it('tolerates non-array input', function () {
         expect(() => spec.onTimeout(null)).to.not.throw();
         expect(() => spec.onTimeout([null])).to.not.throw();
-        expect(politeStub.called).to.be.false;
+        expect(server.requests).to.be.empty;
       });
     });
 

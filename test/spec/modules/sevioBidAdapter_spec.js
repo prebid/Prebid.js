@@ -70,7 +70,11 @@ describe('sevioBidAdapter', function () {
       }
     };
 
-    const request = spec.buildRequests(bidRequests, bidderRequests);
+    let request;
+    before(function () {
+      request = spec.buildRequests(bidRequests, bidderRequests);
+    });
+
     it('sends bid request to our endpoint via POST', function () {
       expect(request[0].method).to.equal('POST');
       expect(request[1].method).to.equal('POST');
@@ -373,20 +377,39 @@ describe('sevioBidAdapter', function () {
     });
 
     it('getPageTitle prefers top.title; falls back to og:title (top document)', () => {
-      window.top.document.title = 'Doc Title';
+      utils.getWindowTop().document.title = 'Doc Title';
       let out = spec.buildRequests([mkBid()], baseBidderRequest);
       expect(out[0].data.context[0].text).to.equal('Doc Title');
 
-      window.top.document.title = '';
-      const meta = window.top.document.createElement('meta');
+      utils.getWindowTop().document.title = '';
+      const meta = utils.getWindowTop().document.createElement('meta');
       meta.setAttribute('property', 'og:title');
       meta.setAttribute('content', 'OG Title');
-      window.top.document.head.appendChild(meta);
+      utils.getWindowTop().document.head.appendChild(meta);
 
       out = spec.buildRequests([mkBid()], baseBidderRequest);
       expect(out[0].data.context[0].text).to.equal('OG Title');
 
       meta.remove();
+    });
+
+    it('sends an empty title and description when transmitPageDetail is denied', () => {
+      const topDoc = utils.getWindowTop().document;
+      topDoc.title = 'Doc Title';
+      const meta = topDoc.createElement('meta');
+      meta.setAttribute('name', 'description');
+      meta.setAttribute('content', 'Doc Description');
+      topDoc.head.appendChild(meta);
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const out = spec.buildRequests([mkBid()], baseBidderRequest);
+        expect(out[0].data.context[0].text).to.equal('');
+        expect(out[0].data.context[1].text).to.equal('');
+      } finally {
+        config.resetConfig();
+        meta.remove();
+        topDoc.title = '';
+      }
     });
 
     it('getPageTitle cross-origin fallback (window.top throws) uses local document.*', function () {
@@ -414,49 +437,49 @@ describe('sevioBidAdapter', function () {
       }
     });
 
-    it('computeTTFB via navigation entries (top.performance) and cached within call', () => {
-      const perfTop = window.top.performance;
-
-      const original = perfTop.getEntriesByType;
-      Object.defineProperty(perfTop, 'getEntriesByType', {
-        configurable: true,
-        writable: true,
-        value: (type) => (type === 'navigation' ? [{ responseStart: 152, requestStart: 100 }] : [])
+    // `timing` and `getEntriesByType` are inherited from Performance.prototype, so an override is undone by deleting
+    // the own property it added: defining one with the saved value (or `undefined`) would leave it shadowing the
+    // real getter or method.
+    function overridePerformance(perf, props) {
+      const saved = Object.fromEntries(Object.keys(props).map(k => [k, Object.getOwnPropertyDescriptor(perf, k)]));
+      Object.entries(props).forEach(([k, value]) => Object.defineProperty(perf, k, { configurable: true, writable: true, value }));
+      return () => Object.entries(saved).forEach(([k, desc]) => {
+        if (desc) Object.defineProperty(perf, k, desc); else delete perf[k];
       });
+    }
 
-      const out = spec.buildRequests([mkBid({ bidId: 'A' }), mkBid({ bidId: 'B' })], baseBidderRequest);
-      expect(out).to.have.lengthOf(2);
-      expect(out[0].data.timeToFirstByte).to.equal('52');
-      expect(out[1].data.timeToFirstByte).to.equal('52');
-
-      Object.defineProperty(perfTop, 'getEntriesByType', { configurable: true, writable: true, value: original });
+    it('computeTTFB via navigation entries (top.performance) and cached within call', () => {
+      const restore = overridePerformance(utils.getWindowTop().performance, {
+        getEntriesByType: (type) => (type === 'navigation' ? [{ responseStart: 152, requestStart: 100 }] : [])
+      });
+      try {
+        const out = spec.buildRequests([mkBid({ bidId: 'A' }), mkBid({ bidId: 'B' })], baseBidderRequest);
+        expect(out).to.have.lengthOf(2);
+        expect(out[0].data.timeToFirstByte).to.equal('52');
+        expect(out[1].data.timeToFirstByte).to.equal('52');
+      } finally {
+        restore();
+      }
     });
 
     it('computeTTFB falls back to top.performance.timing when no navigation entries', () => {
-      const perfTop = window.top.performance;
-      const originalGetEntries = perfTop.getEntriesByType;
-      const originalTimingDesc = Object.getOwnPropertyDescriptor(perfTop, 'timing');
-
-      Object.defineProperty(perfTop, 'getEntriesByType', {
-        configurable: true, writable: true, value: () => []
+      const restore = overridePerformance(utils.getWindowTop().performance, {
+        getEntriesByType: () => [],
+        timing: { responseStart: 250, requestStart: 200 }
       });
-
-      Object.defineProperty(perfTop, 'timing', {
-        configurable: true,
-        value: { responseStart: 250, requestStart: 200 }
-      });
-
-      const out = spec.buildRequests([mkBid()], baseBidderRequest);
-      expect(out[0].data.timeToFirstByte).to.equal('50');
-
-      Object.defineProperty(perfTop, 'getEntriesByType', {
-        configurable: true, writable: true, value: originalGetEntries
-      });
-      if (originalTimingDesc) {
-        Object.defineProperty(perfTop, 'timing', originalTimingDesc);
-      } else {
-        Object.defineProperty(perfTop, 'timing', { configurable: true, value: undefined });
+      try {
+        const out = spec.buildRequests([mkBid()], baseBidderRequest);
+        expect(out[0].data.timeToFirstByte).to.equal('50');
+      } finally {
+        restore();
       }
+    });
+
+    it('leaves top.performance as it found it', () => {
+      const perfTop = utils.getWindowTop().performance;
+      expect(Object.getOwnPropertyDescriptor(perfTop, 'timing')).to.equal(undefined);
+      expect(Object.getOwnPropertyDescriptor(perfTop, 'getEntriesByType')).to.equal(undefined);
+      expect(perfTop.timing.navigationStart).to.be.a('number');
     });
 
     it('handles multiple sizes correctly', function () {

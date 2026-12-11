@@ -4,6 +4,10 @@ const { checkDeclarationFilename } = require('./filename.js');
 const noRedundantValidatedCondition = require('./noRedundantValidatedCondition.js');
 const noExtraFunctionArgs = require('./noExtraFunctionArgs.js');
 const augmentationReachable = require('./augmentationReachable.js');
+const noDeepAccessImport = require('./noDeepAccessImport.js');
+const noSynchronousLayoutRead = require('./noSynchronousLayoutRead.js');
+const noWindowTop = require('./noWindowTop.js');
+const refererInfoParams = require('./refererInfoParams.js');
 
 const COMPARISON_OPERATORS = new Set(['<', '<=', '>', '>=']);
 
@@ -49,8 +53,12 @@ module.exports = {
       }
     },
     'no-redundant-validated-condition': noRedundantValidatedCondition,
+    'no-deep-access-import': noDeepAccessImport,
     'no-extra-function-args': noExtraFunctionArgs,
     'augmentation-reachable': augmentationReachable,
+    'no-synchronous-layout-read': noSynchronousLayoutRead,
+    'no-window-top': noWindowTop,
+    'referer-info-params': refererInfoParams,
     'validate-imports': {
       meta: {
         docs: {

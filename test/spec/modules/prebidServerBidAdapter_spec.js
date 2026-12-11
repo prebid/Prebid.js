@@ -7,6 +7,7 @@ import {
 } from 'modules/prebidServerBidAdapter/index.js';
 import adapterManager, { PBS_ADAPTER_NAME } from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
+import * as userSyncModule from 'src/userSync.js';
 import * as gzip from 'src/utils/gzip.js';
 import { deepAccess, deepClone, getWinDimensions } from 'src/utils.js';
 import { ajax } from 'src/ajax.js';
@@ -34,8 +35,9 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
-import { ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../../../src/activities/modules.js';
+import { ACTIVITY_PARAM_S2S_NAME } from '../../../src/activities/params.js';
 import {
   consolidateEids,
   extractEids,
@@ -989,6 +991,22 @@ describe('S2S Adapter', function () {
       adapter.callBids(badCfgRequest, BID_REQUESTS, addBidResponse, done, ajax);
 
       expect(server.requests.length).to.equal(0);
+    });
+
+    it('should not throw and should finish when a later config drops the endpoint', function () {
+      config.setConfig({ s2sConfig: CONFIG });
+      const badConfig = utils.deepClone(CONFIG);
+      delete badConfig.endpoint;
+      // Validation rejects this, so the adapter keeps the earlier config and still tries to bid.
+      config.setConfig({ s2sConfig: badConfig });
+
+      const badCfgRequest = utils.deepClone(REQUEST);
+      badCfgRequest.s2sConfig = badConfig;
+
+      expect(() => adapter.callBids(badCfgRequest, BID_REQUESTS, addBidResponse, done, ajax)).to.not.throw();
+      expect(server.requests.length).to.equal(0);
+      sinon.assert.calledOnce(done);
+      expect(done.firstCall.args[0]).to.equal(false);
     });
 
     it('filters ad units without bidders when filterBidderlessCalls is true', function () {
@@ -3358,14 +3376,14 @@ describe('S2S Adapter', function () {
   describe('response handler', function () {
     beforeEach(function () {
       sinon.stub(utils, 'triggerPixel');
-      sinon.stub(utils, 'insertUserSyncIframe');
+      sinon.stub(userSyncModule, 'insertUserSyncIframe');
       sinon.stub(utils, 'logError');
       sinon.stub(events, 'emit');
     });
 
     afterEach(function () {
       utils.triggerPixel.restore();
-      utils.insertUserSyncIframe.restore();
+      userSyncModule.insertUserSyncIframe.restore();
       utils.logError.restore();
       events.emit.restore();
     });
@@ -3981,7 +3999,7 @@ describe('S2S Adapter', function () {
       });
 
       Object.entries({
-        iframe: () => utils.insertUserSyncIframe,
+        iframe: () => userSyncModule.insertUserSyncIframe,
         image: () => utils.triggerPixel,
       }).forEach(([type, syncer]) => {
         it(`passes timeout to ${type} syncs`, () => {
@@ -4018,7 +4036,7 @@ describe('S2S Adapter', function () {
     });
 
     beforeEach(function () {
-      sinon.stub(utils, 'insertUserSyncIframe');
+      sinon.stub(userSyncModule, 'insertUserSyncIframe');
       sinon.stub(utils, 'logError');
       sinon.stub(utils, 'getUniqueIdentifierStr').callsFake(() => {
         uniqueIdCount++;
@@ -4037,7 +4055,7 @@ describe('S2S Adapter', function () {
 
     afterEach(function () {
       utils.politeTriggerPixel.resetHistory();
-      utils.insertUserSyncIframe.restore();
+      userSyncModule.insertUserSyncIframe.restore();
       utils.logError.restore();
       utils.getUniqueIdentifierStr.restore();
       uniqueIdCount = 0;
@@ -4094,6 +4112,159 @@ describe('S2S Adapter', function () {
       sinon.assert.calledOnce(addBidResponse);
       markWinningBid(addBidResponse.getCall(0).args[1]);
       expect(utils.politeTriggerPixel.called).to.be.false;
+    });
+  });
+
+  describe('with multiple s2sConfigs', () => {
+    const ALIAS = 'pbsMultiConfigAlias';
+    const ENDPOINT_A = 'https://pbs-a.example/auction';
+    const ENDPOINT_B = 'https://pbs-b.example/auction';
+    const SCHAIN = { ver: '1.0', complete: 1, nodes: [{ asi: 'a.example', sid: '1', hp: 1 }] };
+
+    function s2sConfig(name, endpoint, bidders) {
+      return { ...CONFIG, name, accountId: name, bidders, endpoint: { p1Consent: endpoint, noP1Consent: endpoint } };
+    }
+
+    function requestTo(endpoint) {
+      const req = server.requests.find(req => req.url.startsWith(endpoint));
+      return [req, JSON.parse(req.requestBody)];
+    }
+
+    let bidderRequests, unregisterRules;
+
+    function runAuction(globalSite = { domain: 'global.example' }) {
+      const adUnits = [{
+        code: 'au',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [
+          { bidder: ALIAS, params: { accountId: 1, siteId: 2, zoneId: 3 } },
+          { bidder: 'appnexus', params: { placementId: 1 } }
+        ]
+      }];
+      const ortb2Fragments = {
+        global: { site: globalSite, user: { keywords: 'global-kw' } },
+        bidder: {
+          [ALIAS]: {
+            source: { ext: { schain: SCHAIN } },
+            site: { keywords: 'alias-only' },
+            user: { yob: 1984 }
+          }
+        }
+      };
+      bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], ortb2Fragments);
+      adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), ortb2Fragments);
+    }
+
+    beforeEach(() => {
+      unregisterRules = [];
+      sinon.stub(events, 'emit');
+      adapterManager.aliasBidAdapter('rubicon', ALIAS);
+      config.setConfig({
+        s2sConfig: [
+          s2sConfig('a', ENDPOINT_A, [ALIAS]),
+          s2sConfig('b', ENDPOINT_B, ['appnexus'])
+        ]
+      });
+    });
+
+    afterEach(() => {
+      unregisterRules.forEach(unregister => unregister());
+      events.emit.restore();
+      delete adapterManager.bidderRegistry[ALIAS];
+      delete adapterManager.aliasRegistry[ALIAS];
+    });
+
+    describe('FPD', () => {
+      it('keeps bidder-specific FPD out of the top level of every server\'s request', () => {
+        runAuction();
+        expect(bidderRequests.find(req => req.bidderCode === ALIAS).ortb2.site.keywords).to.equal('alias-only');
+        [ENDPOINT_A, ENDPOINT_B].forEach(endpoint => {
+          const [, body] = requestTo(endpoint);
+          expect(body.site.keywords, endpoint).to.not.exist;
+          expect(body.user.yob, endpoint).to.not.exist;
+        });
+        expect(requestTo(ENDPOINT_A)[1].ext.prebid.bidderconfig).to.eql([{
+          bidders: [ALIAS],
+          config: { ortb2: { source: { ext: { schain: SCHAIN } }, site: { keywords: 'alias-only' }, user: { yob: 1984 } } }
+        }]);
+        expect(requestTo(ENDPOINT_B)[1].ext.prebid.bidderconfig).to.not.exist;
+      });
+
+      it('redacts each server\'s request under that server\'s own activity controls', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'test',
+          params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' ? { allow: false } : undefined));
+        runAuction();
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        const [, bodyB] = requestTo(ENDPOINT_B);
+        expect(bodyA.user.keywords).to.equal('global-kw');
+        expect(bodyB.site.domain).to.equal('global.example');
+        expect(bodyB.user?.keywords).to.not.exist;
+      });
+
+      it('limits the page URL in the requests of the servers and bidders transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' || params.component === `bidder.${ALIAS}` ? { allow: false } : undefined));
+        const site = {
+          domain: 'global.example',
+          page: 'https://global.example/story?id=1',
+          ref: 'https://ref.example/search?q=story',
+          content: { title: 'Story', url: 'https://global.example/video/1', language: 'en' }
+        };
+        runAuction(site);
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        const [, bodyB] = requestTo(ENDPOINT_B);
+        expect(bodyA.site).to.include({ page: site.page, ref: site.ref });
+        expect(bodyA.site.content).to.eql(site.content);
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(bodyB.site).to.eql({ domain: 'global.example', page: 'https://global.example/', publisher: { id: 'b' }, content: { language: 'en' } });
+      });
+
+      it('applies a PBS-only transmitPageDetail denial to bidder-specific FPD too', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'a' ? { allow: false } : undefined));
+        runAuction({ domain: 'global.example', page: 'https://global.example/story?id=1' });
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        expect(bodyA.site.page).to.equal('https://global.example/');
+        // the alias's own FPD has `site.keywords`
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(requestTo(ENDPOINT_B)[1].site.page).to.equal('https://global.example/story?id=1');
+      });
+    });
+
+    describe('ext.prebid and events', () => {
+      beforeEach(runAuction);
+
+      it('does not list another server\'s bidders in ext.prebid', () => {
+        const [, body] = requestTo(ENDPOINT_B);
+        expect(Object.keys(body.ext.prebid.page_view_ids)).to.eql(['appnexus']);
+        expect(body.ext.prebid.aliases).to.not.exist;
+        expect(body.ext.prebid.schains).to.not.exist;
+      });
+
+      it('still sends each server its own bidders in ext.prebid', () => {
+        const [, body] = requestTo(ENDPOINT_A);
+        expect(Object.keys(body.ext.prebid.page_view_ids)).to.eql([ALIAS]);
+        expect(body.ext.prebid.aliases).to.eql({ [ALIAS]: 'rubicon' });
+        expect(body.ext.prebid.schains).to.eql([{ bidders: [ALIAS], schain: SCHAIN }]);
+      });
+
+      it('emits BIDDER_DONE only for the bidders of the server that responded', () => {
+        const [req] = requestTo(ENDPOINT_B);
+        req.respond(200, {}, JSON.stringify({ id: 'resp', seatbid: [] }));
+        const doneFor = events.emit.getCalls()
+          .filter(call => call.args[0] === EVENTS.BIDDER_DONE)
+          .map(call => call.args[1].bidderCode);
+        expect(doneFor).to.eql(['appnexus']);
+      });
+
+      it('emits BIDDER_ERROR only for the bidders of the server that failed', () => {
+        const [req] = requestTo(ENDPOINT_B);
+        req.respond(500, {}, '');
+        const errorFor = events.emit.getCalls()
+          .filter(call => call.args[0] === EVENTS.BIDDER_ERROR)
+          .map(call => call.args[1].bidderRequest.bidderCode);
+        expect(errorFor).to.eql(['appnexus']);
+      });
     });
   });
 

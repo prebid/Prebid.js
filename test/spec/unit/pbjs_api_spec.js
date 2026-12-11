@@ -26,10 +26,12 @@ import { enrichFPD } from '../../../src/fpd/enrichment.js';
 import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
+import { getBidToRender } from '../../../src/adRendering.js';
 import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 import { nativeAdapters } from '../../../src/native.js';
+import { targetingConfigApi } from '../../mocks/gpt.js';
 
 var assert = require('chai').assert;
 var expect = require('chai').expect;
@@ -111,29 +113,9 @@ var Slot = function Slot(elementId, pathId) {
     getAdUnitPath: function getAdUnitPath() {
       return pathId;
     },
-
-    setTargeting: function setTargeting(key, value) {
-      this.targeting[key] = Array.isArray(value) ? value : [value];
-    },
-
-    getTargeting: function getTargeting(key) {
-      return this.targeting[key] || [];
-    },
-
-    getTargetingKeys: function getTargetingKeys() {
-      return Object.getOwnPropertyNames(this.targeting);
-    },
-
-    clearTargeting: function clearTargeting() {
-      this.targeting = {};
-      return this;
-    },
-
-    updateTargetingFromMap: function updateTargetingFromMap(targetingMap) {
-      Object.keys(targetingMap).forEach(key => this.setTargeting(key, targetingMap[key]));
-    }
   };
-  slot.spySetTargeting = sinon.spy(slot, 'setTargeting');
+  slot.spySetTargeting = sinon.spy();
+  Object.assign(slot, targetingConfigApi(slot.targeting, slot.spySetTargeting));
   slot.spyGetSlotElementId = sinon.spy(slot, 'getSlotElementId');
   return slot;
 };
@@ -148,9 +130,9 @@ var createSlotArray = function createSlotArray() {
 
 var createSlotArrayScenario2 = function createSlotArrayScenario2() {
   var slot1 = new Slot(config.adUnitElementIDs[0], config.adUnitCodes[0]);
-  slot1.setTargeting('pos1', '750x350');
+  slot1.setConfig({ targeting: { pos1: '750x350' } });
   var slot2 = new Slot(config.adUnitElementIDs[1], config.adUnitCodes[0]);
-  slot2.setTargeting('pos1', '750x350');
+  slot2.setConfig({ targeting: { pos1: '750x350' } });
   return [
     slot1,
     slot2
@@ -170,25 +152,10 @@ window.googletag = {
       setSlots: function (slots) {
         self._slots = slots;
       },
-
-      setTargeting: function(key, arrayOfValues) {
-        self._targeting[key] = Array.isArray(arrayOfValues) ? arrayOfValues : [arrayOfValues];
-      },
-
-      getTargeting: function(key) {
-        return self._targeting[key] || [];
-      },
-
-      getTargetingKeys: function() {
-        return Object.getOwnPropertyNames(self._targeting);
-      },
-
-      clearTargeting: function() {
-        self._targeting = {};
-      }
     };
   }
 };
+Object.assign(window.googletag, targetingConfigApi(window.googletag._targeting));
 
 var createTagAST = function() {
   var tags = {};
@@ -409,7 +376,7 @@ describe('Unit: Prebid Module', function () {
     it('should return current targeting data for slots', function () {
       pbjs.setConfig({ enableSendAllBids: true });
       const targeting = pbjs.getAdserverTargeting(['/19968336/header-bid-tag-0', '/19968336/header-bid-tag1']);
-      const expected = getAdServerTargeting(['/19968336/header-bid-tag-0, /19968336/header-bid-tag1']);
+      const expected = getAdServerTargeting(['/19968336/header-bid-tag-0', '/19968336/header-bid-tag1']);
       sinon.assert.match(targeting, expected);
     });
 
@@ -952,25 +919,38 @@ describe('Unit: Prebid Module', function () {
 
   describe('getBidResponses', function () {
     it('should return empty obj when last auction Id had no responses', function () {
-      auctionManager.getLastAuctionId = () => 999994;
-      var result = pbjs.getBidResponses();
-      assert.deepEqual(result, {}, 'expected bid responses are returned');
+      const getLastAuctionIdStub = sinon.stub(auctionManager, 'getLastAuctionId').returns(999994);
+      try {
+        var result = pbjs.getBidResponses();
+        assert.deepEqual(result, {}, 'expected bid responses are returned');
+      } finally {
+        getLastAuctionIdStub.restore();
+      }
     });
 
     it('should return expected bid responses when not passed an adunitCode', function () {
-      auctionManager.getLastAuctionId = () => 654321;
-      var result = pbjs.getBidResponses();
-      var compare = Object.fromEntries(Object.entries(getBidResponsesFromAPI()).map(([code, { bids }]) => {
-        const arr = bids.slice();
-        arr.bids = arr;
-        return [code, arr];
-      }));
-      assert.deepEqual(result, compare, 'expected bid responses are returned');
+      const getLastAuctionIdStub = sinon.stub(auctionManager, 'getLastAuctionId').returns(654321);
+      try {
+        var result = pbjs.getBidResponses();
+        var compare = Object.fromEntries(Object.entries(getBidResponsesFromAPI()).map(([code, { bids }]) => {
+          const arr = bids.slice();
+          arr.bids = arr;
+          return [code, arr];
+        }));
+        assert.deepEqual(result, compare, 'expected bid responses are returned');
+      } finally {
+        getLastAuctionIdStub.restore();
+      }
     });
 
     it('should return bid responses for most recent auctionId only', function () {
-      const responses = pbjs.getBidResponses();
-      assert.equal(responses[Object.keys(responses)[0]].bids.length, 4);
+      const getLastAuctionIdStub = sinon.stub(auctionManager, 'getLastAuctionId').returns(654321);
+      try {
+        const responses = pbjs.getBidResponses();
+        assert.equal(responses[Object.keys(responses)[0]].bids.length, 4);
+      } finally {
+        getLastAuctionIdStub.restore();
+      }
     });
   });
 
@@ -1006,8 +986,7 @@ describe('Unit: Prebid Module', function () {
 
       slots.forEach(function(slot) {
         targeting = {};
-        slot.getTargetingKeys().forEach(function (key) {
-          const value = slot.getTargeting(key);
+        Object.entries(slot.getConfig('targeting').targeting).forEach(function ([key, value]) {
           targeting[key] = value[0];
         });
         expect(targeting['pos1']).to.equal('750x350'); // non prebid targeting that was set should still be there
@@ -1021,25 +1000,26 @@ describe('Unit: Prebid Module', function () {
 
       var slots = createSlotArrayScenario2();
       window.googletag.pubads().setSlots(slots);
+      slots.forEach(function(slot) {
+        slot.setConfig({ targeting: { hb_pb: 'stale' } });
+      });
 
       pbjs.setTargetingForGPTAsync([config.adUnitCodes[0]]);
 
       slots.forEach(function(slot) {
         targeting = {};
-        slot.getTargetingKeys().forEach(function (key) {
-          const value = slot.getTargeting(key);
+        Object.entries(slot.getConfig('targeting').targeting).forEach(function ([key, value]) {
           targeting[key] = value[0];
         });
 
         expect(targeting['pos1']).to.equal('750x350'); // non prebid targeting that was set should still be there
-        // ensure that all of the keys with the hb_ prefix have values with length === 0, ignore other keys
-        const hasNoPrebidTargetingValues = Object.keys(targeting).every(targetKey => (targetKey.startsWith('hb_') && targeting[targetKey] === null) || !targetKey.startsWith('hb_'));
-        expect(hasNoPrebidTargetingValues).to.equal(true);
+        // ensure stale prebid targeting is cleared when no bids are returned
+        expect(targeting).to.not.have.property('hb_pb');
       });
     });
 
     it('should set googletag targeting keys to specific slot with customGptSlotMatching', function () {
-      // same ad unit code but two differnt divs
+      // same ad unit code but two different divs
       // we make sure we can set targeting for a specific one with customGptSlotMatching
 
       pbjs.setConfig({
@@ -2056,7 +2036,7 @@ describe('Unit: Prebid Module', function () {
                 ortb2Fragments.global.value = 'new';
               });
               pbjs.requestBids({ ortb2: auctionFPD });
-              expect(configObj.getAnyConfig('ortb2').value).to.eql('old');
+              expect(configObj.getConfig('ortb2').value).to.eql('old');
             });
 
             it('that cannot alter bidder config', () => {
@@ -2433,7 +2413,7 @@ describe('Unit: Prebid Module', function () {
         expect(auctionArgs.adUnits[0]).to.have.property('transactionId');
         expect(auctionArgs.adUnits[0].ortb2Imp?.ext?.tid).to.not.exist;
         expect(auctionArgs.adUnits[1]).to.have.property('transactionId');
-        expect(auctionArgs.adUnits[0].ortb2Imp?.ext?.tid).to.not.exist;
+        expect(auctionArgs.adUnits[1].ortb2Imp?.ext?.tid).to.not.exist;
       });
 
       it('should notify targeting of the latest auction for each adUnit', async function () {
@@ -2694,7 +2674,7 @@ describe('Unit: Prebid Module', function () {
             });
             const EXPDIR = ['ortb2Imp.banner.expdir', 'mediaTypes.banner.expdir'];
             EXPDIR.forEach(prop => {
-              it(`should make ${prop} avaliable under both ${EXPDIR.join(' and ')}`, async () => {
+              it(`should make ${prop} available under both ${EXPDIR.join(' and ')}`, async () => {
                 au.mediaTypes.banner.sizes = [1, 2];
                 deepSetValue(au, prop, [1, 2]);
                 await runAuction({
@@ -2946,183 +2926,181 @@ describe('Unit: Prebid Module', function () {
       });
     });
 
-    describe('multiformat requests', function () {
-      if (!FEATURES.NATIVE) {
-        return;
-      }
-      let adUnits, auctionStarted;
+    if (FEATURES.NATIVE) {
+      describe('multiformat requests', function () {
+        let adUnits, auctionStarted;
 
-      beforeEach(function () {
-        adUnits = [{
-          code: 'adUnit-code',
-          mediaTypes: {
-            banner: {
-              sizes: [[300, 250]]
+        beforeEach(function () {
+          adUnits = [{
+            code: 'adUnit-code',
+            mediaTypes: {
+              banner: {
+                sizes: [[300, 250]]
+              },
+              native: {},
             },
-            native: {},
-          },
-          sizes: [[300, 250], [300, 600]],
-          bids: [
-            { bidder: 'msft', params: { placementId: 'id' } },
-            { bidder: 'sampleBidder', params: { placementId: 'banner-only-bidder' } }
-          ]
-        }];
-        configObj.setConfig({ maxRequestsPerOrigin: Number.MAX_SAFE_INTEGER || 99999999 });
-        auctionStarted = new Promise(resolve => {
-          sinon.stub(adapterManager, 'callBids').callsFake(function() {
-            resolve();
-            return adapterManager.callBids.wrappedMethod.apply(this, arguments);
+            sizes: [[300, 250], [300, 600]],
+            bids: [
+              { bidder: 'msft', params: { placementId: 'id' } },
+              { bidder: 'sampleBidder', params: { placementId: 'banner-only-bidder' } }
+            ]
+          }];
+          configObj.setConfig({ maxRequestsPerOrigin: Number.MAX_SAFE_INTEGER || 99999999 });
+          auctionStarted = new Promise(resolve => {
+            sinon.stub(adapterManager, 'callBids').callsFake(function() {
+              resolve();
+              return adapterManager.callBids.wrappedMethod.apply(this, arguments);
+            });
           });
         });
-      });
 
-      afterEach(function () {
-        adapterManager.callBids.restore();
-      });
-
-      it('bidders that support one of the declared formats are allowed to participate', async function () {
-        pbjs.requestBids({ adUnits });
-        await auctionStarted;
-        sinon.assert.calledOnce(adapterManager.callBids);
-
-        const spyArgs = adapterManager.callBids.getCall(0);
-        const biddersCalled = spyArgs.args[0][0].bids;
-
-        // msft and sampleBidder both support banner
-        expect(biddersCalled.length).to.equal(2);
-      });
-
-      it('bidders that do not support one of the declared formats are dropped', async function () {
-        delete adUnits[0].mediaTypes.banner;
-
-        pbjs.requestBids({ adUnits });
-        await auctionStarted;
-        sinon.assert.calledOnce(adapterManager.callBids);
-
-        const spyArgs = adapterManager.callBids.getCall(0);
-        const biddersCalled = spyArgs.args[0][0].bids;
-        // only msft supports native
-        expect(biddersCalled.length).to.equal(1);
-      });
-
-      it('module bids should not be filtered out', async () => {
-        delete adUnits[0].mediaTypes.banner;
-        adUnits[0].bids.push({
-          module: 'pbsBidAdapter',
-          ortb2Imp: {}
+        afterEach(function () {
+          adapterManager.callBids.restore();
         });
 
-        pbjs.requestBids({ adUnits });
-        await auctionStarted;
-        expect(adapterManager.callBids.getCall(0).args[0][0].bids.length).to.eql(2);
-      });
-    });
+        it('bidders that support one of the declared formats are allowed to participate', async function () {
+          pbjs.requestBids({ adUnits });
+          await auctionStarted;
+          sinon.assert.calledOnce(adapterManager.callBids);
 
-    describe('part 2', function () {
-      if (!FEATURES.NATIVE) {
-        return;
-      }
-      let spyCallBids;
-      let adUnits;
+          const spyArgs = adapterManager.callBids.getCall(0);
+          const biddersCalled = spyArgs.args[0][0].bids;
 
-      beforeEach(function () {
-        spyCallBids = sinon.spy(adapterManager, 'callBids');
-      });
+          // msft and sampleBidder both support banner
+          expect(biddersCalled.length).to.equal(2);
+        });
 
-      afterEach(function () {
-        adapterManager.callBids.restore();
-      });
+        it('bidders that do not support one of the declared formats are dropped', async function () {
+          delete adUnits[0].mediaTypes.banner;
 
-      function runAuction(request = {}) {
-        const auctionStarted = new Promise(resolve => {
-          sandbox.stub(auctionModule, 'newAuction').callsFake((...args) => {
-            resolve();
-            return auctionModule.newAuction.wrappedMethod(...args);
+          pbjs.requestBids({ adUnits });
+          await auctionStarted;
+          sinon.assert.calledOnce(adapterManager.callBids);
+
+          const spyArgs = adapterManager.callBids.getCall(0);
+          const biddersCalled = spyArgs.args[0][0].bids;
+          // only msft supports native
+          expect(biddersCalled.length).to.equal(1);
+        });
+
+        it('module bids should not be filtered out', async () => {
+          delete adUnits[0].mediaTypes.banner;
+          adUnits[0].bids.push({
+            module: 'pbsBidAdapter',
+            ortb2Imp: {}
           });
+
+          pbjs.requestBids({ adUnits });
+          await auctionStarted;
+          expect(adapterManager.callBids.getCall(0).args[0][0].bids.length).to.eql(2);
         });
-        pbjs.requestBids(request);
-        return auctionStarted;
-      }
-
-      it('should callBids if a native adUnit has all native bidders', async function () {
-        adUnits = [{
-          code: 'adUnit-code',
-          mediaTypes: { native: {} },
-          bids: [
-            { bidder: 'msft', params: { placementId: '10433394' } }
-          ]
-        }];
-        await runAuction({ adUnits });
-        sinon.assert.calledOnce(adapterManager.callBids);
       });
+    }
 
-      it('should call callBids function on adapterManager', async function () {
-        adUnits = [{
-          code: 'adUnit-code',
-          mediaTypes: { banner: { sizes: [[300, 250], [300, 600]] } },
-          bids: [
-            { bidder: 'msft', params: { placementId: '10433394' } }
-          ]
-        }];
-        await runAuction({ adUnits });
-        assert.ok(spyCallBids.called, 'called adapterManager.callBids');
-      });
+    if (FEATURES.NATIVE) {
+      describe('part 2', function () {
+        let spyCallBids;
+        let adUnits;
 
-      it('splits native type to individual native assets', async function () {
-        adUnits = [{
-          code: 'adUnit-code',
-          mediaTypes: { native: { type: 'image' } },
-          bids: [
-            { bidder: 'msft', params: { placementId: 'id' } }
-          ]
-        }];
-        await runAuction({ adUnits });
-        const spyArgs = adapterManager.callBids.getCall(0);
-        const nativeRequest = spyArgs.args[1][0].bids[0].nativeParams;
-        expect(nativeRequest.ortb.assets).to.deep.equal([
-          {
-            required: 1,
-            id: 1,
-            img: {
-              type: 3,
-              wmin: 100,
-              hmin: 100,
-            }
-          },
-          {
-            required: 1,
-            id: 2,
-            title: {
-              len: 140,
-            }
-          },
-          {
-            required: 1,
-            id: 3,
-            data: {
-              type: 1,
-            }
-          },
-          {
-            required: 0,
-            id: 4,
-            data: {
-              type: 2,
-            }
-          },
-          {
-            required: 0,
-            id: 5,
-            img: {
-              type: 1,
-              wmin: 20,
-              hmin: 20,
-            }
-          },
-        ]);
-        resetAuction();
+        beforeEach(function () {
+          spyCallBids = sinon.spy(adapterManager, 'callBids');
+        });
+
+        afterEach(function () {
+          adapterManager.callBids.restore();
+        });
+
+        function runAuction(request = {}) {
+          const auctionStarted = new Promise(resolve => {
+            sandbox.stub(auctionModule, 'newAuction').callsFake((...args) => {
+              resolve();
+              return auctionModule.newAuction.wrappedMethod(...args);
+            });
+          });
+          pbjs.requestBids(request);
+          return auctionStarted;
+        }
+
+        it('should callBids if a native adUnit has all native bidders', async function () {
+          adUnits = [{
+            code: 'adUnit-code',
+            mediaTypes: { native: {} },
+            bids: [
+              { bidder: 'msft', params: { placementId: '10433394' } }
+            ]
+          }];
+          await runAuction({ adUnits });
+          sinon.assert.calledOnce(adapterManager.callBids);
+        });
+
+        it('should call callBids function on adapterManager', async function () {
+          adUnits = [{
+            code: 'adUnit-code',
+            mediaTypes: { banner: { sizes: [[300, 250], [300, 600]] } },
+            bids: [
+              { bidder: 'msft', params: { placementId: '10433394' } }
+            ]
+          }];
+          await runAuction({ adUnits });
+          assert.ok(spyCallBids.called, 'called adapterManager.callBids');
+        });
+
+        it('splits native type to individual native assets', async function () {
+          adUnits = [{
+            code: 'adUnit-code',
+            mediaTypes: { native: { type: 'image' } },
+            bids: [
+              { bidder: 'msft', params: { placementId: 'id' } }
+            ]
+          }];
+          await runAuction({ adUnits });
+          const spyArgs = adapterManager.callBids.getCall(0);
+          const nativeRequest = spyArgs.args[1][0].bids[0].nativeParams;
+          expect(nativeRequest.ortb.assets).to.deep.equal([
+            {
+              required: 1,
+              id: 1,
+              img: {
+                type: 3,
+                wmin: 100,
+                hmin: 100,
+              }
+            },
+            {
+              required: 1,
+              id: 2,
+              title: {
+                len: 140,
+              }
+            },
+            {
+              required: 1,
+              id: 3,
+              data: {
+                type: 1,
+              }
+            },
+            {
+              required: 0,
+              id: 4,
+              data: {
+                type: 2,
+              }
+            },
+            {
+              required: 0,
+              id: 5,
+              img: {
+                type: 1,
+                wmin: 20,
+                hmin: 20,
+              }
+            },
+          ]);
+          resetAuction();
+        });
       });
-    });
+    }
 
     describe('part-3', function () {
       const auctionManagerInstance = newAuctionManager();
@@ -3302,7 +3280,7 @@ describe('Unit: Prebid Module', function () {
         }
       });
 
-      it('should allow creation of a fpd.context.pbAdSlot property on adUnits from inside the event handler', async function () {
+      it('should allow creation of a fpd.context.pbAdSlot property on a single adUnit from inside the event handler', async function () {
         // verify adUnits passed to handler then alter the adUnits
         beforeRequestBidsHandler = function beforeRequestBidsHandler(beforeRequestBidsAdUnits) {
           expect(beforeRequestBidsAdUnits).to.be.a('array');
@@ -3362,7 +3340,7 @@ describe('Unit: Prebid Module', function () {
         sinon.assert.calledOnce(bidRequestedSpy);
       });
 
-      it('should allow creation of a fpd.context.pbAdSlot property on adUnits from inside the event handler', async function () {
+      it('should allow creation of fpd.context.pbAdSlot on multiple adUnits from inside the event handler', async function () {
         // verify adUnits passed to handler then alter the adUnits
         beforeRequestBidsHandler = function beforeRequestBidsHandler(beforeRequestBidsAdUnits) {
           expect(beforeRequestBidsAdUnits).to.be.a('array');
@@ -3629,18 +3607,6 @@ describe('Unit: Prebid Module', function () {
     });
   });
 
-  describe('emit event', function () {
-    beforeEach(function () {
-      sinon.stub(auctionManager, 'createAuction').callsFake(function() {
-        return auction;
-      });
-    });
-
-    afterEach(function () {
-      auctionManager.createAuction.restore();
-    });
-  });
-
   describe('removeAdUnit', function () {
     it('should remove given adUnit in adUnits array', function () {
       const adUnit1 = {
@@ -3851,8 +3817,8 @@ describe('Unit: Prebid Module', function () {
     });
 
     it('returns an empty array when the given adUnit has no bids', function () {
-      const _bidsReceived = getBidResponses()[0];
-      _bidsReceived.cpm = 0;
+      const _bidsReceived = [getBidResponses()[0]];
+      _bidsReceived[0].cpm = 0;
       auction.getBidsReceived = function() { return _bidsReceived; };
 
       const highestCpmBids = pbjs.getHighestCpmBids('/19968336/header-bid-tag-0');
@@ -4186,6 +4152,25 @@ describe('Unit: Prebid Module', function () {
     }).forEach(([t, val]) => {
       it(`should trigger billing when invoked with ${t}`, () => {
         pbjs.triggerBilling(val());
+        sinon.assert.calledWith(adapterManager.triggerBilling, bid);
+      });
+    });
+
+    describe('when invoked with the adId of an expired bid that was replaced', () => {
+      beforeEach(() => {
+        const expired = { adId: 'expired', adUnitCode: bid.adUnitCode };
+        // isBidNotExpired is stubbed to always return true for this whole spec
+        bidExpiryStub.callsFake((b) => b !== expired);
+        sandbox.stub(auctionManager, 'findBidByAdId').callsFake((adId) => [expired, bid].find((b) => b.adId === adId));
+        configObj.setConfig({ auctionOptions: { replaceExpiredBid: () => bid } });
+        getBidToRender(expired, true, () => {});
+      });
+      afterEach(() => {
+        configObj.resetConfig();
+      });
+
+      it('should trigger billing for the replacement', () => {
+        pbjs.triggerBilling({ adId: 'expired' });
         sinon.assert.calledWith(adapterManager.triggerBilling, bid);
       });
     });

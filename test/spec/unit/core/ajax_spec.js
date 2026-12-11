@@ -141,6 +141,121 @@ describe('ajax', () => {
         });
       });
     });
+
+    describe('when the request cannot be prepared', () => {
+      let sandbox;
+      beforeEach(() => {
+        sandbox = sinon.createSandbox();
+      });
+      afterEach(() => {
+        sandbox.restore();
+      });
+
+      function expectRejection(fn) {
+        let pm;
+        expect(() => { pm = fn(); }).to.not.throw();
+        return pm.then(() => {
+          throw new Error('should have rejected');
+        }, (e) => e);
+      }
+
+      Object.entries({
+        'an invalid URL': ['http://'],
+        'a GET with a body': [EXAMPLE_URL, { body: 'data' }],
+        'an invalid header': [EXAMPLE_URL, { headers: { 'bad header': 'value' } }],
+      }).forEach(([t, args]) => {
+        it(`rejects, instead of throwing, on ${t}`, async () => {
+          expect(await expectRejection(() => fetcherFactory(1000)(...args))).to.be.instanceOf(TypeError);
+          expect(server.requests.length).to.eql(0);
+        });
+
+        it(`does not call request or done on ${t}`, async () => {
+          const request = sinon.stub();
+          const done = sinon.stub();
+          await expectRejection(() => fetcherFactory(1000, { request, done })(...args));
+          sinon.assert.notCalled(request);
+          sinon.assert.notCalled(done);
+        });
+
+        it(`does not leave a timeout pending on ${t}`, async () => {
+          await expectRejection(() => fetcherFactory(1000)(...args));
+          expect(clock.countTimers()).to.eql(0);
+        });
+      });
+
+      describe('with stubbed dependencies', () => {
+        before(() => {
+          server.restore();
+        });
+        after(() => {
+          server.enable();
+        });
+
+        it('rejects with the error that was thrown', async () => {
+          const err = new Error('boom');
+          sandbox.stub(dep, 'makeRequest').throws(err);
+          expect(await expectRejection(() => fetcherFactory(1000)(EXAMPLE_URL))).to.equal(err);
+        });
+
+        it('cleans up the timeout', async () => {
+          const to = { signal: new AbortController().signal, done: sinon.stub() };
+          sandbox.stub(dep, 'timeout').returns(to);
+          await expectRejection(() => fetcherFactory(1000)('http://'));
+          sinon.assert.calledOnce(to.done);
+        });
+
+        it('rejects when the request cannot be started', async () => {
+          const err = new Error('boom');
+          const to = { signal: new AbortController().signal, done: sinon.stub() };
+          sandbox.stub(dep, 'timeout').returns(to);
+          sandbox.stub(dep, 'fetch').throws(err);
+          expect(await expectRejection(() => fetcherFactory(1000)(EXAMPLE_URL))).to.equal(err);
+          sinon.assert.calledOnce(to.done);
+        });
+      });
+
+      it('rejects when using withCallers', async () => {
+        const fetch = fetcherFactory(1000).withCallers([['bidder', 'mockBidder']]);
+        expect(await expectRejection(() => fetch('http://'))).to.be.instanceOf(TypeError);
+      });
+    });
+  });
+
+  describe('ajax with invalid input', () => {
+    let sandbox;
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+    });
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it('throws when the request cannot be built', () => {
+      const error = sinon.stub();
+      expect(() => ajaxBuilder(1000)('http://', { error })).to.throw(TypeError);
+      sinon.assert.notCalled(error);
+    });
+
+    describe('with stubbed dependencies', () => {
+      before(() => {
+        server.restore();
+      });
+      after(() => {
+        server.enable();
+      });
+
+      it('throws when the request cannot be started', () => {
+        const err = new Error('cannot start');
+        const makeRequest = dep.makeRequest;
+        sandbox.stub(dep, 'makeRequest').callsFake((r, o) => {
+          if (r instanceof Request) throw err;
+          return makeRequest(r, o);
+        });
+        const error = sinon.stub();
+        expect(() => ajaxBuilder(1000)(EXAMPLE_URL, { error })).to.throw(err);
+        sinon.assert.notCalled(error);
+      });
+    });
   });
 
   describe('toFetchRequest', () => {
@@ -345,6 +460,10 @@ describe('ajax', () => {
         body: 'x'.repeat(1024),
         keepalive: true
       },
+      'maximum keepalive payload': {
+        body: 'x'.repeat(65536),
+        keepalive: true
+      },
       'large payload': {
         body: 'x'.repeat(65537),
         keepalive: false
@@ -357,6 +476,9 @@ describe('ajax', () => {
           },
           fetch() {
             fetch(EXAMPLE_URL, { method: 'POST', body, keepalive: true });
+          },
+          'fetch with a keepalive Request'() {
+            fetch(new Request(EXAMPLE_URL, { method: 'POST', body, keepalive: true }));
           }
         }).forEach(([name, fn]) => {
           describe(name, () => {
@@ -376,6 +498,142 @@ describe('ajax', () => {
         });
       });
     });
+    ['Safari', 'Firefox'].forEach(browser => {
+      describe(`with ${browser} Request behavior`, () => {
+        beforeEach(() => {
+          dep.makeRequest.callsFake((resource, options) => {
+            if (browser === 'Safari' && resource instanceof Request && resource.keepalive && options?.keepalive === false) {
+              throw new TypeError('Cannot clear keepalive on a Request');
+            }
+            const req = new Request(resource, browser === 'Firefox' ? { keepalive: false, ...options } : options);
+            if (browser === 'Firefox') {
+              // Firefox can expose no body stream even though blob() still reads the payload.
+              Object.defineProperty(req, 'body', { value: null });
+            }
+            return req;
+          });
+        });
+
+        it('should preserve the body and settings when falling back for an oversized Request', async () => {
+          const body = 'x'.repeat(65537);
+          const controller = new AbortController();
+          const resource = new Request(EXAMPLE_URL, {
+            method: 'POST',
+            body,
+            keepalive: true,
+            headers: { 'x-test': 'value', 'content-type': 'text/plain' },
+            credentials: 'same-origin',
+            mode: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            referrer: EXAMPLE_URL + '/referrer',
+            referrerPolicy: 'no-referrer',
+            integrity: 'sha256-test',
+            signal: controller.signal
+          });
+          fetcherFactory(null)(resource, { referrerPolicy: resource.referrerPolicy });
+          const sent = await request.promise;
+          expect(sent.keepalive).to.be.false;
+          expect(sent.bodyUsed).to.be.false;
+          expect(sent.credentials).to.equal('same-origin');
+          ['url', 'method', 'mode', 'cache', 'redirect', 'referrer', 'referrerPolicy', 'integrity'].forEach(key => {
+            expect(sent[key], key).to.equal(resource[key]);
+          });
+          expect(Array.from(sent.headers)).to.deep.equal(Array.from(resource.headers));
+          expect(await sent.text()).to.equal(body);
+          controller.abort();
+          expect(sent.signal.aborted).to.be.true;
+        });
+
+        it('should use the overridden body and send synchronously when its size is known', async () => {
+          const body = 'x'.repeat(65537);
+          fetcherFactory(null)(new Request(EXAMPLE_URL, {
+            method: 'POST', body: 'original', keepalive: true
+          }), { body });
+          sinon.assert.calledOnce(dep.fetch);
+          const sent = await request.promise;
+          expect(sent.keepalive).to.be.false;
+          expect(await sent.text()).to.equal(body);
+        });
+
+        [
+          { method: 'GET', body: null },
+          { method: 'HEAD', body: null },
+          { method: 'POST', body: null },
+          { method: 'POST', body: '' },
+          { method: 'POST', body: 'payload' },
+          { method: 'PUT', body: 'payload' }
+        ].forEach(({ method, body }) => {
+          it(`should honor an explicit keepalive false for ${method} with body ${JSON.stringify(body)}`, async () => {
+            fetcherFactory(null)(new Request(EXAMPLE_URL, {
+              method, body, keepalive: true
+            }), { keepalive: false });
+            const sent = await request.promise;
+            expect(sent.keepalive).to.be.false;
+            expect(sent.bodyUsed).to.be.false;
+            expect(await sent.text()).to.equal(body || '');
+          });
+        });
+
+        it('should send a decodable FormData body when an explicit keepalive false overrides it', async () => {
+          const body = new FormData();
+          body.append('field', 'value');
+          fetcherFactory(null)(new Request(EXAMPLE_URL, { keepalive: true }), { method: 'POST', body, keepalive: false });
+          const sent = await request.promise;
+          expect(sent.keepalive).to.be.false;
+          expect((await sent.formData()).get('field')).to.equal('value');
+        });
+
+        it('should retain keepalive at the size limit after credentials are removed', async () => {
+          const body = 'x'.repeat(65536);
+          fetcherFactory(null)(new Request(EXAMPLE_URL, {
+            method: 'POST', body, keepalive: true, credentials: 'include'
+          }));
+          const sent = await request.promise;
+          expect(sent.keepalive).to.be.true;
+          expect(sent.credentials).to.equal('same-origin');
+          expect(await sent.text()).to.equal(body);
+        });
+      });
+    });
+
+    it('should let explicit keepalive false override the legacy keepalive marker', async () => {
+      fetcherFactory(null)(toFetchRequest(EXAMPLE_URL, 'payload', { keepalive: true }), { keepalive: false });
+      sinon.assert.calledOnce(dep.fetch);
+      const sent = await request.promise;
+      expect(sent.keepalive).to.be.false;
+      expect(await sent.text()).to.equal('payload');
+    });
+
+    describe('when the body size is known', () => {
+      Object.entries({
+        'ajax POST': () => ajax(EXAMPLE_URL, () => {}, 'x'.repeat(1024), { method: 'POST', keepalive: true }),
+        'ajax GET': () => ajax(EXAMPLE_URL, () => {}, null, { method: 'GET', keepalive: true }),
+        'fetch with a string body': () => fetch(EXAMPLE_URL, { method: 'POST', body: 'x'.repeat(1024), keepalive: true }),
+        'fetch without a body': () => fetch(EXAMPLE_URL, { keepalive: true }),
+      }).forEach(([t, fn]) => {
+        it(`${t} should start the request synchronously, with keepalive`, () => {
+          fn();
+          sinon.assert.calledOnce(dep.fetch);
+          expect(dep.fetch.firstCall.args[0].keepalive).to.be.true;
+        });
+      });
+
+      it('should start the request synchronously when request/done callbacks are provided', () => {
+        const onRequest = sinon.stub();
+        fetcherFactory(1000, { request: onRequest, done: sinon.stub() })(EXAMPLE_URL, { keepalive: true });
+        sinon.assert.calledOnce(dep.fetch);
+        expect(dep.fetch.firstCall.args[0].keepalive).to.be.true;
+        sinon.assert.calledWith(onRequest, EXAMPLE_URL);
+      });
+
+      it('should not use keepalive for a large body', () => {
+        ajax(EXAMPLE_URL, () => {}, 'x'.repeat(65537), { method: 'POST', keepalive: true });
+        sinon.assert.calledOnce(dep.fetch);
+        expect(dep.fetch.firstCall.args[0].keepalive).to.be.false;
+      });
+    });
+
     it('should not try to get body size for requests that do not ask for keepalive', () => {
       fetch(EXAMPLE_URL, { body: 'test', method: 'POST' });
       return request.promise.then(req => {

@@ -3,14 +3,22 @@ import { getOrigin } from '../libraries/getOrigin/index.js';
 import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+
+/**
+ * @typedef {import('./resetdigitalBidAdapter.d.ts').ResetdigitalBidParams} ResetdigitalBidParams
+ */
 
 const BIDDER_CODE = 'resetdigital';
-const GVLID = 1162;
 const CURRENCY = 'USD';
+const ENDPOINT_URL = 'https://adsreq.resetdigital.co/HB';
+const ACP_ID = 3163; // Google Additional Consent provider ID (Reset Digital Europe Ltd)
 
 export const spec = {
   code: BIDDER_CODE,
-  gvlid: GVLID,
+  acpId: ACP_ID,
   supportedMediaTypes: ['banner', 'video'],
   isBidRequestValid: function (bid) {
     return !!(bid.params.pubId || bid.params.zoneId);
@@ -112,7 +120,7 @@ export const spec = {
 
     const ortb2 = deepClone(bidderRequest && bidderRequest.ortb2);
     const ortb2KeywordsList = getOrtb2Keywords(ortb2);
-    let metaKeywords = document.getElementsByTagName('meta')['keywords'];
+    let metaKeywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.getElementsByTagName('meta')['keywords'];
     if (metaKeywords && metaKeywords.content) {
       metaKeywords = metaKeywords.content.split(',');
     }
@@ -178,7 +186,7 @@ export const spec = {
     }
 
     const params = validBidRequests[0].params;
-    const url = params.endpoint ? params.endpoint : '//ads.resetsrv.com';
+    const url = params.endpoint ? params.endpoint : ENDPOINT_URL;
     return {
       method: 'POST',
       url: url,
@@ -223,10 +231,9 @@ export const spec = {
     return bidResponses;
   },
   getUserSyncs: function (syncOptions, serverResponses, gdprConsent) {
+    // Sync regardless of the bid response: a no-bid (HTTP 204, empty body) must
+    // still trigger a sync, otherwise users we never bid on never get matched.
     const syncs = [];
-    if (!serverResponses.length || !serverResponses[0].body) {
-      return syncs;
-    }
 
     let gdprParams = '';
     if (gdprConsent) {

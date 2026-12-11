@@ -1,8 +1,11 @@
-import { deepAccess, deepSetValue, isArray, isNumber, isStr, logInfo, parseSizesInput } from '../src/utils.js';
+import { deepSetValue, isArray, isNumber, isStr, logInfo, parseSizesInput } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getBidFloor } from '../libraries/adkernelUtils/adkernelUtils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const DEFAULT_ADKERNEL_DSP_DOMAIN = 'tag.adkernel.com';
 const DEFAULT_MIMES = ['video/mp4', 'video/webm', 'application/x-shockwave-flash', 'application/javascript'];
@@ -20,8 +23,8 @@ function buildImp(bidRequest) {
     tagid: bidRequest.adUnitCode
   };
   let mediaType;
-  const bannerReq = deepAccess(bidRequest, `mediaTypes.banner`);
-  const videoReq = deepAccess(bidRequest, `mediaTypes.video`);
+  const bannerReq = bidRequest?.mediaTypes?.banner;
+  const videoReq = bidRequest?.mediaTypes?.video;
   if (bannerReq) {
     const sizes = canonicalizeSizesArray(bannerReq.sizes);
     imp.banner = {
@@ -64,7 +67,7 @@ function buildRequestParams(tags, bidderRequest) {
     id: bidderRequest.bidderRequestId,
     // TODO: root-level `tid` is not ORTB; is this intentional?
     tid: ortb2?.source?.tid,
-    site: buildSite(refererInfo),
+    site: buildSite(refererInfo, bidderRequest),
     imp: tags
   };
   if (gdprConsent) {
@@ -84,13 +87,13 @@ function buildRequestParams(tags, bidderRequest) {
   return req;
 }
 
-function buildSite(refInfo) {
+function buildSite(refInfo, bidderRequest) {
   const result = {
     page: refInfo.page,
     secure: ~~(refInfo.page && refInfo.page.startsWith('https')),
     ref: refInfo.ref
   };
-  const keywords = document.getElementsByTagName('meta')['keywords'];
+  const keywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || 'adkernelAdn'))?.getElementsByTagName('meta')['keywords'];
   if (keywords && keywords.content) {
     result.keywords = keywords.content;
   }

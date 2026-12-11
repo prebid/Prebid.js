@@ -8,6 +8,7 @@ import {
   timestamp,
   isStr,
   logError,
+  logInfo,
   isBoolean,
   buildUrl,
   isEmpty,
@@ -24,6 +25,7 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/index.js').IdResponse} IdResponse
  * @typedef {import('../modules/userId/spec.js').IdProviderSpec} IdProviderSpec
+ * @typedef {import('../modules/userId/spec.js').IdHandle} IdHandle
  * @typedef {import('./lotamePanoramaIdSystem.d.ts').LotamePanoramaIdSystemModuleName} LotamePanoramaIdSystemModuleName
  */
 
@@ -42,6 +44,11 @@ const DO_NOT_HONOR_CONFIG = false;
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 let cookieDomain;
+let serverSetWarned = false;
+
+export function resetServerSetWarning() {
+  serverSetWarned = false;
+}
 const defaultStorageConfig = {
   type: 'cookie&html5',
   name: 'panoramaId'
@@ -53,7 +60,7 @@ const defaultStorageConfig = {
  * @param {SubmoduleConfig['storage']} storageConfig
  */
 function setProfileId(profileId, storageConfig) {
-  if (cookiesAreEnabled(storageConfig)) {
+  if (cookiesAreEnabled(storageConfig) && !keepServerSetCookie(KEY_PROFILE, profileId, storageConfig)) {
     const expirationDate = new Date(timestamp() + NINE_MONTHS_MS).toUTCString();
     storage.setCookie(
       KEY_PROFILE,
@@ -66,6 +73,26 @@ function setProfileId(profileId, storageConfig) {
   }
   if (localStorageIsEnabled(storageConfig)) {
     storage.setDataInLocalStorage(KEY_PROFILE, profileId, undefined);
+  }
+}
+
+/**
+ * With `storage.serverSet`, a first-party server sets these cookies for longer than script can (Safari caps
+ * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
+ * @param {String} key
+ * @param {String} value
+ * @param {SubmoduleConfig['storage']} storageConfig
+ * @returns {boolean} true if the cookie already holds `value` and should not be written again
+ */
+function keepServerSetCookie(key, value, storageConfig) {
+  if (storageConfig.serverSet !== true) {
+    return false;
+  }
+  try {
+    return storage.getCookie(key, undefined) === String(value);
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
   }
 }
 
@@ -113,7 +140,7 @@ function saveLotameCache(
 ) {
   if (key && value) {
     const expirationDate = new Date(expirationTimestamp).toUTCString();
-    if (cookiesAreEnabled(storageConfig)) {
+    if (cookiesAreEnabled(storageConfig) && !keepServerSetCookie(key, value, storageConfig)) {
       storage.setCookie(
         key,
         value,
@@ -215,12 +242,36 @@ function checkConfigHasErrorsAndReport(config) {
     if (typeof config.storage.name !== 'undefined' && config.storage.name !== KEY_ID) {
       logError(`Misconfigured ${READABLE_MODULE_NAME}, "storage.name" is expected to be "${KEY_ID}", actual is "${config.storage.name}"`);
       error = true;
-    } else if (config.storage.type !== 'undefined' && !PERMITTED_STORAGE_TYPES.includes(config.storage.type)) {
+    } else if (typeof config.storage.type !== 'undefined' && !PERMITTED_STORAGE_TYPES.includes(config.storage.type)) {
       logError(`Misconfigured ${READABLE_MODULE_NAME}, "storage.type" is expected to be one of "${PERMITTED_STORAGE_TYPES.join(', ')}", actual is "${config.storage.type}"`);
     }
   }
   return error;
 }
+/**
+ * Delete what the User ID module stored under the same storage name before this module managed storage.
+ * @param {IdHandle} handle
+ */
+function removeCoreCopy(handle) {
+  // The core's copy shares Lotame's `panoramaId` name, and its bookkeeping keys (e.g. `panoramaId_cst`) are the
+  // core's, not disclosed by Lotame, so they can't be read here to tell whether there is a copy. Remove it every
+  // time instead: remove() goes through the core's own storage, and deleting keys that aren't there is harmless.
+  let ownLocalValue = storage.hasLocalStorage() ? storage.getDataFromLocalStorage(KEY_ID) : null;
+  if (ownLocalValue != null && storage.getDataFromLocalStorage(`${KEY_ID}_exp`) != null) {
+    // `panoramaId_exp` (which Lotame does disclose) is the core's: it wrote localStorage `panoramaId` last, URI-encoded
+    try {
+      ownLocalValue = decodeURIComponent(ownLocalValue);
+    } catch (e) {
+      ownLocalValue = null;
+    }
+  }
+  handle.remove();
+  // remove() also deletes Lotame's own localStorage `panoramaId`
+  if (ownLocalValue != null) {
+    storage.setDataInLocalStorage(KEY_ID, ownLocalValue);
+  }
+}
+
 /** @type {IdProviderSpec<LotamePanoramaIdSystemModuleName>} */
 export const lotamePanoramaIdSubmodule = {
   /**
@@ -252,18 +303,28 @@ export const lotamePanoramaIdSubmodule = {
    * @param {SubmoduleConfig} [config]
    * @param {ConsentData} [consentData]
    * @param {(Object|undefined)} cacheIdObj
+   * @param {IdHandle} [handle]
    * @returns {IdResponse|undefined}
    */
-  getId(config, consentData, cacheIdObj) {
+  getId(config, consentData, cacheIdObj, handle) {
     config = config || {};
     if (checkConfigHasErrorsAndReport(config)) {
       return;
     }
     cookieDomain = lotamePanoramaIdSubmodule.findRootDomain();
+    if (config.storage) {
+      // Lotame's cache logic decides, not the User ID module's copy
+      handle.manage();
+      removeCoreCopy(handle);
+    }
     const configParams = (config && config.params) || {};
     const clientId = configParams.clientId;
     const hasCustomClientId = !isEmpty(clientId);
     const storageConfig = { ...defaultStorageConfig, ...config.storage };
+    if (storageConfig.serverSet === true && !serverSetWarned) {
+      serverSetWarned = true;
+      logInfo(`${MODULE_NAME}: storage.serverSet is on; a first-party server must renew ${KEY_PROFILE} (see the module docs).`);
+    }
     const localCache = getLotameLocalCache(clientId, storageConfig);
 
     const hasExpiredPanoId = Date.now() > localCache.expiryTimestampMs;
@@ -390,6 +451,15 @@ export const lotamePanoramaIdSubmodule = {
     };
 
     return { callback: resolveIdFunction };
+  },
+  extendId(...args) {
+    return lotamePanoramaIdSubmodule.getId(...args);
+  },
+  onDataDeletionRequest(config) {
+    cookieDomain = lotamePanoramaIdSubmodule.findRootDomain();
+    const clientId = config?.params?.clientId;
+    [KEY_ID, KEY_EXPIRY, KEY_PROFILE, !isEmpty(clientId) && `${KEY_EXPIRY}_${clientId}`]
+      .forEach(key => clearLotameCache(key, defaultStorageConfig));
   },
   eids: {
     lotamePanoramaId: {

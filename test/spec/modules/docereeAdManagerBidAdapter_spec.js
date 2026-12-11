@@ -73,6 +73,10 @@ describe('docereeadmanager', function () {
     it('Returns valid URL', function () {
       expect(serverRequest.url).to.equal('https://dai.doceree.com/drs/quest');
     });
+    it('does not set a contentType, so no CORS preflight is triggered', function () {
+      expect(serverRequest.options?.contentType).to.be.undefined;
+      expect(serverRequest.options.withCredentials).to.equal(true);
+    });
   });
   describe('interpretResponse', function () {
     it('Should interpret banner response', function () {
@@ -265,7 +269,7 @@ describe('docereeadmanager', function () {
       expect(payloadData.requestId).to.equal('testing');
       expect(payloadData.mobile).to.equal('XXXXXXXXXX');
       expect(payloadData.adunit).to.equal('DOC-19-1');
-      expect(payloadData.pageurl).to.equal('http://localhost:9876/context.html');
+      expect(payloadData.pageurl).to.equal(window.location.href);
       expect(payloadData.consent.gdprstr).to.equal('COwK6gaOwK6gaFmAAAENAPCAAAAAAAAAAAAAAAAAAAAA.IFoEUQQgAIQwgIwQABAEAAAAOIAACAIAAAAQAIAgEAACEAAAAAgAQBAAAAAAAGBAAgAAAAAAAFAAECAAAgAAQARAEQAAAAAJAAIAAgAAAYQEAAAQmAgBC3ZAYzUw');
       expect(payloadData.consent.gdpr).to.equal(0);
     });

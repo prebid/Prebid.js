@@ -10,6 +10,7 @@ import {
 } from 'modules/bliinkBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 /**
  * @description Mockup bidRequest
@@ -238,7 +239,16 @@ const getConfigInterpretResponseRTB = (noAd = false, isInvalidVast = false) => {
         <VASTAdTagURI>https://vast.bliink.io/p/508379d0-9f65-4198-8ba5-f61f2b51224f.xml</VASTAdTagURI>
         <Error>https://e.api.bliink.io/e?name=vast-error&token=${SAMPLE_VAST_EVENT_TOKEN}</Error>
         <Impression>https://e.api.bliink.io/e?name=impression&token=${SAMPLE_VAST_EVENT_TOKEN}</Impression>
-        <Extensions><Price>1</Price><Currency>EUR</Currency>
+        <Extensions><Price>1</Price><Currency>EUR</Currency></Extensions>
+        <Creatives>
+          <Creative>
+            <Linear>
+              <TrackingEvents>
+                <Tracking event="start">https://e.api.bliink.io/e?name=start&token=${SAMPLE_VAST_EVENT_TOKEN}</Tracking>
+              </TrackingEvents>
+            </Linear>
+          </Creative>
+        </Creatives>
       </Wrapper>
     </Ad>
   </VAST>
@@ -525,10 +535,7 @@ describe('BLIINK Adapter interpretResponse', function () {
   for (const test of testsInterpretResponse) {
     it(test.title, () => {
       const res = test.args.fn;
-
-      if (res) {
-        expect(res).to.eql(test.want);
-      }
+      expect(res).to.eql(test.want);
     });
   }
 });
@@ -984,6 +991,71 @@ describe('BLIINK Adapter buildRequests', function () {
       expect(test.args.fn()).to.eql(test.want());
     });
   }
+
+  describe('page title and meta data', () => {
+    let meta;
+    beforeEach(() => {
+      meta = document.createElement('meta');
+      meta.name = 'description';
+      meta.content = 'An article about something';
+      document.head.appendChild(meta);
+    });
+    afterEach(() => {
+      meta.remove();
+    });
+
+    it('should send the page description and the title from getDocumentTitle', () => {
+      const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('An article');
+      try {
+        const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
+        expect(data.pageTitle).to.equal('An article');
+        expect(data.pageDescription).to.equal('An article about something');
+        expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'bliink' });
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should not send the page description or keywords when transmitPageDetail is denied', () => {
+      const keywords = document.createElement('meta');
+      keywords.name = 'news_keywords';
+      keywords.content = 'Bliink, Prebid';
+      document.head.appendChild(keywords);
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const { data } = spec.buildRequests([], getConfigBuildRequest('banner'));
+        expect(data.pageDescription).to.equal('');
+        expect(data.keywords).to.equal('');
+      } finally {
+        config.resetConfig();
+        keywords.remove();
+      }
+    });
+
+    it('should send keywords from a twitter: property meta tag', () => {
+      const keywords = document.createElement('meta');
+      keywords.setAttribute('property', 'twitter:keywords');
+      keywords.content = 'Bliink, Twitter';
+      document.head.appendChild(keywords);
+      try {
+        expect(spec.buildRequests([], getConfigBuildRequest('banner')).data.keywords).to.equal('Bliink,Twitter');
+      } finally {
+        keywords.remove();
+      }
+    });
+
+    it('should send keywords from a partial meta name match', () => {
+      const keywords = document.createElement('meta');
+      keywords.name = 'news_keywords';
+      keywords.content = 'Bliink, Prebid';
+      document.head.appendChild(keywords);
+      try {
+        expect(spec.buildRequests([], getConfigBuildRequest('banner')).data.keywords).to.equal('Bliink,Prebid');
+      } finally {
+        keywords.remove();
+      }
+    });
+  });
 });
 
 const getSyncOptions = (pixelEnabled = true, iframeEnabled = false) => {
@@ -1195,10 +1267,21 @@ describe('getEffectiveConnectionType', () => {
       navigatorStub.restore();
     }
   });
-  if (navigatorStub) {
-    it('should return "unsupported" when effective connection type is undefined', () => {
-      const result = getEffectiveConnectionType();
-      expect(result).to.equal('unsupported');
-    });
-  }
+  it('should return "unsupported" when effective connection type is undefined', function () {
+    if (!('connection' in navigator)) {
+      this.skip();
+    }
+    const result = getEffectiveConnectionType();
+    expect(result).to.equal('unsupported');
+  });
+});
+
+describe('bliinkBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(658);
+  });
+
+  it('declares the same GVL ID on its aliases', function () {
+    expect(spec.aliases.find(alias => alias.code === 'bk')).to.have.property('gvlid', 658);
+  });
 });
