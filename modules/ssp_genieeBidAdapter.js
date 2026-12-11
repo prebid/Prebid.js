@@ -355,7 +355,7 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
-  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, request?.bid?.bidder || BIDDER_CODE));
+  const refererInfo = request?.refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, request?.bid?.bidder || BIDDER_CODE));
   const loc = encodeURIComponentIncludeSingleQuotation(
     // as before: this window's location when it is the top, else the top window's referrer
     (getWindowTop() === window.self ? refererInfo.frameLocation : refererInfo.ref) || ''
@@ -439,6 +439,8 @@ export const spec = {
         url: BANNER_ENDPOINT,
         data: makeBannerRequestData(bid, geparameter, bidderRequest?.refererInfo, sua, bidderRequest?.bidderCode),
         bid: bid,
+        // the request's (redacted) refererInfo, for the impression beacon in interpretResponse
+        refererInfo: bidderRequest?.refererInfo,
       });
     });
 

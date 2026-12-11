@@ -701,6 +701,15 @@ describe('ssp_genieeBidAdapter', function () {
         expect(beaconLoc()).to.equal('');
       });
 
+      it('uses the refererInfo of the bid request it answers', function () {
+        sandbox.stub(utils, 'getWindowTop').returns(window.self);
+        const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://global.example/' });
+        const request = spec.buildRequests([BANNER_BID], { refererInfo: { page: 'https://page.example/', frameLocation: 'https://frame.example/req', ref: null } })[0];
+        const ad = spec.interpretResponse({ body: ibResponse }, request)[0].ad;
+        expect(ad.match(/&loc=([^"]*)"/)[1]).to.equal(encodeURIComponent('https://frame.example/req'));
+        expect(refStub.called).to.equal(false);
+      });
+
       it('uses the referrer from refererInfo in an iframe', function () {
         sandbox.stub(utils, 'getWindowTop').returns({});
         const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/a', ref: 'https://referrer.example/' });
