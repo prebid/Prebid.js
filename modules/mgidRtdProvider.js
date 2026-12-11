@@ -5,6 +5,7 @@ import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -128,11 +129,14 @@ function getBidRequestData(reqBidsConfigObj, onDone, moduleConfig, userConsent) 
 }
 
 function getContextUrl() {
-  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
+  const params = activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME);
+  const refererInfo = getRefererInfo(params);
 
   let resultUrl = refererInfo.canonicalUrl || refererInfo.topmostLocation;
 
-  const metaElements = document.getElementsByTagName('meta');
+  // og:url is page detail: only read it when transmitPageDetail is allowed; otherwise keep the (redacted) refererInfo URL
+  const doc = getPageDocument(params);
+  const metaElements = doc ? doc.getElementsByTagName('meta') : [];
   for (let i = 0; i < metaElements.length; i++) {
     if (metaElements[i].getAttribute('property') === 'og:url') {
       resultUrl = metaElements[i].content;
