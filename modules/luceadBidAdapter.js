@@ -75,7 +75,7 @@ function buildRequests(bidRequests, bidderRequest) {
     url: `${endpointUrl}/go/prebid/sra`,
     data: JSON.stringify({
       request_id: bidderRequest.bidderRequestId,
-      // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+      // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
       domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
       bid_requests: bidRequests.map(bidRequest => {
         return {

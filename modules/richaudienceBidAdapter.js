@@ -352,7 +352,7 @@ function raiGetTimeoutURL(data) {
 
   url = url.replace('[timeout_publisher]', timeout);
   url = url.replace('[placement_hash]', params[0].pid);
-  // the frame's host, as before; you may prefer refererInfo.domain (the page's domain) here
+  // the host of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
   url = url.replace('[domain]', getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, data[0]?.bidder || BIDDER_CODE)), 'host') || '');
   return url;
 }

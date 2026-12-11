@@ -36,7 +36,7 @@ function reportEvents(eventType, eventData) {
   }
 
   const payload = JSON.stringify({
-    // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
     domain: getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, eventData?.bidder || BIDDER_CODE)), 'hostname'),
     prebidVersion: '$prebid.version$',
     eventType: eventType,

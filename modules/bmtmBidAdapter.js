@@ -154,7 +154,7 @@ registerBidder(spec);
 function buildSite(bidderRequest) {
   // TODO: should name/domain be the domain?
   const site = {
-    // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
     name: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     publisher: {
       domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),

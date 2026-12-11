@@ -261,7 +261,7 @@ function createVideoRequestData(bid, bidderRequest) {
   const payload = {
     isPrebid: true,
     appId: appId,
-    // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
     domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     id: getUniqueIdentifierStr(),
     imp: [{
