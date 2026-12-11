@@ -1,4 +1,4 @@
-import { parseSizesInput, buildUrl, parseUrl, getWindowLocation } from '../src/utils.js';
+import { parseSizesInput, buildUrl, parseUrl, getWindowLocation, deepClone } from '../src/utils.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
@@ -6,6 +6,7 @@ import { EVENTS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { redactor } from '../src/activities/redactor.js';
 
 /**
  * @typedef {import('./terceptAnalyticsAdapter.d.ts').TerceptAnalyticsAdapterOptions} TerceptAnalyticsAdapterOptions
@@ -20,6 +21,20 @@ const DEFAULT_ANALYTICS_BATCH_TIMEOUT = 0;
 const ANALYTICS_CODE = 'tercept';
 
 const getOwnRefererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
+
+/**
+ * Returns a copy of a forwarded bidder request with this module's own refererInfo, and its ortb2 objects
+ * (the bidder's copies) redacted for this module, so that what is sent follows tercept's own activity decisions.
+ */
+function forwardBidderRequest(bidderRequest, refererInfo) {
+  const redactOrtb2 = (ortb2) => ortb2 == null ? ortb2 : redactor(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE)).ortb2(deepClone(ortb2));
+  const forwarded = { ...bidderRequest, refererInfo };
+  if ('ortb2' in bidderRequest) forwarded.ortb2 = redactOrtb2(bidderRequest.ortb2);
+  if (Array.isArray(bidderRequest.bids)) {
+    forwarded.bids = bidderRequest.bids.map(bid => 'ortb2' in bid ? { ...bid, ortb2: redactOrtb2(bid.ortb2) } : bid);
+  }
+  return forwarded;
+}
 
 /**
  * The hostname, path and search of the window Prebid runs in (what `window.location` returns),
@@ -84,10 +99,10 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
 
         const refererInfo = getOwnRefererInfo();
         // only first bidderRequest needed, device/site data is identical across all;
-        // its refererInfo is the bidder's copy, so send this module's own instead
+        // its refererInfo and ortb2 are the bidder's copies, so send this module's own instead
         const auctionInit = Object.assign({}, args, {
           bidderRequests: args.bidderRequests
-            ? args.bidderRequests.slice(0, 1).map(bidderRequest => ({ ...bidderRequest, refererInfo }))
+            ? args.bidderRequests.slice(0, 1).map(bidderRequest => forwardBidderRequest(bidderRequest, refererInfo))
             : []
         });
 

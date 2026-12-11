@@ -7,6 +7,8 @@ import * as ajax from 'src/ajax.js';
 import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 
 const events = require('src/events');
 
@@ -358,6 +360,54 @@ describe('tercept analytics adapter', function () {
         expect(ai).to.include({ host: window.location.hostname, path: '/', search: '' });
         expect(ai.bidderRequests[0].refererInfo.page).to.equal(window.location.origin + '/');
         expect(ai.bidderRequests[0].refererInfo.frameLocation).to.equal(window.location.origin + '/');
+      });
+
+      describe('forwarded ortb2', function () {
+        const bidderOrtb2 = () => ({ site: { page: 'https://example.com/full/path?q=1', ref: 'https://referrer.example/', domain: 'example.com' } });
+        let initWithOrtb2;
+
+        beforeEach(function () {
+          initWithOrtb2 = {
+            ...auctionInit,
+            bidderRequests: [{
+              ...auctionInit.bidderRequests[0],
+              ortb2: bidderOrtb2(),
+              bids: auctionInit.bidderRequests[0].bids.map(bid => ({ ...bid, ortb2: bidderOrtb2() }))
+            }]
+          };
+        });
+
+        function sentBidderRequest() {
+          events.emit(EVENTS.AUCTION_INIT, initWithOrtb2);
+          events.emit(EVENTS.BID_REQUESTED, bidRequested);
+          events.emit(EVENTS.AUCTION_END, auctionEnd);
+          clock.tick(0);
+          return JSON.parse(server.requests[0].requestBody).auctionInit.bidderRequests[0];
+        }
+
+        it('sends the bidder ortb2 unchanged when tercept is allowed', function () {
+          const br = sentBidderRequest();
+          expect(br.ortb2).to.deep.equal(bidderOrtb2());
+          expect(br.bids[0].ortb2).to.deep.equal(bidderOrtb2());
+        });
+
+        it('redacts the bidder ortb2 for tercept when only tercept is denied transmitPageDetail', function () {
+          const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'tercept test', (params) => {
+            if (params.componentName === 'tercept') return { allow: false };
+          });
+          try {
+            const br = sentBidderRequest();
+            [br.ortb2, br.bids[0].ortb2].forEach(ortb2 => {
+              expect(ortb2.site.page).to.equal('https://example.com/');
+              expect(ortb2.site).to.not.have.property('ref');
+              expect(ortb2.site.domain).to.equal('example.com');
+            });
+            // the bidder's own objects are not modified
+            expect(initWithOrtb2.bidderRequests[0].ortb2).to.deep.equal(bidderOrtb2());
+          } finally {
+            unregister();
+          }
+        });
       });
 
       it('leaves out host, path and search when there is no frame location', function () {
