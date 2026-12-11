@@ -193,7 +193,7 @@ describe('web bundler load utils', () => {
       consoleWarn.restore();
     });
 
-    it('should run load() synchronously', async () => {
+    it('should run load() synchronously', () => {
       // load() needs to be called synchronously so that when called by bundle.js, document.currentScript
       // still refers to the right element (with __pbjsScope)
       let ran = false;
@@ -202,13 +202,13 @@ describe('web bundler load utils', () => {
         return Promise.resolve();
       });
       expect(ran).to.be.true;
-      await loading;
+      return loading;
     });
 
-    it('should mark the global as loading', async () => {
+    it('should mark the global as loading', () => {
       const loading = checkAndRun('pbGlobal', () => Promise.resolve());
       expect(window.pbGlobal.__loading).to.be.true;
-      await loading;
+      return loading;
     });
 
     it('should unmark the global once loaded', async () => {
