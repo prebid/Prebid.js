@@ -53,7 +53,7 @@ const TRION_BID_RESPONSE = {
 
 const getPublisherUrl = function () {
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, 'trion'));
-  return (refererInfo.reachedTop ? refererInfo.topmostLocation : refererInfo.ref) || '';
+  return refererInfo.topmostLocation || '';
 };
 
 describe('Trion adapter tests', function () {
@@ -135,7 +135,7 @@ describe('Trion adapter tests', function () {
       expect(bidUrlParams).to.include('vers=$prebid.version$');
     });
 
-    it('should take the url from refererInfo.topmostLocation when the top was reached', function () {
+    it('should take the url from refererInfo.topmostLocation', function () {
       const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
         ...TRION_BIDDER_REQUEST,
         refererInfo: { reachedTop: true, page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' }
@@ -144,12 +144,12 @@ describe('Trion adapter tests', function () {
       expect(bidUrlParams).to.include('url=https://publisher.example/article&');
     });
 
-    it('should fall back to refererInfo.ref for the url when the top was not reached', function () {
+    it('should take the url from refererInfo.topmostLocation when the top was not reached (nested cross-origin frames)', function () {
       const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
         ...TRION_BIDDER_REQUEST,
-        refererInfo: { reachedTop: false, page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/top', ref: 'https://search.example/' }
+        refererInfo: { reachedTop: false, page: null, topmostLocation: 'https://parent.example/page', frameLocation: 'https://frame.example/ad', ref: null }
       });
-      expect(bidRequests[0].data).to.include('url=https://search.example/&');
+      expect(bidRequests[0].data).to.include('url=https://parent.example/page&');
     });
 
     it('should not fall back to the browser location for the url', function () {

@@ -70,6 +70,13 @@ describe('truereachBidAdapterTests', function () {
       expect(request.data.site).to.deep.equal({ domain: 'frame.example:8443', page: 'frame.example:8443/ad?id=1#top' });
     });
 
+    it('leaves credentials out of page, as window.location.host did', function () {
+      const request = spec.buildRequests(bidRequestData, {
+        refererInfo: { frameLocation: 'https://user:secret@frame.example/ad?id=1' }
+      });
+      expect(request.data.site).to.deep.equal({ domain: 'frame.example', page: 'frame.example/ad?id=1' });
+    });
+
     it('does not fall back to the browser location', function () {
       const request = spec.buildRequests(bidRequestData, { refererInfo: { domain: 'publisher.example', page: 'https://publisher.example/article', frameLocation: null } });
       expect(request.data.site).to.deep.equal({ domain: '', page: '' });

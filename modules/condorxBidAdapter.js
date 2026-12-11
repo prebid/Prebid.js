@@ -65,10 +65,9 @@ function getBidderRequestUrl(bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  // as before: the referrer in an iframe, else the frame's own location. refererInfo has no frame referrer, so
-  // that case sends refererInfo.ref; you may prefer refererInfo.topmostLocation (the top window) here
+  // as before: in an iframe the parent page (which document.referrer named), else the frame's own location
   const refererInfo = bidderRequest?.refererInfo;
-  const pageUrl = inIframe() && refererInfo?.ref ? refererInfo.ref : refererInfo?.frameLocation;
+  const pageUrl = inIframe() && refererInfo?.topmostLocation ? refererInfo.topmostLocation : refererInfo?.frameLocation;
   return encodeURIComponent(pageUrl || '');
 }
 

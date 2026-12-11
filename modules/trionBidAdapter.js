@@ -100,9 +100,8 @@ function getSyncUrl(gdprConsent, usPrivacy, bidderCode = BIDDER_CODE) {
 }
 
 function getPublisherUrl(refererInfo) {
-  // as before: the top window's location when it can be reached (this window's, if it is the top), else the
-  // referrer. refererInfo has no frame referrer, so that case sends refererInfo.ref
-  return (refererInfo?.reachedTop ? refererInfo.topmostLocation : refererInfo?.ref) || '';
+  // as before: the top window's location, or (when it cannot be read) the parent page that document.referrer named
+  return refererInfo?.topmostLocation || '';
 }
 
 function buildTrionUrlParams(bid, bidderRequest) {

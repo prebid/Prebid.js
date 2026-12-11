@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { bidderSpec as adapterSpec } from 'modules/condorxBidAdapter.js';
 import * as utils from 'src/utils.js';
+import sinon from 'sinon';
 
 describe('CondorX Bid Adapter Tests', function () {
   let basicBidRequests;
@@ -210,14 +211,23 @@ describe('CondorX Bid Adapter Tests', function () {
       expect(request.url).to.include('&s=publisher.example&');
     });
 
-    it('should fall back to refererInfo.ref in an iframe, else refererInfo.frameLocation, for the legacy url', function () {
-      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' };
-      const expected = utils.inIframe() ? 'https://search.example/' : 'https://frame.example/ad';
-      let request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
-      expect(request.url).to.include('&u=' + encodeURIComponent(expected) + '&');
-      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: null };
-      request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
-      expect(request.url).to.include('&u=' + encodeURIComponent('https://frame.example/ad') + '&');
+    it('should fall back to refererInfo.topmostLocation in an iframe, else refererInfo.frameLocation, for the legacy url', function () {
+      const inIframe = sinon.stub(utils, 'inIframe');
+      try {
+        bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' };
+        inIframe.returns(true);
+        let request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+        expect(request.url).to.include('&u=' + encodeURIComponent('https://publisher.example/top') + '&');
+        inIframe.returns(false);
+        request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+        expect(request.url).to.include('&u=' + encodeURIComponent('https://frame.example/ad') + '&');
+        inIframe.returns(true);
+        bidderRequest.refererInfo = { page: null, topmostLocation: null, frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' };
+        request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+        expect(request.url).to.include('&u=' + encodeURIComponent('https://frame.example/ad') + '&');
+      } finally {
+        inIframe.restore();
+      }
     });
 
     it('should not fall back to the browser location for the legacy url', function () {
