@@ -201,19 +201,18 @@ describe('+widespaceAdatperTest', function () {
     it('-bidRequest takes the page URL and referrer from refererInfo', function () {
       const [req] = spec.buildRequests(bidRequest, {
         ...bidderRequest,
-        refererInfo: { page: 'https://page.example/article?a=1#frag', topmostLocation: 'https://top.example/', ref: 'https://referrer.example/' }
+        refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/article?a=1#frag', frameLocation: 'https://frame.example/ad', ref: 'https://referrer.example/' }
       });
       const data = new URLSearchParams(req.data);
-      expect(data.get('referer')).to.equal('https://page.example/article?a=1');
+      expect(data.get('referer')).to.equal('https://top.example/article?a=1');
       expect(data.get('adSpaceHttpRefUrl')).to.equal('https://referrer.example/');
     });
 
-    it('-bidRequest falls back to topmostLocation but never to the browser', function () {
-      let [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: null, topmostLocation: 'https://top.example/', ref: null } });
+    it('-bidRequest never falls back to the browser', function () {
+      let [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://frame.example/', ref: null } });
       let data = new URLSearchParams(req.data);
-      expect(data.get('referer')).to.equal('https://top.example/');
       expect(data.has('adSpaceHttpRefUrl')).to.equal(false);
-      [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: null, topmostLocation: null, ref: null } });
+      [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: 'https://page.example/', topmostLocation: null, frameLocation: null, ref: null } });
       data = new URLSearchParams(req.data);
       expect(data.has('referer')).to.equal(false);
     });

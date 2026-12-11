@@ -16,6 +16,14 @@ function getOrigin(url) {
   }
 }
 
+function getHostname(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return undefined;
+  }
+}
+
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 export const spec = {
   code: BIDDER_CODE,
@@ -32,7 +40,9 @@ export const spec = {
   },
 
   buildRequests: function (validBidRequests, bidderRequest) {
-    const pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation;
+    // the frame's own location, as before (getWindowLocation()); you may prefer refererInfo.page and
+    // refererInfo.domain (the page) here
+    const pageUrl = bidderRequest?.refererInfo?.frameLocation;
     const customID = Math.round(Math.random() * 999999999) + '-' + Math.round(new Date() / 1000) + '-1-46-';
     const siteId = getBidIdParameter('siteid', validBidRequests[0].params) + '';
     let currency = getBidIdParameter('currency', validBidRequests[0].params);
@@ -49,7 +59,7 @@ export const spec = {
       'tmax': timeout,
       'site': {
         'name': getOrigin(pageUrl),
-        'domain': bidderRequest?.refererInfo?.domain,
+        'domain': getHostname(pageUrl),
         'id': siteId,
         'page': pageUrl
       },

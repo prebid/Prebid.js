@@ -889,17 +889,19 @@ describe('Vidazoo Bidder Utils Tests', function () {
       clock.restore();
     });
 
-    it('should take uqs from the query string of the page URL it is given', function () {
+    it('should take uqs from the query string of refererInfo.topmostLocation', function () {
       const data = utilities.buildRequestData(
-        baseBid, 'https://publisher.com/article?utm_source=a', [[300, 250]], baseBidderRequest, 3000, storageMock, '1.0.0', 'vidazoo', null
+        baseBid, 'https://publisher.com/article?x=1', [[300, 250]],
+        { ...baseBidderRequest, refererInfo: { ...baseBidderRequest.refererInfo, topmostLocation: 'https://top.example/article?utm_source=a' } },
+        3000, storageMock, '1.0.0', 'vidazoo', null
       );
       expect(data.uqs).to.equal('?utm_source=a');
-      expect(data.url).to.equal(encodeURIComponent('https://publisher.com/article?utm_source=a'));
+      expect(data.url).to.equal(encodeURIComponent('https://publisher.com/article?x=1'));
     });
 
-    it('should not take uqs from the browser location when there is no page URL', function () {
+    it('should not take uqs from the browser location when there is no topmost location', function () {
       const data = utilities.buildRequestData(
-        baseBid, '', [[300, 250]], baseBidderRequest, 3000, storageMock, '1.0.0', 'vidazoo', null
+        baseBid, 'https://publisher.com/article?x=1', [[300, 250]], baseBidderRequest, 3000, storageMock, '1.0.0', 'vidazoo', null
       );
       expect(data.uqs).to.equal('');
     });

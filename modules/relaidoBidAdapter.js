@@ -196,7 +196,8 @@ function getUserSyncs(syncOptions, serverResponses) {
 
 function getPageUrl(bidderCode) {
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE));
-  return refererInfo.page || refererInfo.topmostLocation || '';
+  // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+  return refererInfo.frameLocation || '';
 }
 
 function onBidWon(bid) {

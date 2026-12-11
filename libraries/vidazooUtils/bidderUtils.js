@@ -374,7 +374,7 @@ export function buildRequestData(bid, topWindowUrl, sizes, bidderRequest, bidder
 
   const data = {
     url: encodeURIComponent(topWindowUrl),
-    uqs: getTopWindowQueryParams(topWindowUrl),
+    uqs: getTopWindowQueryParams(bidderRequest.refererInfo?.topmostLocation),
     cb: Date.now(),
     bidId: bidId,
     referrer: bidderRequest.refererInfo.ref,

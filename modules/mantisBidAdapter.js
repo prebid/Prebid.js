@@ -158,7 +158,6 @@ function jsonToQuery(data, chain, form) {
 }
 
 function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE, refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode))) {
-  const pageUrl = refererInfo?.page || refererInfo?.topmostLocation;
   var params = {
     referrer: refererInfo?.ref,
     tz: new Date().getTimezoneOffset(),
@@ -179,15 +178,19 @@ function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE, refererInf
     try {
       const topWindow = getWindowTop();
       params.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode), topWindow);
+      // the top window's location, as before
+      params.url = refererInfo?.topmostLocation;
     } catch (ex) {
     }
-    params.url = pageUrl;
   } else {
     params.iframe = true;
   }
   if (isAmp()) {
     params.amp = true;
-    params.url = pageUrl;
+    // the AMP context's canonical URL, then its source URL, as referer detection reads them
+    if (!params.url) {
+      params.url = refererInfo?.canonicalUrl || refererInfo?.topmostLocation;
+    }
   }
   Object.keys(data).forEach(function (key) {
     params[key] = data[key];

@@ -149,8 +149,9 @@ describe('pubxAdapter', function () {
 
     it('takes the page URL and referrer from refererInfo, without the query string', function () {
       const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({
-        page: 'https://page.example/article?a=1',
+        page: 'https://page.example/',
         topmostLocation: 'https://top.example/',
+        frameLocation: 'https://page.example/article?a=1',
         ref: 'https://referrer.example/from?b=2'
       });
       const url = spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true })[0].url;
@@ -159,12 +160,9 @@ describe('pubxAdapter', function () {
       expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
     });
 
-    it('falls back to topmostLocation but never to the browser location or referrer', function () {
-      sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: null, topmostLocation: 'https://top.example/', ref: null });
-      let url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
-      expect(url).to.include(`&pu=${encodeURIComponent('https://top.example/')}&pref=&`);
-      refererDetection.getRefererInfo.returns({ page: null, topmostLocation: null, ref: null });
-      url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+    it('never falls back to the browser location or referrer', function () {
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null, ref: null });
+      const url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
       expect(url).to.include('&pu=&pref=&');
     });
 

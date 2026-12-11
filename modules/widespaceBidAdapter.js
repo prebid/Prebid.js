@@ -52,7 +52,8 @@ export const spec = {
         'screenWidthPx': screen && screen.width,
         'screenHeightPx': screen && screen.height,
         'adSpaceHttpRefUrl': bidderRequest?.refererInfo?.ref || '',
-        'referer': (bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '').split('#')[0],
+        // as before: the top window's location, or this frame's in a cross-origin iframe
+        'referer': ((isInHostileIframe ? bidderRequest?.refererInfo?.frameLocation : bidderRequest?.refererInfo?.topmostLocation) || '').split('#')[0],
         'inFrame': 1,
         'sid': bid.params.sid,
         'lcuid': LC_UID,

@@ -253,31 +253,24 @@ describe('adriverAdapter', function () {
       expect(payload.tmax).to.equal(1000);
     });
 
-    it('should take site name, domain and page from refererInfo', function () {
+    it('should take site name, domain and page from refererInfo.frameLocation', function () {
       const request = spec.buildRequests(bidRequests, {
         ...bidderRequest,
-        refererInfo: { page: 'https://www.page.example:8443/article?a=1', topmostLocation: 'https://top.example/', domain: 'www.page.example:8443' }
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', domain: 'page.example', frameLocation: 'https://www.frame.example:8443/ad?a=1' }
       });
       const { site } = JSON.parse(request.data);
-      expect(site.name).to.equal('https://www.page.example:8443');
-      expect(site.domain).to.equal('www.page.example:8443');
-      expect(site.page).to.equal('https://www.page.example:8443/article?a=1');
+      expect(site.name).to.equal('https://www.frame.example:8443');
+      expect(site.domain).to.equal('www.frame.example');
+      expect(site.page).to.equal('https://www.frame.example:8443/ad?a=1');
     });
 
-    it('should fall back to topmostLocation, never to the browser location', function () {
-      let { site } = JSON.parse(spec.buildRequests(bidRequests, {
+    it('should never fall back to the browser location', function () {
+      const { site } = JSON.parse(spec.buildRequests(bidRequests, {
         ...bidderRequest,
-        refererInfo: { page: null, topmostLocation: 'https://top.example/', domain: null }
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', domain: 'page.example', frameLocation: null }
       }).data);
-      expect(site.page).to.equal('https://top.example/');
-      expect(site.name).to.equal('https://top.example');
-      expect(site.domain).to.equal(null);
-      ({ site } = JSON.parse(spec.buildRequests(bidRequests, {
-        ...bidderRequest,
-        refererInfo: { page: null, topmostLocation: null, domain: null }
-      }).data));
       expect(site.name).to.equal(undefined);
-      expect(site.domain).to.equal(null);
+      expect(site.domain).to.equal(undefined);
       expect(site.page).to.equal(null);
     });
 

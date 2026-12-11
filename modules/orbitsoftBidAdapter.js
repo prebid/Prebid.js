@@ -24,10 +24,11 @@ const styleParamsMap = {
   'colors.link': 'c6', // lnkColor
 };
 
-// the same shape as a JSON-serialized Location
+// the frame's own location, in the same shape as a JSON-serialized Location, as before (getWindowLocation());
+// you may prefer refererInfo.page (the page) here
 function getPageLocation(refererInfo) {
   try {
-    const { href, origin, protocol, host, hostname, port, pathname, search, hash } = new URL(refererInfo?.page || refererInfo?.topmostLocation);
+    const { href, origin, protocol, host, hostname, port, pathname, search, hash } = new URL(refererInfo?.frameLocation);
     return { href, origin, protocol, host, hostname, port, pathname, search, hash };
   } catch (e) {
     return '';

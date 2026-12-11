@@ -74,7 +74,8 @@ export const spec = {
     let descContent = pageDoc ? getMeta(pageDoc, { name: 'description' }) : '';
     let descEnc = '';
     const refererInfo = getRefererInfo(pageDetailParams);
-    const pageUrl = (refererInfo.page || refererInfo.topmostLocation || '').replace(/\?.*$/, '');
+    // the frame's own location, as before (location.href); you may prefer refererInfo.page (the page) here
+    const pageUrl = (refererInfo.frameLocation || '').replace(/\?.*$/, '');
     const pageEnc = encodeURIComponent(pageUrl);
     const refUrl = (refererInfo.ref || '').replace(/\?.*$/, '');
     const refEnc = encodeURIComponent(refUrl);

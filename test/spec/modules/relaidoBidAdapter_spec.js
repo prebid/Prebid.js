@@ -679,7 +679,7 @@ describe('RelaidoAdapter', function () {
         adId: '3b286a4db7031f',
         adUnitCode: bidRequest.adUnitCode,
       };
-      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/won', topmostLocation: 'https://top.example/' });
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://page.example/won' });
       try {
         spec.onBidWon(bid);
       } finally {
@@ -701,7 +701,7 @@ describe('RelaidoAdapter', function () {
     });
 
     it('Should not fall back to the browser location when refererInfo has no page', function () {
-      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: null, topmostLocation: null });
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null });
       try {
         spec.onBidWon({ bidder: bidRequest.bidder, params: [bidRequest.params] });
       } finally {
@@ -722,7 +722,7 @@ describe('RelaidoAdapter', function () {
         params: [bidRequest.params],
         timeout: bidderRequest.timeout,
       }];
-      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: null, topmostLocation: 'https://top.example/timeout' });
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://frame.example/timeout' });
       try {
         spec.onTimeout(data);
       } finally {
@@ -738,7 +738,7 @@ describe('RelaidoAdapter', function () {
       expect(query.auction_id).to.equal('413ed000-8c7a-4ba1-a1fa-9732e006f8c3');
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.equal('https://top.example/timeout');
+      expect(query.ref).to.equal('https://frame.example/timeout');
     });
   });
 

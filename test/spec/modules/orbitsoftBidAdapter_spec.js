@@ -119,14 +119,14 @@ describe('Orbitsoft adapter', function () {
       it('should send loc built from refererInfo when the loc param is not set', function () {
         const validBid = { bidder: 'orbitsoft', params: { placementId: '123', requestUrl: ENDPOINT_URL } };
         const [request] = spec.buildRequests([validBid], {
-          refererInfo: { page: 'https://www.page.example:8443/article?a=1#top', topmostLocation: 'https://top.example/' }
+          refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://www.frame.example:8443/article?a=1#top' }
         });
         expect(request.data.loc).to.deep.equal({
-          href: 'https://www.page.example:8443/article?a=1#top',
-          origin: 'https://www.page.example:8443',
+          href: 'https://www.frame.example:8443/article?a=1#top',
+          origin: 'https://www.frame.example:8443',
           protocol: 'https:',
-          host: 'www.page.example:8443',
-          hostname: 'www.page.example',
+          host: 'www.frame.example:8443',
+          hostname: 'www.frame.example',
           port: '8443',
           pathname: '/article',
           search: '?a=1',
@@ -140,11 +140,9 @@ describe('Orbitsoft adapter', function () {
         expect(request.data.loc).to.equal('https://param.example/');
       });
 
-      it('should fall back to topmostLocation, never to the browser location', function () {
+      it('should never fall back to the browser location', function () {
         const validBid = { bidder: 'orbitsoft', params: { placementId: '123', requestUrl: ENDPOINT_URL } };
-        let [request] = spec.buildRequests([validBid], { refererInfo: { page: null, topmostLocation: 'https://top.example/' } });
-        expect(request.data.loc.href).to.equal('https://top.example/');
-        [request] = spec.buildRequests([validBid], { refererInfo: { page: null, topmostLocation: null } });
+        let [request] = spec.buildRequests([validBid], { refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null } });
         expect(request.data.loc).to.equal('');
         [request] = spec.buildRequests([validBid]);
         expect(request.data.loc).to.equal('');
