@@ -152,7 +152,7 @@ const getStorageKeywords = (pageUrl: string): SemantiqKeywords | null => {
  * SemantIQ ignores them when it looks up a page, so they aren't sent.
  */
 const getPageUrl = (): string => {
-  // preserves the previous window.location value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
   try {
     const { origin, pathname } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation);
 

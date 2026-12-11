@@ -1474,7 +1474,7 @@ function onAuctionEndEvent(auctionDetails, config, userConsent) {
     adUnits: adUnits.length
   });
 
-  // preserves the previous window.location values; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  // the hostname and path of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
   let domain = '';
   let path = '';
   try {

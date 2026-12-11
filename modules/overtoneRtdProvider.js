@@ -12,7 +12,7 @@ function log(...args) {
   logMessage('Overtone', ...args);
 }
 
-// preserves the previous window.location.href value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+// the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
 export async function fetchContextData(url = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation || '') {
   const pageUrl = encodeURIComponent(url);
   const requestUrl = `${OVERTONE_URL}?pageUrl=${pageUrl}`;

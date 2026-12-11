@@ -138,7 +138,7 @@ export function loadOPS() {
  * Builds the URL for the score file based on config and location.
  */
 export function setScoresURL() {
-  // preserves the previous window.location value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  // the host and path of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
   let optimeraHost, optimeraPathName;
   try {
     ({ host: optimeraHost, pathname: optimeraPathName } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation));

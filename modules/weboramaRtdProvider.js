@@ -687,7 +687,7 @@ class WeboramaRtdProvider {
       queryString = tryAppendQueryString(queryString, 'assetId', assetID);
     }
 
-    // preserves the previous document.URL value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+    // unless targetURL is set, the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
     const targetURL = weboCtxConf.targetURL || getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
     queryString = tryAppendQueryString(queryString, 'url', targetURL);
 
