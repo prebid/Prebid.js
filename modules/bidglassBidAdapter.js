@@ -52,7 +52,7 @@ export const spec = {
     const imps = [];
     const getReferer = function() {
       // this window's URL in the top window, the top page's URL one frame below it, else null;
-      // refererInfo.page || refererInfo.topmostLocation is the page URL, if that is what ref should carry
+      // you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
       const refererInfo = bidderRequest?.refererInfo;
       if (refererInfo?.numIframes === 0) return refererInfo.frameLocation ?? null;
       if (refererInfo?.numIframes === 1) return refererInfo.topmostLocation ?? null;
