@@ -247,6 +247,11 @@ export default defineConfig({
     ...(host ? { allowedHosts: [host] } : {}),
   },
   test: {
+    onConsoleLog(log, type, entity) {
+      const module = entity?.type === 'module' ? entity : entity?.module;
+      if (type === 'stdout' && module?.moduleId.endsWith('/test/spec/modules/wurflRtdProvider_spec.js') &&
+        log.includes('MESSAGE: [WURFL RTD Submodule]')) return false;
+    },
     // the browser-mode server listens on Karma's port
     api: {
       port,
