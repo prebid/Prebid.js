@@ -177,19 +177,10 @@ function initSession() {
   const expires = new Date(now.getTime() + SESSION_DURATION);
   const timestamp = Math.floor(now.getTime() / 1000);
   let begin;
-  let cookies;
-  let sessionId;
   let sessionDuration;
   let isNew = false;
 
-  try {
-    // TODO: commented out because of rule violations
-    cookies = {}; // parseCookies(document.cookie);
-  } catch (a) {
-    cookies = {};
-  }
-
-  sessionId = cookies[SESSION_ID];
+  let sessionId = storage.getCookie(SESSION_ID);
 
   if (!sessionId ||
       !checkSessionByExpires() ||

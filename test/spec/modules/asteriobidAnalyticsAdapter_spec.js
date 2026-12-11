@@ -194,4 +194,63 @@ describe('AsterioBid Analytics Adapter', function () {
       expect(pageInfo).to.not.have.property('referrerDomain');
     });
   });
+
+  describe('event payloads', function () {
+    beforeEach(function () {
+      sinon.stub(events, 'getEvents').returns([]);
+    });
+    afterEach(function () {
+      asteriobidAnalytics.disableAnalytics();
+      events.getEvents.restore();
+    });
+
+    it('sends the queued events on auction end, with the configured extras', function () {
+      asteriobidAnalytics.enableAnalytics({
+        provider: 'asteriobid',
+        options: {
+          bundleId: 'bundle-1',
+          url: 'https://collector.example/endpoint',
+          version: 'v7',
+          tcf_compliant: true,
+          adUnitDict: { 'ad-unit-1': 'Top banner' },
+          customParam: { section: 'news' }
+        }
+      });
+
+      events.emit(EVENTS.AUCTION_INIT, { auctionId: 'a1', timestamp: 1000, timeout: 1500, adUnits: [], bidderRequests: [] });
+      events.emit(EVENTS.BID_RESPONSE, {
+        bidderCode: 'appnexus',
+        adUnitCode: 'ad-unit-1',
+        auctionId: 'a1',
+        cpm: 0.5,
+        currency: 'USD',
+        width: 300,
+        height: 250,
+        ad: '<div>creative</div>'
+      });
+      events.emit(EVENTS.AD_RENDER_FAILED, { bid: { adId: 'ad1' }, message: 'render failed', reason: 'exception' });
+      expect(server.requests.length).to.equal(0);
+
+      events.emit(EVENTS.AUCTION_END, { auctionId: 'a1', adUnitCodes: ['ad-unit-1'], bidsReceived: [] });
+      expect(server.requests.length).to.equal(1);
+      expect(server.requests[0].url).to.equal('https://collector.example/endpoint');
+
+      const body = JSON.parse(server.requests[0].requestBody.substring(2));
+      expect(body.version).to.equal('v7');
+      expect(body.tcf_compliant).to.equal(true);
+      expect(body.adUnitDict).to.deep.equal({ 'ad-unit-1': 'Top banner' });
+      expect(body.customParam).to.deep.equal({ section: 'news' });
+      expect(body.events.map(e => e.eventType)).to.deep.equal([
+        EVENTS.AUCTION_INIT, EVENTS.BID_RESPONSE, EVENTS.AD_RENDER_FAILED, EVENTS.AUCTION_END
+      ]);
+
+      const [init, response, renderFailed, end] = body.events;
+      expect(init.timeout).to.equal(1500);
+      expect(response).to.include({ bidderCode: 'appnexus', adUnitCode: 'ad-unit-1', cpm: 0.5, currency: 'USD', width: 300, height: 250 });
+      expect(response).to.not.have.property('ad');
+      expect(renderFailed).to.deep.include({ bid: { adId: 'ad1' }, message: 'render failed', reason: 'exception' });
+      expect(end.start).to.equal(1000);
+      expect(end.adUnitCodes).to.deep.equal(['ad-unit-1']);
+    });
+  });
 });
