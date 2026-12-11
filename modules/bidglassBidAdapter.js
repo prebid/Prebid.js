@@ -1,4 +1,4 @@
-import { _each, isArray, deepClone, getUniqueIdentifierStr, getBidIdParameter, getWindowTop, getParentWindow } from '../src/utils.js';
+import { _each, isArray, deepClone, getUniqueIdentifierStr, getBidIdParameter, getWindowTop, getParentWindow, getWinDimensions } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 
 /**
@@ -10,6 +10,53 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
  */
 
 const BIDDER_CODE = 'bidglass';
+
+/**
+ * Candidates for the referer (the page the ad is shown on), most preferred first. Bid Glass records the first one
+ * on a domain registered for the site, by the same rule its own ad tags use, so every integration reports alike.
+ *  1. the nearest document that can be read, starting with Prebid's own, that is a page rather than an ad slot
+ *  2. what the browser disclosed about a document that cannot be read
+ *  3. the documents passed over in 1 for being ad-slot sized
+ * Every URL comes from `bidderRequest.refererInfo` (`frameLocation`, `stack`), so the list follows
+ * `transmitPageDetail`. Window sizes are only compared here; none is sent.
+ *
+ * @param {BidderRequest} [bidderRequest]
+ * @param {number[]} adSize [width, height] of the largest ad in the request
+ * @param {Window} win the window Prebid runs in
+ * @return {string[]}
+ */
+export function getRefererCandidates(bidderRequest, adSize, win = window) {
+  const refererInfo = bidderRequest?.refererInfo;
+  const stack = refererInfo?.stack ?? [];
+  const top = getWindowTop(win);
+  const adArea = adSize[0] * adSize[1];
+  const pages = [];
+  const slots = [];
+  let frame = win;
+
+  // `stack` runs from the top window down to this one
+  for (let level = 0; level < stack.length; level++) {
+    const url = level === 0 ? refererInfo.frameLocation : stack[stack.length - 1 - level];
+    let isPage = null;
+    try {
+      const { innerWidth, innerHeight, screen } = getWinDimensions(frame);
+      // a frame holding only the ad is about the ad's size; a page is much bigger, or fills the screen
+      isPage = frame === top || innerWidth * innerHeight >= adArea * 4 ||
+        (innerWidth >= screen.width * 0.9 && innerHeight >= screen.height * 0.6);
+    } catch (e) {
+      // a cross-origin frame cannot be measured
+    }
+    if (isPage == null) {
+      // in AMP this entry comes from the AMP runtime, not from the browser
+      if (url && !refererInfo.isAmp) pages.push(url);
+    } else if (/^https?:/i.test(url)) {
+      (isPage ? pages : slots).push(url);
+    }
+    frame = getParentWindow(frame);
+  }
+
+  return [...new Set(pages.concat(slots))];
+}
 
 export const spec = {
   code: BIDDER_CODE,
@@ -50,9 +97,6 @@ export const spec = {
     */
 
     const imps = [];
-    const getReferer = function() {
-      return window === getWindowTop() ? window.location.href : getParentWindow(window) === getWindowTop() ? document.referrer : null;
-    };
     const getOrigins = function() {
       var ori = [window.location.protocol + '//' + window.location.hostname];
 
@@ -102,6 +146,10 @@ export const spec = {
       });
     });
 
+    const largestSize = imps.flatMap(imp => imp.sizes)
+      .reduce((largest, size) => size[0] * size[1] > largest[0] * largest[1] ? size : largest, [0, 0]);
+    const refs = getRefererCandidates(bidderRequest, largestSize);
+
     // Consent data
     const gdprConsentObj = bidderRequest && bidderRequest.gdprConsent;
     const gppConsentObj = bidderRequest && bidderRequest.gppConsent;
@@ -113,7 +161,9 @@ export const spec = {
     const bidReq = {
       reqId: getUniqueIdentifierStr(),
       imps: imps,
-      ref: getReferer(),
+      // `ref` is the first candidate, for Bid Glass servers from before `refs`
+      ref: refs[0] ?? null,
+      refs: refs,
       ori: getOrigins(),
 
       // GDPR applies? numeric boolean
