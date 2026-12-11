@@ -112,7 +112,11 @@ function knownBodySize(resource, options): number | undefined {
   return undefined;
 }
 
-function callerContext(callers = []) {
+/**
+ * The components a request is made for. With `credentials` false, they are not considered for
+ * `accessRequestCredentials` (so credentials are always denied), only for other checks such as `transmitPageDetail`.
+ */
+function callerContext(callers = [], credentials = true) {
   const stack = [callers];
   return {
     attach(fn, callers) {
@@ -127,6 +131,9 @@ function callerContext(callers = []) {
     },
     getCallers() {
       return stack[stack.length - 1];
+    },
+    getCredentialCallers() {
+      return credentials ? stack[stack.length - 1] : [];
     }
   };
 }
@@ -134,7 +141,8 @@ function callerContext(callers = []) {
 function fixedCallerContext(moduleType, moduleName) {
   return {
     attach: (fn) => fn,
-    getCallers: () => [[moduleType, moduleName]]
+    getCallers: () => [[moduleType, moduleName]],
+    getCredentialCallers: () => [[moduleType, moduleName]]
   };
 }
 
@@ -189,8 +197,8 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
 
       if (
         request.credentials === 'include' && (
-          context.getCallers().length === 0 ||
-          context.getCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, activityParams(moduleType, moduleName)))
+          context.getCredentialCallers().length === 0 ||
+          context.getCredentialCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, activityParams(moduleType, moduleName)))
         )
       ) {
         request = dep.makeRequest(request, withReferrerPolicy({
@@ -453,17 +461,18 @@ export const qualifiedFetcherFactory = requireNames(fetcherFactory);
 export const ajax = ajaxBuilder();
 export const fetch = fetcherFactory();
 
-// the difference between 'noCredsAjax'/'noCredsFetch' and 'ajax'/'fetch' is that the latter two (together with
-// ajaxBuilder and fetcherFactory) are automatically decorated with moduleType/moduleName at build time -
-// see plugins/callerContext.js
+// 'ajax' / 'fetch' (together with ajaxBuilder and fetcherFactory) are automatically decorated with
+// moduleType/moduleName at build time - see plugins/callerContext.js. 'noCredsAjax' / 'noCredsFetch' are decorated
+// too, but their callers are used only for checks other than credentials (such as the referrer policy for
+// `transmitPageDetail`), so they never include request credentials.
 
 /**
  * A version of `ajax` that will never include request credentials (withCredentials = false).
  */
-export const noCredsAjax = ajax;
+export const noCredsAjax = ajaxBuilderImpl(callerContext([], false));
 /**
  * A version of `fetch` that will  never include request credentials (credentials = 'same-origin').
  */
-export const noCredsFetch = fetch;
+export const noCredsFetch = fetcherFactoryImpl(callerContext([], false));
 
 export type Ajax = typeof ajax;

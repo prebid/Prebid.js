@@ -5,6 +5,8 @@ import {
   dep,
   fetch,
   fetcherFactory,
+  noCredsAjax,
+  noCredsFetch,
   sendBeacon,
   toFetchRequest
 } from '../../../../src/ajax.js';
@@ -536,6 +538,28 @@ describe('ajax', () => {
         ajaxBuilder(1000, {}, 'bidder', 'test')(EXAMPLE_URL, null, null, { withCredentials: true, referrerPolicy: 'no-referrer' });
         expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
         expect(sentPolicy()).to.eql('no-referrer');
+      });
+    });
+
+    Object.entries({
+      noCredsAjax: [noCredsAjax, [EXAMPLE_URL, null, null, { withCredentials: true }]],
+      noCredsFetch: [noCredsFetch, [EXAMPLE_URL, { credentials: 'include' }]]
+    }).forEach(([t, [fn, args]]) => {
+      describe(t, () => {
+        it('should be no-referrer when transmitPageDetail is denied to the caller', () => {
+          denyPageDetail = true;
+          fn.withCallers([['bidder', 'test']])(...args);
+          sinon.assert.calledWith(pageDetailRule, sinon.match({ component: 'bidder.test' }));
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should not be set when transmitPageDetail is allowed', () => {
+          fn.withCallers([['bidder', 'test']])(...args);
+          expect(sentPolicy()).to.eql('');
+        });
+        it('should still not include credentials when the caller is allowed them', () => {
+          fn.withCallers([['bidder', 'test']])(...args);
+          expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
+        });
       });
     });
 
