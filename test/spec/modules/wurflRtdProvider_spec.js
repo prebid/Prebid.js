@@ -8,6 +8,7 @@ import { fetchExternalScriptStub } from 'test/mocks/adloaderStub.js';
 import * as prebidGlobalModule from 'src/prebidGlobal.js';
 import { guardOrtb2Fragments } from 'libraries/objectGuard/ortbGuard.js';
 import { config } from 'src/config.js';
+import * as debug from 'src/utils/debug.js';
 
 describe('wurflRtdProvider', function () {
   describe('wurflSubmodule', function () {
@@ -83,6 +84,8 @@ describe('wurflRtdProvider', function () {
     const expectedStatsURL = 'https://stats.prebid.wurflcloud.com/v2/prebid/stats';
 
     let sandbox;
+    // The logger reads debug.js directly; the provider uses the utils.js alias.
+    const silenceDebugLogging = () => sandbox.stub(debug, 'debugTurnedOn').returns(false);
 
     beforeEach(function () {
       sandbox = sinon.createSandbox();
@@ -315,6 +318,7 @@ describe('wurflRtdProvider', function () {
 
       it('should create window.WurflRtdDebug when global debug=true', () => {
         config.setConfig({ debug: true });
+        silenceDebugLogging();
         const moduleConfig = { params: {} };
         wurflSubmodule.init(moduleConfig);
         expect(window.WurflRtdDebug).to.exist;
@@ -1040,6 +1044,7 @@ describe('wurflRtdProvider', function () {
 
       // Set global debug flag
       config.setConfig({ debug: true });
+      silenceDebugLogging();
 
       const expectedURL = new URL(altHost);
       expectedURL.searchParams.set('debug', 'true');
