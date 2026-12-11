@@ -51,8 +51,8 @@ export const spec = {
       const data = {
         'screenWidthPx': screen && screen.width,
         'screenHeightPx': screen && screen.height,
-        'adSpaceHttpRefUrl': getTopWindowReferrer(),
-        'referer': (isInHostileIframe ? window : getWindowTop()).location.href.split('#')[0],
+        'adSpaceHttpRefUrl': bidderRequest?.refererInfo?.ref || '',
+        'referer': (bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '').split('#')[0],
         'inFrame': 1,
         'sid': bid.params.sid,
         'lcuid': LC_UID,

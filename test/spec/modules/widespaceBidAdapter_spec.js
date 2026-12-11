@@ -197,6 +197,26 @@ describe('+widespaceAdatperTest', function () {
     it('-bidRequest options have header type', function () {
       expect(request[0].options.contentType).to.exist;
     });
+
+    it('-bidRequest takes the page URL and referrer from refererInfo', function () {
+      const [req] = spec.buildRequests(bidRequest, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://page.example/article?a=1#frag', topmostLocation: 'https://top.example/', ref: 'https://referrer.example/' }
+      });
+      const data = new URLSearchParams(req.data);
+      expect(data.get('referer')).to.equal('https://page.example/article?a=1');
+      expect(data.get('adSpaceHttpRefUrl')).to.equal('https://referrer.example/');
+    });
+
+    it('-bidRequest falls back to topmostLocation but never to the browser', function () {
+      let [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: null, topmostLocation: 'https://top.example/', ref: null } });
+      let data = new URLSearchParams(req.data);
+      expect(data.get('referer')).to.equal('https://top.example/');
+      expect(data.has('adSpaceHttpRefUrl')).to.equal(false);
+      [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: null, topmostLocation: null, ref: null } });
+      data = new URLSearchParams(req.data);
+      expect(data.has('referer')).to.equal(false);
+    });
   });
 
   describe('+interpretResponse', function () {

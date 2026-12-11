@@ -253,6 +253,34 @@ describe('adriverAdapter', function () {
       expect(payload.tmax).to.equal(1000);
     });
 
+    it('should take site name, domain and page from refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://www.page.example:8443/article?a=1', topmostLocation: 'https://top.example/', domain: 'www.page.example:8443' }
+      });
+      const { site } = JSON.parse(request.data);
+      expect(site.name).to.equal('https://www.page.example:8443');
+      expect(site.domain).to.equal('www.page.example:8443');
+      expect(site.page).to.equal('https://www.page.example:8443/article?a=1');
+    });
+
+    it('should fall back to topmostLocation, never to the browser location', function () {
+      let { site } = JSON.parse(spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: null, topmostLocation: 'https://top.example/', domain: null }
+      }).data);
+      expect(site.page).to.equal('https://top.example/');
+      expect(site.name).to.equal('https://top.example');
+      expect(site.domain).to.equal(null);
+      ({ site } = JSON.parse(spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: null, topmostLocation: null, domain: null }
+      }).data));
+      expect(site.name).to.equal(undefined);
+      expect(site.domain).to.equal(null);
+      expect(site.page).to.equal(null);
+    });
+
     it('should exist at', function () {
       const request = spec.buildRequests(bidRequests);
       const payload = JSON.parse(request.data);
