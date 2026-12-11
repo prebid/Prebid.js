@@ -154,6 +154,17 @@ describe('storage manager', function() {
         [ACTIVITY_PARAM_COMPONENT_NAME]: 'mockAlias'
       }));
     });
+
+    it('should use the running alias when it is an alias of another alias', () => {
+      adapterManager.registerBidAdapter({ callBids: sinon.stub(), getSpec: () => ({}) }, 'chainBase');
+      adapterManager.aliasBidAdapter('chainBase', 'chainMid');
+      adapterManager.aliasBidAdapter('chainMid', 'chainTop');
+      const mgr = mkManager(MODULE_TYPE_BIDDER, 'chainBase');
+      config.runWithBidder('chainTop', () => mgr.cookiesAreEnabled());
+      sinon.assert.calledWith(isAllowed, ACTIVITY_ACCESS_DEVICE, sinon.match({
+        [ACTIVITY_PARAM_COMPONENT_NAME]: 'chainTop'
+      }));
+    });
   });
 
   ['localStorage', 'sessionStorage'].forEach(storage => {
