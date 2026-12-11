@@ -36,6 +36,12 @@ describe('keeping dist/src across processes', function () {
     const precompilation = newProcess();
     await run(precompilation.cleanPrecompiled(opts));
     writeOutput();
+    await finish(precompilation, opts);
+  }
+
+  /** The end of a precompile: babel, then the record. */
+  async function finish(precompilation, opts = options) {
+    await run(precompilation.babelPrecomp(opts));
     await run(precompilation.recordPrecompiled(opts));
   }
 
@@ -114,7 +120,7 @@ describe('keeping dist/src across processes', function () {
     writeOutput();
     // a source that goes away mid-process may leave its output behind
     fs.rmSync(path.join(sources, 'a.js'));
-    await run(precompilation.recordPrecompiled(options));
+    await finish(precompilation, options);
     await run(newProcess().cleanPrecompiled(options));
     expect(outputExists()).to.equal(false);
   });
@@ -123,14 +129,14 @@ describe('keeping dist/src across processes', function () {
     const precompilation = newProcess();
     await run(precompilation.cleanPrecompiled(options));
     writeOutput();
-    await run(precompilation.recordPrecompiled(options));
+    await finish(precompilation, options);
     // a watch session precompiles a new source, which is then deleted
     fs.writeFileSync(path.join(sources, 'b.js'), '');
     await run(precompilation.cleanPrecompiled(options));
-    await run(precompilation.recordPrecompiled(options));
+    await finish(precompilation, options);
     fs.rmSync(path.join(sources, 'b.js'));
     await run(precompilation.cleanPrecompiled(options));
-    await run(precompilation.recordPrecompiled(options));
+    await finish(precompilation, options);
     expect(fs.existsSync(path.join(root, '.precompilation-state'))).to.equal(false);
     await run(newProcess().cleanPrecompiled(options));
     expect(outputExists()).to.equal(false);
@@ -141,6 +147,24 @@ describe('keeping dist/src across processes', function () {
     await run(newProcess().babelPrecomp({ ...options, disableFeatures: ['VIDEO'] }));
     await run(newProcess().cleanPrecompiled(options));
     expect(outputExists()).to.equal(false);
+  });
+
+  it('wipes a tree that a standalone verbatim copy wrote to', async () => {
+    await completedPrecompile();
+    newProcess();
+    await run(gulp.task('verbatim'));
+    await run(newProcess().cleanPrecompiled(options));
+    expect(outputExists()).to.equal(false);
+  });
+
+  it('records nothing when babel last ran with a key other than the current one', async () => {
+    // as when package.json or metadata change while a watch session keeps its babel task
+    const precompilation = newProcess();
+    await run(precompilation.cleanPrecompiled(options));
+    writeOutput();
+    await run(precompilation.babelPrecomp({ ...options, disableFeatures: ['VIDEO'] }));
+    await run(precompilation.recordPrecompiled(options));
+    expect(fs.existsSync(path.join(root, '.precompilation-state'))).to.equal(false);
   });
 
   it('transpiles everything when the kept tree was built for another configuration', async () => {

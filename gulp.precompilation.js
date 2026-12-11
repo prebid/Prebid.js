@@ -179,7 +179,7 @@ function readPrecompiledState() {
 /**
  * Remove the record of a completed precompile, before anything writes to the tree: whatever
  * writes next may not complete, and a writer of configuration-dependent output other than a full
- * precompile (`gulp transpile`) leaves a tree the record would misdescribe.
+ * precompile (`gulp transpile`, `gulp verbatim`) leaves a tree the record would misdescribe.
  */
 function forgetPrecompiled() {
   fs.rmSync(precompiledState(), {force: true});
@@ -258,14 +258,17 @@ function cleanPrecompiled(options = {}) {
  * Record that `dist/src` is complete: which configuration it was built for, from which input
  * files, and as of when. The next process to precompile reads this to decide whether it can keep
  * the tree; see `cleanPrecompiled`. Runs once every step that writes to the tree has succeeded,
- * and records nothing if the inputs have changed since this process wiped or kept the tree.
+ * and records nothing if the inputs have changed since this process wiped or kept the tree, or if
+ * babel last ran with a key other than the configuration's current one.
  */
 function recordPrecompiled(options = {}) {
   return function recordPrecompilation(done) {
     try {
-      if (treeInputs != null && treeInputs === inputsDigest()) {
+      const key = precompilationKey(options);
+      // babel's key is fixed when the task is built; package.json or metadata may have changed since
+      if (treeInputs != null && treeInputs === inputsDigest() && activePrecompilationKey === key) {
         fs.writeFileSync(precompiledState(), JSON.stringify({
-          key: precompilationKey(options),
+          key,
           inputs: treeInputs,
           started: precompileStarted
         }));
@@ -393,6 +396,7 @@ function copyDeclarations() {
  * .json and .d.ts files are used at runtime, so make them part of the precompilation output
  */
 function copyVerbatim() {
+  forgetPrecompiled();
   return gulp.src(helpers.getSourceFolders().flatMap(name => [
     `${name}/**/*.json`,
     `${name}/**/*.d.ts`,
