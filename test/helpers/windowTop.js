@@ -4,12 +4,15 @@ import * as utils from 'src/utils.js';
 // into the next file. Specs that need an iframe stub inIframe() or getWindowTop().
 const { getWindowTop, getParentWindow, getFrameElement } = utils;
 
-/* eslint-disable no-import-assign -- the namespace is a stubbable facade (test/vitest/stubs.mjs) */
-utils.getWindowTop = function (win = window) {
-  const top = getWindowTop(win);
-  return top === getWindowTop(window) ? window.self : top;
-};
-// Keeps a spec that stubs getWindowTop() from climbing out of its own frame.
-utils.getParentWindow = (win) => win === window.self ? win : getParentWindow(win);
-utils.getFrameElement = (win) => win === window.self ? null : getFrameElement(win);
-/* eslint-enable no-import-assign */
+// Vite scans this before replacing the namespace with its writable test facade.
+// Authored by Codex, an AI bot.
+// eslint-disable-next-line no-import-assign
+Object.assign(utils, {
+  getWindowTop(win = window) {
+    const top = getWindowTop(win);
+    return top === getWindowTop(window) ? window.self : top;
+  },
+  // Keep frame walks inside the spec even when it stubs getWindowTop().
+  getParentWindow: (win) => win === window.self ? win : getParentWindow(win),
+  getFrameElement: (win) => win === window.self ? null : getFrameElement(win),
+});
