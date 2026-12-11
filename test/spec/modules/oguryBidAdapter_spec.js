@@ -2,18 +2,13 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { ortbConverterProps, spec } from 'modules/oguryBidAdapter';
 import * as utils from 'src/utils.js';
-import { getRefererInfo } from 'src/refererDetection.js';
+import { getUnredactedRefererInfo } from 'src/refererDetection.js';
 import { server } from '../../mocks/xhr.js';
 
 const BID_URL = 'https://mweb-hb.presage.io/api/header-bidding-request';
 const TIMEOUT_URL = 'https://ms-ads-monitoring-events.presage.io/bid_timeout';
 
 describe('OguryBidAdapter', () => {
-  // the adapter keeps this on the top window, which every later spec file shares (test/vitest/stateGuard.mjs)
-  after(() => {
-    delete window.top.OG_PREBID_BID_OBJECT;
-  });
-
   let bidRequests, bidderRequestBase, ortb2;
 
   const currentLocation = 'https://mwtt.ogury.tech/advanced';
@@ -1048,14 +1043,14 @@ describe('OguryBidAdapter', () => {
         h: 101
       };
       spec.onBidWon(bidSample);
-      expect(window.top.OG_PREBID_BID_OBJECT).to.deep.equal(bidSample);
+      expect(utils.getWindowTop().OG_PREBID_BID_OBJECT).to.deep.equal(bidSample);
     });
   });
 
   describe('getWindowContext', function() {
     it('Should return top window if exist', function() {
       const res = spec.getWindowContext();
-      expect(res).to.equal(window.top);
+      expect(res).to.equal(utils.getWindowTop());
       expect(res).to.not.be.undefined;
     });
 
@@ -1088,7 +1083,7 @@ describe('OguryBidAdapter', () => {
       expect(requests.length).to.equal(1);
       expect(requests[0].url).to.equal(TIMEOUT_URL);
       expect(requests[0].method).to.equal('POST');
-      expect(JSON.parse(requests[0].requestBody).location).to.equal(getRefererInfo().page);
+      expect(JSON.parse(requests[0].requestBody).location).to.equal(getUnredactedRefererInfo().page);
     });
 
     it('should report the same page URL as buildRequests when ortb2.site.page diverges from refererInfo', function() {
@@ -1103,7 +1098,7 @@ describe('OguryBidAdapter', () => {
       expect(requests.length).to.equal(1);
       // request() sends ortb2.site.page, so timeout monitoring must report the same URL
       expect(JSON.parse(requests[0].requestBody).location).to.equal('https://publisher.com/custom-page-url');
-      expect(JSON.parse(requests[0].requestBody).location).to.not.equal(getRefererInfo().page);
+      expect(JSON.parse(requests[0].requestBody).location).to.not.equal(getUnredactedRefererInfo().page);
     });
 
     it('should report the resolved page, not the raw ortb2.site.page, when the publisher value is not an absolute URL', function() {
@@ -1117,7 +1112,7 @@ describe('OguryBidAdapter', () => {
 
       expect(requests.length).to.equal(1);
       // request() repairs a schemeless site.page, so monitoring must report the repaired URL
-      expect(JSON.parse(requests[0].requestBody).location).to.equal(getRefererInfo().page);
+      expect(JSON.parse(requests[0].requestBody).location).to.equal(getUnredactedRefererInfo().page);
       expect(JSON.parse(requests[0].requestBody).location).to.not.equal('www.publisher.com');
     });
   });

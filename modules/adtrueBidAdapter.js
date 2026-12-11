@@ -54,9 +54,8 @@ function _isConnectedTV() {
 
 function _initConf(refererInfo) {
   return {
-    // TODO: do the fallbacks make sense here?
-    pageURL: refererInfo?.page || window.location.href,
-    refURL: refererInfo?.ref || window.document.referrer
+    pageURL: refererInfo?.page || '',
+    refURL: refererInfo?.ref || ''
   };
 }
 

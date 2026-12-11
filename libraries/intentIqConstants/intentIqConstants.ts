@@ -8,7 +8,7 @@ export const DEFAULT_PERCENTAGE = 95;
 export const CLIENT_HINTS_KEY = "_iiq_ch";
 export const EMPTY = "EMPTY";
 export const GVLID = 1323;
-export const VERSION = 0.40;
+export const VERSION = 0.41;
 export const PREBID = "pbjs";
 export const HOURS_24 = 86400000;
 export const HOURS_72 = HOURS_24 * 3;
@@ -39,6 +39,13 @@ export const CH_KEYS = [
   "platformVersion",
   "fullVersionList",
 ];
+
+export const PARTNER_CLIENT_ID_TYPE = {
+  FIRST_PARTY: 0,
+  IDFV: 1,
+  IDFV_WITH_MAID: 3,
+  MAID: 4,
+} as const;
 
 export const AB_CONFIG_SOURCE = {
   PERCENTAGE: "percentage",

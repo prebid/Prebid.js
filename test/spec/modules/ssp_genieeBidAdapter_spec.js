@@ -164,6 +164,17 @@ describe('ssp_genieeBidAdapter', function () {
         expect(request[0].data.title).to.deep.equal(expectedEncodedTitle);
       });
 
+      it('should not set the title query when transmitPageDetail is denied', function () {
+        sandbox.stub(document, 'title').value('Test Page Title');
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const request = spec.buildRequests([BANNER_BID]);
+          expect(request[0].data).to.not.have.property('title');
+        } finally {
+          config.resetConfig();
+        }
+      });
+
       it('should not set the title query when the page title is empty', function () {
         sandbox.stub(document, 'title').value('');
         const request = spec.buildRequests([BANNER_BID]);

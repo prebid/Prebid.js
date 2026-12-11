@@ -5,6 +5,8 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { Renderer } from '../src/Renderer.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -188,7 +190,7 @@ export const spec = {
     if (bid.hasOwnProperty('mediaType') && bid.mediaType === 'video') {
       return;
     }
-    const params = { pbjs: '$prebid.version$', referer: encodeURIComponent(getRefererInfo().page || getRefererInfo().topmostLocation) };
+    const params = { pbjs: '$prebid.version$', referer: encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).page || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).topmostLocation) };
     const endpoint = document.location.search.match(/msq_test=true/) ? BIDDER_URL_TEST : BIDDER_URL_PROD;
 
     if (bid.hasOwnProperty('mediasquare')) {

@@ -1,49 +1,52 @@
+import { getWindowTop } from '../../src/utils.js';
+import { getDocumentTitle, getMeta, getPageDocument } from '../../src/activities/pageDetail.js';
+
 /**
- * get page title
- * @returns {string}
+ * `win`'s top window, or null if it cannot be determined (the page readers below then read this window instead).
+ * @param {Window} win
+ * @returns {Window|null}
  */
-export function getPageTitle(win = window) {
+function topWindowOf(win) {
   try {
-    const ogTitle = win.top.document.querySelector('meta[property="og:title"]');
-    return win.top.document.title || (ogTitle && ogTitle.content) || '';
+    return getWindowTop(win);
   } catch (e) {
-    const ogTitle = document.querySelector('meta[property="og:title"]');
-    return document.title || (ogTitle && ogTitle.content) || '';
+    return null;
   }
 }
 
 /**
- * get page description
+ * The page title (the top window's, or this window's if the top one cannot be read), falling back to its
+ * `og:title` meta tag; '' if the `transmitPageDetail` activity is denied for `params`.
+ * @param {Object} params activity params of the module that will send it
+ * @param {Window} [win]
  * @returns {string}
  */
-export function getPageDescription(win = window) {
-  let element;
-
-  try {
-    element = win.top.document.querySelector('meta[name="description"]') ||
-      win.top.document.querySelector('meta[property="og:description"]');
-  } catch (e) {
-    element = document.querySelector('meta[name="description"]') ||
-      document.querySelector('meta[property="og:description"]');
-  }
-
-  return (element && element.content) || '';
+export function getPageTitle(params, win = window) {
+  return getDocumentTitle(params, topWindowOf(win), { ogTitle: true, fallbackWin: window });
 }
 
 /**
- * get page keywords
+ * The page's `description` meta tag, falling back to `og:description` (top window, or this window if the top one
+ * cannot be read); '' if the `transmitPageDetail` activity is denied for `params`.
+ * @param {Object} params activity params of the module that will send it
+ * @param {Window} [win]
  * @returns {string}
  */
-export function getPageKeywords(win = window) {
-  let element;
+export function getPageDescription(params, win = window) {
+  const doc = getPageDocument(params, topWindowOf(win), { fallbackWin: window });
+  return doc ? getMeta(doc, { name: 'description' }, { property: 'og:description' }) : '';
+}
 
-  try {
-    element = win.top.document.querySelector('meta[name="keywords"]');
-  } catch (e) {
-    element = document.querySelector('meta[name="keywords"]');
-  }
-
-  return (element && element.content) || '';
+/**
+ * The page's `keywords` meta tag (top window, or this window if the top one cannot be read); '' if the
+ * `transmitPageDetail` activity is denied for `params`.
+ * @param {Object} params activity params of the module that will send it
+ * @param {Window} [win]
+ * @returns {string}
+ */
+export function getPageKeywords(params, win = window) {
+  const doc = getPageDocument(params, topWindowOf(win), { fallbackWin: window });
+  return doc ? getMeta(doc, { name: 'keywords' }) : '';
 }
 
 /**

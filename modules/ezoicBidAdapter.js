@@ -50,7 +50,7 @@ function cloneJSON(value) {
 
 function getPageMetadata(bidderRequest) {
   return {
-    url: bidderRequest?.refererInfo?.page || window.location.href,
+    url: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '',
   };
 }
 

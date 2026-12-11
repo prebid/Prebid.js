@@ -306,6 +306,20 @@ module.exports = [
     }
   }),
   {
+    // creative/ is built on its own, without src/utils.js
+    files: ['src', 'modules', 'libraries', 'test'].flatMap(sourcePattern),
+    // test/vitest is the harness around the spec frames; e2e specs run in the page under test
+    ignores: ['test/spec/creative/**', 'test/vitest/**', 'test/spec/e2e/**'],
+    plugins: {
+      prebid,
+    },
+    rules: {
+      'prebid/no-window-top': 'error',
+      // the GAM video tag goes to the publisher's own ad server; it applies transmitPageDetail only with pageDetail.gamVideo
+      'prebid/referer-info-params': ['error', { allowUnredacted: ['modules/gamAdServerVideo.js'] }],
+    }
+  },
+  {
     files: [
       '**/*BidAdapter.{js,mjs,ts,mts}',
       '**/*BidAdapter/**/*.{js,mjs,ts,mts}'
