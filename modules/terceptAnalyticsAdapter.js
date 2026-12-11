@@ -1,4 +1,4 @@
-import { parseSizesInput, buildUrl, parseUrl } from '../src/utils.js';
+import { parseSizesInput, buildUrl, parseUrl, getWindowLocation } from '../src/utils.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
@@ -51,9 +51,9 @@ function flush(auctionId, useBeacon = false) {
   clearTimeout(auction.timer);
   // flush order can lag start order; ignore auctions older than the page state already applied
   const isCurrent = auction.seq >= lastPageSeq;
-  const isFirst = isCurrent && auction.pageUrl !== lastPageUrl;
+  const isFirst = isCurrent && auction.pageKey !== lastPageUrl;
   if (isCurrent && auction.bids.length) {
-    lastPageUrl = auction.pageUrl;
+    lastPageUrl = auction.pageKey;
     lastPageSeq = auction.seq;
   }
   auction.bids.forEach((bid, i) => {
@@ -96,6 +96,8 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
           bids: [],
           timer: null,
           pageUrl: refererInfo.frameLocation,
+          // local only (never sent): detects in-page navigations for is_pl, even when pageUrl is reduced to the origin
+          pageKey: getWindowLocation().href,
           seq: auctionSeq++
         });
       } else if (eventType === EVENTS.BID_REQUESTED) {
@@ -291,7 +293,7 @@ function mapBidResponse(bidResponse, status) {
 }
 
 function send(data, useBeacon = false, pageUrl) {
-  if (data.auctionInit) {
+  if (data.auctionInit && pageUrl) {
     // use the URL captured at auction start, not the live window location
     const { hostname, pathname, search } = parseUrl(pageUrl, { decodeSearchAsString: true });
     Object.assign(data.auctionInit, {

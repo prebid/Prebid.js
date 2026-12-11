@@ -6,6 +6,7 @@ import { EVENTS } from 'src/constants.js';
 import * as ajax from 'src/ajax.js';
 import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
+import * as utils from 'src/utils.js';
 
 const events = require('src/events');
 
@@ -190,6 +191,18 @@ describe('tercept analytics adapter', function () {
     }]
   };
 
+  // the sent URL comes from refererInfo; is_pl detection keys on the local window location
+  function stubHref(getHref) {
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: getHref() }));
+    const locationStub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({ href: getHref() }));
+    return {
+      restore() {
+        refererStub.restore();
+        locationStub.restore();
+      }
+    };
+  }
+
   function emitFullAuction(id = AUCTION_ID) {
     const init = id === AUCTION_ID ? auctionInit : { ...auctionInit, auctionId: id };
     const req = id === AUCTION_ID ? bidRequested : {
@@ -283,7 +296,7 @@ describe('tercept analytics adapter', function () {
       adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, analyticsBatchTimeout: 2000 } });
 
       let href = 'https://example.com/article-1';
-      const stub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: href }));
+      const stub = stubHref(() => href);
 
       events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: 'auction-1' });
       events.emit(EVENTS.BID_REQUESTED, {
@@ -345,6 +358,36 @@ describe('tercept analytics adapter', function () {
         expect(ai).to.include({ host: window.location.hostname, path: '/', search: '' });
         expect(ai.bidderRequests[0].refererInfo.page).to.equal(window.location.origin + '/');
         expect(ai.bidderRequests[0].refererInfo.frameLocation).to.equal(window.location.origin + '/');
+      });
+
+      it('leaves out host, path and search when there is no frame location', function () {
+        const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: null });
+        try {
+          emitFullAuction();
+          clock.tick(0);
+          const { auctionInit: ai } = JSON.parse(server.requests[0].requestBody);
+          expect(ai).to.not.have.any.keys('host', 'path', 'search');
+        } finally {
+          stub.restore();
+        }
+      });
+
+      it('still sets is_pl after an in-page navigation when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        let href = 'https://example.com/article-1';
+        const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({ href }));
+        try {
+          emitFullAuction();
+          clock.tick(0);
+          href = 'https://example.com/article-2';
+          emitFullAuction('auction-2');
+          clock.tick(0);
+          const p2 = JSON.parse(server.requests[1].requestBody);
+          expect(p2.bids[0].is_pl).to.equal(true);
+          expect(p2.auctionInit.path).to.equal('/');
+        } finally {
+          stub.restore();
+        }
       });
     });
 
@@ -662,7 +705,7 @@ describe('tercept analytics adapter', function () {
 
     it('sets is_pl true again after an in-page navigation changes the URL', function () {
       let href = 'https://example.com/article';
-      const stub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: href }));
+      const stub = stubHref(() => href);
 
       emitFullAuction();
       clock.tick(0);
@@ -680,7 +723,7 @@ describe('tercept analytics adapter', function () {
 
     it('does not set is_pl false for a second auction on the same URL after a navigation was already counted', function () {
       let href = 'https://example.com/article';
-      const stub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: href }));
+      const stub = stubHref(() => href);
 
       emitFullAuction();
       clock.tick(0);
@@ -702,7 +745,7 @@ describe('tercept analytics adapter', function () {
       adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, analyticsBatchTimeout: 2000 } });
 
       let href = 'https://example.com/article-1';
-      const stub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: href }));
+      const stub = stubHref(() => href);
 
       events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: 'auction-1' });
       events.emit(EVENTS.BID_REQUESTED, {
@@ -748,7 +791,7 @@ describe('tercept analytics adapter', function () {
 
     it('does not let a stale auction rewind the tracked page after a newer auction already flushed', function () {
       let href = 'https://example.com/article-a';
-      const stub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: href }));
+      const stub = stubHref(() => href);
 
       // auction-1: first auction on page A, flushes immediately
       events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: 'auction-1' });
