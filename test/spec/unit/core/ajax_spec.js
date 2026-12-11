@@ -479,30 +479,30 @@ describe('ajax', () => {
           factory(1000, {}, 'bidder', 'test')(...args('no-referrer'));
           expect(sentPolicy()).to.eql('no-referrer');
         });
-        it('should be strict-origin-when-cross-origin when transmitPageDetail is denied', () => {
+        it('should be no-referrer when transmitPageDetail is denied', () => {
           denyPageDetail = true;
           factory(1000, {}, 'bidder', 'test')(...args());
-          expect(sentPolicy()).to.eql('strict-origin-when-cross-origin');
+          expect(sentPolicy()).to.eql('no-referrer');
         });
-        it('should be strict-origin-when-cross-origin when pageDetail.reduce is set', () => {
+        it('should be no-referrer when pageDetail.reduce is set', () => {
           config.setConfig({ pageDetail: { reduce: true } });
           factory(1000, {}, 'bidder', 'test')(...args());
-          expect(sentPolicy()).to.eql('strict-origin-when-cross-origin');
+          expect(sentPolicy()).to.eql('no-referrer');
         });
         it('should override a looser policy from the caller when transmitPageDetail is denied', () => {
           denyPageDetail = true;
           factory(1000, {}, 'bidder', 'test')(...args('unsafe-url'));
-          expect(sentPolicy()).to.eql('strict-origin-when-cross-origin');
+          expect(sentPolicy()).to.eql('no-referrer');
         });
-        it('should keep a stricter policy from the caller when transmitPageDetail is denied', () => {
+        it('should override a policy from the caller that sends an origin when transmitPageDetail is denied', () => {
           denyPageDetail = true;
-          factory(1000, {}, 'bidder', 'test')(...args('no-referrer'));
+          factory(1000, {}, 'bidder', 'test')(...args('strict-origin'));
           expect(sentPolicy()).to.eql('no-referrer');
         });
         it('should be restricted when any of the callers is denied transmitPageDetail', () => {
           pageDetailRule.callsFake((params) => params.componentName === 'denied' ? { allow: false } : undefined);
           fn.withCallers([['bidder', 'allowed'], ['bidder', 'denied']])(...args());
-          expect(sentPolicy()).to.eql('strict-origin-when-cross-origin');
+          expect(sentPolicy()).to.eql('no-referrer');
         });
         it('should not be set when the caller is not known', () => {
           denyPageDetail = true;
@@ -512,9 +512,11 @@ describe('ajax', () => {
       });
     });
 
-    it('ajax should ignore a looser policy from the caller when transmitPageDetail is allowed', () => {
-      ajaxBuilder(1000, {}, 'rtd', 'test')(EXAMPLE_URL, null, null, { referrerPolicy: 'unsafe-url' });
-      expect(sentPolicy()).to.eql('');
+    ['unsafe-url', 'same-origin', 'strict-origin-when-cross-origin'].forEach(policy => {
+      it(`ajax should ignore '${policy}' from the caller when transmitPageDetail is allowed`, () => {
+        ajaxBuilder(1000, {}, 'rtd', 'test')(EXAMPLE_URL, null, null, { referrerPolicy: policy });
+        expect(sentPolicy()).to.eql('');
+      });
     });
 
     it('fetch should ignore a looser policy on a request object when transmitPageDetail is allowed', () => {
@@ -531,9 +533,9 @@ describe('ajax', () => {
       it(`should be kept when credentials are removed (transmitPageDetail ${deny ? 'denied' : 'allowed'})`, () => {
         denyPageDetail = deny;
         config.setConfig({ deviceAccess: false });
-        ajaxBuilder(1000, {}, 'bidder', 'test')(EXAMPLE_URL, null, null, { withCredentials: true, referrerPolicy: 'same-origin' });
+        ajaxBuilder(1000, {}, 'bidder', 'test')(EXAMPLE_URL, null, null, { withCredentials: true, referrerPolicy: 'no-referrer' });
         expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
-        expect(sentPolicy()).to.eql('same-origin');
+        expect(sentPolicy()).to.eql('no-referrer');
       });
     });
 
@@ -542,7 +544,7 @@ describe('ajax', () => {
       ajaxBuilder(1000, {}, 'analytics', 'test')(EXAMPLE_URL, null, 'payload', { method: 'POST', keepalive: true });
       await new Promise(resolve => setTimeout(resolve));
       expect(server.requests[0].fetch.request.keepalive).to.be.true;
-      expect(sentPolicy()).to.eql('strict-origin-when-cross-origin');
+      expect(sentPolicy()).to.eql('no-referrer');
     });
   });
 
@@ -595,8 +597,20 @@ describe('ajax', () => {
         expect(request.keepalive).to.be.true;
         expect(request.credentials).to.eql('include');
         expect(request.mode).to.eql('no-cors');
-        expect(request.referrerPolicy).to.eql('strict-origin-when-cross-origin');
+        expect(request.referrerPolicy).to.eql('no-referrer');
         expect(server.requests[0].requestBody).to.eql('data');
+      });
+
+      it('should send again without keepalive if the keepalive request is refused', async () => {
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data');
+        server.requests[0].error();
+        await new Promise(resolve => setTimeout(resolve));
+        expect(server.requests.length).to.equal(2);
+        const request = server.requests[1].fetch.request;
+        expect(request.keepalive).to.be.false;
+        expect(request.method).to.eql('POST');
+        expect(request.referrerPolicy).to.eql('no-referrer');
+        expect(server.requests[1].requestBody).to.eql('data');
       });
 
       it('should use a CORS request for a Blob whose content type requires it', () => {

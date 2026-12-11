@@ -67,25 +67,18 @@ export function getDocumentTitle(params: ActivityParams, win: Window = window, {
 }
 
 /**
- * The referrer policy that core sets on requests made for a component that `transmitPageDetail` is denied to:
- * cross-site requests carry only the page's origin (the same home page the component gets in place of the page
- * URL), and requests from an HTTPS page to an HTTP URL carry no referrer.
+ * The referrer policy that core sets on requests made for a component that `transmitPageDetail` is denied to: no
+ * Referer header at all. A request's policy replaces the page's rather than combining with it, and this is the only
+ * policy that can't send more than the page's own would (e.g. on a page whose policy is itself 'no-referrer').
  */
-export const PAGE_DETAIL_DENIED_REFERRER_POLICY: ReferrerPolicy = 'strict-origin-when-cross-origin';
+export const PAGE_DETAIL_DENIED_REFERRER_POLICY: ReferrerPolicy = 'no-referrer';
 
 /**
- * Referrer policies that never send more than the origin cross-site, nor anything from an HTTPS page to an HTTP URL.
+ * True if `policy` is 'no-referrer', the only policy a component may set on a request through core (see
+ * `PAGE_DETAIL_DENIED_REFERRER_POLICY`).
  */
-const STRICT_REFERRER_POLICIES: ReadonlySet<string> = new Set<ReferrerPolicy>([
-  'no-referrer',
-  'same-origin',
-  'strict-origin',
-  'strict-origin-when-cross-origin'
-]);
-
-/** True if `policy` never sends more than the origin cross-site, nor anything on a downgrade to HTTP. */
-export function isStrictReferrerPolicy(policy: unknown): policy is ReferrerPolicy {
-  return typeof policy === 'string' && STRICT_REFERRER_POLICIES.has(policy.toLowerCase());
+export function isNoReferrer(policy: unknown): policy is ReferrerPolicy {
+  return typeof policy === 'string' && policy.toLowerCase() === PAGE_DETAIL_DENIED_REFERRER_POLICY;
 }
 
 /** True if `transmitPageDetail` is denied to any of the components in `params`. */
@@ -99,10 +92,8 @@ export function isPageDetailDenied(...params: ActivityParams[]): boolean {
  *
  *  - if `transmitPageDetail` is allowed to all of them, `policy`, unchanged (`undefined` leaves the page's
  *    Referrer-Policy in charge);
- *  - if it is denied to any of them, `policy` if it is at least as strict as `PAGE_DETAIL_DENIED_REFERRER_POLICY`
- *    (e.g. 'no-referrer'), and `PAGE_DETAIL_DENIED_REFERRER_POLICY` otherwise (including when `policy` is unset).
+ *  - if it is denied to any of them, `PAGE_DETAIL_DENIED_REFERRER_POLICY`.
  */
 export function getReferrerPolicy(params: ActivityParams | ActivityParams[], policy?: ReferrerPolicy): ReferrerPolicy | undefined {
-  if (!isPageDetailDenied(...(Array.isArray(params) ? params : [params]))) return policy;
-  return isStrictReferrerPolicy(policy) ? policy : PAGE_DETAIL_DENIED_REFERRER_POLICY;
+  return isPageDetailDenied(...(Array.isArray(params) ? params : [params])) ? PAGE_DETAIL_DENIED_REFERRER_POLICY : policy;
 }

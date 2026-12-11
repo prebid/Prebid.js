@@ -2,7 +2,7 @@ import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from './activities/activities.js'
 import { activityParams } from './activities/activityParams.js';
 import { isActivityAllowed } from './activities/rules.js';
 import { config } from './config.js';
-import { getReferrerPolicy, isStrictReferrerPolicy } from './activities/pageDetail.js';
+import { getReferrerPolicy, isNoReferrer } from './activities/pageDetail.js';
 import { buildUrl, logError, logWarn, parseUrl } from './utils.js';
 import type { ModuleType } from "./activities/modules.ts";
 
@@ -53,10 +53,9 @@ export interface AjaxOptions {
    */
   keepalive?: boolean
   /**
-   * Referrer policy for the request. Only policies that never send more than the origin cross-site
-   * ('no-referrer', 'same-origin', 'strict-origin' and 'strict-origin-when-cross-origin') are used; others are ignored,
-   * leaving the page's Referrer-Policy in charge. When `transmitPageDetail` is denied to the caller, core sets
-   * 'strict-origin-when-cross-origin' unless this is one of those.
+   * Referrer policy for the request. Only 'no-referrer' is used: a request's policy replaces the page's, and any other
+   * could send more than the page's own. Other values are ignored, leaving the page's Referrer-Policy in charge.
+   * When `transmitPageDetail` is denied to the caller, core sets 'no-referrer' regardless.
    */
   referrerPolicy?: ReferrerPolicy
 }
@@ -84,7 +83,7 @@ export function toFetchRequest(url, data, options: AjaxOptions = {}) {
   if (options.withCredentials) {
     rqOpts.credentials = 'include';
   }
-  if (isStrictReferrerPolicy(options.referrerPolicy)) {
+  if (isNoReferrer(options.referrerPolicy)) {
     rqOpts.referrerPolicy = options.referrerPolicy;
   }
   const request = dep.makeRequest(url, rqOpts);
@@ -174,9 +173,9 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
       }
       const isKeepaliveRequest = resource instanceof Request && resource.keepalive === true;
       // when `transmitPageDetail` is denied to a caller, don't let the Referer header carry the page URL.
-      // A `Request`'s own policy is kept only if it is strict (as `ajax` options are): copying the request
+      // A `Request`'s own policy is kept only if it is 'no-referrer' (as `ajax` options are): copying the request
       // below would otherwise drop it.
-      const resourcePolicy = resource instanceof Request && isStrictReferrerPolicy(resource.referrerPolicy) ? resource.referrerPolicy : undefined;
+      const resourcePolicy = resource instanceof Request && isNoReferrer(resource.referrerPolicy) ? resource.referrerPolicy : undefined;
       const referrerPolicy = getReferrerPolicy(
         context.getCallers().map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)),
         options?.referrerPolicy ?? resourcePolicy
@@ -374,7 +373,8 @@ const CORS_SAFELISTED_CONTENT_TYPES = ['application/x-www-form-urlencoded', 'mul
 
 /**
  * Send `data` to `url` the way `navigator.sendBeacon` does (a POST that outlives the page, with credentials),
- * through a keepalive `fetch` that sets `referrerPolicy`.
+ * through a keepalive `fetch` that sets `referrerPolicy`. If the browser refuses the keepalive request (e.g. because
+ * other keepalive requests in flight use up its quota), sends it again without keepalive.
  * Returns false, without sending, if the body is larger than the keepalive limit or the request cannot be made.
  */
 function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
@@ -383,15 +383,16 @@ function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
   // like sendBeacon, use a CORS request only when the body's content type requires one
   const contentType = data instanceof Blob ? data.type.split(';')[0].trim().toLowerCase() : '';
   const mode = contentType && !CORS_SAFELISTED_CONTENT_TYPES.includes(contentType) ? 'cors' : 'no-cors';
+  const send = (keepalive: boolean) => dep.fetch(dep.makeRequest(url, {
+    method: POST,
+    body: data,
+    credentials: 'include',
+    mode,
+    keepalive,
+    referrerPolicy
+  }));
   try {
-    dep.fetch(dep.makeRequest(url, {
-      method: POST,
-      body: data,
-      credentials: 'include',
-      mode,
-      keepalive: true,
-      referrerPolicy
-    })).catch(() => null);
+    send(true).catch(() => send(false)).catch(() => null);
     return true;
   } catch (e) {
     return false;

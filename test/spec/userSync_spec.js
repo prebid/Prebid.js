@@ -270,7 +270,7 @@ describe('user sync', function () {
           const stub = usePoliteSync ? politeTriggerPixelStub : triggerPixelStub;
           expect(policiesByUrl(stub, 3)).to.eql({
             'http://example.com/allowed': undefined,
-            'http://example.com/denied': 'strict-origin-when-cross-origin'
+            'http://example.com/denied': 'no-referrer'
           });
         });
 
@@ -279,7 +279,7 @@ describe('user sync', function () {
           const stub = usePoliteSync ? politeInsertUserSyncIframeStub : insertUserSyncIframeStub;
           expect(policiesByUrl(stub, 4)).to.eql({
             'http://example.com/allowed': undefined,
-            'http://example.com/denied': 'strict-origin-when-cross-origin'
+            'http://example.com/denied': 'no-referrer'
           });
         });
       });
@@ -288,7 +288,7 @@ describe('user sync', function () {
     it('should restrict the referrer of all syncs when pageDetail.reduce is set', () => {
       config.setConfig({ pageDetail: { reduce: true } });
       fireSyncs('image', false);
-      expect(Object.values(policiesByUrl(triggerPixelStub, 3))).to.eql(['strict-origin-when-cross-origin', 'strict-origin-when-cross-origin']);
+      expect(Object.values(policiesByUrl(triggerPixelStub, 3))).to.eql(['no-referrer', 'no-referrer']);
     });
   });
 
@@ -828,8 +828,8 @@ describe('user sync iframes', () => {
   });
 
   it('sets the referrer policy it is given on the iframe', () => {
-    insertUserSyncIframe('about:blank', undefined, undefined, undefined, 'strict-origin-when-cross-origin');
-    expect(newIframes()[0].getAttribute('referrerpolicy')).to.eql('strict-origin-when-cross-origin');
+    insertUserSyncIframe('about:blank', undefined, undefined, undefined, 'no-referrer');
+    expect(newIframes()[0].getAttribute('referrerpolicy')).to.eql('no-referrer');
   });
 
   it('uses background scheduling for politeInsertUserSyncIframe', () => {

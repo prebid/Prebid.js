@@ -472,19 +472,19 @@ describe('adLoader', function () {
         it('loadExternalScript sets a restrictive policy on the script', async () => {
           adLoader.loadExternalScript(url(), 'rtd', 'denied');
           await flush();
-          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('strict-origin-when-cross-origin');
+          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
         });
 
         it('fetchExternalScript sets a restrictive policy on the script', async () => {
           adLoader.fetchExternalScript(url(), 'rtd', 'denied');
           await flush();
-          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('strict-origin-when-cross-origin');
+          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
         });
 
         it('preloadExternalScript sets a restrictive policy on the link', async () => {
           preloadExternalScript(url(), 'rtd', 'denied');
           await flush();
-          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('strict-origin-when-cross-origin');
+          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
         });
       });
     });
@@ -495,12 +495,12 @@ describe('adLoader', function () {
       it('overrides a looser policy passed by the module, whatever its case', async () => {
         adLoader.loadExternalScript(url(), 'rtd', 'denied', undefined, document, { referrerPolicy: 'unsafe-url', other: 'x' });
         await flush();
-        expect(insertedScript().getAttribute('referrerpolicy')).to.eql('strict-origin-when-cross-origin');
+        expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
         expect(scriptEl.getAttribute('other')).to.eql('x');
       });
 
-      it('keeps a stricter policy passed by the module', async () => {
-        adLoader.loadExternalScript(url(), 'rtd', 'denied', undefined, document, { referrerpolicy: 'no-referrer' });
+      it('overrides a policy passed by the module that sends an origin', async () => {
+        adLoader.loadExternalScript(url(), 'rtd', 'denied', undefined, document, { referrerpolicy: 'strict-origin' });
         await flush();
         expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
       });
