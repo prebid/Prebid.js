@@ -51,8 +51,8 @@ export const spec = {
 
     const imps = [];
     const getReferer = function() {
-      // preserves the previous value: this window's URL when Prebid runs in the top window, the top page's URL when it
-      // runs one frame below it, else null. You may prefer refererInfo.page || refererInfo.topmostLocation (the page).
+      // this window's URL in the top window, the top page's URL one frame below it, else null;
+      // refererInfo.page || refererInfo.topmostLocation is the page URL, if that is what ref should carry
       const refererInfo = bidderRequest?.refererInfo;
       if (refererInfo?.numIframes === 0) return refererInfo.frameLocation ?? null;
       if (refererInfo?.numIframes === 1) return refererInfo.topmostLocation ?? null;
