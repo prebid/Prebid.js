@@ -185,7 +185,7 @@ describe('web bundler load utils', () => {
     let load, consoleWarn;
     beforeEach(() => {
       load = sinon.stub();
-      window.pbGlobal = {};
+      window.pbGlobal = { processQueue: sinon.stub() };
       consoleWarn = sinon.spy(console, 'warn');
     });
     afterEach(() => {
@@ -193,20 +193,22 @@ describe('web bundler load utils', () => {
       consoleWarn.restore();
     });
 
-    it('should run load() synchronously', () => {
+    it('should run load() synchronously', async () => {
       // load() needs to be called synchronously so that when called by bundle.js, document.currentScript
       // still refers to the right element (with __pbjsScope)
       let ran = false;
-      checkAndRun('pbGlobal', () => {
+      const loading = checkAndRun('pbGlobal', () => {
         ran = true;
         return Promise.resolve();
       });
       expect(ran).to.be.true;
+      await loading;
     });
 
-    it('should mark the global as loading', () => {
-      checkAndRun('pbGlobal', () => Promise.resolve());
+    it('should mark the global as loading', async () => {
+      const loading = checkAndRun('pbGlobal', () => Promise.resolve());
       expect(window.pbGlobal.__loading).to.be.true;
+      await loading;
     });
 
     it('should unmark the global once loaded', async () => {
@@ -218,7 +220,6 @@ describe('web bundler load utils', () => {
     });
 
     it('should run load and call processQueue when it resolves', async () => {
-      window.pbGlobal.processQueue = sinon.stub();
       load.returns(Promise.resolve());
       const p = checkAndRun('pbGlobal', load);
       sinon.assert.called(load);
