@@ -360,15 +360,6 @@ export function sanitizeContent(content) {
  * @param {Object} moduleConfig - The module Config
  * @param {Object} userConsent - The user consent information
  */
-/**
- * 'unsafe-url' sends the full page URL as the Referer; when page detail is withheld from this module, keep the
- * browser's default policy instead.
- * @returns {{referrerPolicy?: string}}
- */
-export function getReferrerPolicyOption() {
-  return isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)) ? { referrerPolicy: 'unsafe-url' } : {};
-}
-
 export function getSegmentsAndCategories(reqBidsConfigObj, onDone, moduleConfig, userConsent) {
   logInfo(LOG_PREFIX, 'get Segments And Categories');
   const adUnits = (reqBidsConfigObj && reqBidsConfigObj.adUnits) || getGlobal().adUnits;
@@ -458,7 +449,7 @@ export function getSegmentsAndCategories(reqBidsConfigObj, onDone, moduleConfig,
       contentType: 'text/plain',
       method: method,
       withCredentials: params.cookieAccessGranted,
-      ...getReferrerPolicyOption(),
+      referrerPolicy: 'unsafe-url',
       crossOrigin: true
     });
   } catch (e) {

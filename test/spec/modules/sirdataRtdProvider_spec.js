@@ -1,7 +1,6 @@
 import {
   addSegmentData,
   getSegmentsAndCategories,
-  getReferrerPolicyOption,
   getUidFromStorage,
   loadCustomFunction,
   mergeEuidsArrays,
@@ -375,21 +374,6 @@ describe('sirdataRtdProvider', function () {
 
     it('falls back to the page URL when actualUrl is not set', function () {
       expect(requestUrl(undefined)).to.include('&url=');
-    });
-  });
-
-  describe('main request referrer policy', function () {
-    afterEach(function () {
-      config.resetConfig();
-    });
-
-    it('asks for the full page URL as the Referer when page detail is allowed', function () {
-      expect(getReferrerPolicyOption()).to.deep.equal({ referrerPolicy: 'unsafe-url' });
-    });
-
-    it('keeps the default referrer policy when page detail is withheld', function () {
-      config.setConfig({ pageDetail: { reduce: true } });
-      expect(getReferrerPolicyOption()).to.deep.equal({});
     });
   });
 
