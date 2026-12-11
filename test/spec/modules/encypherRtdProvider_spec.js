@@ -811,6 +811,44 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     }
   });
 
+  it('does not read the canonical link when transmitPageDetail is denied', () => {
+    const canonical = addCanonical(STORY_URL, cleanups);
+    assert.strictEqual(getCanonicalUrl(), STORY_URL);
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      assert.strictEqual(getCanonicalUrl(), window.location.origin + '/');
+      canonical.parentNode.removeChild(canonical);
+      assert.strictEqual(getCanonicalUrl(), window.location.origin + '/');
+    } finally {
+      config.resetConfig();
+    }
+  });
+
+  it('falls back to this frame\'s URL when there is no canonical link', () => {
+    const url = new URL(getCanonicalUrl());
+    assert.strictEqual(url.origin + url.pathname, window.location.origin + window.location.pathname);
+  });
+
+  it('keys the lookup on the home page when transmitPageDetail is denied and there is no canonical link', async () => {
+    digestStub.restore();
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      const homePage = window.location.origin + '/';
+      const run = beginAuction();
+      let lookup = pendingLookup();
+      for (let attempt = 0; !lookup && attempt < 30; attempt += 1) {
+        await nextTask();
+        lookup = pendingLookup();
+      }
+      assertCanonicalLookup(lookup, base64url(await sha256(homePage)), homePage, window.location.hostname);
+      await respondDecision(miss('miss', 1));
+      await run.completion;
+      assertNoInjection(run.auction);
+    } finally {
+      config.resetConfig();
+    }
+  });
+
   it('does no work when RTD core supplies no auction budget', () => {
     const auction = prepareAuction(makeAuction());
     const original = structuredClone(auction);
