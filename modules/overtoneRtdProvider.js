@@ -13,7 +13,7 @@ function log(...args) {
 }
 
 // preserves the previous window.location.href value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
-export async function fetchContextData(url = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation) {
+export async function fetchContextData(url = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation || '') {
   const pageUrl = encodeURIComponent(url);
   const requestUrl = `${OVERTONE_URL}?pageUrl=${pageUrl}`;
   const request = window.ajaxBuilder || ajaxBuilder();

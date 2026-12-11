@@ -153,9 +153,14 @@ const getStorageKeywords = (pageUrl: string): SemantiqKeywords | null => {
  */
 const getPageUrl = (): string => {
   // preserves the previous window.location value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
-  const { origin, pathname } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation);
+  try {
+    const { origin, pathname } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation);
 
-  return origin + pathname;
+    return origin + pathname;
+  } catch (e) {
+    // no frame URL (e.g. an about:blank frame with page detail reduced)
+    return '';
+  }
 };
 
 let currentPage: string | null = null;

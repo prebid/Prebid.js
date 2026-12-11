@@ -357,6 +357,14 @@ describe('semantiqRtdProvider', () => {
       expect(new URL(server.requests[0].url).searchParams.get('url')).to.be.equal('https://example.com/article');
     });
 
+    it('sends an empty url when there is no frame location', () => {
+      getRefererInfoStub.returns({ frameLocation: null });
+
+      semantiqRtdSubmodule.getBidRequestData({ adUnits: [{ bids: [{ bidder: 'appnexus' }] }] }, () => undefined, { params: {} }, {});
+
+      expect(new URL(server.requests[0].url).searchParams.get('url')).to.be.equal('');
+    });
+
     it('requests keywords for the origin only when transmitPageDetail is denied', () => {
       getRefererInfoStub.resetBehavior();
       getRefererInfoStub.callThrough();

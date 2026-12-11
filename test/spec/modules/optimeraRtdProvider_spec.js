@@ -441,6 +441,20 @@ describe('Optimera RTD score file URL page location', () => {
     expect(optimeraRTD.scoresURL).to.equal('https://dyv1bugovvq1g.cloudfront.net/7777/example.com/some/page.html.js');
   });
 
+  it('does not fetch scores when there is no frame location', () => {
+    getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: null });
+    optimeraRTD.init({ name: 'optimeraRTD', params: { clientID: '5555' } });
+    const ajaxBuilderStub = sinon.stub(optimeraRTD.dep, 'ajaxBuilder');
+    try {
+      const callback = sinon.spy();
+      optimeraRTD.fetchScores({ adUnits: [] }, callback);
+      expect(callback.calledOnce).to.equal(true);
+      expect(ajaxBuilderStub.called).to.equal(false);
+    } finally {
+      ajaxBuilderStub.restore();
+    }
+  });
+
   it('uses only the host when transmitPageDetail is denied', () => {
     config.setConfig({ pageDetail: { reduce: true } });
     optimeraRTD.init({ name: 'optimeraRTD', params: { clientID: '6666' } });

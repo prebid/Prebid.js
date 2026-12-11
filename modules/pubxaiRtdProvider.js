@@ -89,7 +89,7 @@ export const getUrl = (provider) => {
     return null; // Indicate that no endpoint is provided
   }
   // preserves the previous window.location.href value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
-  const page = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
+  const page = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation || '';
   return `${endpoint}?pubxId=${pubxId}&page=${page}`;
 };
 

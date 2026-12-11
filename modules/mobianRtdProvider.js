@@ -74,7 +74,7 @@ function setViewabilityTargetingData(key, value) {
 
 export function getPageUrl() {
   // preserves the previous window.location.href value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
-  return getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
+  return getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation || '';
 }
 
 // eslint-disable-next-line no-restricted-syntax

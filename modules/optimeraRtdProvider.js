@@ -139,7 +139,13 @@ export function loadOPS() {
  */
 export function setScoresURL() {
   // preserves the previous window.location value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
-  const { host: optimeraHost, pathname: optimeraPathName } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation);
+  let optimeraHost, optimeraPathName;
+  try {
+    ({ host: optimeraHost, pathname: optimeraPathName } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation));
+  } catch (e) {
+    // no frame URL to look up scores for (e.g. an about:blank frame with page detail reduced)
+    return false;
+  }
   const baseUrl = scoresBaseURL[apiVersion] || scoresBaseURL.v0;
 
   const encoded = encodeURIComponent(`${optimeraHost}${optimeraPathName}`)
