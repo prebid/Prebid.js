@@ -16,6 +16,8 @@ import {
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { submodule } from '../src/hook.js';
@@ -211,6 +213,8 @@ export function onDataDeletionRequest(moduleConfig) {
  */
 export function postContentForSemanticAnalysis(postContentToken, actualUrl) {
   if (!postContentToken || !actualUrl) return false;
+  // the page content is page detail: don't post it when transmitPageDetail is denied for this module
+  if (!isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME))) return false;
 
   try {
     let content = document.implementation.createHTMLDocument('');

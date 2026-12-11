@@ -5,8 +5,9 @@ import { isActivityAllowed } from '../src/activities/rules.js';
 import { ajax, fetch } from '../src/ajax.js';
 import type { XHR } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { generateUUID, getWindowLocation, logError, logInfo, logWarn, mergeDeep, runBackgroundTask, uniques } from '../src/utils.js';
+import { generateUUID, logError, logInfo, logWarn, mergeDeep, runBackgroundTask, uniques } from '../src/utils.js';
 import { isPlainObject } from '../src/utils/objects.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { ORTBRequest } from '../src/types/ortb/request.d.ts';
@@ -151,7 +152,8 @@ const getStorageKeywords = (pageUrl: string): SemantiqKeywords | null => {
  * SemantIQ ignores them when it looks up a page, so they aren't sent.
  */
 const getPageUrl = (): string => {
-  const { origin, pathname } = getWindowLocation();
+  // preserves the previous window.location value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  const { origin, pathname } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation);
 
   return origin + pathname;
 };

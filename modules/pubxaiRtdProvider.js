@@ -3,6 +3,8 @@ import { config } from '../src/config.js';
 import { submodule } from '../src/hook.js';
 import { deepAccess } from '../src/utils.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 import { getStorageManager } from '../src/storageManager.js';
 /**
  * This RTD module has a dependency on the priceFloors module.
@@ -86,7 +88,9 @@ export const getUrl = (provider) => {
   if (!endpoint) {
     return null; // Indicate that no endpoint is provided
   }
-  return `${endpoint}?pubxId=${pubxId}&page=${window.location.href}`;
+  // preserves the previous window.location.href value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  const page = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
+  return `${endpoint}?pubxId=${pubxId}&page=${page}`;
 };
 
 export const fetchFloorRules = async (provider) => {

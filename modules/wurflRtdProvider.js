@@ -8,6 +8,8 @@ import {
   generateUUID,
 } from '../src/utils.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getHighEntropySUA, getLowEntropySUA } from '../src/fpd/sua.js';
@@ -1472,11 +1474,18 @@ function onAuctionEndEvent(auctionDetails, config, userConsent) {
     adUnits: adUnits.length
   });
 
+  // preserves the previous window.location values; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  let domain = '';
+  let path = '';
+  try {
+    ({ hostname: domain, pathname: path } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).frameLocation));
+  } catch (e) {}
+
   // Build complete payload
   const payloadData = {
     version: MODULE_VERSION,
-    domain: typeof window !== 'undefined' ? window.location.hostname : '',
-    path: typeof window !== 'undefined' ? window.location.pathname : '',
+    domain,
+    path,
     sampling_rate: samplingRate,
     enrichment: enrichmentType,
     tier: tier,

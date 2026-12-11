@@ -1,7 +1,9 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { overtoneModule, overtoneRtdProvider } from '../../../modules/overtoneRtdProvider.js';
+import { fetchContextData, OVERTONE_URL, overtoneModule, overtoneRtdProvider } from '../../../modules/overtoneRtdProvider.js';
 import { logMessage } from '../../../src/utils.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 const TEST_URLS = {
   success: 'https://www.theguardian.com/film/2024/nov/15/duncan-cowles-silent-men-interview',
@@ -27,9 +29,14 @@ describe('Overtone RTD Submodule with Test URLs', function () {
       }
       throw new Error('Unexpected URL in test');
     });
+    // getBidRequestData calls the module's own fetchContextData, not the stub: answer its request here
+    window.ajaxBuilder = (url, callbacks) => {
+      callbacks.success(JSON.stringify({ vendor: 'overtone', sources: [{ segments: [{ id: 'ovtn_004' }] }] }));
+    };
   });
 
   afterEach(function () {
+    delete window.ajaxBuilder;
     fetchContextDataStub.restore();
   });
 
@@ -98,5 +105,38 @@ describe('Overtone RTD Submodule with Test URLs', function () {
       expect(data.overtone.categories).to.be.an('array');
       done();
     });
+  });
+});
+
+describe('Overtone RTD page URL', function () {
+  let requestedUrl, getRefererInfoStub;
+
+  beforeEach(function () {
+    requestedUrl = undefined;
+    window.ajaxBuilder = (url, callbacks) => {
+      requestedUrl = url;
+      callbacks.success(JSON.stringify({ vendor: 'overtone', sources: [] }));
+    };
+  });
+
+  afterEach(function () {
+    delete window.ajaxBuilder;
+    if (getRefererInfoStub) {
+      getRefererInfoStub.restore();
+      getRefererInfoStub = undefined;
+    }
+    config.resetConfig();
+  });
+
+  it('requests context data for refererInfo.frameLocation', async function () {
+    getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/article?x=1' });
+    await fetchContextData();
+    expect(requestedUrl).to.equal(`${OVERTONE_URL}?pageUrl=${encodeURIComponent('https://example.com/article?x=1')}`);
+  });
+
+  it('sends only the origin when transmitPageDetail is denied', async function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    await fetchContextData();
+    expect(requestedUrl).to.equal(`${OVERTONE_URL}?pageUrl=${encodeURIComponent(window.location.origin + '/')}`);
   });
 });

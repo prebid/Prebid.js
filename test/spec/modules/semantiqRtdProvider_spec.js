@@ -2,6 +2,8 @@ import { convertSemantiqKeywordToOrtb, getOrtbKeywords, reset, semantiqRtdSubmod
 import { expect } from 'chai';
 import { server } from '../../mocks/xhr.js';
 import * as utils from '../../../src/utils.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_REPORT_ANALYTICS } from '../../../src/activities/activities.js';
 
@@ -16,14 +18,14 @@ describe('semantiqRtdProvider', () => {
   let clock;
   let getDataFromSessionStorage;
   let setDataInSessionStorage;
-  let getWindowLocationStub;
+  let getRefererInfoStub;
   let runBackgroundTaskStub;
 
   beforeEach(() => {
     clock = sinon.useFakeTimers();
     getDataFromSessionStorage = sinon.stub(storage, 'getDataFromSessionStorage').returns(null);
     setDataInSessionStorage = sinon.stub(storage, 'setDataInSessionStorage');
-    getWindowLocationStub = sinon.stub(utils, 'getWindowLocation').returns(new URL('https://example.com/article'));
+    getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/article' });
     runBackgroundTaskStub = sinon.stub(utils, 'runBackgroundTask');
     reset();
   });
@@ -32,7 +34,7 @@ describe('semantiqRtdProvider', () => {
     clock.restore();
     getDataFromSessionStorage.restore();
     setDataInSessionStorage.restore();
-    getWindowLocationStub.restore();
+    getRefererInfoStub.restore();
     runBackgroundTaskStub.restore();
   });
 
@@ -122,7 +124,7 @@ describe('semantiqRtdProvider', () => {
     ].forEach((url) => {
       it(`does not count ${url} as a new page`, () => {
         startAuction(SPA_PARAMS);
-        getWindowLocationStub.returns(new URL(url));
+        getRefererInfoStub.returns({ frameLocation: url });
         startAuction(SPA_PARAMS);
 
         expect(getEvents()).to.have.lengthOf(1);
@@ -131,7 +133,7 @@ describe('semantiqRtdProvider', () => {
 
     it('dispatches one event per page load by default', () => {
       startAuction();
-      getWindowLocationStub.returns(new URL('https://example.com/another-article'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/another-article' });
       startAuction();
 
       expect(getEvents()).to.have.lengthOf(1);
@@ -139,7 +141,7 @@ describe('semantiqRtdProvider', () => {
 
     it('dispatches an event with a new page impression ID when the page changes and trackSpaPages is set', () => {
       startAuction(SPA_PARAMS);
-      getWindowLocationStub.returns(new URL('https://example.com/another-article?utm_source=newsletter'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/another-article?utm_source=newsletter' });
       startAuction(SPA_PARAMS);
 
       const [first, second] = getEvents();
@@ -183,7 +185,7 @@ describe('semantiqRtdProvider', () => {
 
       try {
         startAuction();
-        getWindowLocationStub.returns(new URL('https://example.com/another-article'));
+        getRefererInfoStub.returns({ frameLocation: 'https://example.com/another-article' });
         rule.returns(undefined);
         startAuction();
         startAuction();
@@ -203,10 +205,10 @@ describe('semantiqRtdProvider', () => {
 
       try {
         startAuction(SPA_PARAMS);
-        getWindowLocationStub.returns(new URL('https://example.com/another-article'));
+        getRefererInfoStub.returns({ frameLocation: 'https://example.com/another-article' });
         rule.returns({ allow: false });
         startAuction(SPA_PARAMS);
-        getWindowLocationStub.returns(new URL('https://example.com/article'));
+        getRefererInfoStub.returns({ frameLocation: 'https://example.com/article' });
         rule.returns(undefined);
         startAuction(SPA_PARAMS);
 
@@ -255,9 +257,9 @@ describe('semantiqRtdProvider', () => {
     it('does not release a later visit to the same page when an earlier queued event is skipped', () => {
       runBackgroundTaskStub.resetBehavior();
       startAuction(SPA_PARAMS);
-      getWindowLocationStub.returns(new URL('https://example.com/another-article'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/another-article' });
       startAuction(SPA_PARAMS);
-      getWindowLocationStub.returns(new URL('https://example.com/article'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/article' });
       startAuction(SPA_PARAMS);
 
       const [firstVisit, otherPage, secondVisit] = runBackgroundTaskStub.getCalls().map((call) => call.args[0]);
@@ -348,16 +350,29 @@ describe('semantiqRtdProvider', () => {
     });
 
     it('requests keywords for the page without its query and fragment', () => {
-      getWindowLocationStub.returns(new URL('https://example.com/article?utm_source=newsletter#comments'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/article?utm_source=newsletter#comments' });
 
       semantiqRtdSubmodule.getBidRequestData({ adUnits: [{ bids: [{ bidder: 'appnexus' }] }] }, () => undefined, { params: {} }, {});
 
       expect(new URL(server.requests[0].url).searchParams.get('url')).to.be.equal('https://example.com/article');
     });
 
+    it('requests keywords for the origin only when transmitPageDetail is denied', () => {
+      getRefererInfoStub.resetBehavior();
+      getRefererInfoStub.callThrough();
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        semantiqRtdSubmodule.getBidRequestData({ adUnits: [{ bids: [{ bidder: 'appnexus' }] }] }, () => undefined, { params: {} }, {});
+
+        expect(new URL(server.requests[0].url).searchParams.get('url')).to.be.equal(window.location.origin + '/');
+      } finally {
+        config.resetConfig();
+      }
+    });
+
     it('gets keywords from the cache when only the query changes', async () => {
       getDataFromSessionStorage.returns(JSON.stringify({ url: 'https://example.com/article', keywords: { sentiment: 'negative' } }));
-      getWindowLocationStub.returns(new URL('https://example.com/article?utm_source=newsletter'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/article?utm_source=newsletter' });
 
       const reqBidsConfigObj = {
         adUnits: [{ bids: [{ bidder: 'appnexus' }] }],
@@ -511,7 +526,7 @@ describe('semantiqRtdProvider', () => {
 
     it('requests keywords from the server if the URL of the page is different from the cached one', async () => {
       getDataFromSessionStorage.returns(JSON.stringify({ url: 'https://example.com/article', keywords: { cached: 'true' } }));
-      getWindowLocationStub.returns(new URL('https://example.com/another-article'));
+      getRefererInfoStub.returns({ frameLocation: 'https://example.com/another-article' });
 
       const reqBidsConfigObj = {
         adUnits: [{ bids: [{ bidder: 'appnexus' }] }],

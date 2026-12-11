@@ -16,6 +16,8 @@ import {
 import { expect } from 'chai';
 import { deepSetValue } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
+import * as ajax from 'src/ajax.js';
+import { config } from 'src/config.js';
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -95,6 +97,27 @@ describe('sirdataRtdProvider', function () {
       const resEmpty = postContentForSemanticAnalysis('1223456', '');
       expect(res).to.be.true;
       expect(resEmpty).to.be.false;
+    });
+
+    describe('when transmitPageDetail is denied', function () {
+      let sendBeaconStub;
+
+      beforeEach(function () {
+        sendBeaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+        config.setConfig({ pageDetail: { reduce: true } });
+      });
+
+      afterEach(function () {
+        sendBeaconStub.restore();
+        config.resetConfig();
+      });
+
+      it('does not post the page content', function () {
+        const requests = server.requests.length;
+        expect(postContentForSemanticAnalysis('1223456', 'https://www.sirdata.com/')).to.be.false;
+        expect(sendBeaconStub.called).to.be.false;
+        expect(server.requests.length).to.equal(requests);
+      });
     });
   });
 

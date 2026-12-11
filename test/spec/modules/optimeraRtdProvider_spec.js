@@ -1,5 +1,7 @@
 import * as optimeraRTD from '../../../modules/optimeraRtdProvider.js';
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const utils = require('src/utils.js');
 
@@ -419,5 +421,30 @@ describe('Optimera RTD fetchScores', () => {
     expect(callback.calledOnce).to.equal(true);
     expect(utils.logError.called).to.equal(true);
     utilsLogErrorStub.restore();
+  });
+});
+
+describe('Optimera RTD score file URL page location', () => {
+  let getRefererInfoStub;
+  afterEach(() => {
+    if (getRefererInfoStub) {
+      getRefererInfoStub.restore();
+      getRefererInfoStub = undefined;
+    }
+    config.resetConfig();
+  });
+
+  it('builds the score file URL from refererInfo.frameLocation', () => {
+    getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/some/page.html?q=1#h' });
+    optimeraRTD.init({ name: 'optimeraRTD', params: { clientID: '7777' } });
+    optimeraRTD.setScoresURL();
+    expect(optimeraRTD.scoresURL).to.equal('https://dyv1bugovvq1g.cloudfront.net/7777/example.com/some/page.html.js');
+  });
+
+  it('uses only the host when transmitPageDetail is denied', () => {
+    config.setConfig({ pageDetail: { reduce: true } });
+    optimeraRTD.init({ name: 'optimeraRTD', params: { clientID: '6666' } });
+    optimeraRTD.setScoresURL();
+    expect(optimeraRTD.scoresURL).to.equal(`https://dyv1bugovvq1g.cloudfront.net/6666/${encodeURIComponent(window.location.host)}/.js`);
   });
 });

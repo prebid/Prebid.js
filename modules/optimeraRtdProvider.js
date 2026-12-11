@@ -17,6 +17,8 @@ import { submodule } from '../src/hook.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -63,9 +65,11 @@ export let callOPS = false;
 /** @type {Object<string, any>} */
 export let optimeraTargeting = {};
 
+const SUBMODULE_NAME = 'optimeraRTD';
+
 /** @type {RtdSubmodule} */
 export const optimeraSubmodule = {
-  name: 'optimeraRTD',
+  name: SUBMODULE_NAME,
   init: init,
   getBidRequestData: fetchScores,
   getTargetingData: returnTargetingData,
@@ -134,8 +138,8 @@ export function loadOPS() {
  * Builds the URL for the score file based on config and location.
  */
 export function setScoresURL() {
-  const optimeraHost = window.location.host;
-  const optimeraPathName = window.location.pathname;
+  // preserves the previous window.location value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  const { host: optimeraHost, pathname: optimeraPathName } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation);
   const baseUrl = scoresBaseURL[apiVersion] || scoresBaseURL.v0;
 
   const encoded = encodeURIComponent(`${optimeraHost}${optimeraPathName}`)
