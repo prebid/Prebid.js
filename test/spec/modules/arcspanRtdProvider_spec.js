@@ -1,3 +1,6 @@
+import * as refererDetection from 'src/refererDetection.js';
+import { config as pbConfig } from 'src/config.js';
+import sinon from 'sinon';
 import { arcspanSubmodule } from 'modules/arcspanRtdProvider.js';
 import { expect } from 'chai';
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
@@ -185,3 +188,41 @@ function setIAB(vjson) {
     window.arcobj1.page_iab_newcodes = vjson.newcodes;
   }
 }
+
+describe('arcspanRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    pbConfig.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  function run() {
+    window.arcobj1 = { page_iab: { images: ['Medical Health'] }, page_iab_codes: { images: ['IAB7'] }, page_iab_newcodes: { images: ['286'] } };
+    const req = { ortb2Fragments: { global: {} } };
+    arcspanSubmodule.getBidRequestData(req, () => {});
+    window.arcobj1 = undefined;
+    return req.ortb2Fragments.global.site;
+  }
+
+  it('writes site.page, site.domain and site.ref from refererInfo', function () {
+    stubFrameLocation();
+    const site = run();
+    expect(site.page).to.equal('https://frame.example/article?id=1');
+    expect(site.domain).to.equal('frame.example');
+    expect(site.ref).to.equal('https://ref.example/');
+  });
+
+  it('writes only the origin when transmitPageDetail is denied', function () {
+    pbConfig.setConfig({ pageDetail: { reduce: true } });
+    const site = run();
+    expect(site.page).to.equal(window.location.origin + '/');
+    expect(site.domain).to.equal(window.location.hostname);
+    expect(site.ref).to.equal('');
+  });
+});

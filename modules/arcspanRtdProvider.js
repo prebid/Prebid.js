@@ -2,6 +2,9 @@ import { submodule } from '../src/hook.js';
 import { mergeDeep } from '../src/utils.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -57,15 +60,17 @@ function alterBidRequests(reqBidsConfigObj, callback, config, userConsent) {
       p.segment = p.segment.concat({ id: e });
     });
     _content.data = _content.data.concat(p);
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
     var _ortb2 = {
       site: {
         name: 'arcspan',
-        domain: new URL(location.href).hostname,
+        domain: getFrameLocationPart(refererInfo, 'hostname'),
         cat: _v1,
         sectioncat: _v1,
         pagecat: _v1,
-        page: location.href,
-        ref: document.referrer,
+        // preserves the previous page value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+        page: refererInfo.frameLocation,
+        ref: refererInfo.ref || '',
         keywords: _v1s.toString(),
         content: _content,
       },

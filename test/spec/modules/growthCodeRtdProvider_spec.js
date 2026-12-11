@@ -1,3 +1,4 @@
+import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
 import { growthCodeRtdProvider } from '../../../modules/growthCodeRtdProvider.js';
 import sinon from 'sinon';
@@ -126,5 +127,36 @@ describe('growthCodeRtdProvider', function() {
 
       expect(bidConfig.ortb2Fragments.bidder).to.deep.equal(gcData);
     });
+  });
+});
+
+describe('growthCodeRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    config.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  function sentUrl() {
+    let sent;
+    sandbox.stub(ajaxLib, 'qualifiedAjaxBuilder').returns((url) => { sent = url; });
+    growthCodeRtdProvider.callServer({ pid: 'TEST01' }, null, NaN, null);
+    return new URL(sent).searchParams.get('u');
+  }
+
+  it('sends refererInfo.frameLocation', function () {
+    stubFrameLocation();
+    expect(sentUrl()).to.equal('https://frame.example/article?id=1');
+  });
+
+  it('sends only the origin when transmitPageDetail is denied', function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    expect(sentUrl()).to.equal(window.location.origin + '/');
   });
 });
