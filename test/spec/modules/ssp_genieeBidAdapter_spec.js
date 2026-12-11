@@ -9,6 +9,8 @@ import {
   EID_SOURCE_ID5,
 } from 'modules/ssp_genieeBidAdapter.js';
 import { config } from 'src/config.js';
+import * as utils from 'src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 describe('ssp_genieeBidAdapter', function () {
   const ZONE_ID = 1234567;
@@ -672,6 +674,42 @@ describe('ssp_genieeBidAdapter', function () {
       const request = spec.buildRequests([BANNER_BID])[0];
       const result = spec.interpretResponse({ body: response }, request);
       expect(result[0]).to.deep.equal(expectedBanner);
+    });
+
+    describe('impression beacon loc', function () {
+      const ibResponse = { [ZONE_ID]: { ...response[ZONE_ID], ib: { uri: 'https://beacon.example/ib?x=1' } } };
+      let sandbox;
+      beforeEach(function () {
+        sandbox = sinon.createSandbox();
+      });
+      afterEach(function () {
+        sandbox.restore();
+      });
+
+      function beaconLoc() {
+        const request = spec.buildRequests([BANNER_BID])[0];
+        const ad = spec.interpretResponse({ body: ibResponse }, request)[0].ad;
+        return ad.match(/&loc=([^"]*)"/)[1];
+      }
+
+      it('uses the page URL from refererInfo in the top window', function () {
+        sandbox.stub(utils, 'getWindowTop').returns(window.self);
+        const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/a', topmostLocation: 'https://top.example/', ref: 'https://referrer.example/' });
+        expect(beaconLoc()).to.equal(encodeURIComponent('https://page.example/a'));
+        expect(refStub.lastCall.args[0]).to.include({ componentType: 'bidder', componentName: spec.code });
+        refStub.returns({ page: null, topmostLocation: 'https://top.example/', ref: null });
+        expect(beaconLoc()).to.equal(encodeURIComponent('https://top.example/'));
+        refStub.returns({ page: null, topmostLocation: null, ref: null });
+        expect(beaconLoc()).to.equal('');
+      });
+
+      it('uses the referrer from refererInfo in an iframe', function () {
+        sandbox.stub(utils, 'getWindowTop').returns({});
+        const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/a', ref: 'https://referrer.example/' });
+        expect(beaconLoc()).to.equal(encodeURIComponent('https://referrer.example/'));
+        refStub.returns({ page: 'https://page.example/a', ref: null });
+        expect(beaconLoc()).to.equal('');
+      });
     });
   });
 

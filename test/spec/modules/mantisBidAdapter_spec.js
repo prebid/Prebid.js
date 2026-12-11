@@ -3,6 +3,7 @@ import { spec, storage, sfPostMessage, iframePostMessage } from 'modules/mantisB
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
 import * as pageDetail from 'src/activities/pageDetail.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 describe('MantisAdapter', function () {
   const sandbox = sinon.createSandbox();
@@ -183,17 +184,70 @@ describe('MantisAdapter', function () {
 
       window.context = {};
       window.context.tagName = 'AMP-AD';
-      window.context.canonicalUrl = 'foo';
+      window.context.canonicalUrl = 'https://canonical.example/';
+      window.context.location = { href: 'https://amp-location.example/' };
+      window.context.referrer = 'https://amp-referrer.example/';
 
-      const request = spec.buildRequests(bidRequests);
+      try {
+        let request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://page.example/amp', ref: 'https://referrer.example/' } });
+        expect(request.url).to.include('amp=true');
+        expect(request.url).to.include('url=https%3A%2F%2Fpage.example%2Famp');
+        expect(request.url).to.include('referrer=https%3A%2F%2Freferrer.example%2F');
 
-      expect(request.url).to.include('amp=true');
-      expect(request.url).to.include('url=foo');
+        request = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null, ref: null } });
+        expect(request.url).to.include('amp=true');
+        expect(request.url).not.to.include('url=');
+        expect(request.url).not.to.include('referrer=');
+        expect(request.url).not.to.include('example');
+      } finally {
+        window.context = oldContext;
+      }
+    });
+  });
 
-      delete window.context.tagName;
-      delete window.context.canonicalUrl;
+  describe('page URL and referrer', function () {
+    const bidRequests = [{ bidder: 'mantis', params: { property: '10433394', zone: 'zone' }, sizes: [[300, 250]], bidId: 'b1' }];
 
-      window.context = oldContext;
+    beforeEach(function () {
+      window.mantis_link = true;
+    });
+
+    afterEach(function () {
+      delete window.mantis_link;
+    });
+
+    it('takes url and referrer from refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', ref: 'https://referrer.example/' }
+      });
+      expect(request.url).to.include('url=https%3A%2F%2Fpage.example%2Farticle');
+      expect(request.url).to.include('referrer=https%3A%2F%2Freferrer.example%2F');
+    });
+
+    it('falls back to topmostLocation, never to the browser', function () {
+      let request = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: 'https://top.example/', ref: null } });
+      expect(request.url).to.include('url=https%3A%2F%2Ftop.example%2F');
+      expect(request.url).not.to.include('referrer=');
+      request = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null, ref: null } });
+      expect(request.url).not.to.include('url=');
+      expect(request.url).not.to.include(encodeURIComponent(window.location.href));
+    });
+
+    it('does not send url from an iframe', function () {
+      delete window.mantis_link;
+      sandbox.stub(utils, 'getWindowTop').returns({});
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://page.example/article', ref: 'https://referrer.example/' } });
+      expect(request.url).to.include('iframe=true');
+      expect(request.url).not.to.include('url=');
+      expect(request.url).to.include('referrer=https%3A%2F%2Freferrer.example%2F');
+    });
+
+    it('reads refererInfo for the alias in use in user syncs', function () {
+      const stub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://sync-page.example/', ref: 'https://sync-ref.example/' });
+      const [sync] = spec.getUserSyncs.call({ ...spec, code: 'mantisAlias' }, { iframeEnabled: true });
+      expect(sync.url).to.include('url=https%3A%2F%2Fsync-page.example%2F');
+      expect(sync.url).to.include('referrer=https%3A%2F%2Fsync-ref.example%2F');
+      expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'mantisAlias' });
     });
   });
 
@@ -219,7 +273,7 @@ describe('MantisAdapter', function () {
 
     it('sends an empty title when transmitPageDetail is denied', function () {
       config.setConfig({ pageDetail: { reduce: true } });
-      const request = spec.buildRequests(bidRequests, { bidderCode: 'mantis' });
+      const request = spec.buildRequests(bidRequests, { bidderCode: 'mantis', refererInfo: { page: 'https://page.example/' } });
       expect(request.url).not.to.include('Mantis');
       expect(request.url).to.include('url=https%3A%2F%2Fpage.example%2F');
     });

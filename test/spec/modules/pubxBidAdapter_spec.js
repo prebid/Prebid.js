@@ -4,6 +4,7 @@ import { newBidder } from 'src/adapters/bidderFactory.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
 import * as pageDetail from 'src/activities/pageDetail.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 describe('pubxAdapter', function () {
   const adapter = newBidder(spec);
@@ -144,6 +145,27 @@ describe('pubxAdapter', function () {
       spec.getUserSyncs({ iframeEnabled: true });
       expect(docStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
       expect(docStub.secondCall.args[0]).to.include({ componentName: 'pubx' });
+    });
+
+    it('takes the page URL and referrer from refererInfo, without the query string', function () {
+      const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        page: 'https://page.example/article?a=1',
+        topmostLocation: 'https://top.example/',
+        ref: 'https://referrer.example/from?b=2'
+      });
+      const url = spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true })[0].url;
+      expect(url).to.include(`&pu=${encodeURIComponent('https://page.example/article')}&`);
+      expect(url).to.include(`&pref=${encodeURIComponent('https://referrer.example/from')}&`);
+      expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
+    });
+
+    it('falls back to topmostLocation but never to the browser location or referrer', function () {
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: null, topmostLocation: 'https://top.example/', ref: null });
+      let url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+      expect(url).to.include(`&pu=${encodeURIComponent('https://top.example/')}&pref=&`);
+      refererDetection.getRefererInfo.returns({ page: null, topmostLocation: null, ref: null });
+      url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+      expect(url).to.include('&pu=&pref=&');
     });
 
     it('does not send keywords, description or title when transmitPageDetail is denied', function () {

@@ -6,6 +6,7 @@ import { config } from '../src/config.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -354,9 +355,9 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
-  const topWindow = getWindowTop();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, request?.bid?.bidder || BIDDER_CODE));
   const loc = encodeURIComponentIncludeSingleQuotation(
-    topWindow === window.self ? location.href : topWindow.document.referrer
+    (getWindowTop() === window.self ? refererInfo.page || refererInfo.topmostLocation : refererInfo.ref) || ''
   );
   const beacon = !bid.ib
     ? ''

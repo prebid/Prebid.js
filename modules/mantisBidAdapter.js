@@ -6,6 +6,7 @@ import { getWinDimensions, getWindowTop } from '../src/utils.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'mantis';
 
@@ -156,9 +157,10 @@ function jsonToQuery(data, chain, form) {
   return parts.join('&');
 }
 
-function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE) {
+function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE, refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode))) {
+  const pageUrl = refererInfo?.page || refererInfo?.topmostLocation;
   var params = {
-    referrer: document.referrer,
+    referrer: refererInfo?.ref,
     tz: new Date().getTimezoneOffset(),
     buster: new Date().getTime(),
     secure: isSecure(),
@@ -177,24 +179,15 @@ function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE) {
     try {
       const topWindow = getWindowTop();
       params.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode), topWindow);
-      params.referrer = topWindow.document.referrer;
-      params.url = topWindow.document.location.href;
     } catch (ex) {
     }
+    params.url = pageUrl;
   } else {
     params.iframe = true;
   }
   if (isAmp()) {
     params.amp = true;
-    if (!params.url && window.context.canonicalUrl) {
-      params.url = window.context.canonicalUrl;
-    }
-    if (!params.url && window.context.location) {
-      params.url = window.context.location.href;
-    }
-    if (!params.referrer && window.context.referrer) {
-      params.referrer = window.context.referrer;
-    }
+    params.url = pageUrl;
   }
   Object.keys(data).forEach(function (key) {
     params[key] = data[key];
@@ -240,7 +233,7 @@ export const spec = {
 
     return {
       method: 'GET',
-      url: buildMantisUrl('/prebid/display', query, undefined, bidderRequest?.bidderCode) + '&foo',
+      url: buildMantisUrl('/prebid/display', query, undefined, bidderRequest?.bidderCode, bidderRequest?.refererInfo) + '&foo',
       data: ''
     };
   },
