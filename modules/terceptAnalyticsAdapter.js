@@ -1,8 +1,11 @@
-import { parseSizesInput, getWindowLocation, buildUrl, parseUrl } from '../src/utils.js';
+import { parseSizesInput, buildUrl, parseUrl } from '../src/utils.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('./terceptAnalyticsAdapter.d.ts').TerceptAnalyticsAdapterOptions} TerceptAnalyticsAdapterOptions
@@ -14,6 +17,22 @@ const terceptAnalyticsVersion = 'v2.3.1';
 const defaultHostName = 'b-s.tercept.com';
 const defaultPathName = '/prebid-analytics';
 const DEFAULT_ANALYTICS_BATCH_TIMEOUT = 0;
+const ANALYTICS_CODE = 'tercept';
+
+const getOwnRefererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
+
+/**
+ * The hostname, path and search of the window Prebid runs in (what `window.location` returns),
+ * read from this module's refererInfo so they are reduced to the origin when page detail is denied.
+ */
+function getPageLocationFields() {
+  try {
+    const { hostname, pathname, search } = new URL(getOwnRefererInfo().frameLocation);
+    return { host: hostname, path: pathname, search };
+  } catch (e) {
+    return { host: undefined, path: undefined, search: undefined };
+  }
+}
 
 /** @type {TerceptAnalyticsAdapterOptions} */
 let initOptions;
@@ -63,16 +82,20 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
         const auctionId = args.auctionId;
         adUnitMap.set(auctionId, args.adUnits);
 
-        // only first bidderRequest needed, device/site data is identical across all
+        const refererInfo = getOwnRefererInfo();
+        // only first bidderRequest needed, device/site data is identical across all;
+        // its refererInfo is the bidder's copy, so send this module's own instead
         const auctionInit = Object.assign({}, args, {
-          bidderRequests: args.bidderRequests ? args.bidderRequests.slice(0, 1) : []
+          bidderRequests: args.bidderRequests
+            ? args.bidderRequests.slice(0, 1).map(bidderRequest => ({ ...bidderRequest, refererInfo }))
+            : []
         });
 
         pendingAuctions.set(auctionId, {
           auctionInit,
           bids: [],
           timer: null,
-          pageUrl: getWindowLocation().href,
+          pageUrl: refererInfo.frameLocation,
           seq: auctionSeq++
         });
       } else if (eventType === EVENTS.BID_REQUESTED) {
@@ -99,9 +122,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
         const winFields = {
           renderStatus: 4,
           renderedSize: args.size,
-          host: getWindowLocation().hostname,
-          path: getWindowLocation().pathname,
-          search: getWindowLocation().search,
+          ...getPageLocationFields(),
           adserverAdSlot,
           pbAdSlot
         };
@@ -135,9 +156,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
           renderStatus: 7,
           renderTimestamp: Date.now(),
           renderedSize: bid.size,
-          host: getWindowLocation().hostname,
-          path: getWindowLocation().pathname,
-          search: getWindowLocation().search,
+          ...getPageLocationFields(),
           adserverAdSlot,
           pbAdSlot
         });
@@ -147,9 +166,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
           renderStatus: 8,
           reason: args.reason,
           message: args.message,
-          host: getWindowLocation().hostname,
-          path: getWindowLocation().pathname,
-          search: getWindowLocation().search
+          ...getPageLocationFields()
         });
       } else if (eventType === EVENTS.BIDDER_ERROR) {
         const { bidderRequest, error } = args;
@@ -322,7 +339,7 @@ terceptAnalyticsAdapter.disableAnalytics = function () {
 
 adapterManager.registerAnalyticsAdapter({
   adapter: terceptAnalyticsAdapter,
-  code: 'tercept'
+  code: ANALYTICS_CODE
 });
 
 export default terceptAnalyticsAdapter;

@@ -6,6 +6,8 @@ import {
 import { expect } from 'chai';
 import * as events from 'src/events';
 import { EVENTS } from 'src/constants.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const auctionId = 'b0b39610-b941-4659-a87c-de9f62d3e13e';
 const propertyId = '123456';
@@ -257,6 +259,24 @@ describe('Malltv Prebid AnalyticsAdapter Testing', function () {
           const message = malltvAnalyticsAdapter.createCommonMessage(auctionId);
 
           assertHavingRequiredMessageFields(message);
+        });
+
+        it('should read referrer from refererInfo', function() {
+          const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/path?q=1' });
+          try {
+            expect(malltvAnalyticsAdapter.createCommonMessage(auctionId).referrer).to.equal('https://frame.example/path?q=1');
+          } finally {
+            stub.restore();
+          }
+        });
+
+        it('should send only the origin as referrer when transmitPageDetail is denied', function() {
+          config.setConfig({ pageDetail: { reduce: true } });
+          try {
+            expect(malltvAnalyticsAdapter.createCommonMessage(auctionId).referrer).to.equal(window.location.origin + '/');
+          } finally {
+            config.resetConfig();
+          }
         });
       });
 
