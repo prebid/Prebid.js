@@ -5,7 +5,6 @@ import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import {
   deepSetValue,
   getWinDimensions,
-  getWindowSelf,
   isPlainObject,
   replaceAuctionPrice,
   safeJSONParse
@@ -104,10 +103,10 @@ export const userData = {
 
 export const internal = {
   getPageUrl: (refererInfo = {}) => {
-    return refererInfo?.page || getWindowSelf().location.href;
+    return refererInfo?.page || refererInfo?.topmostLocation;
   },
   getReferrer: (refererInfo = {}) => {
-    return refererInfo?.ref || getWindowSelf().document.referrer;
+    return refererInfo?.ref;
   }
 };
 

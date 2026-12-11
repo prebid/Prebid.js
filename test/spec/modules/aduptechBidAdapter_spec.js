@@ -6,7 +6,6 @@ import {
   spec
 } from '../../../modules/aduptechBidAdapter.js';
 import { config } from '../../../src/config.js';
-import * as utils from '../../../src/utils.js';
 import { BANNER, NATIVE } from '../../../src/mediaTypes.js';
 import { newBidder } from '../../../src/adapters/bidderFactory.js';
 
@@ -77,11 +76,15 @@ describe('AduptechBidAdapter', () => {
       });
 
       it('should handle empty or missing data', () => {
-        expect(internal.extractPageUrl(null)).to.equal(utils.getWindowSelf().location.href);
-        expect(internal.extractPageUrl({})).to.equal(utils.getWindowSelf().location.href);
-        expect(internal.extractPageUrl({ refererInfo: {} })).to.equal(utils.getWindowSelf().location.href);
-        expect(internal.extractPageUrl({ refererInfo: { canonicalUrl: null } })).to.equal(utils.getWindowSelf().location.href);
-        expect(internal.extractPageUrl({ refererInfo: { canonicalUrl: '' } })).to.equal(utils.getWindowSelf().location.href);
+        expect(internal.extractPageUrl(null)).to.be.undefined;
+        expect(internal.extractPageUrl({})).to.be.undefined;
+        expect(internal.extractPageUrl({ refererInfo: {} })).to.be.undefined;
+        expect(internal.extractPageUrl({ refererInfo: { canonicalUrl: null } })).to.be.undefined;
+        expect(internal.extractPageUrl({ refererInfo: { canonicalUrl: '' } })).to.be.undefined;
+      });
+
+      it('falls back to topmostLocation when page is absent', () => {
+        expect(internal.extractPageUrl({ refererInfo: { topmostLocation: 'https://example.com/' } })).to.equal('https://example.com/');
       });
 
       it('should use bidderRequest.refererInfo.page', () => {
@@ -97,11 +100,11 @@ describe('AduptechBidAdapter', () => {
 
     describe('extractReferrer', () => {
       it('should handle empty or missing data', () => {
-        expect(internal.extractReferrer(null)).to.equal(utils.getWindowSelf().document.referrer);
-        expect(internal.extractReferrer({})).to.equal(utils.getWindowSelf().document.referrer);
-        expect(internal.extractReferrer({ refererInfo: {} })).to.equal(utils.getWindowSelf().document.referrer);
-        expect(internal.extractReferrer({ refererInfo: { referer: null } })).to.equal(utils.getWindowSelf().document.referrer);
-        expect(internal.extractReferrer({ refererInfo: { referer: '' } })).to.equal(utils.getWindowSelf().document.referrer);
+        expect(internal.extractReferrer(null)).to.be.undefined;
+        expect(internal.extractReferrer({})).to.be.undefined;
+        expect(internal.extractReferrer({ refererInfo: {} })).to.be.undefined;
+        expect(internal.extractReferrer({ refererInfo: { referer: null } })).to.be.undefined;
+        expect(internal.extractReferrer({ refererInfo: { referer: '' } })).to.be.undefined;
       });
 
       it('hould use bidderRequest.refererInfo.ref', () => {

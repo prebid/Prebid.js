@@ -1333,8 +1333,12 @@ describe('Taboola Adapter', function () {
       };
 
       it('should handle empty or missing data', function () {
-        expect(internal.getPageUrl(undefined)).to.equal(utils.getWindowSelf().location.href);
-        expect(internal.getPageUrl('')).to.equal(utils.getWindowSelf().location.href);
+        expect(internal.getPageUrl(undefined)).to.be.undefined;
+        expect(internal.getPageUrl('')).to.be.undefined;
+      });
+
+      it('falls back to topmostLocation when page is absent', function () {
+        expect(internal.getPageUrl({ topmostLocation: 'https://example.com/' })).to.equal('https://example.com/');
       });
 
       it('should use bidderRequest.refererInfo.page', function () {
@@ -1344,8 +1348,8 @@ describe('Taboola Adapter', function () {
 
     describe('getReferrer', function () {
       it('should handle empty or missing data', function () {
-        expect(internal.getReferrer(undefined)).to.equal(utils.getWindowSelf().document.referrer);
-        expect(internal.getReferrer('')).to.equal(utils.getWindowSelf().document.referrer);
+        expect(internal.getReferrer(undefined)).to.be.undefined;
+        expect(internal.getReferrer('')).to.be.undefined;
       });
 
       it('should use bidderRequest.refererInfo.ref', () => {
