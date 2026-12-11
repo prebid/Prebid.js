@@ -202,9 +202,11 @@ describe('arcspanRtdProvider page URL', function () {
     sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
   }
 
+  const CORE_SITE = { page: 'https://core.example/page?x=1', domain: 'core.example', ref: 'https://core-ref.example/' };
+
   function run() {
     window.arcobj1 = { page_iab: { images: ['Medical Health'] }, page_iab_codes: { images: ['IAB7'] }, page_iab_newcodes: { images: ['286'] } };
-    const req = { ortb2Fragments: { global: {} } };
+    const req = { ortb2Fragments: { global: { site: { ...CORE_SITE } } } };
     arcspanSubmodule.getBidRequestData(req, () => {});
     window.arcobj1 = undefined;
     return req.ortb2Fragments.global.site;
@@ -218,11 +220,12 @@ describe('arcspanRtdProvider page URL', function () {
     expect(site.ref).to.equal('https://ref.example/');
   });
 
-  it('writes only the origin when transmitPageDetail is denied', function () {
+  it('leaves the page fields already in global FPD alone when transmitPageDetail is denied', function () {
+    const getRefererInfo = sandbox.spy(refererDetection, 'getRefererInfo');
     pbConfig.setConfig({ pageDetail: { reduce: true } });
     const site = run();
-    expect(site.page).to.equal(window.location.origin + '/');
-    expect(site.domain).to.equal(window.location.hostname);
-    expect(site.ref).to.equal('');
+    expect(site).to.include(CORE_SITE);
+    expect(site.name).to.equal('arcspan');
+    expect(getRefererInfo.called).to.be.false;
   });
 });

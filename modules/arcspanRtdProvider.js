@@ -5,6 +5,8 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -60,21 +62,26 @@ function alterBidRequests(reqBidsConfigObj, callback, config, userConsent) {
       p.segment = p.segment.concat({ id: e });
     });
     _content.data = _content.data.concat(p);
-    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
     var _ortb2 = {
       site: {
         name: 'arcspan',
-        domain: getFrameLocationPart(refererInfo, 'hostname'),
         cat: _v1,
         sectioncat: _v1,
         pagecat: _v1,
-        // preserves the previous page value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
-        page: refererInfo.frameLocation,
-        ref: refererInfo.ref || '',
         keywords: _v1s.toString(),
         content: _content,
       },
     };
+    const params = activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME);
+    // When page detail is denied for arcspan, leave the page fields already in global FPD alone:
+    // writing arcspan's reduced copy there would also reduce them for bidders that are allowed page detail.
+    if (isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) {
+      const refererInfo = getRefererInfo(params);
+      _ortb2.site.domain = getFrameLocationPart(refererInfo, 'hostname');
+      // preserves the previous page value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      _ortb2.site.page = refererInfo.frameLocation;
+      _ortb2.site.ref = refererInfo.ref || '';
+    }
     mergeDeep(reqBidsConfigObj.ortb2Fragments.global, _ortb2);
   }
   callback();
