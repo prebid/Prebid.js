@@ -74,6 +74,7 @@ const babelPrecomp = _.memoize(
     const babelConfig = require('./babelConfig.js')(options);
     const key = precompilationKey({distUrlBase, disableFeatures, dev});
     return function precompileBabel() {
+      forgetPrecompiled();
       const sourceRoot = path.resolve('.');
       const relativeSourceRoot = path.relative(helpers.getPrecompiledPath(), sourceRoot);
       // All configurations share one output tree. A -> B -> A must restore every file,
@@ -126,7 +127,9 @@ const babelPrecomp = _.memoize(
  * It lives in the tree, so `gulp clean` removes it along with the tree. `gulp clean-cache` removes
  * it too, so that the next precompile transpiles everything afresh.
  */
-const PRECOMPILED_STATE = helpers.getPrecompiledPath('.precompilation-state');
+function precompiledState() {
+  return helpers.getPrecompiledPath('.precompilation-state');
+}
 
 /**
  * Digest of which files exist in the inputs to `dist/src`, and of the one input whose contents
@@ -167,17 +170,27 @@ function inputsDigest() {
 
 function readPrecompiledState() {
   try {
-    return JSON.parse(fs.readFileSync(PRECOMPILED_STATE, 'utf8'));
+    return JSON.parse(fs.readFileSync(precompiledState(), 'utf8'));
   } catch {
     return null;
   }
 }
 
+/**
+ * Remove the record of a completed precompile, before anything writes to the tree: whatever
+ * writes next may not complete, and a writer of configuration-dependent output other than a full
+ * precompile (`gulp transpile`) leaves a tree the record would misdescribe.
+ */
+function forgetPrecompiled() {
+  fs.rmSync(precompiledState(), {force: true});
+}
+
 // when the precompile in progress started; files changed after that are left for the next one
 let precompileStarted;
-// `inputsDigest` when this process wiped or kept the tree. A file that came or went after that may
-// have left an orphan, so a digest taken later must not be recorded as the tree's.
-let treeInputs;
+// `inputsDigest` when this process wiped or kept the tree, or null once the inputs have differed
+// from it at any precompile since. Each such precompile may have written output for a file that is
+// gone again by the end, so a tree that has seen one is not recorded as matching any digest.
+let treeInputs = null;
 let wiped = false;
 
 /**
@@ -195,7 +208,9 @@ let wiped = false;
  * the ctime.
  *
  * The record is removed before anything is written, whether the tree is kept or not, so that a
- * precompile that fails or is interrupted leaves a tree the next one wipes.
+ * precompile that fails or is interrupted leaves a tree the next one wipes. Later precompiles in
+ * the same process check the inputs again, so that a file added and removed again in a watch
+ * session - whose output stays behind - stops the tree from being recorded.
  *
  * Wiping per *configuration* rather than per process breaks `gulp test`, which precompiles two
  * feature variants back to back: the second wipe empties the tree while `copyVerbatim`,
@@ -212,18 +227,27 @@ let wiped = false;
  */
 function cleanPrecompiled(options = {}) {
   return function wipePrecompiled(done) {
-    precompileStarted = Date.now();
-    if (wiped || gulp.lastRun(babelPrecomp(options)) != null) {
-      fs.rm(PRECOMPILED_STATE, {force: true}, done);
-      return;
-    }
-    wiped = true;
-    treeInputs = inputsDigest();
-    const state = readPrecompiledState();
-    if (state != null && typeof state.started === 'number' && state.inputs === treeInputs) {
-      resumedSince = state.started;
-      activePrecompilationKey = state.key;
-      fs.rm(PRECOMPILED_STATE, {force: true}, done);
+    try {
+      precompileStarted = Date.now();
+      const state = readPrecompiledState();
+      forgetPrecompiled();
+      if (wiped || gulp.lastRun(babelPrecomp(options)) != null) {
+        if (treeInputs !== inputsDigest()) {
+          treeInputs = null;
+        }
+        done();
+        return;
+      }
+      wiped = true;
+      treeInputs = inputsDigest();
+      if (state != null && typeof state.started === 'number' && state.inputs === treeInputs) {
+        resumedSince = state.started;
+        activePrecompilationKey = state.key;
+        done();
+        return;
+      }
+    } catch (e) {
+      done(e);
       return;
     }
     fs.rm(helpers.getPrecompiledPath(), {recursive: true, force: true}, done);
@@ -232,17 +256,22 @@ function cleanPrecompiled(options = {}) {
 
 /**
  * Record that `dist/src` is complete: which configuration it was built for, from which input
- * files (those there were when this process wiped or kept the tree), and as of when. The next process to precompile reads this to decide whether it can keep
- * the tree; see `cleanPrecompiled`. Runs once every step that writes to the tree has succeeded.
+ * files, and as of when. The next process to precompile reads this to decide whether it can keep
+ * the tree; see `cleanPrecompiled`. Runs once every step that writes to the tree has succeeded,
+ * and records nothing if the inputs have changed since this process wiped or kept the tree.
  */
 function recordPrecompiled(options = {}) {
   return function recordPrecompilation(done) {
     try {
-      fs.writeFileSync(PRECOMPILED_STATE, JSON.stringify({
-        key: precompilationKey(options),
-        inputs: treeInputs,
-        started: precompileStarted
-      }));
+      if (treeInputs != null && treeInputs === inputsDigest()) {
+        fs.writeFileSync(precompiledState(), JSON.stringify({
+          key: precompilationKey(options),
+          inputs: treeInputs,
+          started: precompileStarted
+        }));
+      } else {
+        treeInputs = null;
+      }
       done();
     } catch (e) {
       done(e);
@@ -588,5 +617,5 @@ module.exports = {
   copyDeclarations,
   cleanPrecompiled,
   recordPrecompiled,
-  PRECOMPILED_STATE
+  precompiledState
 }

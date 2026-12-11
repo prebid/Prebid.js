@@ -119,6 +119,30 @@ describe('keeping dist/src across processes', function () {
     expect(outputExists()).to.equal(false);
   });
 
+  it('records nothing after a precompile that saw a source that is gone again', async () => {
+    const precompilation = newProcess();
+    await run(precompilation.cleanPrecompiled(options));
+    writeOutput();
+    await run(precompilation.recordPrecompiled(options));
+    // a watch session precompiles a new source, which is then deleted
+    fs.writeFileSync(path.join(sources, 'b.js'), '');
+    await run(precompilation.cleanPrecompiled(options));
+    await run(precompilation.recordPrecompiled(options));
+    fs.rmSync(path.join(sources, 'b.js'));
+    await run(precompilation.cleanPrecompiled(options));
+    await run(precompilation.recordPrecompiled(options));
+    expect(fs.existsSync(path.join(root, '.precompilation-state'))).to.equal(false);
+    await run(newProcess().cleanPrecompiled(options));
+    expect(outputExists()).to.equal(false);
+  });
+
+  it('wipes a tree that babel wrote to outside a precompile', async () => {
+    await completedPrecompile();
+    await run(newProcess().babelPrecomp({ ...options, disableFeatures: ['VIDEO'] }));
+    await run(newProcess().cleanPrecompiled(options));
+    expect(outputExists()).to.equal(false);
+  });
+
   it('transpiles everything when the kept tree was built for another configuration', async () => {
     await completedPrecompile();
     const precompilation = newProcess();

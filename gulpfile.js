@@ -39,7 +39,7 @@ const INTEG_SERVER_PORT = 4444;
 const { spawn } = require('child_process');
 const TerserPlugin = require('terser-webpack-plugin');
 
-const {precompile, PRECOMPILED_STATE} = require('./gulp.precompilation.js');
+const {precompile, precompiledState} = require('./gulp.precompilation.js');
 const {tsConsumer, TS_MIN, TS_CURRENT} = require('./gulp.consumerTypes.js');
 
 // these modules must be explicitly listed in --modules to be included in the build, won't be part of "all" modules
@@ -77,7 +77,7 @@ function clean() {
  * cache key being complete.
  */
 function cleanCache() {
-  return gulp.src(['.cache', PRECOMPILED_STATE], {
+  return gulp.src(['.cache', precompiledState()], {
     read: false,
     allowEmpty: true
   })
