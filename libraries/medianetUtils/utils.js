@@ -1,4 +1,4 @@
-import { _map, deepAccess, isFn, isPlainObject, uniques, getWindowTop } from '../../src/utils.js';
+import { _map, deepAccess, isFn, isPlainObject, uniques } from '../../src/utils.js';
 import { mnetGlobals } from './constants.js';
 import { getViewportSize } from '../viewport/viewport.js';
 
@@ -124,15 +124,6 @@ export const onHidden = (cb, once = true) => {
   // if the document is already hidden
   onHiddenOrPageHide({});
 };
-
-export function getTopWindowReferrer(ref) {
-  try {
-    if (ref) return ref;
-    return getWindowTop().document.referrer;
-  } catch (e) {
-    return document.referrer;
-  }
-}
 
 export function isSampledForLogging() {
   return Math.random() * 100 < parseFloat(mnetGlobals.configuration.loggingPercent);
