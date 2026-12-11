@@ -1,5 +1,8 @@
 import { expect } from 'chai';
-import { getWindowTop } from 'src/utils.js';
+import { getRefererInfo } from 'src/refererDetection.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
+import { config } from 'src/config.js';
 import { spec, acceptPostMessage, getStorageData, setStorageData } from 'modules/trionBidAdapter.js';
 
 import { getGlobal } from '../../../src/prebidGlobal.js';
@@ -47,20 +50,8 @@ const TRION_BID_RESPONSE = {
 };
 
 const getPublisherUrl = function () {
-  var url = null;
-  try {
-    if (getWindowTop() === window) {
-      url = window.location.href;
-    } else {
-      try {
-        url = getWindowTop().location.href;
-      } catch (e) {
-        url = document.referrer;
-      }
-    }
-  } catch (e) {
-  }
-  return url;
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, 'trion'));
+  return refererInfo.page || refererInfo.topmostLocation || '';
 };
 
 describe('Trion adapter tests', function () {
@@ -142,10 +133,30 @@ describe('Trion adapter tests', function () {
       expect(bidUrlParams).to.include('vers=$prebid.version$');
     });
 
-    it('should call buildRequests with the correct optional params', function () {
-      const bidRequests = spec.buildRequests(TRION_BID_REQUEST);
+    it('should take the url from refererInfo.page', function () {
+      const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
+        ...TRION_BIDDER_REQUEST,
+        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' }
+      });
       const bidUrlParams = bidRequests[0].data;
-      expect(bidUrlParams).to.include(getPublisherUrl());
+      expect(bidUrlParams).to.include('url=https://publisher.example/article&');
+    });
+
+    it('should fall back to refererInfo.topmostLocation for the url', function () {
+      const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
+        ...TRION_BIDDER_REQUEST,
+        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top' }
+      });
+      expect(bidRequests[0].data).to.include('url=https://publisher.example/top&');
+    });
+
+    it('should not fall back to the browser location for the url', function () {
+      const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
+        ...TRION_BIDDER_REQUEST,
+        refererInfo: { page: null, topmostLocation: null }
+      });
+      expect(bidRequests[0].data).to.not.include('url=');
+      expect(spec.buildRequests(TRION_BID_REQUEST)[0].data).to.not.include('url=');
     });
 
     // describe('webdriver', function () {
@@ -352,6 +363,18 @@ describe('Trion adapter tests', function () {
       const sectionId = 2;
       const syncString = `?p=${pubId}&s=${sectionId}&u=${pageUrl}`;
       expect(syncs[0]).to.deep.equal({ type: 'iframe', url: USER_SYNC_URL + syncString });
+    });
+
+    it('should take the user sync url from the redacted refererInfo', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const syncs = spec.getUserSyncs({ iframeEnabled: true });
+        const pageUrl = getPublisherUrl();
+        expect(pageUrl).to.equal(window.location.origin + '/');
+        expect(syncs[0].url).to.equal(`${USER_SYNC_URL}?p=1&s=2&u=${pageUrl}`);
+      } finally {
+        config.resetConfig();
+      }
     });
 
     it('should register trion user script with gdpr params', function () {

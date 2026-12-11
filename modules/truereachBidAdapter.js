@@ -118,8 +118,9 @@ function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
     adH = adSizes[0][1];
   }
 
-  const domain = window.location.host;
-  const page = window.location.host + window.location.pathname + location.search + location.hash;
+  const refererInfo = bidderRequest?.refererInfo;
+  const domain = refererInfo?.domain || '';
+  const page = (refererInfo?.page || refererInfo?.topmostLocation || '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
 
   const defaultParams = {
     id: getUniqueIdentifierStr(),

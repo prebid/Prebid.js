@@ -47,7 +47,7 @@ export const spec = {
         t: 'i',
         d: HOST_NAME,
         fpc: params.fpc,
-        _u: window.location.href,
+        _u: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '',
         mediaTypes: Object.assign({}, mediaTypes, bidRequest.mediaTypes)
       };
       if (params.keywords) payload.keywords = params.keywords;

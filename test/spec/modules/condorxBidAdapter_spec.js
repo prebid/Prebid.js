@@ -203,6 +203,26 @@ describe('CondorX Bid Adapter Tests', function () {
       expect(request.data).to.equal('');
     });
 
+    it('should take the legacy url from refererInfo.page', function () {
+      bidderRequest.refererInfo = { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' };
+      const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=https://publisher.example/article&');
+      expect(request.url).to.include('&s=publisher.example&');
+    });
+
+    it('should fall back to refererInfo.topmostLocation for the legacy url', function () {
+      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top' };
+      const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=' + encodeURIComponent('https://publisher.example/top') + '&');
+    });
+
+    it('should not fall back to the browser location for the legacy url', function () {
+      bidderRequest.refererInfo = { page: null, topmostLocation: null };
+      const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=&');
+      expect(request.url).to.not.include(encodeURIComponent(window.location.href));
+    });
+
     it('should return OpenRTB request format when useOpenRTB is true', function () {
       const request = adapterSpec.buildRequests(ortbBidRequests, bidderRequest)[0];
       expect(request.method).to.equal('POST');

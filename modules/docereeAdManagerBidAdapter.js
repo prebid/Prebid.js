@@ -76,13 +76,8 @@ export const spec = {
   },
 };
 
-export function getPageUrl() {
-  let url = '';
-  try {
-    url = window.location.href;
-  } catch (error) {
-  }
-  return url;
+export function getPageUrl(bidderRequest) {
+  return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
 }
 
 const handleConsent = (consentValue) => {
@@ -148,7 +143,7 @@ export function getPayload(bid, userData, bidderRequest) {
     dob: dob || '',
     upref: handleConsent(userconsent) || '',
     mobile: mobile || '',
-    pageurl: getPageUrl() || publisherUrl || ''
+    pageurl: getPageUrl(bidderRequest) || publisherUrl || ''
   };
 
   try {

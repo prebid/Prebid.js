@@ -73,6 +73,24 @@ describe('colombiaBidAdapter', function () {
     it('attaches source and version to endpoint URL as query params', function () {
       expect(request[0].url).to.equal(ENDPOINT);
     });
+
+    it('takes _u from refererInfo.page', function () {
+      const req = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' }
+      });
+      expect(req[0].data[0]._u).to.equal('https://publisher.example/article');
+    });
+
+    it('falls back to refererInfo.topmostLocation for _u', function () {
+      const req = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: 'https://publisher.example/top' } });
+      expect(req[0].data[0]._u).to.equal('https://publisher.example/top');
+    });
+
+    it('does not fall back to the browser location for _u', function () {
+      const req = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null } });
+      expect(req[0].data[0]._u).to.equal('');
+      expect(request[0].data[0]._u).to.equal('');
+    });
   });
 
   describe('interpretResponse', function () {

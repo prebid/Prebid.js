@@ -58,7 +58,7 @@ export const spec = {
         'pub_id': location.host,
         'pl_id': '' + params.placementId,
         'secure': (location.protocol === 'https:') ? 1 : 0,
-        'href': encodeURI(location.href),
+        'href': encodeURI(bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || ''),
         'bid_id': bid.bidId,
         'params': params,
         'sizes': sizes,

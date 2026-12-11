@@ -1,5 +1,5 @@
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
-import { createTrackPixelHtml, inIframe } from '../src/utils.js';
+import { createTrackPixelHtml } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
@@ -65,8 +65,8 @@ function getBidderRequestUrl(bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  const pageUrl = inIframe() && document.referrer ? document.referrer : window.location.href;
-  return encodeURIComponent(pageUrl);
+  const topmostLocation = bidderRequest?.refererInfo?.topmostLocation;
+  return topmostLocation ? encodeURIComponent(topmostLocation) : '';
 }
 
 function getTileImageUrl(tile) {

@@ -6,7 +6,6 @@ import {
   HEADER_AOTTER_VERSION,
   WEB_SESSION_ID_KEY, storage
 } from 'modules/asealBidAdapter.js';
-import { getUnredactedRefererInfo } from 'src/refererDetection.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
@@ -128,7 +127,11 @@ describe('asealBidAdapter', () => {
       ];
 
       const bidderRequest = {
-        refererInfo: getUnredactedRefererInfo(),
+        refererInfo: {
+          page: 'https://publisher.example/article?id=1',
+          topmostLocation: 'https://publisher.example/article?id=1',
+          ref: 'https://search.example/?q=aseal',
+        },
       };
 
       config.setConfig({
@@ -152,11 +155,11 @@ describe('asealBidAdapter', () => {
 
       const payload = {
         meta: {
-          dr: w.document.referrer,
-          drs: w.document.referrer,
-          drt: w.document.referrer,
+          dr: 'https://search.example/?q=aseal',
+          drs: 'https://search.example/?q=aseal',
+          drt: 'https://search.example/?q=aseal',
           dt: w.document.title,
-          dl: w.location.href,
+          dl: 'https://publisher.example/article?id=1',
         },
       };
 
@@ -181,7 +184,22 @@ describe('asealBidAdapter', () => {
       config.setConfig({ pageDetail: { reduce: true } });
       const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {})[0];
       expect(request.data.payload.meta.dt).to.equal('');
-      expect(request.data.payload.meta.dl).to.equal(w.location.href);
+      expect(request.data.payload.meta.dl).to.equal('');
+    });
+
+    it('should take dl from refererInfo.topmostLocation when page is missing', () => {
+      const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {
+        refererInfo: { page: null, topmostLocation: 'https://publisher.example/top', ref: null }
+      })[0];
+      expect(request.data.payload.meta.dl).to.equal('https://publisher.example/top');
+    });
+
+    it('should not fall back to the browser location or referrer when refererInfo fields are null', () => {
+      const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {
+        refererInfo: { page: null, topmostLocation: null, ref: null }
+      })[0];
+      const { dl, dr, drs, drt } = request.data.payload.meta;
+      expect([dl, dr, drs, drt]).to.deep.equal(['', '', '', '']);
     });
   });
 

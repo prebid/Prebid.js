@@ -90,6 +90,27 @@ describe('Bucksense Adapter', function() {
       var request = spec.buildRequests([bid], bidRequestObj);
       expect(request[0].data).to.exist;
     });
+
+    it('takes href from refererInfo.page', function () {
+      bidRequestObj.refererInfo.page = 'https://publisher.example/a b';
+      bidRequestObj.refererInfo.topmostLocation = 'https://publisher.example/top';
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('https://publisher.example/a%20b');
+    });
+
+    it('falls back to refererInfo.topmostLocation for href', function () {
+      bidRequestObj.refererInfo.page = null;
+      bidRequestObj.refererInfo.topmostLocation = 'https://publisher.example/top';
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('https://publisher.example/top');
+    });
+
+    it('does not fall back to the browser location for href', function () {
+      bidRequestObj.refererInfo.page = null;
+      bidRequestObj.refererInfo.topmostLocation = null;
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('');
+    });
   });
 
   describe('interpretResponse', function() {

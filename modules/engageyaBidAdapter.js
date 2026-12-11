@@ -1,5 +1,5 @@
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
-import { createTrackPixelHtml, getWindowTop } from '../src/utils.js';
+import { createTrackPixelHtml } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 
@@ -18,20 +18,8 @@ function getPageUrl(bidRequest, bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  // TODO: does this fallback make sense?
-  const pageUrl = (isInIframe() && document.referrer)
-    ? document.referrer
-    : window.location.href;
-  return encodeURIComponent(pageUrl);
-}
-
-function isInIframe() {
-  try {
-    var isInIframe = (window.self !== getWindowTop());
-  } catch (e) {
-    isInIframe = true;
-  }
-  return isInIframe;
+  const topmostLocation = bidderRequest?.refererInfo?.topmostLocation;
+  return topmostLocation ? encodeURIComponent(topmostLocation) : '';
 }
 
 function getImageSrc(rec) {
