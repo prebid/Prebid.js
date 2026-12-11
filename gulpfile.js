@@ -39,7 +39,7 @@ const INTEG_SERVER_PORT = 4444;
 const { spawn } = require('child_process');
 const TerserPlugin = require('terser-webpack-plugin');
 
-const {precompile} = require('./gulp.precompilation.js');
+const {precompile, PRECOMPILED_STATE} = require('./gulp.precompilation.js');
 const {tsConsumer, TS_MIN, TS_CURRENT} = require('./gulp.consumerTypes.js');
 
 // these modules must be explicitly listed in --modules to be included in the build, won't be part of "all" modules
@@ -70,11 +70,14 @@ function clean() {
  * `babelConfig.js`, a `@babel/*` bump. Those change the output without changing anything the
  * caches can see. See the header of gulp.precompilation.js for what forgetting looks like.
  *
+ * It also removes the record that lets the next precompile keep `dist/src` and rewrite only what
+ * changed, so that the next precompile transpiles every file again.
+ *
  * `build-release` and `prepare-release` run it first, so a published build never depends on the
  * cache key being complete.
  */
 function cleanCache() {
-  return gulp.src(['.cache'], {
+  return gulp.src(['.cache', PRECOMPILED_STATE], {
     read: false,
     allowEmpty: true
   })
@@ -628,9 +631,13 @@ gulp.task('update-browserslist', execaTask('npx update-browserslist-db@latest'))
 // so `**/*` would load test/build-logic/fixtures/**.ts as if they were specs.
 gulp.task('test-build-logic', execaTask('npx mocha \"./test/build-logic/**/*_spec.@(js|mjs)\"'));
 gulp.task('test-only-nobuild', gulp.series(testTaskMaker({coverage: argv.coverage ?? true})));
-// the build logic suite has nothing to do with the spec selected by --file; leave it out so that it
-// neither slows down iterating on that spec nor stops it when one of its own tests fails
-gulp.task('test-only', gulp.series(...(argv.file ? [] : ['test-build-logic']), 'precompile', test));
+// the build logic suite and the type checks have nothing to do with the spec selected by --file;
+// leave them out so that they neither slow down iterating on that spec nor stop it when they fail.
+// Without --file, test-only runs both.
+gulp.task('test-only', gulp.series(
+  ...(argv.file ? [precompile({}, {typeCheck: false})] : ['test-build-logic', 'precompile']),
+  test
+));
 
 // tests whatever variant is in dist/src, which test-all-features-disabled precompiles first
 gulp.task('test-all-features-disabled-nobuild', testTaskMaker({browsers: ['chrome'], watch: false}));
