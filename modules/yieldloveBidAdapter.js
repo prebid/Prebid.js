@@ -53,7 +53,7 @@ export const spec = {
         publisher: {
           id: anyValidBidRequest.params.rid
         },
-        page: window.location.href,
+        page: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation,
         domain: anyValidBidRequest.params.rid
       },
       ext: {

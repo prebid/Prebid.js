@@ -25,6 +25,16 @@ describe('Interactive Offers Prebbid.js Adapter', function() {
     const validBidRequests = [{ bidder: 'interactiveOffers', params: { partnerId: '100', tmax: 300 }, mediaTypes: { banner: { sizes: [[300, 250]] } }, adUnitCode: 'pageAd01', transactionId: '16526f30-3be2-43f6-ab37-f1ab1f2ac25d', sizes: [[300, 250]], bidId: '227faa83f86546', bidderRequestId: '1eb79bc9dd44a', auctionId: '1aad860c-e04b-482b-acac-0da55ed491c8', src: 'client', bidRequestsCount: 1, bidderRequestsCount: 1, bidderWinsCount: 0 }];
     const bidderRequest = { bidderCode: 'interactiveOffers', auctionId: '1aad860c-e04b-482b-acac-0da55ed491c8', bidderRequestId: '1eb79bc9dd44a', bids: [{ bidder: 'interactiveOffers', params: { partnerId: '100', tmax: 300 }, mediaTypes: { banner: { sizes: [[300, 250]] } }, adUnitCode: 'pageAd01', transactionId: '16526f30-3be2-43f6-ab37-f1ab1f2ac25d', sizes: [[300, 250]], bidId: '227faa83f86546', bidderRequestId: '1eb79bc9dd44a', auctionId: '1aad860c-e04b-482b-acac-0da55ed491c8', src: 'client', bidRequestsCount: 1, bidderRequestsCount: 1, bidderWinsCount: 0 }], timeout: 5000, refererInfo: { referer: 'http://www.google.com', reachedTop: true, isAmp: false, numIframes: 0, stack: ['http://www.google.com'], canonicalUrl: null } };
 
+    it('uses only request page detail', function () {
+      const info = { page: 'https://publisher.example/article', domain: 'publisher.example', topmostLocation: 'https://publisher.example/' };
+      const makeSite = refererInfo => JSON.parse(spec.buildRequests(validBidRequests, { ...bidderRequest, refererInfo }).data).site;
+      expect(makeSite(info).page).to.equal(info.page);
+      expect(makeSite(info).domain).to.equal(info.domain);
+      expect(makeSite({ topmostLocation: info.topmostLocation, domain: info.domain }).page).to.equal(info.topmostLocation);
+      expect(makeSite({})).not.to.have.property('page');
+      expect(makeSite({})).not.to.have.property('domain');
+    });
+
     it('returns a Prebid.js request object with a valid json string at the "data" property', function() {
       const request = spec.buildRequests(validBidRequests, bidderRequest);
       expect(request.data).to.have.length.above(0);

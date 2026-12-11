@@ -76,9 +76,8 @@ function parseRequestPrebidjsToOpenRTB(prebidRequest, bidderRequest) {
     payload: {},
     partnerId: null
   };
-  // TODO: these should probably look at refererInfo
-  const pageURL = window.location.href;
-  const domain = window.location.hostname;
+  const pageURL = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation;
+  const domain = bidderRequest?.refererInfo?.domain;
   const openRTBRequest = deepClone(DEFAULT['OpenRTBBidRequest']);
   openRTBRequest.id = bidderRequest.bidderRequestId;
   openRTBRequest.ext = {

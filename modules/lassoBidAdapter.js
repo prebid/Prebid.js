@@ -57,7 +57,7 @@ export const spec = {
 
       const payload = {
         auctionStart: bidderRequest.auctionStart,
-        url: encodeURIComponent(window.location.href),
+        url: encodeURIComponent(bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || ''),
         bidderRequestId: bidRequest.bidderRequestId,
         adUnitCode: bidRequest.adUnitCode,
         auctionId: bidRequest.auctionId,

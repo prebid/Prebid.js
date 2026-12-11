@@ -80,6 +80,13 @@ describe('lassoBidAdapter', function () {
   });
 
   describe('buildRequests with standard flow', function () {
+    it('uses only request page detail', function () {
+      const info = { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/' };
+      expect(spec.buildRequests([bid], { ...bidderRequest, refererInfo: info })[0].data.url).to.equal(encodeURIComponent(info.page));
+      expect(spec.buildRequests([bid], { ...bidderRequest, refererInfo: { topmostLocation: info.topmostLocation } })[0].data.url).to.equal(encodeURIComponent(info.topmostLocation));
+      expect(spec.buildRequests([bid], bidderRequest)[0].data.url).to.equal('');
+    });
+
     let validBidRequests, bidRequest;
     before(() => {
       validBidRequests = spec.buildRequests([bid], bidderRequest);

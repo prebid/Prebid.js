@@ -67,8 +67,8 @@ export const spec = {
           id: 'VRTCAL_FILLED',
           name: 'VRTCAL_FILLED',
           cat: deepAccess(bid, 'ortb2.site.cat', []),
-          domain: decodeURIComponent(window.location.href).replace('https://', '').replace('http://', '').split('/')[0],
-          page: window.location.href
+          domain: bidderRequest?.refererInfo?.domain,
+          page: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation
         },
         device: {
           language: navigator.language,
