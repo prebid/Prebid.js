@@ -2,6 +2,8 @@ import analyticsAdapter, { ExpiringQueue, getUmtSource, storage } from 'modules/
 import { expect } from 'chai';
 import adapterManager from 'src/adapterManager';
 import { EVENTS } from 'src/constants.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const events = require('../../../src/events.js');
 
@@ -272,6 +274,45 @@ describe('', function () {
       expect(ajaxStub.calledTwice).to.be.equal(true);
       const ev = JSON.parse(ajaxStub.secondCall.args[0]).hb_ev;
       expect(ev[0]).to.be.eql({ event: 'bidWon', adapter: 'adapter', tagid: 'container-1', val: 0.015 });
+    });
+  });
+
+  describe('page location from refererInfo', function () {
+    let ajaxStub;
+    beforeEach(function () {
+      ajaxStub = sinon.stub(analyticsAdapter, 'ajaxCall');
+      sinon.stub(events, 'getEvents').returns([]);
+    });
+    afterEach(function () {
+      analyticsAdapter.disableAnalytics();
+      ajaxStub.restore();
+      events.getEvents.restore();
+      config.resetConfig();
+    });
+    function enable() {
+      analyticsAdapter.disableAnalytics();
+      analyticsAdapter.enableAnalytics({ provider: 'adkernelAdn', options: { pubId: 777 } });
+      return analyticsAdapter.context.requestTemplate;
+    }
+    it('reads domain and path from refererInfo.topmostLocation', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        topmostLocation: 'https://top.example/some/path?utm_campaign=c&utm_source=s',
+        frameLocation: 'https://frame.example/f',
+        ref: 'https://ref.example/from'
+      });
+      let template;
+      try {
+        template = enable();
+      } finally {
+        stub.restore();
+      }
+      expect(template.domain).to.equal('top.example');
+      expect(template.path).to.equal('/some/path');
+    });
+    it('sends only the home page path when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const template = enable();
+      expect(template.path).to.equal('/');
     });
   });
 });

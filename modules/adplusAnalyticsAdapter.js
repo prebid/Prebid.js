@@ -6,6 +6,7 @@ import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const { AUCTION_END, BID_WON } = EVENTS;
 const ANALYTICS_CODE = 'adplus';
@@ -39,9 +40,9 @@ const adplusAnalyticsAdapter = Object.assign(adapter({ SERVER_URL, analyticsType
           }
 
           const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
-          const pageUrl = refererInfo?.page || window.location.href || '';
-          const domain = refererInfo?.domain || window.location.hostname || '';
-          const referrer = refererInfo?.ref || window.document.referrer || '';
+          const pageUrl = refererInfo?.page || refererInfo?.frameLocation || '';
+          const domain = refererInfo?.domain || getFrameLocationPart(refererInfo, 'hostname') || '';
+          const referrer = refererInfo?.ref || '';
 
           const winningBid = bidDataAdapter(BID_WON, bid);
 

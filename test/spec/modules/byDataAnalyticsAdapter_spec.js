@@ -2,6 +2,8 @@ import ascAdapter from 'modules/byDataAnalyticsAdapter';
 import { expect } from 'chai';
 import { EVENTS } from 'src/constants.js';
 import { server } from 'test/mocks/xhr.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const adapterManager = require('src/adapterManager').default;
 const events = require('src/events');
@@ -253,6 +255,39 @@ describe('byData Analytics Adapter ', () => {
           await ascAdapter.getVisitorData(userData);
         }
       }
+    });
+  });
+
+  describe('visitor data page id', function () {
+    // crypto.subtle needs a secure context, which BrowserStack's http://bs-local.com page is not
+    const secureIt = window.isSecureContext ? it : () => {};
+    function decodePayload(token) {
+      const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(atob(part + '='.repeat((4 - part.length % 4) % 4)));
+    }
+    afterEach(function () {
+      config.resetConfig();
+    });
+
+    secureIt('reads pid from the hostname of refererInfo.frameLocation', async function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        frameLocation: 'https://frame.example/path?q=1',
+        topmostLocation: 'https://top.example/page',
+        page: 'https://top.example/page'
+      });
+      let token;
+      try {
+        token = await ascAdapter.getVisitorData({});
+      } finally {
+        stub.restore();
+      }
+      expect(decodePayload(token).pid).to.equal('frame.example');
+    });
+
+    secureIt('still sends the hostname as pid when transmitPageDetail is denied', async function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const token = await ascAdapter.getVisitorData({});
+      expect(decodePayload(token).pid).to.equal(window.location.hostname);
     });
   });
 });

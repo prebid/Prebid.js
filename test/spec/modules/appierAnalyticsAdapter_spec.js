@@ -3,6 +3,8 @@ import {
   ANALYTICS_VERSION, BIDDER_STATUS
 } from 'modules/appierAnalyticsAdapter.js';
 import { expect } from 'chai';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 const events = require('src/events');
 const constants = require('src/constants.js');
 
@@ -260,6 +262,31 @@ describe('Appier Prebid AnalyticsAdapter Testing', function () {
       }
 
       describe('#createCommonMessage', function() {
+        it('reads referrer from refererInfo.frameLocation', function() {
+          const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+            frameLocation: 'https://frame.example/path?q=1',
+            topmostLocation: 'https://top.example/page',
+            page: 'https://top.example/page'
+          });
+          let message;
+          try {
+            message = appierAnalyticsAdapter.createCommonMessage(auctionId);
+          } finally {
+            stub.restore();
+          }
+          expect(message.referrer).to.equal('https://frame.example/path?q=1');
+        });
+
+        it('sends only the origin as referrer when transmitPageDetail is denied', function() {
+          config.setConfig({ pageDetail: { reduce: true } });
+          try {
+            const message = appierAnalyticsAdapter.createCommonMessage(auctionId);
+            expect(message.referrer).to.equal(window.location.origin + '/');
+          } finally {
+            config.resetConfig();
+          }
+        });
+
         it('should correctly serialize some common fields', function() {
           const message = appierAnalyticsAdapter.createCommonMessage(auctionId);
 

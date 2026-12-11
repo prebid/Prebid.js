@@ -4,6 +4,7 @@ import { parseUrl } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
 import { config } from 'src/config.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 const adapterManager = require('src/adapterManager').default;
 const events = require('src/events');
@@ -93,6 +94,43 @@ describe('finteza analytics adapter', function () {
         sinon.assert.calledWith(fntzAnalyticsAdapter.track, sinon.match({
           eventType: EVENTS.BID_REQUESTED
         }));
+      });
+    });
+
+    describe('page url', () => {
+      const bidRequest = {
+        bidderCode: 'Bidder789',
+        auctionId: 'a1',
+        bidderRequestId: 'r1',
+        bids: [{ bidder: 'Bidder789', placementCode: 'c1', bidId: 'b1', bidderRequestId: 'r1', auctionId: 'a1', sizes: [[300, 250]] }],
+      };
+
+      afterEach(() => {
+        config.resetConfig();
+      });
+
+      it('reads ref from refererInfo.frameLocation', function () {
+        const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+          frameLocation: 'https://frame.example/path',
+          topmostLocation: 'https://top.example/page',
+          page: 'https://top.example/page'
+        });
+        try {
+          events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        } finally {
+          stub.restore();
+        }
+        const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+        expect(reqs.length).to.eql(1);
+        expect(decodeURIComponent(parseUrl(reqs[0].url).search.ref)).to.equal('https://frame.example/path');
+      });
+
+      it('sends only the origin as ref when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+        expect(reqs.length).to.eql(1);
+        expect(decodeURIComponent(parseUrl(reqs[0].url).search.ref)).to.equal(window.location.origin + '/');
       });
     });
 

@@ -7,6 +7,7 @@ import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const MODULE_CODE = 'finteza';
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_CODE });
@@ -36,6 +37,11 @@ function getPageInfo() {
   }
 
   return pageInfo;
+}
+
+function getFrameLocation() {
+  // preserves the previous ref value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).frameLocation;
 }
 
 function getUniqId() {
@@ -299,7 +305,7 @@ function replaceBidder(str, bidder) {
 function prepareBidRequestedParams(args) {
   return [{
     event: encodeURIComponent(replaceBidder(fntzAnalyticsAdapter.context.bidRequestTrack, args.bidderCode)),
-    ref: encodeURIComponent(window.location.href),
+    ref: encodeURIComponent(getFrameLocation()),
   }];
 }
 
@@ -362,7 +368,7 @@ function prepareTrackData(evtype, args) {
   return data.map(d => {
     const trackData = Object.assign(d, {
       id: fntzAnalyticsAdapter.context.id,
-      ref: encodeURIComponent(window.location.href),
+      ref: encodeURIComponent(getFrameLocation()),
       title: encodeURIComponent(getDocumentTitle(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE))),
       scr_res: fntzAnalyticsAdapter.context.screenResolution,
       fv_date: fntzAnalyticsAdapter.context.firstVisit,

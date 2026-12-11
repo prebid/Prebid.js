@@ -4,6 +4,8 @@ import { server } from 'test/mocks/xhr.js';
 import * as utils from 'src/utils.js';
 import { expectEvents } from '../../helpers/analytics.js';
 import { EVENTS } from 'src/constants.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const events = require('src/events');
 
@@ -151,6 +153,46 @@ describe('Prebid Manager Analytics Adapter', function () {
 
       expect(pmEvents.pageInfo.domain).to.equal(window.location.hostname);
       expect(pmEvents.pageInfo.referrerDomain).to.equal(utils.parseUrl(document.referrer).hostname);
+    });
+  });
+
+  describe('page info from refererInfo', function () {
+    afterEach(function () {
+      prebidmanagerAnalytics.disableAnalytics();
+      config.resetConfig();
+    });
+    function sendPageInfo() {
+      prebidmanagerAnalytics.enableAnalytics({
+        provider: 'prebidmanager',
+        options: {
+          bundleId: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+        }
+      });
+      events.emit(EVENTS.BID_WON, bidWonEvent);
+      prebidmanagerAnalytics.flush();
+      return JSON.parse(server.requests[server.requests.length - 1].requestBody.substring(2)).pageInfo;
+    }
+    it('reads the domain from refererInfo.frameLocation and the referrer domain from refererInfo.ref', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        frameLocation: 'https://frame.example/path?q=1',
+        topmostLocation: 'https://top.example/page',
+        page: 'https://top.example/page',
+        ref: 'https://ref.example/from'
+      });
+      let pageInfo;
+      try {
+        pageInfo = sendPageInfo();
+      } finally {
+        stub.restore();
+      }
+      expect(pageInfo.domain).to.equal('frame.example');
+      expect(pageInfo.referrerDomain).to.equal('ref.example');
+    });
+    it('sends no referrer domain when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const pageInfo = sendPageInfo();
+      expect(pageInfo.domain).to.equal(window.location.hostname);
+      expect(pageInfo).to.not.have.property('referrerDomain');
     });
   });
 });

@@ -5,6 +5,8 @@ import * as events from '../../../src/events.js';
 import { EVENTS } from '../../../src/constants.js';
 import { generateUUID } from '../../../src/utils.js';
 import { server } from 'test/mocks/xhr.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 describe('growthCode analytics adapter', () => {
   beforeEach(() => {
@@ -64,5 +66,36 @@ describe('growthCode analytics adapter', () => {
     body.events.forEach(e => eventTypes.push(e.eventType));
     assert(eventTypes.length > 0);
     growthCodeAnalyticsAdapter.disableAnalytics();
+  });
+
+  describe('page url and referrer', () => {
+    const auction = { auctionId: 'a1', adUnits: [] };
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    it('reads url from refererInfo.page and referer from refererInfo.ref', () => {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        page: 'https://page.example/p',
+        topmostLocation: 'https://page.example/p',
+        ref: 'https://ref.example/from'
+      });
+      try {
+        events.emit(EVENTS.AUCTION_END, auction);
+      } finally {
+        stub.restore();
+      }
+      const body = JSON.parse(server.requests[0].requestBody);
+      expect(body.url).to.equal('https://page.example/p');
+      expect(body.referer).to.equal('https://ref.example/from');
+    });
+
+    it('sends no referer when transmitPageDetail is denied', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      events.emit(EVENTS.AUCTION_END, auction);
+      const body = JSON.parse(server.requests[0].requestBody);
+      expect(new URL(body.url).pathname).to.equal('/');
+      expect(body.referer).to.equal('');
+    });
   });
 });

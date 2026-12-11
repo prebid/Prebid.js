@@ -5,6 +5,7 @@ import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
 import sinon from 'sinon';
 import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 let events = require('src/events');
 
@@ -291,5 +292,42 @@ describe('AdPlus analytics adapter', function () {
 
     const payload = JSON.parse(server.requests[0].requestBody);
     expect(payload.referrer).to.not.equal(payload.pageUrl);
+  });
+
+  it('falls back to refererInfo.frameLocation instead of window.location', function () {
+    refererDetection.getRefererInfo.restore();
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({
+      page: null,
+      domain: null,
+      ref: null,
+      frameLocation: 'https://frame.example/path'
+    });
+
+    events.emit(EVENTS.AUCTION_END, { auctionId, bidsReceived });
+    events.emit(EVENTS.BID_WON, bidWon1);
+
+    clock.tick(0);
+
+    const payload = JSON.parse(server.requests[0].requestBody);
+    expect(payload.pageUrl).to.equal('https://frame.example/path');
+    expect(payload.domain).to.equal('frame.example');
+    expect(payload.referrer).to.equal('');
+  });
+
+  it('sends only the origin and no referrer when transmitPageDetail is denied', function () {
+    refererDetection.getRefererInfo.restore();
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      events.emit(EVENTS.AUCTION_END, { auctionId, bidsReceived });
+      events.emit(EVENTS.BID_WON, bidWon1);
+      clock.tick(0);
+    } finally {
+      config.resetConfig();
+    }
+
+    const payload = JSON.parse(server.requests[0].requestBody);
+    expect(new URL(payload.pageUrl).pathname).to.equal('/');
+    expect(new URL(payload.pageUrl).search).to.equal('');
+    expect(payload.referrer).to.equal('');
   });
 });
