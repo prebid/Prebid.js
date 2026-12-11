@@ -40,8 +40,9 @@ function getLocation(request) {
     return parseUrl(url);
   }
   // never parse an empty URL: parseUrl would resolve it against the browser's location
-  const domain = request.refererInfo?.domain || '';
-  return { href: '', host: domain, hostname: domain };
+  // refererInfo.domain keeps a non-default port, which belongs in host but not in hostname
+  const host = request.refererInfo?.domain || '';
+  return { href: '', host, hostname: host.replace(/:\d+$/, '') };
 }
 
 function getTimeoutSize(timeoutData) {

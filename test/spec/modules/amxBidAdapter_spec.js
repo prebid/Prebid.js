@@ -309,6 +309,18 @@ describe('AmxBidAdapter', () => {
       expect(data.re).to.equal('http://search-traffic-source.com');
     });
 
+    it('keeps a port from refererInfo.domain in the host but not in the domain or site id', () => {
+      const request = (domain) => spec.buildRequests([sampleBidRequestBase], {
+        ...sampleBidderRequest,
+        refererInfo: { location: null, topmostLocation: null, domain, ref: null },
+      }).data;
+      const withPort = request('publisher.example:8443');
+      const withoutPort = request('publisher.example');
+      expect(withPort.b).to.equal('publisher.example:8443');
+      expect(withPort.do).to.equal('publisher.example');
+      expect(withPort.i).to.equal(withoutPort.i);
+    });
+
     it('sends no domain or page if refererInfo has neither the topmost location nor a domain', () => {
       const { data } = spec.buildRequests([sampleBidRequestBase], {
         ...sampleBidderRequest,
