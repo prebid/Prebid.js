@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import * as utils from 'src/utils.js';
 import { fpdValidator } from 'libraries/fpdUtils/validateFpd.js';
+import { getSchain11 } from 'test/fixtures/schain.js';
 
 describe('validateFpd library', () => {
   const { validateFpd } = fpdValidator(utils);
@@ -37,6 +38,24 @@ describe('validateFpd library', () => {
     };
 
     expect(validateFpd(input)).to.deep.equal(input);
+  });
+
+  it('should accept a SupplyChain 1.1 schain with hp: 0 nodes and complete: 2', () => {
+    const logWarn = sinon.spy();
+    const { validateFpd } = fpdValidator({ ...utils, logWarn });
+    const input = { source: { schain: getSchain11() } };
+
+    expect(validateFpd(input)).to.deep.equal({ source: { schain: getSchain11() } });
+    expect(logWarn.called).to.be.false;
+  });
+
+  it('should still warn about schain nodes that are missing hp', () => {
+    const logWarn = sinon.spy();
+    const { validateFpd } = fpdValidator({ ...utils, logWarn });
+
+    validateFpd({ source: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'a.example', sid: '1' }] } } });
+
+    expect(logWarn.calledWithMatch(/missing required property hp/)).to.be.true;
   });
 
   it('should filter optout-applicable user fields when optout is true', () => {

@@ -66,6 +66,7 @@ import type { DeepPartial } from "./types/objects.d.ts";
 import type { AnyFunction } from "./types/functions.d.ts";
 import type { ORTBRequest } from "./types/ortb/request.d.ts";
 import { mergeBidderOrtb2 } from './fpd/merge.js';
+import { applySchainVersion } from './fpd/schain.js';
 import type {
   AnalyticsConfig,
   AnalyticsProvider,
@@ -114,6 +115,11 @@ export function s2sActivityParams(s2sConfig) {
   return activityParams(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, {
     [ACTIVITY_PARAM_S2S_NAME]: getConfigName(s2sConfig)
   });
+}
+
+function getSchainVersion(bidderCode: BidderCode) {
+  return config.runWithBidder(bidderCode, () => config.getConfig('schainVersion')) ??
+    _bidderRegistry[bidderCode]?.getSpec?.().schainVersion;
 }
 
 export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | typeof RENDERER_TYPES[number] | 'mediaTypes' | 'ortb2Imp'> {
@@ -569,8 +575,8 @@ const adapterManager = {
     const getTid = tidFactory();
 
     const getCacheKey = (bidderCode: BidderCode, s2sActivityParams?): string => {
-      const s2sName = s2sActivityParams != null ? s2sActivityParams[ACTIVITY_PARAM_S2S_NAME] : '';
-      return s2sName ? `${bidderCode}:${s2sName}` : `${bidderCode}:`;
+      if (s2sActivityParams == null) return `${bidderCode}:`;
+      return `${bidderCode}:s2s:${s2sActivityParams[ACTIVITY_PARAM_S2S_NAME] ?? ''}`;
     };
 
     const mergeBidderFpd = (() => {
@@ -586,7 +592,7 @@ const adapterManager = {
           return [fpdCache[cacheKey], redact];
         }
         const [tid, tidSource] = getTid(bidderCode, auctionId, bidderOrtb2[bidderCode]?.source?.tid ?? ortb2.source?.tid);
-        const fpd = Object.freeze(redact.ortb2(mergeDeep(
+        let merged = mergeDeep(
           mergeBidderOrtb2(ortb2, bidderOrtb2[bidderCode]),
           {
             source: {
@@ -594,7 +600,14 @@ const adapterManager = {
               ext: { tidSource }
             }
           }
-        )));
+        );
+        // Prebid Server appends its own node first, so it is left to downgrade schain for the bidders it calls.
+        if (s2sActivityParams == null) {
+          merged = applySchainVersion(merged, getSchainVersion(bidderCode), (removed) => {
+            logWarn(`schain for bidder "${bidderCode}" was converted to SupplyChain 1.0${removed ? ` (${removed} node(s) with hp: 0 removed)` : ''}. Set schainVersion: '1.1' for this bidder if it accepts SupplyChain 1.1.`);
+          });
+        }
+        const fpd = Object.freeze(redact.ortb2(merged));
         fpdCache[cacheKey] = fpd;
         return [fpd, redact];
       };

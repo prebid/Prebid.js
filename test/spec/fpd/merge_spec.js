@@ -1,5 +1,6 @@
 import { mergeBidderOrtb2 } from '../../../src/fpd/merge.js';
 import { config } from '../../../src/config.js';
+import * as utils from '../../../src/utils.js';
 
 describe('mergeBidderOrtb2', () => {
   function schain(asi) {
@@ -25,6 +26,73 @@ describe('mergeBidderOrtb2', () => {
       { source: { ext: { schain: schain('bidder') } } }
     );
     expect(merged.source.ext.schain.nodes.map(n => n.asi)).to.eql(['global', 'bidder']);
+  });
+
+  describe('when appending schain nodes', () => {
+    let sandbox;
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(utils, 'logWarn');
+    });
+    afterEach(() => {
+      sandbox.restore();
+    });
+
+    it('uses ver and complete of the bidder schain', () => {
+      const merged = mergeBidderOrtb2(
+        { source: { ext: { schain: { ...schain('global'), ver: '1.1', complete: 0 } } } },
+        { source: { ext: { schain: { ...schain('bidder'), ver: '1.0', complete: 1 } } } }
+      );
+      expect(merged.source.ext.schain).to.include({ ver: '1.0', complete: 1 });
+    });
+
+    it('warns when the bidder schain sets ver or complete differently from the global one', () => {
+      mergeBidderOrtb2(
+        { source: { ext: { schain: schain('global') } } },
+        { source: { ext: { schain: { ...schain('bidder'), complete: 0 } } } }
+      );
+      sinon.assert.calledOnce(utils.logWarn);
+      sinon.assert.calledWithMatch(utils.logWarn, /sets complete differently.*replaceGlobalSchain/);
+    });
+
+    it('does not warn when the bidder schain sets the same ver and complete', () => {
+      mergeBidderOrtb2(
+        { source: { ext: { schain: schain('global') } } },
+        { source: { ext: { schain: schain('bidder') } } }
+      );
+      sinon.assert.notCalled(utils.logWarn);
+    });
+
+    it('does not warn when the bidder schain only adds nodes', () => {
+      const merged = mergeBidderOrtb2(
+        { source: { ext: { schain: schain('global') } } },
+        { source: { ext: { schain: { nodes: [{ asi: 'bidder', sid: '1', hp: 1 }] } } } }
+      );
+      sinon.assert.notCalled(utils.logWarn);
+      expect(merged.source.ext.schain).to.include({ ver: '1.0', complete: 1 });
+      expect(merged.source.ext.schain.nodes.map(n => n.asi)).to.eql(['global', 'bidder']);
+    });
+
+    it('uses the bidder ver and complete when the global schain has none', () => {
+      const merged = mergeBidderOrtb2(
+        { source: { ext: { schain: { nodes: [{ asi: 'global', sid: '1', hp: 1 }] } } } },
+        { source: { ext: { schain: { ...schain('bidder'), complete: 0 } } } }
+      );
+      expect(merged.source.ext.schain).to.include({ ver: '1.0', complete: 0 });
+    });
+
+    it('uses the bidder schain as is when there is no global one', () => {
+      expect(mergeBidderOrtb2({}, { source: { ext: { schain: schain('bidder') } } })).to.eql({
+        source: { ext: { schain: schain('bidder') } }
+      });
+      sinon.assert.notCalled(utils.logWarn);
+    });
+
+    it('does not modify the global schain', () => {
+      const global = { source: { ext: { schain: schain('global') } } };
+      mergeBidderOrtb2(global, { source: { ext: { schain: { ...schain('bidder'), complete: 0 } } } });
+      expect(global).to.eql({ source: { ext: { schain: schain('global') } } });
+    });
   });
 
   describe('with replaceSchain', () => {
