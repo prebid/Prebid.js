@@ -12,6 +12,9 @@ import { BANNER } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { toOrtb26 } from '../libraries/ortb2.5Translator/translator.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'aivertise';
 // IAB TCF Global Vendor List ID of Aivertise (registered as Dorvan Srl).
@@ -56,11 +59,9 @@ declare module '../src/bidfactory' {
   }
 }
 
-const safeDocument = (): Document | undefined =>
-  typeof document !== 'undefined' ? document : undefined;
-
-const getMetaProperties = (property: string): string[] => {
-  const metas = safeDocument()?.querySelectorAll<HTMLMetaElement>(`meta[property="${property}"]`) ?? [];
+// every matching tag in the document, as before; none when transmitPageDetail is denied
+const getMetaProperties = (doc: Document | null, property: string): string[] => {
+  const metas = doc?.querySelectorAll<HTMLMetaElement>(`meta[property="${property}"]`) ?? [];
   return Array.from(metas).map((meta) => meta.content).filter(Boolean);
 };
 
@@ -88,16 +89,17 @@ const isTestMode = (bidderRequest): boolean =>
   hasTestParam(typeof window !== 'undefined' ? window.location?.href : undefined);
 
 // Fill site fields Prebid's first-party-data enrichment doesn't cover, using article meta tags.
-const enrichSite = (site) => {
+const enrichSite = (site, bidderRequest) => {
   if (!site) return;
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
   if (!site.keywords) {
-    const tags = getMetaProperties('article:tag');
+    const tags = getMetaProperties(doc, 'article:tag');
     if (tags.length > 0) {
       site.keywords = tags.join(',');
     }
   }
   if (!site.ext?.data?.section) {
-    const [section] = getMetaProperties('article:section');
+    const [section] = getMetaProperties(doc, 'article:section');
     if (section) {
       deepSetValue(site, 'ext.data.section', section);
     }
@@ -141,7 +143,7 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
   },
   request(buildRequest, imps, bidderRequest, context) {
     const request = buildRequest(imps, bidderRequest, context);
-    enrichSite(request.site);
+    enrichSite(request.site, bidderRequest);
     enrichDevice(request);
     if (isTestMode(bidderRequest)) {
       request.test = 1;

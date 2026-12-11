@@ -112,6 +112,7 @@ function decodeJson(segment: string): unknown {
 
 /** Canonical page URL under the generated v1 URL profile. */
 export function getCanonicalUrl(): string {
+  // eslint-disable-next-line prebid/no-direct-page-detail-read -- TODO(#16444): gated in #16487
   const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   const raw = (link && link.href) ? link.href : window.location.href;
   const parsed = new URL(raw, window.location.href);

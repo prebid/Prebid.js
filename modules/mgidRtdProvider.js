@@ -132,6 +132,7 @@ function getContextUrl() {
 
   let resultUrl = refererInfo.canonicalUrl || refererInfo.topmostLocation;
 
+  // eslint-disable-next-line prebid/no-direct-page-detail-read -- TODO(#16444): gated in #16487
   const metaElements = document.getElementsByTagName('meta');
   for (let i = 0; i < metaElements.length; i++) {
     if (metaElements[i].getAttribute('property') === 'og:url') {

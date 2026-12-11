@@ -6,7 +6,7 @@ import * as utils from 'src/utils.js';
 import * as ajaxLib from 'src/ajax.js';
 import { server } from 'test/mocks/xhr.js';
 import { registerActivityControl } from 'src/activities/rules.js';
-import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from 'src/activities/activities.js';
+import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS, ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 
 const ENDPOINT = 'https://a.aivertise.com/hb/bid';
 const SYNC_URL = 'https://a.aivertise.com/sync';
@@ -293,6 +293,19 @@ describe('Aivertise bid adapter', () => {
         bidderRequest.ortb2.site.ext = { data: { section: 'Sports' } };
         const { site } = spec.buildRequests(bidderRequest.bids, bidderRequest).data;
         expect(site.ext.data.section).to.equal('Sports');
+      });
+
+      it('reads no meta tags when transmitPageDetail is denied', () => {
+        addMeta('article:tag', 'sports');
+        addMeta('article:section', 'Technology');
+        const resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', () => ({ allow: false }));
+        try {
+          const site = siteWithout('keywords');
+          expect(site.keywords).to.be.undefined;
+          expect(site.ext?.data?.section).to.be.undefined;
+        } finally {
+          resetRule();
+        }
       });
     });
 
