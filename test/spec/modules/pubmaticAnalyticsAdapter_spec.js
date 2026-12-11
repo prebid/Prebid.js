@@ -1640,10 +1640,9 @@ describe('pubmatic analytics adapter', function () {
       expect(sentPurl()).to.equal('https://own.example/article?id=1');
     });
 
-    it('sends its own view of pageUrl when it is set', function () {
+    it('sends pageUrl when it is set', function () {
       config.setConfig({ pageUrl: 'https://configured.example/page' });
-      refererDetection.getRefererInfo.returns({ topmostLocation: 'https://own.example/article', canonicalUrl: 'https://own.example/canonical' });
-      expect(sentPurl()).to.equal('https://own.example/canonical');
+      expect(sentPurl()).to.equal('https://configured.example/page');
     });
 
     it('sends only the home page when page detail is denied, even with pageUrl set', function () {

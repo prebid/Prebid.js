@@ -26,7 +26,7 @@ export function shouldLogAPPR(auctionData, adUnitId) {
 // common error logger for medianet analytics and bid adapter
 export function errorLogger(event, data = undefined, analytics = true, loggingEndpoint = POST_ENDPOINT) {
   const { name, cid, value, relatedData, logData, project } = isPlainObject(event) ? { ...event, logData: data } : { name: event, relatedData: data };
-  const refererInfo = (analytics && mnetGlobals.refererInfo) ||
+  const refererInfo = mnetGlobals.refererInfo ||
     getRefererInfo(analytics ? activityParams(MODULE_TYPE_ANALYTICS, 'medianetAnalytics') : activityParams(MODULE_TYPE_BIDDER, MEDIANET));
   const errorData = Object.assign({},
     {

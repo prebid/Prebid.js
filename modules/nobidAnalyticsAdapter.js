@@ -92,8 +92,11 @@ function sendBidWonEvent (event, eventType) {
 function getTopLocation () {
   return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'nobid')).topmostLocation;
 }
+// the page each auction started on, so auctionEnd reports that page even if an SPA has changed route since
+const auctionTopLocations = {};
 function sendAuctionEndEvent (event, eventType) {
-  const topLocation = getTopLocation();
+  const topLocation = auctionTopLocations[event?.auctionId] || getTopLocation();
+  delete auctionTopLocations[event?.auctionId];
   if (event?.bidderRequests?.length > 0 && topLocation) {
     nobidAnalytics.topLocation = topLocation;
   }
@@ -117,6 +120,7 @@ function sendAuctionEndEvent (event, eventType) {
 }
 function auctionInit (event) {
   const topLocation = getTopLocation();
+  if (event?.auctionId != null) auctionTopLocations[event.auctionId] = topLocation;
   if (event?.bidderRequests?.length > 0 && topLocation) {
     nobidAnalytics.topLocation = topLocation;
   }

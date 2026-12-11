@@ -662,6 +662,20 @@ describe('NoBid Prebid Analytic', function () {
       expect(sent.bidderRequests[0].refererInfo).to.deep.equal({ topmostLocation: TOP_LOCATION });
     });
 
+    it('sends the page the auction started on', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ topmostLocation: TOP_LOCATION });
+      try {
+        events.emit(EVENTS.AUCTION_INIT, { auctionId: '14', bidderRequests: [{}] });
+        stub.returns({ topmostLocation: TOP_LOCATION + '/next-route' });
+        events.emit(EVENTS.AUCTION_END, auctionEnd());
+        clock.tick(5000);
+      } finally {
+        stub.restore();
+      }
+      const sent = JSON.parse(server.requests[0].requestBody);
+      expect(sent.bidderRequests[0].refererInfo).to.deep.equal({ topmostLocation: TOP_LOCATION });
+    });
+
     it('sends only the home page when page detail is denied', function () {
       config.setConfig({ pageDetail: { reduce: true } });
       const home = `${new URL(refererDetection.getUnredactedRefererInfo().topmostLocation).origin}/`;
