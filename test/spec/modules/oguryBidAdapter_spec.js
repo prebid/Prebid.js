@@ -1117,16 +1117,20 @@ describe('OguryBidAdapter', () => {
       expect(JSON.parse(requests[0].requestBody).location).to.not.equal('www.publisher.com');
     });
 
-    it('should not fall back to the browser location when refererInfo and ortb2 have no page', function() {
-      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: null });
+    it('should fall back to refererInfo.frameLocation, not the browser, when refererInfo and ortb2 have no page', function() {
+      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo');
       try {
+        getRefererInfoStub.returns({ page: null, topmostLocation: 'https://topmost.example/', frameLocation: 'https://frame.example/ad.html' });
+        spec.onTimeout([{ cpm: 3 }]);
+        getRefererInfoStub.returns({ page: null, frameLocation: null });
         spec.onTimeout([{ cpm: 3 }]);
       } finally {
         getRefererInfoStub.restore();
       }
 
-      expect(requests.length).to.equal(1);
-      expect(JSON.parse(requests[0].requestBody).location).to.equal(null);
+      expect(requests.length).to.equal(2);
+      expect(JSON.parse(requests[0].requestBody).location).to.equal('https://frame.example/ad.html');
+      expect(JSON.parse(requests[1].requestBody).location).to.equal(null);
     });
 
     it('should report the page from refererInfo', function() {

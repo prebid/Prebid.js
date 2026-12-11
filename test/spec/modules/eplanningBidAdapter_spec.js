@@ -672,12 +672,17 @@ describe('E-Planning Adapter', function () {
       expect(url).to.equal('https://pbjs.e-planning.net/pbjs/1/' + CI + '/1/publisher.example/ROS');
     });
 
-    it('should not fall back to the browser host when refererInfo has no domain', function () {
-      const url = spec.buildRequests(bidRequests, {
+    it('should fall back to the frame host from refererInfo, not the browser, when refererInfo has no domain', function () {
+      let url = spec.buildRequests(bidRequests, {
         ...bidderRequest,
-        refererInfo: { ...bidderRequest.refererInfo, domain: null }
+        refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: 'https://frame.example:8443/ad.html' }
       }).url;
-      expect(url).to.equal('https://pbjs.e-planning.net/pbjs/1/' + CI + '/1//ROS');
+      expect(url).to.equal('https://pbjs.e-planning.net/pbjs/1/' + CI + '/1/frame.example:8443/ROS');
+
+      url = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: null }
+      }).url;
       expect(url).to.not.contain(window.location.host);
     });
 

@@ -46,7 +46,14 @@ const isUsablePageUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test
 const getPageUrl = (bidderRequest) => {
   const page = bidderRequest?.refererInfo?.page;
 
-  return isUsablePageUrl(page) ? page : '';
+  if (isUsablePageUrl(page)) {
+    return page;
+  }
+
+  // the top window's location, as before; an unreached top's topmostLocation may be an intermediate frame
+  const topWindowUrl = bidderRequest?.refererInfo?.reachedTop ? bidderRequest.refererInfo.topmostLocation : '';
+
+  return isUsablePageUrl(topWindowUrl) ? topWindowUrl : '';
 };
 
 const isUsableDimension = (value) => typeof value === 'number' && isFinite(value) && value > 0;

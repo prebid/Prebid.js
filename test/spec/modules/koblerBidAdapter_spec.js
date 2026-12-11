@@ -371,15 +371,15 @@ describe('KoblerAdapter', function () {
       expect(openRtbRequest.test).to.be.equal(0);
     });
 
-    it('should fall back to refererInfo.topmostLocation, not the browser, when refererInfo has no page', function () {
+    it('should fall back to refererInfo.frameLocation, not the browser, when refererInfo has no page', function () {
       const validBidRequests = [createValidBidRequest()];
       const bidderRequest = createBidderRequest();
-      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://topmost.example/article.html' };
+      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' };
 
       let openRtbRequest = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest).data);
-      expect(openRtbRequest.site.page).to.be.equal('https://topmost.example/article.html');
+      expect(openRtbRequest.site.page).to.be.equal('https://frame.example/ad.html');
 
-      bidderRequest.refererInfo = { page: null, topmostLocation: null };
+      bidderRequest.refererInfo = { page: null, frameLocation: null };
       openRtbRequest = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest).data);
       expect(openRtbRequest.site.page).to.not.equal(window.location.href);
       expect(openRtbRequest.site.page == null).to.be.true;
@@ -864,15 +864,16 @@ describe('KoblerAdapter', function () {
     it('Should report the page from refererInfo, not the browser, when it has no page', function () {
       const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({
         page: null,
-        topmostLocation: 'https://topmost.example/article.html'
+        topmostLocation: 'https://topmost.example/article.html',
+        frameLocation: 'https://frame.example/ad.html'
       });
       try {
         spec.onTimeout([{ adUnitCode: 'adunit-code', bidId: 'bid-1', timeout: 100, params: [] }]);
         expect(utils.triggerPixel.firstCall.args[0]).to.contain(
-          'page_url=' + encodeURIComponent('https://topmost.example/article.html')
+          'page_url=' + encodeURIComponent('https://frame.example/ad.html')
         );
 
-        getRefererInfoStub.returns({ page: null, topmostLocation: null });
+        getRefererInfoStub.returns({ page: null, frameLocation: null });
         spec.onTimeout([{ adUnitCode: 'adunit-code', bidId: 'bid-2', timeout: 100, params: [] }]);
         expect(utils.triggerPixel.secondCall.args[0]).to.not.contain(encodeURIComponent(window.location.href));
       } finally {

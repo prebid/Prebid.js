@@ -118,7 +118,8 @@ export const onTimeout = function (timeoutDataArray) {
 };
 
 function getPageUrl(refererInfo) {
-  return refererInfo?.page || refererInfo?.topmostLocation;
+  // preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+  return refererInfo?.page || refererInfo?.frameLocation;
 }
 
 function getPageUrlFromRequest(validBidRequest, bidderRequest) {

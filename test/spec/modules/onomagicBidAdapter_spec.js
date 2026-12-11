@@ -154,10 +154,12 @@ describe('onomagicBidAdapter', function() {
       expect(payload.site.domain).to.equal('publisher.example');
     });
 
-    it('does not fall back to the browser host for site.domain', function () {
-      const request = spec.buildRequests(bidRequests, { refererInfo: { domain: null } });
-      const payload = JSON.parse(request.data);
-      expect(payload.site.domain).to.equal(null);
+    it('falls back to the frame host from refererInfo, not the browser, for site.domain', function () {
+      let request = spec.buildRequests(bidRequests, { refererInfo: { domain: null, frameLocation: 'https://frame.example:8443/ad.html' } });
+      expect(JSON.parse(request.data).site.domain).to.equal('frame.example:8443');
+
+      request = spec.buildRequests(bidRequests, { refererInfo: { domain: null, frameLocation: null } });
+      expect(JSON.parse(request.data).site.domain).to.equal(undefined);
     });
 
     context('when element is fully in view', function() {

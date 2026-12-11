@@ -293,40 +293,29 @@ describe('AmxBidAdapter', () => {
       expect(data.ri.c).to.equal(sampleBidderRequest.refererInfo.canonicalUrl);
     });
 
-    it('if the topmost location is not available, will use refererInfo.domain, not the browser location', () => {
+    it('if the topmost location is not available, will use the frame location from refererInfo, not the browser', () => {
       const { data } = spec.buildRequests([sampleBidRequestBase], {
         ...sampleBidderRequest,
         refererInfo: {
           location: null,
           topmostLocation: null,
-          domain: 'publisher.example',
+          frameLocation: 'https://frame.example:8443/ad.html',
           ref: 'http://search-traffic-source.com',
         },
       });
-      expect(data.do).to.equal('publisher.example');
-      expect(data.b).to.equal('publisher.example');
-      expect(data.u).to.equal('');
+      expect(data.do).to.equal('frame.example');
+      expect(data.b).to.equal('frame.example:8443');
+      expect(data.u).to.equal('https://frame.example:8443/ad.html');
       expect(data.re).to.equal('http://search-traffic-source.com');
     });
 
-    it('keeps a port from refererInfo.domain in the host but not in the domain or site id', () => {
-      const request = (domain) => spec.buildRequests([sampleBidRequestBase], {
-        ...sampleBidderRequest,
-        refererInfo: { location: null, topmostLocation: null, domain, ref: null },
-      }).data;
-      const withPort = request('publisher.example:8443');
-      const withoutPort = request('publisher.example');
-      expect(withPort.b).to.equal('publisher.example:8443');
-      expect(withPort.do).to.equal('publisher.example');
-      expect(withPort.i).to.equal(withoutPort.i);
-    });
-
-    it('sends no domain or page if refererInfo has neither the topmost location nor a domain', () => {
+    it('sends no domain or page if refererInfo has neither the topmost nor the frame location', () => {
       const { data } = spec.buildRequests([sampleBidRequestBase], {
         ...sampleBidderRequest,
         refererInfo: {
           location: null,
           topmostLocation: null,
+          frameLocation: null,
           ref: null,
         },
       });

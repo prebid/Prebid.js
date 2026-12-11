@@ -10,6 +10,7 @@ import { BANNER } from '../src/mediaTypes.js';
 import { getAdMarkup, getBidFloor, getProcessedSizes } from '../libraries/omsUtils/index.js';
 import { getRoundedViewability } from "../libraries/omsUtils/viewability.js";
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const BIDDER_CODE = 'onomagic';
 const URL = 'https://bidder.onomagic.com/hb';
@@ -56,7 +57,7 @@ function buildRequests(bidReqs, bidderRequest) {
       id: getUniqueIdentifierStr(),
       imp: onomagicImps,
       site: {
-        domain: bidderRequest?.refererInfo?.domain,
+        domain: bidderRequest?.refererInfo?.domain || getFrameLocationPart(bidderRequest?.refererInfo, 'host'),
         page: referrer,
         publisher: {
           id: publisherId

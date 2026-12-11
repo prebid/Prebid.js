@@ -300,13 +300,18 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.site.page).to.equal(bidderRequest.refererInfo.page);
       });
 
-      it('does not fall back to the browser host when refererInfo has no domain', function () {
-        const reqs = spec.buildRequests([bidRequest], {
+      it('falls back to the frame host from refererInfo, not the browser, when refererInfo has no domain', function () {
+        let reqs = spec.buildRequests([bidRequest], {
           ...bidderRequest,
-          refererInfo: { ...bidderRequest.refererInfo, domain: null }
+          refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: 'https://frame.example:8443/ad.html' }
         });
-        const requestData = JSON.parse(reqs[0].data);
-        expect(requestData.site.domain).to.equal(null);
+        expect(JSON.parse(reqs[0].data).site.domain).to.equal('frame.example:8443');
+
+        reqs = spec.buildRequests([bidRequest], {
+          ...bidderRequest,
+          refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: null }
+        });
+        expect(JSON.parse(reqs[0].data).site.domain).to.equal(undefined);
       });
 
       it('test a case with site information specified', function () {

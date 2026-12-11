@@ -35,14 +35,10 @@ const POST_TRACKING_ENDPOINT = TRACKING_BASE + 'e';
 const AMUID_KEY = '__amuidpb';
 
 function getLocation(request) {
-  const url = request.refererInfo?.topmostLocation;
-  if (url) {
-    return parseUrl(url);
-  }
+  // frameLocation is the frame's own location, which this used to read from window.location
+  const url = request.refererInfo?.topmostLocation || request.refererInfo?.frameLocation;
   // never parse an empty URL: parseUrl would resolve it against the browser's location
-  // refererInfo.domain keeps a non-default port, which belongs in host but not in hostname
-  const host = request.refererInfo?.domain || '';
-  return { href: '', host, hostname: host.replace(/:\d+$/, '') };
+  return url ? parseUrl(url) : { href: '', host: '', hostname: '' };
 }
 
 function getTimeoutSize(timeoutData) {

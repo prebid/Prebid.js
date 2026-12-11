@@ -97,16 +97,16 @@ describe('rakutenBidAdapter', function() {
       expect(request.data.tp).to.equal('https://publisher.example/article.html');
     });
 
-    it('falls back to refererInfo.topmostLocation for tp, not the browser', () => {
+    it('falls back to refererInfo.frameLocation for tp, not the browser', () => {
       let request = spec.buildRequests(bidRequests, {
         ...bidderRequest,
-        refererInfo: { stack: [null], topmostLocation: 'https://topmost.example/article.html' }
+        refererInfo: { stack: [null], topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
       })[0];
-      expect(request.data.tp).to.equal('https://topmost.example/article.html');
+      expect(request.data.tp).to.equal('https://frame.example/ad.html');
 
       request = spec.buildRequests(bidRequests, {
         ...bidderRequest,
-        refererInfo: { stack: [], topmostLocation: null }
+        refererInfo: { stack: [], topmostLocation: null, frameLocation: null }
       })[0];
       expect(request.data.tp).to.equal(null);
     });
