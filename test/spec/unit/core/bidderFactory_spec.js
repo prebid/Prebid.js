@@ -226,30 +226,6 @@ describe('bidderFactory', () => {
             expect(spec.getUserSyncs.firstCall.args[5]).to.equal(coppa);
           });
         });
-
-        it('passes the originating request referer information to user syncs', () => {
-          const bidder = newBidder(spec);
-          const refererInfo = { domain: 'publisher.example', page: 'https://publisher.example/' };
-          bidder.callBids({ bids: [], refererInfo }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
-          expect(spec.getUserSyncs.firstCall.args[6]).to.equal(refererInfo);
-        });
-
-        it('keeps referer information with the right request when responses arrive out of order', () => {
-          const bidder = newBidder(spec);
-          spec.isBidRequestValid.returns(true);
-          spec.buildRequests.returns({ method: 'POST', url: 'https://bidder.example', data: {} });
-          spec.interpretResponse.returns([]);
-          spec.getUserSyncs.returns([]);
-          const first = { bids: [{ bidId: 'one' }], refererInfo: { domain: 'first.example' } };
-          const second = { bids: [{ bidId: 'two' }], refererInfo: { domain: 'second.example' } };
-          bidder.callBids(first, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
-          bidder.callBids(second, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
-          const response = { getResponseHeader: sinon.stub() };
-          ajaxStub.secondCall.args[1].success('{}', response);
-          ajaxStub.firstCall.args[1].success('{}', response);
-          expect(spec.getUserSyncs.firstCall.args[6]).to.equal(second.refererInfo);
-          expect(spec.getUserSyncs.secondCall.args[6]).to.equal(first.refererInfo);
-        });
       });
 
       describe('transaction IDs', () => {

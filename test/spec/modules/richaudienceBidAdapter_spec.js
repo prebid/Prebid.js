@@ -5,7 +5,7 @@ import {
 } from 'modules/richaudienceBidAdapter.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
-import { auctionManager } from 'src/auctionManager.js';
+import * as refererDetection from 'src/refererDetection.js';
 import sinon from 'sinon';
 
 describe('Richaudience adapter tests', function () {
@@ -1315,12 +1315,10 @@ describe('Richaudience adapter tests', function () {
   describe('onTimeout', function () {
     beforeEach(function () {
       sinon.stub(utils, 'triggerPixel');
-      sinon.stub(auctionManager.index, 'getBidderRequest').returns({ refererInfo: { domain: 'publisher.example:8443' } });
     });
 
     afterEach(function () {
       utils.triggerPixel.restore();
-      auctionManager.index.getBidderRequest.restore();
     });
     it('onTimeout exist as a function', () => {
       expect(spec.onTimeout).to.exist.and.to.be.a('function');
@@ -1328,23 +1326,11 @@ describe('Richaudience adapter tests', function () {
     it('should send timeouts', function () {
       spec.onTimeout(DEFAULT_PARAMS_VIDEO_TIMEOUT);
       expect(utils.triggerPixel.called).to.equal(true);
-      expect(utils.triggerPixel.firstCall.args[0]).to.equal('https://s.richaudience.com/err/?ec=6&ev=3000&pla=ADb1f40rmi&int=PREBID&pltfm=&node=&dm=publisher.example%3A8443');
+      expect(utils.triggerPixel.firstCall.args[0]).to.equal('https://s.richaudience.com/err/?ec=6&ev=3000&pla=ADb1f40rmi&int=PREBID&pltfm=&node=&dm=' + window.location.host);
     });
   });
 
   describe('userSync', function () {
-    function getUserSyncs(...args) {
-      if (args.length < 7) args[6] = { page: 'http://domain.com' };
-      return spec.getUserSyncs(...args);
-    }
-
-    it('uses only the originating request page for image syncs', function () {
-      config.setConfig({ userSync: { filterSettings: { image: { bidders: '*', filter: 'include' } } } });
-      const sync = page => spec.getUserSyncs({ pixelEnabled: true }, [], undefined, undefined, undefined, undefined, { page });
-      expect(sync('https://publisher.example/')[0].url).to.include('referrer=https%3A%2F%2Fpublisher.example%2F');
-      expect(sync(null)).to.deep.equal([]);
-    });
-
     let sandbox;
     beforeEach(function () {
       sandbox = sinon.createSandbox();
@@ -1357,7 +1343,7 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { iframe: { bidders: '*', filter: 'include' } } }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: true
       }, [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
@@ -1367,7 +1353,7 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('iframe');
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
       }, [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
@@ -1375,7 +1361,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
       }, [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
@@ -1383,12 +1369,12 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: true,
       }, [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(1);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
       }, [], { consentString: '', gdprApplies: true });
       expect(syncs).to.have.lengthOf(0);
@@ -1398,7 +1384,7 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { iframe: { bidders: '*', filter: 'exclude' } } }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: true
       }, [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
@@ -1407,7 +1393,7 @@ describe('Richaudience adapter tests', function () {
       );
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
       }, [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
@@ -1415,7 +1401,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
       }, [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
@@ -1423,12 +1409,12 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: true,
       }, [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
       }, [], { consentString: '', gdprApplies: true });
       expect(syncs).to.have.lengthOf(0);
@@ -1439,7 +1425,7 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { image: { bidders: '*', filter: 'include' } } }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1450,7 +1436,7 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('image');
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1461,7 +1447,7 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('image');
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: true
       }, [], {
@@ -1478,7 +1464,7 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { image: { bidders: '*', filter: 'exclude' } } }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1488,7 +1474,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1498,7 +1484,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: true
       }, [], {
@@ -1519,7 +1505,7 @@ describe('Richaudience adapter tests', function () {
         }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1530,7 +1516,7 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('iframe');
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1539,7 +1525,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1548,13 +1534,13 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(1);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [], { consentString: '', gdprApplies: true });
@@ -1571,7 +1557,7 @@ describe('Richaudience adapter tests', function () {
         }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1581,7 +1567,7 @@ describe('Richaudience adapter tests', function () {
       );
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1590,7 +1576,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1599,13 +1585,13 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [], { consentString: '', gdprApplies: true });
@@ -1622,7 +1608,7 @@ describe('Richaudience adapter tests', function () {
         }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1633,7 +1619,7 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('image');
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1642,7 +1628,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1651,13 +1637,13 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(1);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [], { consentString: '', gdprApplies: true });
@@ -1674,7 +1660,7 @@ describe('Richaudience adapter tests', function () {
         }
       });
 
-      var syncs = getUserSyncs({
+      var syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [BID_RESPONSE], {
@@ -1685,7 +1671,7 @@ describe('Richaudience adapter tests', function () {
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('iframe');
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1694,7 +1680,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [BID_RESPONSE], {
@@ -1703,13 +1689,13 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: true,
         pixelEnabled: true
       }, [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(1);
 
-      syncs = getUserSyncs({
+      syncs = spec.getUserSyncs({
         iframeEnabled: false,
         pixelEnabled: false
       }, [], { consentString: '', gdprApplies: true });
@@ -1721,7 +1707,7 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { iframe: { bidders: '*', filter: 'include' } } }
       });
 
-      let syncs = getUserSyncs({ iframeEnabled: true }, [BID_RESPONSE], {
+      let syncs = spec.getUserSyncs({ iframeEnabled: true }, [BID_RESPONSE], {
         gppString: 'DBABL~BVVqAAEABgA.QA',
         applicableSections: [7]
       },
@@ -1733,7 +1719,7 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { image: { bidders: '*', filter: 'include' } } }
       });
 
-      syncs = getUserSyncs({ pixelEnabled: true }, [BID_RESPONSE], {
+      syncs = spec.getUserSyncs({ pixelEnabled: true }, [BID_RESPONSE], {
         gppString: 'DBABL~BVVqAAEABgA.QA',
         applicableSections: [7, 5]
       },
@@ -1743,11 +1729,13 @@ describe('Richaudience adapter tests', function () {
     });
 
     it('Verifies user syncs URL image include with GPP', function () {
+      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'http://domain.com' });
       const gppConsent = {
         gppString: 'DBACMYA~CP5P4cAP5P4cAPoABAESAlEAAAAAAAAAAAAAA2QAQA2ADZABADYAAAAA.QA2QAQA2AAAA.IA2QAQA2AAAA~BP5P4cAP5P4cAPoABABGBACAAAAAAAAAAAAAAAAAAA.YAAAAAAAAAA',
         applicableSections: [0]
       };
-      const result = getUserSyncs({ pixelEnabled: true }, undefined, undefined, undefined, gppConsent);
+      const result = spec.getUserSyncs({ pixelEnabled: true }, undefined, undefined, undefined, gppConsent);
+      refererStub.restore();
       expect(result).to.deep.equal([{
         type: 'image',
         url: `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=http%3A%2F%2Fdomain.com&gpp=DBACMYA~CP5P4cAP5P4cAPoABAESAlEAAAAAAAAAAAAAA2QAQA2ADZABADYAAAAA.QA2QAQA2AAAA.IA2QAQA2AAAA~BP5P4cAP5P4cAPoABABGBACAAAAAAAAAAAAAAAAAAA.YAAAAAAAAAA&gpp_sid=0`
@@ -1759,10 +1747,12 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { image: { bidders: '*', filter: 'include' } } }
       });
 
-      const syncs = getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [BID_RESPONSE], {
+      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: null });
+      const syncs = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [BID_RESPONSE], {
         consentString: '',
         gdprApplies: false
-      }, undefined, undefined, undefined, { page: null });
+      });
+      refererStub.restore();
       expect(syncs).to.have.lengthOf(0);
     });
   });

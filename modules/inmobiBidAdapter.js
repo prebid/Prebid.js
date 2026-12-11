@@ -5,7 +5,9 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { ortb25Translator } from '../libraries/ortb2.5Translator/translator.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
-import { getBidderDomain } from '../libraries/pageInfosUtils/bidderPageInfo.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -329,7 +331,7 @@ function report(type, data, event = data) {
     return;
   }
   const payload = JSON.stringify({
-    domain: getBidderDomain(event),
+    domain: getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE))?.domain,
     eventPayload: data
   });
 

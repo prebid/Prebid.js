@@ -6,7 +6,7 @@ import {
   triggerPixel
 } from '../../src/utils.js';
 import { BANNER, VIDEO, NATIVE } from '../../src/mediaTypes.js';
-import { getPagePath } from '../pageInfosUtils/bidderPageInfo.js';
+import { getPagePath } from '../urlUtils/urlUtils.js';
 
 function isBidResponseValid(bid) {
   if (!bid.requestId || !bid.cpm || !bid.creativeId ||

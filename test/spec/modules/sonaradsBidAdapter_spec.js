@@ -8,7 +8,6 @@ import { server } from 'test/mocks/xhr.js';
 import { hook } from '../../../src/hook.js';
 import { config } from '../../../src/config.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
-import { auctionManager } from 'src/auctionManager.js';
 import 'modules/consentManagementTcf.js';
 import 'modules/consentManagementUsp.js';
 import 'modules/consentManagementGpp.js';
@@ -31,20 +30,6 @@ describe('bridgeuppBidAdapter_spec', function () {
     sandbox = sinon.createSandbox();
     utilsMock = sinon.mock(utils);
     ajaxStub = sandbox.stub(ajax, 'ajax');
-  });
-
-  it('reports events with their originating request domain', function () {
-    sandbox.stub(auctionManager.index, 'getBidderRequest').callsFake(({ requestId }) => ({ refererInfo: { domain: `${requestId}.example` } }));
-    spec.reportEventsEnabled = true;
-    ['onBidWon', 'onSetTargeting', 'onAdRenderSucceeded'].forEach(method => {
-      spec[method]({ requestId: method });
-      expect(JSON.parse(server.requests.at(-1).requestBody).domain).to.equal(`${method}.example`);
-    });
-    spec.onTimeout([{ bidId: 'timeout' }]);
-    expect(JSON.parse(server.requests.at(-1).requestBody).domain).to.equal('timeout.example');
-    spec.onBidderError({ bidderRequest: { refererInfo: { domain: 'error.example' } } });
-    expect(JSON.parse(server.requests.at(-1).requestBody).domain).to.equal('error.example');
-    spec.reportEventsEnabled = false;
   });
 
   describe('isBidRequestValid', function () {
@@ -933,7 +918,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: undefined,
+        domain: location.host,
         prebidVersion: '$prebid.version$',
         eventType: 'onTimeout',
         eventPayload: bid
@@ -980,7 +965,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: undefined,
+        domain: location.host,
         prebidVersion: '$prebid.version$',
         eventType: 'onSetTargeting',
         eventPayload: bid
@@ -1028,7 +1013,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: undefined,
+        domain: location.host,
         prebidVersion: '$prebid.version$',
         eventType: 'onAdRenderSucceeded',
         eventPayload: bid
@@ -1075,7 +1060,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: undefined,
+        domain: location.host,
         prebidVersion: '$prebid.version$',
         eventType: 'onBidderError',
         eventPayload: bid
@@ -1122,7 +1107,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: undefined,
+        domain: location.host,
         prebidVersion: '$prebid.version$',
         eventType: 'onBidWon',
         eventPayload: bid

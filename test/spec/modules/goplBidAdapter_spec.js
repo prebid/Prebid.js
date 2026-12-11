@@ -2,6 +2,7 @@ import { assert, expect } from 'chai';
 import sinon from 'sinon';
 import { spec, storage } from 'modules/goplBidAdapter.js';
 import * as utils from 'src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
 // import 'modules/schain.js';
 
 const BIDDER_CODE = 'gopl';
@@ -1098,14 +1099,11 @@ describe('gopl adapter functionality', function () {
       expect(() => spec.buildRequests([bids[0]], bidRequestSingle)).to.not.throw();
     });
 
-    it('should not throw when the top-level host cannot be read for pixel sync', function () {
-      expect(() => spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {})).to.not.throw();
-    });
-
-    it('uses the originating request domain for pixel syncs', function () {
-      const sync = refererInfo => spec.getUserSyncs({ pixelEnabled: true }, [], {}, undefined, undefined, undefined, refererInfo)[0].url;
-      expect(sync({ domain: 'publisher.example:8443' })).to.include('host=publisher.example%3A8443&');
-      expect(sync({})).to.include('host=&');
+    it('takes the pixel sync host from its own refererInfo, not the top window', function () {
+      const getRefererInfo = sandbox.stub(refererDetection, 'getRefererInfo').returns({ domain: 'publisher.example' });
+      const [sync] = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {});
+      expect(sync.url).to.include('host=publisher.example&');
+      expect(getRefererInfo.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'gopl' });
     });
   });
 

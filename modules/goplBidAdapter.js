@@ -1,3 +1,6 @@
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
@@ -373,7 +376,7 @@ const handleMessage = (event) => {
   window.removeEventListener('message', handleMessage);
 };
 
-const getUserSyncs = (syncOptions, _, gdprConsent = {}, uspConsent, gppConsent, coppa, refererInfo) => {
+const getUserSyncs = (syncOptions, _, gdprConsent = {}) => {
   const { iframeEnabled, pixelEnabled } = syncOptions;
   const { gdprApplies, consentString = '' } = gdprConsent;
   let mySyncs = [];
@@ -387,7 +390,7 @@ const getUserSyncs = (syncOptions, _, gdprConsent = {}, uspConsent, gppConsent, 
   } else if (pixelEnabled) {
     mySyncs.push({
       type: 'image',
-      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${encodeURIComponent(refererInfo?.domain || '')}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
+      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE))?.domain || ''}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
     });
   }
   return mySyncs;

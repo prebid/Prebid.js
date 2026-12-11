@@ -3,7 +3,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { buildUserSyncs, interpretResponse, isBidRequestValid, getBidFloor, consentCheck } from '../libraries/precisoUtils/bidUtilsCommon.js';
-import { getPagePath } from '../libraries/pageInfosUtils/bidderPageInfo.js';
+import { getPagePath } from '../libraries/urlUtils/urlUtils.js';
 
 const BIDDER_CODE = 'logan';
 const GVLID = 1518;

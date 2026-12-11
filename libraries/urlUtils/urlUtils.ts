@@ -11,6 +11,20 @@ export function getFrameLocationPart(refererInfo: { frameLocation?: string | nul
   }
 }
 
+/**
+ * The path of `page` (typically `refererInfo.page` or `refererInfo.topmostLocation`), or undefined if it is not an
+ * absolute http(s) URL. Missing or relative URLs are not resolved against the browser's location.
+ */
+export function getPagePath(page: string | null | undefined): string | undefined {
+  if (!page) return undefined;
+  try {
+    const url = new URL(page);
+    return /^https?:$/.test(url.protocol) ? url.pathname : undefined;
+  } catch (e) {
+    return undefined;
+  }
+}
+
 export function tryAppendQueryString(existingUrl: string, key: string, value: string): string {
   if (value) {
     return `${existingUrl}${key}=${encodeURIComponent(value)}&`;

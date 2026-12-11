@@ -6,7 +6,9 @@ import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getUniqueIdentifierStr, deepSetValue, logInfo } from '../src/utils.js';
 import { fetch } from '../src/ajax.js';
-import { getBidderDomain } from '../libraries/pageInfosUtils/bidderPageInfo.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const dep = {
   fetch
@@ -119,7 +121,7 @@ function report(type, data, bid) {
   return dep.fetch(`${endpointUrl}/go/report/${type}`, {
     body: JSON.stringify({
       ...data,
-      domain: getBidderDomain(bid),
+      domain: getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bid?.bidder || bidderCode))?.domain,
     }),
     method: 'POST',
     contentType: 'text/plain',

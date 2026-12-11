@@ -1,4 +1,4 @@
-import { getFrameLocationPart, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, getPagePath, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
 import assert from 'assert';
 
 describe('tryAppendQueryString', function () {
@@ -40,5 +40,15 @@ describe('getFrameLocationPart', function () {
     assert.equal(getFrameLocationPart({ frameLocation: null }, 'hostname'), undefined);
     assert.equal(getFrameLocationPart({}, 'host'), undefined);
     assert.equal(getFrameLocationPart(undefined, 'host'), undefined);
+  });
+});
+
+describe('getPagePath', function () {
+  it('only extracts paths from absolute HTTP URLs', function () {
+    assert.equal(getPagePath('https://publisher.example/article%2Fone?private=1#section'), '/article%2Fone');
+    assert.equal(getPagePath('https://publisher.example/'), '/');
+    [null, '', '/private', 'not-a-url', 'file:///private'].forEach(page => {
+      assert.equal(getPagePath(page), undefined);
+    });
   });
 });
