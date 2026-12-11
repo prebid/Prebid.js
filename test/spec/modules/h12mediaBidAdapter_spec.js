@@ -297,13 +297,12 @@ describe('H12 Media Adapter', function () {
       const requests = spec.buildRequests([validBid], {
         ...bidderRequest,
         refererInfo: {
-          page: null,
           topmostLocation: 'https://topmost.example/article.html',
-          ref: null
+          frameLocation: 'https://frame.example/ad.html'
         }
       });
 
-      expect(requests[0].data.topLevelUrl).to.equal('https://topmost.example/article.html');
+      expect(requests[0].data.topLevelUrl).to.equal('');
       expect(requests[0].data.refererUrl).to.equal('');
     });
   });

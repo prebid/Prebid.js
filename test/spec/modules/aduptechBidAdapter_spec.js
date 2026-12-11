@@ -83,8 +83,8 @@ describe('AduptechBidAdapter', () => {
         expect(internal.extractPageUrl({ refererInfo: { canonicalUrl: '' } })).to.be.undefined;
       });
 
-      it('falls back to topmostLocation when page is absent', () => {
-        expect(internal.extractPageUrl({ refererInfo: { topmostLocation: 'https://example.com/' } })).to.equal('https://example.com/');
+      it('falls back to frameLocation when page is absent', () => {
+        expect(internal.extractPageUrl({ refererInfo: { topmostLocation: 'https://example.com/', frameLocation: 'https://frame.example/ad.html' } })).to.equal('https://frame.example/ad.html');
       });
 
       it('should use bidderRequest.refererInfo.page', () => {

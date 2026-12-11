@@ -1,6 +1,7 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { cleanObj, isArray, isArrayOfNums, logError, logInfo, } from '../src/utils.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 // #region Constants
 export const BIDDER_CODE = 'adplus';
@@ -71,8 +72,10 @@ function createBidRequest(bid, bidderRequest) {
 
   const refererInfo = bidderRequest?.refererInfo;
 
-  const pageUrl = refererInfo?.page || refererInfo?.topmostLocation || '';
-  const domain = refererInfo?.domain || '';
+  // the frame's own location and hostname, as the previous window.location fallbacks;
+  // you may prefer refererInfo.topmostLocation (the top window) for the page URL here
+  const pageUrl = refererInfo?.page || refererInfo?.frameLocation || '';
+  const domain = refererInfo?.domain || getFrameLocationPart(refererInfo, 'hostname') || '';
   const referrer = refererInfo?.ref || '';
 
   return {

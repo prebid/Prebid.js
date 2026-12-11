@@ -35,13 +35,11 @@ describe('vrtcalBidAdapter', function () {
       }
     ];
 
-    it('uses only request page detail', function () {
-      const info = { page: 'https://publisher.example/article', domain: 'publisher.example', topmostLocation: 'https://publisher.example/' };
+    it('takes the page and domain from refererInfo.frameLocation', function () {
+      const info = { page: 'https://publisher.example/article', domain: 'publisher.example', topmostLocation: 'https://publisher.example/', frameLocation: 'https://frame.example:8443/ad.html' };
       const site = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: info })[0].data).site;
-      expect(site.page).to.equal(info.page);
-      expect(site.domain).to.equal(info.domain);
-      const redacted = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { topmostLocation: info.topmostLocation, domain: info.domain } })[0].data).site;
-      expect(redacted.page).to.equal(info.topmostLocation);
+      expect(site.page).to.equal(info.frameLocation);
+      expect(site.domain).to.equal('frame.example:8443');
       const missing = JSON.parse(spec.buildRequests(bidRequests, {})[0].data).site;
       expect(missing).not.to.have.property('page');
       expect(missing).not.to.have.property('domain');

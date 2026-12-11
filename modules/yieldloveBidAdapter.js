@@ -53,7 +53,8 @@ export const spec = {
         publisher: {
           id: anyValidBidRequest.params.rid
         },
-        page: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation,
+        // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+        page: bidderRequest?.refererInfo?.frameLocation,
         domain: anyValidBidRequest.params.rid
       },
       ext: {

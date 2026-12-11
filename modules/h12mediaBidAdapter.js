@@ -66,8 +66,8 @@ export const spec = {
           gdpr_cs: deepAccess(bidderRequest, 'gdprConsent.consentString', ''),
           usp: !!deepAccess(bidderRequest, 'uspConsent', false),
           usp_cs: deepAccess(bidderRequest, 'uspConsent', ''),
-          topLevelUrl: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '',
-          refererUrl: bidderRequest?.refererInfo?.ref || '',
+          topLevelUrl: deepAccess(bidderRequest, 'refererInfo.page', ''),
+          refererUrl: deepAccess(bidderRequest, 'refererInfo.ref', ''),
           isiframe,
           version: '$prebid.version$',
           visitorInfo: {

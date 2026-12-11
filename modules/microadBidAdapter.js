@@ -56,7 +56,8 @@ export const spec = {
       const bidParams = bid.params;
       const params = {
         spot: bidParams.spot,
-        url: bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation,
+        // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+        url: bidderRequest.refererInfo.page || bidderRequest.refererInfo.frameLocation,
         referrer: bidderRequest.refererInfo.ref,
         bid_id: bid.bidId,
         transaction_id: bid.ortb2Imp?.ext?.tid,

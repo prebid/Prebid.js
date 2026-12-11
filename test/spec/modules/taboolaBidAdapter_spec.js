@@ -1337,8 +1337,8 @@ describe('Taboola Adapter', function () {
         expect(internal.getPageUrl('')).to.be.undefined;
       });
 
-      it('falls back to topmostLocation when page is absent', function () {
-        expect(internal.getPageUrl({ topmostLocation: 'https://example.com/' })).to.equal('https://example.com/');
+      it('falls back to frameLocation when page is absent', function () {
+        expect(internal.getPageUrl({ topmostLocation: 'https://example.com/', frameLocation: 'https://frame.example/ad.html' })).to.equal('https://frame.example/ad.html');
       });
 
       it('should use bidderRequest.refererInfo.page', function () {

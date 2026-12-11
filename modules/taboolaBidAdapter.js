@@ -103,7 +103,8 @@ export const userData = {
 
 export const internal = {
   getPageUrl: (refererInfo = {}) => {
-    return refererInfo?.page || refererInfo?.topmostLocation;
+    // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+    return refererInfo?.page || refererInfo?.frameLocation;
   },
   getReferrer: (refererInfo = {}) => {
     return refererInfo?.ref;

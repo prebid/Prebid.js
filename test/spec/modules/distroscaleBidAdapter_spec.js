@@ -122,13 +122,13 @@ describe('distroscaleBidAdapter', function() {
       expect(request.data.site.domain).to.equal('publisher.example');
     });
 
-    it('falls back to refererInfo.topmostLocation, not the browser', function() {
+    it('falls back to refererInfo.frameLocation, not the browser', function() {
       const request = spec.buildRequests(BID_REQUESTS, {
         ...BIDDER_REQUEST,
-        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html' }
+        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
       });
-      expect(request.data.site.page).to.equal('https://topmost.example/article.html');
-      expect(request.data.site.domain).to.equal('topmost.example');
+      expect(request.data.site.page).to.equal('https://frame.example/ad.html');
+      expect(request.data.site.domain).to.equal('frame.example');
     });
 
     it('sends no page URL or domain when refererInfo has none', function() {

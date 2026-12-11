@@ -44,7 +44,8 @@ export const internal = {
    * @returns {string}
    */
   extractPageUrl: (bidderRequest) => {
-    return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation;
+    // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+    return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation;
   },
 
   /**

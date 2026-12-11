@@ -57,7 +57,8 @@ export const spec = {
 
       const payload = {
         auctionStart: bidderRequest.auctionStart,
-        url: encodeURIComponent(bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || ''),
+        // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+        url: encodeURIComponent(bidderRequest?.refererInfo?.frameLocation || ''),
         bidderRequestId: bidRequest.bidderRequestId,
         adUnitCode: bidRequest.adUnitCode,
         auctionId: bidRequest.auctionId,

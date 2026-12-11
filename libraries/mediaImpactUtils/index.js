@@ -62,7 +62,8 @@ export function buildEndpointUrl(protocol, hostname, pathname, searchParams) {
 
 export function createBuildRequests(protocol, domain, path) {
   return function(validBidRequests, bidderRequest) {
-    const referer = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
+    // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+    const referer = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation || '';
     const { bidRequests, beaconParams } = buildBidRequestsAndParams(validBidRequests, referer);
     const url = buildEndpointUrl(protocol, domain, path, beaconParams);
     return {

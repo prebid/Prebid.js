@@ -131,7 +131,8 @@ export const spec = {
   },
 
   buildRequests: (validBidRequests, bidderRequest) => {
-    var pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation;
+    // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+    var pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation;
 
     // check if dstag is already loaded in ancestry tree
     var dsloaded = 0;

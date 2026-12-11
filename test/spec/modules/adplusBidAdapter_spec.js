@@ -181,18 +181,19 @@ describe('AplusBidAdapter', function () {
       expect(request[0].data.referrer).to.not.equal(request[0].data.pageUrl);
     });
 
-    it('falls back to refererInfo.topmostLocation, not the browser, when page details are missing', function () {
+    it('falls back to refererInfo.frameLocation, not the browser, when page details are missing', function () {
       const request = spec.buildRequests(validRequest, {
         refererInfo: {
           page: null,
           topmostLocation: 'https://topmost.example/article.html',
+          frameLocation: 'https://frame.example:8443/ad.html',
           domain: null,
           ref: null
         }
       });
 
-      expect(request[0].data.pageUrl).to.equal('https://topmost.example/article.html');
-      expect(request[0].data.domain).to.equal('');
+      expect(request[0].data.pageUrl).to.equal('https://frame.example:8443/ad.html');
+      expect(request[0].data.domain).to.equal('frame.example');
       expect(request[0].data.referrer).to.equal('');
     });
 

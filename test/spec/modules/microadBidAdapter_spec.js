@@ -128,11 +128,12 @@ describe('microadBidAdapter', () => {
       ]);
     });
 
-    it('uses topmostLocation if there is no page', () => {
+    it('uses frameLocation if there is no page', () => {
       const bidderRequestWithoutCanonicalUrl = {
         refererInfo: {
           ref: 'https://example.com/from',
-          topmostLocation: 'https://example.com/'
+          topmostLocation: 'https://topmost.example/',
+          frameLocation: 'https://example.com/'
         }
       };
       const requests = spec.buildRequests([bidRequestTemplate], bidderRequestWithoutCanonicalUrl);
