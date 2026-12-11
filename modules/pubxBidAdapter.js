@@ -74,7 +74,7 @@ export const spec = {
     let descContent = pageDoc ? getMeta(pageDoc, { name: 'description' }) : '';
     let descEnc = '';
     const refererInfo = getRefererInfo(pageDetailParams);
-    // the frame's own location, as before (location.href); you may prefer refererInfo.page (the page) here
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
     const pageUrl = (refererInfo.frameLocation || '').replace(/\?.*$/, '');
     const pageEnc = encodeURIComponent(pageUrl);
     const refUrl = (refererInfo.ref || '').replace(/\?.*$/, '');

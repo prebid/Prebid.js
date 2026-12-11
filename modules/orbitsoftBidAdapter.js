@@ -24,8 +24,8 @@ const styleParamsMap = {
   'colors.link': 'c6', // lnkColor
 };
 
-// the frame's own location, in the same shape as a JSON-serialized Location, as before (getWindowLocation());
-// you may prefer refererInfo.page (the page) here
+// the URL of the frame Prebid runs in, in the shape of a JSON-serialized Location;
+// you may prefer refererInfo.page (the page)
 function getPageLocation(refererInfo) {
   try {
     const { href, origin, protocol, host, hostname, port, pathname, search, hash } = new URL(refererInfo?.frameLocation);

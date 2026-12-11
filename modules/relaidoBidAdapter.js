@@ -196,7 +196,7 @@ function getUserSyncs(syncOptions, serverResponses) {
 
 function getPageUrl(bidderCode) {
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE));
-  // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
   return refererInfo.frameLocation || '';
 }
 

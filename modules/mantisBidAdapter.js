@@ -178,7 +178,7 @@ function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE, refererInf
     try {
       const topWindow = getWindowTop();
       params.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode), topWindow);
-      // the top window's location, as before
+      // the top window's URL
       params.url = refererInfo?.topmostLocation;
     } catch (ex) {
     }

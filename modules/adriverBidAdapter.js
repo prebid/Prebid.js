@@ -40,8 +40,8 @@ export const spec = {
   },
 
   buildRequests: function (validBidRequests, bidderRequest) {
-    // the frame's own location, as before (getWindowLocation()); you may prefer refererInfo.page and
-    // refererInfo.domain (the page) here
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page and
+    // refererInfo.page and refererInfo.domain (the page)
     const pageUrl = bidderRequest?.refererInfo?.frameLocation;
     const customID = Math.round(Math.random() * 999999999) + '-' + Math.round(new Date() / 1000) + '-1-46-';
     const siteId = getBidIdParameter('siteid', validBidRequests[0].params) + '';

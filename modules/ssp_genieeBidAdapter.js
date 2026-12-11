@@ -357,7 +357,7 @@ function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
   const refererInfo = request?.refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, request?.bid?.bidder || BIDDER_CODE));
   const loc = encodeURIComponentIncludeSingleQuotation(
-    // as before: this window's location when it is the top, else the top window's referrer
+    // this window's URL when it is the top, else the top window's referrer
     (getWindowTop() === window.self ? refererInfo.frameLocation : refererInfo.ref) || ''
   );
   const beacon = !bid.ib
