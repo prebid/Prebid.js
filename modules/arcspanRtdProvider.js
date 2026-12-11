@@ -78,7 +78,7 @@ function alterBidRequests(reqBidsConfigObj, callback, config, userConsent) {
     if (isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) {
       const refererInfo = getRefererInfo(params);
       _ortb2.site.domain = getFrameLocationPart(refererInfo, 'hostname');
-      // preserves the previous page value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
       _ortb2.site.page = refererInfo.frameLocation;
       _ortb2.site.ref = refererInfo.ref || '';
     }
