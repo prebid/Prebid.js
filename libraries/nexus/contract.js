@@ -4,7 +4,6 @@ export const DEMO_BID_ENDPOINT = DEMO_ORIGIN + BID_PATH;
 export const DEMO_PLACEMENT_ID = 'nexus-demo-direct-300x250';
 export const REVIEW_PLACEMENT_ID = 'nexus-review-300x250';
 export const BID_TTL_SECONDS = 30;
-export const MAX_TIMEOUT_MS = 1000;
 export const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(value);
 export const validSize = value => Array.isArray(value) && value.length === 2 &&
     value.every(n => Number.isInteger(n) && n > 0 && n <= 8192);

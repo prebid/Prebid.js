@@ -46,10 +46,10 @@ function readGpp(request, regs, gdpr) {
   return { gpp, gppSid: sections };
 }
 
-export function privacySignals(request, { coppa, gpc, gvlId }) {
+export function privacySignals(request, { coppa, gvlId }) {
   const regs = request.ortb2?.regs || {};
   const dsa = regs.ext?.dsa;
-  if (coppa || gpc || regs.coppa || [true, 1, '1'].some(value => [regs.gpc, regs.ext?.gpc].includes(value)) ||
+  if (coppa || regs.coppa || [true, 1, '1'].some(value => [regs.gpc, regs.ext?.gpc].includes(value)) ||
       request.uspConsent || regs.us_privacy || regs.ext?.us_privacy ||
       dsa?.dsarequired >= 2 || dsa?.datatopub === 2) return;
   const gdpr = explicitGdpr(request, regs);

@@ -12,7 +12,7 @@ describe('Nexus Bid Adapter', function () {
   const reviewEndpoint = 'https://us.mybestcpm.com/prebid/bid';
   const slot = (bidId = 'imp-1') => ({ bidId, params: { placementId }, mediaTypes: { banner: { sizes: [size] } } });
   const publishedSlot = (bidId = 'imp-1') => ({ ...slot(bidId), params: { placementId, endpoint: reviewEndpoint } });
-  const auction = () => ({ refererInfo: { page }, gdprConsent: { gdprApplies: false }, auctionStart: Date.now(), timeout: 800 });
+  const auction = () => ({ refererInfo: { page, frameLocation: page }, gdprConsent: { gdprApplies: false }, timeout: 800 });
   const winningBid = () => ({ impid: 'imp-1', price: 2, crid: 'review', adm: '<b>${AUCTION_PRICE}</b>', w: 300, h: 250, adomain: ['brand.example'] });
   const call = () => spec.buildRequests([publishedSlot()], auction())[0];
   const body = bid => ({ id: 'imp-1', cur: 'USD', seatbid: [{ bid: [bid] }] });
@@ -53,13 +53,13 @@ describe('Nexus Bid Adapter', function () {
     }
   });
 
-  it('builds one simple POST per impression with the executing origin even when the canonical page differs', function () {
+  it('builds one simple POST per impression using the origin of the configured page', function () {
     const second = publishedSlot('imp-2');
     second.getFloor = query => {
       expect(query).to.deep.equal({ currency: 'USD', mediaType: 'banner', size });
       return { floor: 1.25, currency: 'USD' };
     };
-    const refererInfo = { location: page, page: 'https://canonical.example/article' };
+    const refererInfo = { location: page, page: window.origin + '/canonical', frameLocation: page };
     const [a, b] = spec.buildRequests([publishedSlot(), second], { ...auction(), refererInfo });
     expect(a.method).to.equal('POST');
     expect(new URL(a.url).pathname).to.equal('/prebid/bid');
@@ -70,28 +70,41 @@ describe('Nexus Bid Adapter', function () {
       placementId,
       size,
       floor: 1.25,
-      timeout: b.nexus.timeout,
+      timeout: 800,
       origin: window.origin,
       gdpr: 0
     });
-    expect(b.nexus.timeout).to.be.within(1, 750);
+    expect(b.nexus.timeout).to.equal(800);
     expect(a.nexus.floor).to.equal(0);
   });
 
-  it('checks the publisher page before building a request and keeps the browser origin in the body', function () {
+  it('requires the Prebid publisher page and executing frame to match the browser page origin', function () {
     const differentOrigin = 'https://parent.example/article';
-    const blocked = [undefined, {}, { location: differentOrigin, page }, { location: null, topmostLocation: page, page },
-      { topmostLocation: differentOrigin, page }, { referer: differentOrigin, page }];
+    const blocked = [undefined, {}, { page }, { page: differentOrigin, location: page, frameLocation: page },
+      { page, location: differentOrigin, frameLocation: page }, { page, location: null, frameLocation: page },
+      { page, frameLocation: differentOrigin }, { page, frameLocation: null, stack: [page] },
+      { page: '', topmostLocation: page, frameLocation: page }, { legacy: { referer: page }, frameLocation: page }];
     for (const refererInfo of blocked) {
       expect(spec.buildRequests([publishedSlot()], { ...auction(), refererInfo })).to.deep.equal([]);
     }
-    for (const refererInfo of [{ page }, { referer: page }, { legacy: { referer: page } }]) {
+    for (const refererInfo of [{ page, frameLocation: page }, { topmostLocation: page, frameLocation: page },
+      { page, topmostLocation: differentOrigin, frameLocation: page }, { page, stack: [page, window.origin + '/frame'] }]) {
       const [request] = spec.buildRequests([publishedSlot()], { ...auction(), refererInfo });
       expect(JSON.parse(request.data).origin).to.equal(window.origin);
     }
   });
 
-  it('suppresses unsupported privacy contexts, bids and elapsed auctions', function () {
+  it('forwards Prebid’s timeout even when the auction was queued before dispatch', function () {
+    for (const timeout of [800, 2500]) {
+      const [request] = spec.buildRequests([publishedSlot()], { ...auction(), timeout, auctionStart: Date.now() - 3000 });
+      expect(JSON.parse(request.data).timeout).to.equal(timeout);
+    }
+    for (const timeout of [undefined, Number.NaN, Infinity, 0, -1]) {
+      expect(spec.buildRequests([publishedSlot()], { ...auction(), timeout })).to.deep.equal([]);
+    }
+  });
+
+  it('suppresses unsupported privacy contexts and bids', function () {
     for (const changes of [{ gdprConsent: undefined }, { gdprConsent: { gdprApplies: true } },
       {
         gdprConsent: {
@@ -101,9 +114,8 @@ describe('Nexus Bid Adapter', function () {
         }
       },
       { ortb2: { regs: { gdpr: 1 } } }, { ortb2: { regs: { coppa: 1 } } },
-      { ortb2: { regs: { ext: { gpc: '1' } } } }, { uspConsent: '1YNN' },
-      { gppConsent: { applicableSections: [7] } }, { ortb2: { regs: { gpp: 'signal' } } },
-      { auctionStart: Date.now() - 1500 }]) {
+      { ortb2: { regs: { ext: { gpc: '1' } } } }, { ortb2: { regs: { gpc: 1 } } }, { uspConsent: '1YNN' },
+      { gppConsent: { applicableSections: [7] } }, { ortb2: { regs: { gpp: 'signal' } } }]) {
       expect(spec.buildRequests([publishedSlot()], { ...auction(), ...changes })).to.deep.equal([]);
     }
     const invalid = { ...publishedSlot(), ortb2Imp: { bidfloor: 1, bidfloorcur: 'EUR' } };
@@ -204,7 +216,7 @@ describe('Nexus Bid Adapter', function () {
     };
     const [result] = bidder.interpretResponse({ body: response }, request);
     expect(result.cpm).to.equal(1);
-    expect(result.ad).to.include('https://bid.example/prebid/render?token=' + 'A'.repeat(24));
+    expect(result.ad).to.equal(offer.adm);
     expect(result.meta).to.deep.equal({ advertiserDomains: [] });
     const unexpectedTest = { ...response, ext: { nexus: { ...response.ext.nexus, test: 1 } } };
     expect(bidder.interpretResponse({ body: unexpectedTest }, request)).to.deep.equal([]);

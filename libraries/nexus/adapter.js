@@ -1,5 +1,5 @@
 import {
-  BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_ORIGIN, DEMO_PLACEMENT_ID, MAX_TIMEOUT_MS, REVIEW_PLACEMENT_ID, httpUrl, sameSize, validId
+  BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_ORIGIN, DEMO_PLACEMENT_ID, REVIEW_PLACEMENT_ID, httpUrl, sameSize, validId
 } from './contract.js';
 import { selectPlacements } from './placement.js';
 import { privacySignals, supplyChain } from './signals.js';
@@ -75,7 +75,7 @@ function platformEndpoint(value, origins) {
 }
 
 export function nexusSpec(endpoint, {
-  getOrigin, coppa, gpc, getGvlId, demoEndpoint, bidderOrigins = [], diagnose = () => {}, requestDiagnostics
+  getOrigin, coppa, getGvlId, demoEndpoint, bidderOrigins = [], diagnose = () => {}, requestDiagnostics
 } = {}) {
   return {
     code: 'nexus',
@@ -88,7 +88,7 @@ export function nexusSpec(endpoint, {
         diagnose('invalid_origin');
         return [];
       }
-      const privacy = privacySignals(request, { coppa: coppa?.(), gpc: gpc?.(), gvlId: getGvlId?.() });
+      const privacy = privacySignals(request, { coppa: coppa?.(), gvlId: getGvlId?.() });
       if (!privacy) {
         diagnose('privacy');
         return [];
@@ -98,9 +98,8 @@ export function nexusSpec(endpoint, {
         diagnose('supply_chain');
         return [];
       }
-      const elapsed = Math.max(0, Date.now() - request.auctionStart);
-      const timeout = Math.min(MAX_TIMEOUT_MS, Math.floor(request.timeout - elapsed - 50));
-      if (!Number.isInteger(timeout)) return [];
+      const timeout = Math.floor(request.timeout);
+      if (!Number.isSafeInteger(timeout)) return [];
       if (timeout <= 0) {
         diagnose('timeout');
         return [];
@@ -140,7 +139,6 @@ export function nexusSpec(endpoint, {
           options: { contentType: 'text/plain', withCredentials: false },
           nexus: {
             id: data.id,
-            endpoint: target,
             placementId,
             size,
             floor,
@@ -189,15 +187,8 @@ export function nexusSpec(endpoint, {
       }
       if (!winner) return [];
       const domains = Array.isArray(winner.adomain) ? winner.adomain.filter(v => typeof v === 'string' && v.trim()) : [];
-      const token = response?.renderToken;
       const meta = { advertiserDomains: domains };
       requestDiagnostics?.rememberPlacement(meta, placement.placementId);
-      let ad = winner.adm.replace(/\$\{AUCTION_PRICE\}/g, String(winner.price));
-      if (!expectsTest && typeof token === 'string' && /^[A-Za-z0-9_-]{24}$/.test(token)) {
-        const pixel = new URL('/prebid/render', nexus.endpoint);
-        pixel.searchParams.set('token', token);
-        ad += '<img src="' + pixel.href + '" width="1" height="1" alt="" crossorigin="anonymous" referrerpolicy="no-referrer" style="display:none">';
-      }
       return [{
         requestId: nexus.id,
         cpm: winner.price,
@@ -208,7 +199,7 @@ export function nexusSpec(endpoint, {
         creativeId: winner.crid,
         ttl: Math.min(winner.exp ?? BID_TTL_SECONDS, BID_TTL_SECONDS),
         mediaType: 'banner',
-        ad,
+        ad: winner.adm.replace(/\$\{AUCTION_PRICE\}/g, String(winner.price)),
         meta
       }];
     }
