@@ -1,3 +1,4 @@
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { logInfo } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
@@ -55,7 +56,7 @@ export const spec = {
       var sizes = bid.sizes;
       delete bid.sizes;
       var sendData = {
-        'pub_id': location.host,
+        'pub_id': getFrameLocationPart(bidderRequest?.refererInfo, 'host'),
         'pl_id': '' + params.placementId,
         'secure': (location.protocol === 'https:') ? 1 : 0,
         'href': encodeURI(location.href),

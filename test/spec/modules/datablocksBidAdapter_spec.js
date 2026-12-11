@@ -463,6 +463,12 @@ describe('DatablocksAdapter', function() {
       expect(request.data.imp).to.be.an('array').that.is.not.empty;
     });
 
+    it('takes site.domain from the frame location in refererInfo', function() {
+      const req = spec.buildRequests([bid, bid2, nativeBid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, frameLocation: 'https://frame.example:8080/ad' } });
+      expect(req.data.site.domain).to.equal('frame.example:8080');
+      expect(spec.buildRequests([bid, bid2, nativeBid], bidderRequest).data.site.domain).to.be.undefined;
+    });
+
     it('Sends the timeout of this auction', function() {
       expect(request.data.site.ext.timeout).to.equal(bidderRequest.timeout);
     });

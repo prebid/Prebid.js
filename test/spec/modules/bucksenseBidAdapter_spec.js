@@ -86,6 +86,13 @@ describe('Bucksense Adapter', function() {
       expect(request[0].method).to.equal('POST');
     });
 
+    it('takes pub_id from the frame location in refererInfo', function () {
+      const data = (req) => (typeof req[0].data === 'string' ? JSON.parse(req[0].data) : req[0].data);
+      const withFrame = { ...bidRequestObj, refererInfo: { ...bidRequestObj.refererInfo, frameLocation: 'https://frame.example:8080/ad' } };
+      expect(data(spec.buildRequests([bid], withFrame)).pub_id).to.equal('frame.example:8080');
+      expect(data(spec.buildRequests([bid], bidRequestObj)).pub_id).to.be.undefined;
+    });
+
     it('bidRequest data', function () {
       var request = spec.buildRequests([bid], bidRequestObj);
       expect(request[0].data).to.exist;
