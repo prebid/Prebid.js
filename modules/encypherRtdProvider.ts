@@ -116,7 +116,7 @@ function decodeJson(segment: string): unknown {
 /** Canonical page URL under the generated v1 URL profile. */
 export function getCanonicalUrl(): string {
   // The canonical link is page detail: null when transmitPageDetail is denied for this module.
-  // You may prefer refererInfo.canonicalUrl (core-detected, top window); this keeps the value read so far.
+  // This is the canonical link of the frame Prebid runs in; you may prefer refererInfo.canonicalUrl (the top window's).
   const link = getPageDocument(activityParams(MODULE_TYPE_RTD, MODULE_NAME))?.querySelector<HTMLLinkElement>('link[rel="canonical"]');
   const raw = (link && link.href) ? link.href : window.location.href;
   const parsed = new URL(raw, window.location.href);
