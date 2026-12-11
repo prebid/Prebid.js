@@ -65,6 +65,14 @@ the supported URLs from that response instead of the fallback. The adapter appen
 available GDPR, US Privacy (USP), and GPP signals to sync URLs. User sync is suppressed
 for COPPA traffic.
 
+## GDPR consent
+
+Configure Prebid's `consentManagementTcf` module: the adapter forwards the consent it
+provides. If Prebid provides none and `ortb2` carries none, the adapter reads the TC
+string from the page's TCF v2 CMP (`__tcfapi`), so that a missing or late setup does not
+drop it. This fallback applies to Advergic requests only and never delays the auction,
+so requests sent before the CMP has answered carry no consent.
+
 Publishers can control whether user sync runs through their Prebid.js `userSync`
 configuration. Publishers should review the use of the `_advid` identifier and ensure
 their privacy notices and consent configuration appropriately describe this behavior

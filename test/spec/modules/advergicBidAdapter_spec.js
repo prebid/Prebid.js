@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { spec } from 'modules/advergicBidAdapter.js';
+import { spec, resetCmpConsent } from 'modules/advergicBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
 import { config } from 'src/config.js';
@@ -374,6 +374,142 @@ describe('Advergic adapter', () => {
       });
     });
 
+    it('should not set the GDPR flag when gdprApplies is unknown', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.gdprConsent = { consentString: 'CONSENT-STRING' };
+
+      const request = buildRequest(BASE_BID, bidderRequest);
+      expect(request.data.regs.ext).to.not.have.property('gdpr');
+      expect(request.data.user.ext.consent).to.equal('CONSENT-STRING');
+    });
+
+    it('should keep the publisher GDPR flag when gdprApplies is unknown', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.ortb2 = { ...bidderRequest.ortb2, regs: { ext: { gdpr: 1 } } };
+      bidderRequest.gdprConsent = { consentString: 'CONSENT-STRING' };
+
+      const request = buildRequest(BASE_BID, bidderRequest);
+      expect(request.data.regs.ext.gdpr).to.equal(1);
+    });
+
+    it('should send gdpr=0 when GDPR does not apply', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.gdprConsent = { gdprApplies: false };
+
+      const request = buildRequest(BASE_BID, bidderRequest);
+      expect(request.data.regs.ext.gdpr).to.equal(0);
+    });
+
+    it('should drop the GDPR "no" that Prebid assumed when the CMP did not answer', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.ortb2 = { ...bidderRequest.ortb2, regs: { ext: { gdpr: 0 } } };
+      bidderRequest.gdprConsent = { gdprApplies: false, vendorData: undefined };
+
+      expect(buildRequest(BASE_BID, bidderRequest).data.regs.ext).to.not.have.property('gdpr');
+
+      const [sync] = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, [], bidderRequest.gdprConsent);
+      expect(new URL(sync.url).searchParams.has('gdpr')).to.equal(false);
+    });
+
+    it('should keep a GDPR "no" that came from the CMP', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.gdprConsent = { gdprApplies: false, vendorData: { gdprApplies: false } };
+
+      expect(buildRequest(BASE_BID, bidderRequest).data.regs.ext.gdpr).to.equal(0);
+    });
+
+    describe('GDPR consent read from the CMP', () => {
+      const answer = (tcData, success = true) => sinon.spy((command, version, callback) => callback(tcData, success));
+      const loaded = { eventStatus: 'tcloaded', gdprApplies: true, tcString: 'CMP-STRING', addtlConsent: '1~vendor' };
+      let originalTcfApi;
+
+      beforeEach(() => {
+        originalTcfApi = window.__tcfapi;
+        delete window.__tcfapi;
+        resetCmpConsent();
+      });
+
+      afterEach(() => {
+        window.__tcfapi = originalTcfApi;
+        if (originalTcfApi === undefined) delete window.__tcfapi;
+        resetCmpConsent();
+      });
+
+      it('should be used when Prebid provides none', () => {
+        window.__tcfapi = answer(loaded);
+
+        const request = buildRequest();
+        expect(request.data.regs.ext.gdpr).to.equal(1);
+        expect(request.data.user.ext.consent).to.equal('CMP-STRING');
+        expect(request.data.user.ext.ConsentedProvidersSettings).to.deep.equal({ consented_providers: '1~vendor' });
+        expect(window.__tcfapi.firstCall.args.slice(0, 2)).to.deep.equal(['addEventListener', 2]);
+      });
+
+      it('should be picked up from a CMP that loads after the first request', () => {
+        expect(buildRequest().data.regs.ext).to.not.have.property('gdpr');
+
+        window.__tcfapi = answer(loaded);
+        expect(buildRequest().data.user.ext.consent).to.equal('CMP-STRING');
+      });
+
+      it('should subscribe once and follow later choices', () => {
+        let listener;
+        window.__tcfapi = sinon.spy((command, version, callback) => { listener = callback; });
+
+        buildRequest();
+        listener({ eventStatus: 'cmpuishown', gdprApplies: true, tcString: 'NOT-FINAL' }, true);
+        expect(buildRequest().data.regs.ext).to.not.have.property('gdpr');
+
+        listener({ ...loaded, eventStatus: 'useractioncomplete', tcString: 'CHOSEN' }, true);
+        expect(buildRequest().data.user.ext.consent).to.equal('CHOSEN');
+        sinon.assert.calledOnce(window.__tcfapi);
+      });
+
+      it('should not set the flag when the CMP does not say whether GDPR applies', () => {
+        window.__tcfapi = answer({ eventStatus: 'tcloaded', tcString: 'CMP-STRING' });
+
+        const request = buildRequest();
+        expect(request.data.regs.ext).to.not.have.property('gdpr');
+        expect(request.data.user.ext.consent).to.equal('CMP-STRING');
+      });
+
+      it('should not replace consent provided by Prebid', () => {
+        window.__tcfapi = answer(loaded);
+        const bidderRequest = clone(BASE_BIDDER_REQUEST);
+        bidderRequest.gdprConsent = { gdprApplies: true, consentString: 'PREBID-STRING' };
+
+        expect(buildRequest(BASE_BID, bidderRequest).data.user.ext.consent).to.equal('PREBID-STRING');
+        sinon.assert.notCalled(window.__tcfapi);
+      });
+
+      it('should not replace consent set by the publisher in ortb2', () => {
+        window.__tcfapi = answer(loaded);
+        const bidderRequest = clone(BASE_BIDDER_REQUEST);
+        bidderRequest.ortb2 = { ...bidderRequest.ortb2, regs: { ext: { gdpr: 0 } } };
+
+        expect(buildRequest(BASE_BID, bidderRequest).data.regs.ext.gdpr).to.equal(0);
+        sinon.assert.notCalled(window.__tcfapi);
+      });
+
+      it('should build the request when the CMP fails', () => {
+        window.__tcfapi = () => { throw new Error('broken CMP'); };
+        expect(buildRequest().data.regs.ext).to.not.have.property('gdpr');
+
+        resetCmpConsent();
+        window.__tcfapi = answer(loaded, false);
+        expect(buildRequest().data.regs.ext).to.not.have.property('gdpr');
+      });
+
+      it('should be appended to sync URLs when Prebid provides none', () => {
+        window.__tcfapi = answer(loaded);
+
+        const [sync] = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, []);
+        const url = new URL(sync.url);
+        expect(url.searchParams.get('gdpr')).to.equal('1');
+        expect(url.searchParams.get('gdpr_consent')).to.equal('CMP-STRING');
+      });
+    });
+
     it('should forward USP consent', () => {
       const bidderRequest = clone(BASE_BIDDER_REQUEST);
       bidderRequest.uspConsent = '1YNN';
@@ -647,6 +783,19 @@ describe('Advergic adapter', () => {
         type: 'image',
         url: 'https://sync.example/pixel'
       }]);
+    });
+
+    it('should omit gdpr from sync URLs when gdprApplies is unknown', () => {
+      const serverResponses = [{ body: { ext: { sync: { image: ['https://sync.example/pixel'] } } } }];
+
+      const syncs = spec.getUserSyncs(
+        { iframeEnabled: false, pixelEnabled: true },
+        serverResponses,
+        { consentString: 'CONSENT' }
+      );
+      const parsedUrl = new URL(syncs[0].url);
+      expect(parsedUrl.searchParams.has('gdpr')).to.equal(false);
+      expect(parsedUrl.searchParams.get('gdpr_consent')).to.equal('CONSENT');
     });
 
     it('should append privacy parameters to server-provided sync URLs', () => {
