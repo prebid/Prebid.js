@@ -7,6 +7,9 @@ import { server } from '../../mocks/xhr.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import 'src/prebid.js';
 import * as refererDetection from 'src/refererDetection.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
+import { MODULE_TYPE_ANALYTICS } from 'src/activities/modules.js';
 
 const events = require('src/events');
 const utils = require('src/utils');
@@ -1624,16 +1627,18 @@ describe('pubmatic analytics adapter', function () {
       pubmaticAnalyticsAdapter.disableAnalytics();
     });
 
-    function sentPurl() {
-      events.emit(AUCTION_INIT, MOCK.AUCTION_INIT);
+    function sentRd(auctionInit = MOCK.AUCTION_INIT) {
+      events.emit(AUCTION_INIT, auctionInit);
       events.emit(BID_REQUESTED, MOCK.BID_REQUESTED);
       events.emit(BID_RESPONSE, MOCK.BID_RESPONSE[0]);
       events.emit(BIDDER_DONE, MOCK.BIDDER_DONE);
       events.emit(AUCTION_END, MOCK.AUCTION_END);
       clock.tick(2000 + 1000);
       const logger = requests.find(request => request.url.startsWith('https://t.pubmatic.com/wl'));
-      return getLoggerJsonFromRequest(logger.requestBody).rd.purl;
+      return getLoggerJsonFromRequest(logger.requestBody).rd;
     }
+
+    const sentPurl = () => sentRd().purl;
 
     it('sends its own topmostLocation, not the one from the bidder requests', function () {
       refererDetection.getRefererInfo.returns({ topmostLocation: 'https://own.example/article?id=1', canonicalUrl: null });
@@ -1643,6 +1648,31 @@ describe('pubmatic analytics adapter', function () {
     it('sends pageUrl when it is set', function () {
       config.setConfig({ pageUrl: 'https://configured.example/page' });
       expect(sentPurl()).to.equal('https://configured.example/page');
+    });
+
+    describe('ortb2', function () {
+      const ORTB2 = { site: { page: 'https://bidder.example/article?id=1', ref: 'https://referrer.example/' } };
+      const auctionInit = () => ({
+        ...MOCK.AUCTION_INIT,
+        bidderRequests: [{ ...MOCK.AUCTION_INIT.bidderRequests[0], ortb2: utils.deepClone(ORTB2) }]
+      });
+
+      it('forwards the first bidder ortb2 unchanged when page detail is allowed', function () {
+        expect(sentRd(auctionInit()).ortb2).to.deep.equal(ORTB2);
+      });
+
+      it('redacts it for this adapter when only pubmatic analytics is denied page detail', function () {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'pubmatic analytics test', (params) => {
+          if (params.componentType === MODULE_TYPE_ANALYTICS && params.componentName === 'pubmatic') return { allow: false };
+        });
+        try {
+          const { ortb2 } = sentRd(auctionInit());
+          expect(ortb2.site.page).to.equal('https://bidder.example/');
+          expect(ortb2.site.ref).to.be.undefined;
+        } finally {
+          unregister();
+        }
+      });
     });
 
     it('sends only the home page when page detail is denied, even with pageUrl set', function () {

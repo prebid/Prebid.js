@@ -1,4 +1,4 @@
-import { isArray, logError, logWarn, pick, isFn } from '../src/utils.js';
+import { deepClone, isArray, logError, logWarn, pick, isFn } from '../src/utils.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { BID_STATUS, STATUS, REJECTION_REASON } from '../src/constants.js';
@@ -11,7 +11,7 @@ import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
-import { getHomePage } from '../src/activities/redactor.js';
+import { getHomePage, redactor } from '../src/activities/redactor.js';
 
 /// /////////// CONSTANTS ///////////////
 const ADAPTER_CODE = 'pubmatic';
@@ -402,7 +402,9 @@ const eventHandlers = {
     cacheEntry.origAdUnits = args.adUnits;
     // this adapter's own view of the page, not the one handed to the first bidder
     cacheEntry.referer = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).topmostLocation;
-    cacheEntry.ortb2 = args.bidderRequests[0].ortb2;
+    // the first bidder's ortb2 is redacted for that bidder; redact a copy for this adapter before sending it
+    const ortb2 = args.bidderRequests[0].ortb2;
+    cacheEntry.ortb2 = ortb2 && redactor(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).ortb2(deepClone(ortb2));
     cache.auctions[args.auctionId] = cacheEntry;
   },
 
