@@ -77,8 +77,8 @@ function parseRequestPrebidjsToOpenRTB(prebidRequest, bidderRequest) {
     payload: {},
     partnerId: null
   };
-  // the frame's own location and hostname, as before (window.location); you may prefer
-  // refererInfo.page and refererInfo.domain (the page) here
+  // the URL and hostname of the frame Prebid runs in; you may prefer
+  // refererInfo.page and refererInfo.domain (the page)
   const pageURL = bidderRequest?.refererInfo?.frameLocation;
   const domain = getFrameLocationPart(bidderRequest?.refererInfo, 'hostname');
   const openRTBRequest = deepClone(DEFAULT['OpenRTBBidRequest']);

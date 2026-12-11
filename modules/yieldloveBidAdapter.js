@@ -53,7 +53,7 @@ export const spec = {
         publisher: {
           id: anyValidBidRequest.params.rid
         },
-        // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
         page: bidderRequest?.refererInfo?.frameLocation,
         domain: anyValidBidRequest.params.rid
       },

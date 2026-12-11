@@ -72,8 +72,8 @@ function createBidRequest(bid, bidderRequest) {
 
   const refererInfo = bidderRequest?.refererInfo;
 
-  // the frame's own location and hostname, as the previous window.location fallbacks;
-  // you may prefer refererInfo.topmostLocation (the top window) for the page URL here
+  // the page URL and domain, else the URL and hostname of the frame Prebid runs in;
+  // you may prefer refererInfo.topmostLocation (the top window) for the page URL
   const pageUrl = refererInfo?.page || refererInfo?.frameLocation || '';
   const domain = refererInfo?.domain || getFrameLocationPart(refererInfo, 'hostname') || '';
   const referrer = refererInfo?.ref || '';

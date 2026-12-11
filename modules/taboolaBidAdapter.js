@@ -103,7 +103,7 @@ export const userData = {
 
 export const internal = {
   getPageUrl: (refererInfo = {}) => {
-    // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
     return refererInfo?.page || refererInfo?.frameLocation;
   },
   getReferrer: (refererInfo = {}) => {

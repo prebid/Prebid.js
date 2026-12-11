@@ -131,7 +131,7 @@ export const spec = {
   },
 
   buildRequests: (validBidRequests, bidderRequest) => {
-    // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
     var pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation;
 
     // check if dstag is already loaded in ancestry tree

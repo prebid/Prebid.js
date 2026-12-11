@@ -68,8 +68,8 @@ export const spec = {
           id: 'VRTCAL_FILLED',
           name: 'VRTCAL_FILLED',
           cat: deepAccess(bid, 'ortb2.site.cat', []),
-          // the frame's own host and location, as before (window.location); you may prefer
-          // refererInfo.domain and refererInfo.page (the page) here
+          // the host and URL of the frame Prebid runs in; you may prefer
+          // refererInfo.domain and refererInfo.page (the page)
           domain: getFrameLocationPart(bidderRequest?.refererInfo, 'host'),
           page: bidderRequest?.refererInfo?.frameLocation
         },

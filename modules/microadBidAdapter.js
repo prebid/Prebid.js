@@ -56,7 +56,7 @@ export const spec = {
       const bidParams = bid.params;
       const params = {
         spot: bidParams.spot,
-        // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+        // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
         url: bidderRequest.refererInfo.page || bidderRequest.refererInfo.frameLocation,
         referrer: bidderRequest.refererInfo.ref,
         bid_id: bid.bidId,
