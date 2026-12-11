@@ -89,7 +89,7 @@ function handleAuctionEnd(args) {
 }
 
 function getPageUrl() {
-  // preserves the previous url value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
   return encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, PROVIDER_NAME)).frameLocation);
 }
 

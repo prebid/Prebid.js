@@ -118,7 +118,7 @@ export const greenbidsAnalyticsAdapter = Object.assign(adapter({ ANALYTICS_SERVE
     return {
       version: ANALYTICS_VERSION,
       auctionId: auctionId,
-      // preserves the previous referrer value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
       referrer: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'greenbids')).frameLocation,
       sampling: analyticsOptions.options.greenbidsSampling,
       prebid: '$prebid.version$',

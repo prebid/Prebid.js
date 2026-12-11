@@ -58,7 +58,7 @@ function mapBidEvent(eventType, args) {
     auctionId,
     creativeId: gamCreativeId,
     position: args.adUnitCode,
-    // preserves the previous url value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
     url: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'concert')).frameLocation,
     cpm,
     width,

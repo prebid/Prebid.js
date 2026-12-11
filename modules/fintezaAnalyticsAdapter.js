@@ -40,7 +40,7 @@ function getPageInfo() {
 }
 
 function getFrameLocation() {
-  // preserves the previous ref value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
   return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).frameLocation;
 }
 

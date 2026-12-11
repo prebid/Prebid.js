@@ -294,7 +294,7 @@ describe('AdPlus analytics adapter', function () {
     expect(payload.referrer).to.not.equal(payload.pageUrl);
   });
 
-  it('falls back to refererInfo.frameLocation instead of window.location', function () {
+  it('falls back to refererInfo.frameLocation for the page URL and domain when refererInfo.page and refererInfo.domain are missing', function () {
     refererDetection.getRefererInfo.restore();
     sandbox.stub(refererDetection, 'getRefererInfo').returns({
       page: null,

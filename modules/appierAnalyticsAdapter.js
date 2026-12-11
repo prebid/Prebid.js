@@ -103,7 +103,7 @@ export const appierAnalyticsAdapter = Object.assign(adapter({ DEFAULT_SERVER, an
       auctionId: auctionId,
       affiliateId: analyticsOptions.affiliateId,
       configId: analyticsOptions.configId,
-      // preserves the previous referrer value; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
       referrer: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'appierAnalytics')).frameLocation,
       sampling: analyticsOptions.options.sampling,
       adSampling: analyticsOptions.options.adSampling,
