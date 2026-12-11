@@ -117,7 +117,8 @@ export const spec = {
 registerBidder(spec);
 
 function getPage(bidderRequest) {
-  return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || window.location.href;
+  // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+  return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || bidderRequest?.refererInfo?.frameLocation;
 }
 
 function getEndpoint() {

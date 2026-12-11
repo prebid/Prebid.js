@@ -43,14 +43,6 @@ const getReferrerInfo = (bidderRequest) => {
 
 const isUsablePageUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
 
-const getTopWindowUrl = () => {
-  try {
-    return utils.canAccessWindowTop() ? utils.getWindowTop().location.href : '';
-  } catch {
-    return '';
-  }
-};
-
 const getPageUrl = (bidderRequest) => {
   const page = bidderRequest?.refererInfo?.page;
 
@@ -58,7 +50,8 @@ const getPageUrl = (bidderRequest) => {
     return page;
   }
 
-  const topWindowUrl = getTopWindowUrl();
+  // the top window's location, as before; an unreached top's topmostLocation may be an intermediate frame
+  const topWindowUrl = bidderRequest?.refererInfo?.reachedTop ? bidderRequest.refererInfo.topmostLocation : '';
 
   return isUsablePageUrl(topWindowUrl) ? topWindowUrl : '';
 };

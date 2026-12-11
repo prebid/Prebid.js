@@ -184,9 +184,11 @@ function onBidWon(bid) {
 
 function onTimeout(timeoutData) {
   // timeout monitoring has to report the page request() sent, so it resolves it the same way
-  const refererPage = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).page;
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
+  const refererPage = refererInfo.page;
   const ortb2Page = deepAccess(timeoutData[0], 'ortb2.site.page');
-  const page = resolveSitePage(ortb2Page, refererPage) || refererPage || window.location.href;
+  // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+  const page = resolveSitePage(ortb2Page, refererPage) || refererPage || refererInfo.frameLocation;
   ajax(`${TIMEOUT_MONITORING_HOST}/bid_timeout`, null, JSON.stringify({ ...timeoutData[0], location: page }), {
     method: 'POST',
     contentType: 'application/json'

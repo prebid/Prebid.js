@@ -50,6 +50,7 @@ describe('Opera Ads Bid Adapter', function () {
       bidderRequestId: '15246a574e859f',
       refererInfo: {
         page: 'http://example.com',
+        domain: 'example.com',
         stack: ['http://example.com']
       },
       gdprConsent: {
@@ -241,7 +242,7 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.device).to.be.an('object');
         expect(requestData.site).to.be.an('object');
         expect(requestData.site.id).to.equal(bidRequest.params.publisherId);
-        expect(requestData.site.domain).to.not.be.empty;
+        expect(requestData.site.domain).to.equal(bidderRequest.refererInfo.domain);
         expect(requestData.site.page).to.equal(bidderRequest.refererInfo.page);
         expect(requestData.at).to.equal(1);
         expect(requestData.bcat).to.be.an('array').that.is.empty;
@@ -295,8 +296,22 @@ describe('Opera Ads Bid Adapter', function () {
         const requestData = getRequest();
         expect(requestData.site).to.be.an('object');
         expect(requestData.site.id).to.equal(bidRequest.params.publisherId);
-        expect(requestData.site.domain).to.not.be.empty;
+        expect(requestData.site.domain).to.equal(bidderRequest.refererInfo.domain);
         expect(requestData.site.page).to.equal(bidderRequest.refererInfo.page);
+      });
+
+      it('falls back to the frame host from refererInfo, not the browser, when refererInfo has no domain', function () {
+        let reqs = spec.buildRequests([bidRequest], {
+          ...bidderRequest,
+          refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: 'https://frame.example:8443/ad.html' }
+        });
+        expect(JSON.parse(reqs[0].data).site.domain).to.equal('frame.example:8443');
+
+        reqs = spec.buildRequests([bidRequest], {
+          ...bidderRequest,
+          refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: null }
+        });
+        expect(JSON.parse(reqs[0].data).site.domain).to.equal(undefined);
       });
 
       it('test a case with site information specified', function () {
@@ -330,7 +345,7 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.app).to.be.an('object');
         expect(requestData.app.id).to.equal(bidRequest.params.publisherId);
         expect(requestData.app.name).to.equal('test-app-1');
-        expect(requestData.app.domain).to.not.be.empty;
+        expect(requestData.app.domain).to.equal(bidderRequest.refererInfo.domain);
       });
 
       it('test a case with both site and app information specified', function () {
@@ -351,7 +366,7 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.site.id).to.equal(bidRequest.params.publisherId);
         expect(requestData.site.name).to.equal('test-site-2');
         expect(requestData.site.page).to.equal('test-page');
-        expect(requestData.site.domain).to.not.be.empty;
+        expect(requestData.site.domain).to.equal(bidderRequest.refererInfo.domain);
       });
     });
 

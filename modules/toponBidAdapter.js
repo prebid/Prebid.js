@@ -2,6 +2,7 @@ import { logWarn, generateUUID } from "../src/utils.js";
 import { registerBidder } from "../src/adapters/bidderFactory.js";
 import { BANNER } from "../src/mediaTypes.js";
 import { ortbConverter } from "../libraries/ortbConverter/converter.js";
+import { getFrameLocationPart } from "../libraries/urlUtils/urlUtils.js";
 
 const PREBID_VERSION = "$prebid.version$";
 const BIDDER_CODE = "topon";
@@ -49,7 +50,8 @@ const converter = ortbConverter({
       imp: imps,
       site: {
         page: ortb2.site?.page || bidderRequest.refererInfo?.page,
-        domain: ortb2.site?.domain || location.hostname,
+        // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+        domain: ortb2.site?.domain || getFrameLocationPart(bidderRequest.refererInfo, 'hostname'),
       },
       device: ortb2.device || {},
       ext: {

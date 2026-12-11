@@ -117,17 +117,17 @@ export const onTimeout = function (timeoutDataArray) {
   }
 };
 
+function getPageUrl(refererInfo) {
+  // preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+  return refererInfo?.page || refererInfo?.frameLocation;
+}
+
 function getPageUrlFromRequest(validBidRequest, bidderRequest) {
-  return (bidderRequest.refererInfo && bidderRequest.refererInfo.page)
-    ? bidderRequest.refererInfo.page
-    : window.location.href;
+  return getPageUrl(bidderRequest.refererInfo);
 }
 
 function getPageUrlFromRefererInfo() {
-  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
-  return (refererInfo && refererInfo.page)
-    ? refererInfo.page
-    : window.location.href;
+  return getPageUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
 }
 
 function getPurposeStatus(purposeData, purposeField, purposeNumber) {
