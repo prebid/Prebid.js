@@ -112,6 +112,30 @@ describe('distroscaleBidAdapter', function() {
       expect(request.data.user).to.exist;
       expect(request.data.user.consent).to.equal(CONSENT_STRING);
     });
+
+    it('takes the page URL and domain from refererInfo', function() {
+      const request = spec.buildRequests(BID_REQUESTS, {
+        ...BIDDER_REQUEST,
+        refererInfo: { page: 'https://publisher.example/article.html' }
+      });
+      expect(request.data.site.page).to.equal('https://publisher.example/article.html');
+      expect(request.data.site.domain).to.equal('publisher.example');
+    });
+
+    it('falls back to refererInfo.topmostLocation, not the browser', function() {
+      const request = spec.buildRequests(BID_REQUESTS, {
+        ...BIDDER_REQUEST,
+        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html' }
+      });
+      expect(request.data.site.page).to.equal('https://topmost.example/article.html');
+      expect(request.data.site.domain).to.equal('topmost.example');
+    });
+
+    it('sends no page URL or domain when refererInfo has none', function() {
+      const request = spec.buildRequests(BID_REQUESTS, { ...BIDDER_REQUEST, refererInfo: {} });
+      expect(request.data.site.page).to.equal(undefined);
+      expect(request.data.site.domain).to.equal(undefined);
+    });
   });
 
   describe('interpretResponse', function() {
