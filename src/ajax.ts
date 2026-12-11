@@ -2,6 +2,7 @@ import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from './activities/activities.js'
 import { activityParams } from './activities/activityParams.js';
 import { isActivityAllowed } from './activities/rules.js';
 import { config } from './config.js';
+import { getReferrerPolicy, isStrictReferrerPolicy } from './activities/pageDetail.js';
 import { buildUrl, logError, logWarn, parseUrl } from './utils.js';
 import type { ModuleType } from "./activities/modules.ts";
 
@@ -51,6 +52,13 @@ export interface AjaxOptions {
    * Fetch keepalive flag.
    */
   keepalive?: boolean
+  /**
+   * Referrer policy for the request. Only policies that never send more than the origin cross-site
+   * ('no-referrer', 'same-origin', 'strict-origin' and 'strict-origin-when-cross-origin') are used; others are ignored,
+   * leaving the page's Referrer-Policy in charge. When `transmitPageDetail` is denied to the caller, core sets
+   * 'strict-origin-when-cross-origin' unless this is one of those.
+   */
+  referrerPolicy?: ReferrerPolicy
 }
 
 /**
@@ -75,6 +83,9 @@ export function toFetchRequest(url, data, options: AjaxOptions = {}) {
   }
   if (options.withCredentials) {
     rqOpts.credentials = 'include';
+  }
+  if (isStrictReferrerPolicy(options.referrerPolicy)) {
+    rqOpts.referrerPolicy = options.referrerPolicy;
   }
   const request = dep.makeRequest(url, rqOpts);
   if (options.keepalive) {
@@ -162,10 +173,20 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
         options = Object.assign({ signal: to.signal }, options);
       }
       const isKeepaliveRequest = resource instanceof Request && resource.keepalive === true;
-      let request = dep.makeRequest(resource, {
+      // when `transmitPageDetail` is denied to a caller, don't let the Referer header carry the page URL.
+      // A `Request`'s own policy is kept only if it is strict (as `ajax` options are): copying the request
+      // below would otherwise drop it.
+      const resourcePolicy = resource instanceof Request && isStrictReferrerPolicy(resource.referrerPolicy) ? resource.referrerPolicy : undefined;
+      const referrerPolicy = getReferrerPolicy(
+        context.getCallers().map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)),
+        options?.referrerPolicy ?? resourcePolicy
+      );
+      // `new Request(request, init)` resets the referrer policy when `init` is not empty, so set it every time
+      const withReferrerPolicy = (init: RequestInit): RequestInit => referrerPolicy ? { ...init, referrerPolicy } : init;
+      let request = dep.makeRequest(resource, withReferrerPolicy({
         ...options,
         keepalive: isKeepaliveRequest
-      });
+      }));
 
       if (
         request.credentials === 'include' && (
@@ -173,9 +194,9 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
           context.getCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, activityParams(moduleType, moduleName)))
         )
       ) {
-        request = dep.makeRequest(request, {
+        request = dep.makeRequest(request, withReferrerPolicy({
           credentials: 'same-origin'
-        });
+        }));
       }
       // Reuse the caller's body only when it is a string. Other bodies are buffered from `request`:
       // serializing e.g. FormData again would generate a new multipart boundary that no longer matches
@@ -213,9 +234,9 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
             logWarn(`Ignoring keepalive: request body exceeds ${KEEPALIVE_MAX_BODY_SIZE} bytes`, request);
             return sendWithoutKeepalive(body);
           } else {
-            request = dep.makeRequest(request, {
+            request = dep.makeRequest(request, withReferrerPolicy({
               keepalive: true
-            });
+            }));
           }
           return dep.fetch(request);
         };
@@ -349,19 +370,58 @@ function ajaxBuilderImpl(context, timeout = 3000, { request, done } = {} as any,
   return ajax;
 }
 
+const CORS_SAFELISTED_CONTENT_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+
+/**
+ * Send `data` to `url` the way `navigator.sendBeacon` does (a POST that outlives the page, with credentials),
+ * through a keepalive `fetch` that sets `referrerPolicy`.
+ * Returns false, without sending, if the body is larger than the keepalive limit or the request cannot be made.
+ */
+function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
+  const size = data instanceof Blob ? data.size : (data?.byteLength ?? bodySize(data));
+  if (size != null && size > KEEPALIVE_MAX_BODY_SIZE) return false;
+  // like sendBeacon, use a CORS request only when the body's content type requires one
+  const contentType = data instanceof Blob ? data.type.split(';')[0].trim().toLowerCase() : '';
+  const mode = contentType && !CORS_SAFELISTED_CONTENT_TYPES.includes(contentType) ? 'cors' : 'no-cors';
+  try {
+    dep.fetch(dep.makeRequest(url, {
+      method: POST,
+      body: data,
+      credentials: 'include',
+      mode,
+      keepalive: true,
+      referrerPolicy
+    })).catch(() => null);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+const beaconContext = callerContext();
+
 /**
  * simple wrapper around sendBeacon such that invocations of navigator.sendBeacon can be centrally maintained.
- * verifies that the navigator and sendBeacon are defined for maximum compatibility
- * @param {string} url The URL that will receive the data. Can be relative or absolute.
- * @param {*} data An ArrayBuffer, a TypedArray, a DataView, a Blob, a string literal or object, a FormData or a URLSearchParams object containing the data to send.
- * @returns {boolean} true if the user agent successfully queued the data for transfer. Otherwise, it returns false.
+ * verifies that the navigator and sendBeacon are defined for maximum compatibility.
+ * When `transmitPageDetail` is denied to the caller (see plugins/callerContext.js), sends through a keepalive
+ * `fetch` that sets a restrictive referrer policy instead, as `navigator.sendBeacon` cannot set one.
+ * @param url The URL that will receive the data. Can be relative or absolute.
+ * @param data An ArrayBuffer, a TypedArray, a DataView, a Blob, a string literal or object, a FormData or a URLSearchParams object containing the data to send.
+ * @returns true if the user agent successfully queued the data for transfer. Otherwise, it returns false.
  */
-export function sendBeacon(url, data) {
+export function sendBeacon(url: string, data?): boolean {
+  const referrerPolicy = getReferrerPolicy(beaconContext.getCallers().map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)));
+  if (referrerPolicy != null) {
+    return fetchBeacon(url, data, referrerPolicy);
+  }
   if (!window.navigator || !window.navigator.sendBeacon) {
     return false;
   }
   return window.navigator.sendBeacon(url, data);
 }
+// this is not intended to be used directly; see plugins/callerContext.js
+// (calls go through the `sendBeacon` binding, so that stubbing it still intercepts them)
+(sendBeacon as any).withCallers = (callers) => beaconContext.attach((url, data) => sendBeacon(url, data), callers);
 
 function requireNames<T extends typeof ajaxBuilder | typeof fetcherFactory>(fn: T) {
   return function (moduleType: ModuleType, moduleName: string, timeout?: number, requestCallbacks?): ReturnType<T> {

@@ -18,6 +18,21 @@ import { compressDataWithGZip, isGzipCompressionSupported } from '../../src/util
 
 var assert = require('assert');
 
+/**
+ * Collect the images created with `new Image()` until `restore()` is called on the returned array.
+ */
+function captureImages() {
+  const OriginalImage = window.Image;
+  const images = [];
+  window.Image = function () {
+    const img = new OriginalImage();
+    images.push(img);
+    return img;
+  };
+  images.restore = () => { window.Image = OriginalImage; };
+  return images;
+}
+
 describe('Utils', function () {
   var obj_string = 's';
   var obj_number = 1;
@@ -666,6 +681,28 @@ describe('Utils', function () {
 
       var output = utils._map(input, callback);
       assert.deepEqual(output, [input, input]);
+    });
+  });
+
+  describe('triggerPixel', () => {
+    let images;
+    beforeEach(() => {
+      images = captureImages();
+    });
+    afterEach(() => {
+      images.restore();
+    });
+
+    it('does not set a referrer policy by default', () => {
+      utils.triggerPixel('about:blank');
+      expect(images.length).to.equal(1);
+      expect(images[0].referrerPolicy).to.eql('');
+      expect(images[0].src).to.eql('about:blank');
+    });
+
+    it('sets the referrer policy it is given', () => {
+      utils.triggerPixel('about:blank', undefined, undefined, 'strict-origin-when-cross-origin');
+      expect(images[0].referrerPolicy).to.eql('strict-origin-when-cross-origin');
     });
   });
 
@@ -1859,6 +1896,28 @@ describe('polite sync helpers', () => {
     const fellBack = imageSpy.called;
     imageSpy.restore();
     expect(fellBack).to.equal(false);
+  });
+
+  it('does not set a referrer policy on the politeTriggerPixel request by default', () => {
+    utils.politeTriggerPixel('http://example.com/pixel');
+    expect(window.fetch.getCall(0).args[0].opts).to.not.have.property('referrerPolicy');
+  });
+
+  it('sets the referrer policy passed to politeTriggerPixel', () => {
+    utils.politeTriggerPixel('http://example.com/pixel', 'include', false, 'strict-origin-when-cross-origin');
+    expect(window.fetch.getCall(0).args[0].opts.referrerPolicy).to.eql('strict-origin-when-cross-origin');
+  });
+
+  it('passes the referrer policy to the image fallback of politeTriggerPixel', () => {
+    window.Request = undefined;
+    const images = captureImages();
+    try {
+      utils.politeTriggerPixel('about:blank', 'include', false, 'no-referrer');
+      expect(images.length).to.equal(1);
+      expect(images[0].referrerPolicy).to.eql('no-referrer');
+    } finally {
+      images.restore();
+    }
   });
 
   it('does not attempt fetch when Request is unavailable', () => {

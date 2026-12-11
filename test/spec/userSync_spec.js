@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { config } from 'src/config.js';
-import { ruleRegistry } from '../../src/activities/rules.js';
-import { ACTIVITY_SYNC_USER } from '../../src/activities/activities.js';
+import { registerActivityControl, ruleRegistry } from '../../src/activities/rules.js';
+import { ACTIVITY_SYNC_USER, ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../src/activities/activities.js';
 import {
   ACTIVITY_PARAM_COMPONENT,
   ACTIVITY_PARAM_SYNC_TYPE,
@@ -236,6 +236,60 @@ describe('user sync', function () {
     userSync.syncUsers();
     expect(insertUserSyncIframeStub.getCall(0).args[0]).to.equal('http://example.com/iframe');
     expect(insertUserSyncIframeStub.getCall(0).args[3]).to.equal(onCleanup);
+  });
+
+  describe('referrer policy', () => {
+    let resetRule;
+    beforeEach(() => {
+      resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (params) => {
+        if (params.component === 'bidder.deniedBidder') return { allow: false };
+      });
+    });
+    afterEach(() => {
+      resetRule();
+    });
+
+    function fireSyncs(type, usePoliteSync) {
+      const userSync = newTestUserSync({
+        usePoliteSync,
+        filterSettings: { [type]: { bidders: '*', filter: 'include' } }
+      });
+      userSync.registerSync(type, 'allowedBidder', 'http://example.com/allowed');
+      userSync.registerSync(type, 'deniedBidder', 'http://example.com/denied');
+      userSync.syncUsers();
+    }
+
+    function policiesByUrl(stub, policyArg) {
+      return Object.fromEntries(stub.getCalls().map(call => [call.args[0], call.args[policyArg]]));
+    }
+
+    [false, true].forEach(usePoliteSync => {
+      describe(`with usePoliteSync = ${usePoliteSync}`, () => {
+        it('should restrict the referrer of image syncs only for bidders denied transmitPageDetail', () => {
+          fireSyncs('image', usePoliteSync);
+          const stub = usePoliteSync ? politeTriggerPixelStub : triggerPixelStub;
+          expect(policiesByUrl(stub, 3)).to.eql({
+            'http://example.com/allowed': undefined,
+            'http://example.com/denied': 'strict-origin-when-cross-origin'
+          });
+        });
+
+        it('should restrict the referrer of iframe syncs only for bidders denied transmitPageDetail', () => {
+          fireSyncs('iframe', usePoliteSync);
+          const stub = usePoliteSync ? politeInsertUserSyncIframeStub : insertUserSyncIframeStub;
+          expect(policiesByUrl(stub, 4)).to.eql({
+            'http://example.com/allowed': undefined,
+            'http://example.com/denied': 'strict-origin-when-cross-origin'
+          });
+        });
+      });
+    });
+
+    it('should restrict the referrer of all syncs when pageDetail.reduce is set', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      fireSyncs('image', false);
+      expect(Object.values(policiesByUrl(triggerPixelStub, 3))).to.eql(['strict-origin-when-cross-origin', 'strict-origin-when-cross-origin']);
+    });
   });
 
   it('should stop triggering user syncs after bidderDone', function () {
@@ -766,6 +820,16 @@ describe('user sync iframes', () => {
     insertUserSyncIframe('about:blank');
     expect(newIframes().length).to.equal(1);
     expect(newIframes()[0].parentNode).to.equal(document.documentElement);
+  });
+
+  it('does not set a referrer policy on the iframe by default', () => {
+    insertUserSyncIframe('about:blank');
+    expect(newIframes()[0].hasAttribute('referrerpolicy')).to.be.false;
+  });
+
+  it('sets the referrer policy it is given on the iframe', () => {
+    insertUserSyncIframe('about:blank', undefined, undefined, undefined, 'strict-origin-when-cross-origin');
+    expect(newIframes()[0].getAttribute('referrerpolicy')).to.eql('strict-origin-when-cross-origin');
   });
 
   it('uses background scheduling for politeInsertUserSyncIframe', () => {
