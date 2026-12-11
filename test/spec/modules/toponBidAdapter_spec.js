@@ -105,6 +105,26 @@ describe("TopOn Adapter", function () {
       });
       expect(request.data.source.ext.prebid).to.equal(1);
     });
+
+    it("should take site.domain from refererInfo when ortb2 has none", () => {
+      const request = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: "https://publisher.example/article.html", domain: "publisher.example" },
+      });
+
+      expect(request.data.site.page).to.equal("https://publisher.example/article.html");
+      expect(request.data.site.domain).to.equal("publisher.example");
+    });
+
+    it("should not fall back to the browser hostname for site.domain", () => {
+      const request = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: null, domain: null },
+      });
+
+      expect(request.data.site.domain).to.not.equal(window.location.hostname);
+      expect(request.data.site.domain == null).to.equal(true);
+    });
   });
 
   describe("Response", () => {

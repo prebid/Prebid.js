@@ -49,7 +49,7 @@ const converter = ortbConverter({
       imp: imps,
       site: {
         page: ortb2.site?.page || bidderRequest.refererInfo?.page,
-        domain: ortb2.site?.domain || location.hostname,
+        domain: ortb2.site?.domain || bidderRequest.refererInfo?.domain,
       },
       device: ortb2.device || {},
       ext: {

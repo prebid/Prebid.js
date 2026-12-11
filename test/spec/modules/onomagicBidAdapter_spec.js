@@ -146,6 +146,20 @@ describe('onomagicBidAdapter', function() {
       expect(payload.site.publisher.id).to.equal(1234567);
     });
 
+    it('takes site.domain from refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://publisher.example/article.html', domain: 'publisher.example' }
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.site.domain).to.equal('publisher.example');
+    });
+
+    it('does not fall back to the browser host for site.domain', function () {
+      const request = spec.buildRequests(bidRequests, { refererInfo: { domain: null } });
+      const payload = JSON.parse(request.data);
+      expect(payload.site.domain).to.equal(null);
+    });
+
     context('when element is fully in view', function() {
       it('returns 100', function() {
         Object.assign(element, { width: 600, height: 400 });

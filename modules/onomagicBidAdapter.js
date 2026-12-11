@@ -56,8 +56,7 @@ function buildRequests(bidReqs, bidderRequest) {
       id: getUniqueIdentifierStr(),
       imp: onomagicImps,
       site: {
-        // TODO: does the fallback make sense here?
-        domain: bidderRequest?.refererInfo?.domain || window.location.host,
+        domain: bidderRequest?.refererInfo?.domain,
         page: referrer,
         publisher: {
           id: publisherId
