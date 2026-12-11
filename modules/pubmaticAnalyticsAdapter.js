@@ -6,6 +6,9 @@ import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /// /////////// CONSTANTS ///////////////
 const ADAPTER_CODE = 'pubmatic';
@@ -257,7 +260,8 @@ function getListOfIdentityPartners() {
 }
 
 function getRootLevelDetails(auctionCache, auctionId) {
-  const referrer = config.getConfig('pageUrl') || auctionCache.referer || '';
+  // `pageUrl` (when set) is this adapter's refererInfo.canonicalUrl, reduced like the rest when page detail is denied
+  const referrer = (config.getConfig('pageUrl') && auctionCache.canonicalUrl) || auctionCache.referer || '';
   return {
     pubid: `${publisherId}`,
     iid: `${auctionCache?.wiid || auctionId}`,
@@ -387,7 +391,10 @@ const eventHandlers = {
     cacheEntry.adUnitCodes = {};
     cacheEntry.floorData = {};
     cacheEntry.origAdUnits = args.adUnits;
-    cacheEntry.referer = args.bidderRequests[0].refererInfo.topmostLocation;
+    // this adapter's own view of the page, not the one handed to the first bidder
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
+    cacheEntry.referer = refererInfo.topmostLocation;
+    cacheEntry.canonicalUrl = refererInfo.canonicalUrl;
     cacheEntry.ortb2 = args.bidderRequests[0].ortb2;
     cache.auctions[args.auctionId] = cacheEntry;
   },

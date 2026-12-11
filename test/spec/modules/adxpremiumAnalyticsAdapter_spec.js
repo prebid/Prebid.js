@@ -4,6 +4,8 @@ import { expect } from 'chai';
 import adapterManager from 'src/adapterManager.js';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
+import { config } from 'src/config.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 const events = require('src/events');
 
@@ -385,7 +387,12 @@ describe('AdxPremium analytics adapter', function () {
 
     it('builds and sends auction data', function () {
       // Step 1: Send auction init event
-      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://test.com/article/176067' });
+      try {
+        events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      } finally {
+        refererDetection.getRefererInfo.restore();
+      }
 
       // Step 2: Send bid requested event
       events.emit(EVENTS.BID_REQUESTED, bidRequest);
@@ -417,6 +424,41 @@ describe('AdxPremium analytics adapter', function () {
       const winEventData = JSON.parse(server.requests[1].requestBody);
 
       expect(winEventData).to.deep.equal(wonExpect);
+    });
+
+    describe('referer', function () {
+      function sentReferer() {
+        const { query } = JSON.parse(server.requests[0].requestBody);
+        return JSON.parse(atob(query.match(/eventData: "([^"]+)"/)[1])).referer;
+      }
+
+      beforeEach(function () {
+        server.requests.length = 0;
+      });
+
+      afterEach(function () {
+        config.resetConfig();
+      });
+
+      it('sends its own page, not the one from the bidder requests', function () {
+        sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://own.example/article?id=1' });
+        try {
+          events.emit(EVENTS.AUCTION_INIT, auctionInit);
+        } finally {
+          refererDetection.getRefererInfo.restore();
+        }
+        events.emit(EVENTS.AUCTION_END, {});
+        testSend();
+        expect(sentReferer()).to.equal('https://own.example/article');
+      });
+
+      it('sends only the home page when page detail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        events.emit(EVENTS.AUCTION_INIT, auctionInit);
+        events.emit(EVENTS.AUCTION_END, {});
+        testSend();
+        expect(sentReferer()).to.equal(`${new URL(refererDetection.getUnredactedRefererInfo().page).origin}/`);
+      });
     });
   });
 });

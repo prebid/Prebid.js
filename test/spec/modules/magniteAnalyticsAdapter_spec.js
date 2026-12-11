@@ -12,6 +12,7 @@ import { server } from 'test/mocks/xhr.js';
 import * as mockGpt from '../integration/faker/googletag.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { deepAccess } from '../../../src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 const events = require('src/events.js');
 const utils = require('src/utils.js');
@@ -30,6 +31,7 @@ const {
 } = EVENTS;
 
 const STUBBED_UUID = '12345678-1234-1234-1234-123456789abc';
+const PAGE_URL = 'http://a-test-domain.com:8000/test_pages/sanity/TEMP/prebidTest.html?pbjs_debug=true';
 
 const metrics = {
   getMetrics: () => {
@@ -364,6 +366,7 @@ describe('magnite analytics adapter', function () {
     sandbox.stub(events, 'getEvents').returns([]);
 
     sandbox.stub(utils, 'generateUUID').returns(STUBBED_UUID);
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: PAGE_URL, frameLocation: PAGE_URL });
 
     clock = sandbox.useFakeTimers(1519767013781);
 
@@ -557,6 +560,23 @@ describe('magnite analytics adapter', function () {
       const message = JSON.parse(request.requestBody);
 
       expect(message).to.deep.equal(ANALYTICS_MESSAGE);
+    });
+
+    it('should send its own page URL, not the one from the bidder requests', function () {
+      refererDetection.getRefererInfo.returns({ page: 'https://own.example/article?id=1', frameLocation: 'https://own.example/article?id=1' });
+      performStandardAuction();
+      const message = JSON.parse(server.requests[0].requestBody);
+      expect(message.referrerUri).to.equal('https://own.example/article?id=1');
+      expect(message.referrerHostname).to.equal('own.example');
+    });
+
+    it('should send only the home page when page detail is denied', function () {
+      refererDetection.getRefererInfo.callThrough();
+      config.setConfig({ pageDetail: { reduce: true } });
+      performStandardAuction();
+      const message = JSON.parse(server.requests[0].requestBody);
+      const home = `${new URL(refererDetection.getUnredactedRefererInfo().page).origin}/`;
+      expect(message.referrerUri).to.equal(home);
     });
 
     it('should pass along bidderOrder correctly', function () {
@@ -868,7 +888,7 @@ describe('magnite analytics adapter', function () {
       });
 
       it('should use the query utm param rubicon kv value and pass updated kv and pvid when defined', function () {
-        sandbox.stub(utils, 'getWindowLocation').returns({ 'search': '?utm_source=other', 'pbjs_debug': 'true' });
+        refererDetection.getRefererInfo.returns({ page: PAGE_URL, frameLocation: 'http://a-test-domain.com/?utm_source=other' });
 
         config.setConfig({
           rubicon: {
@@ -950,7 +970,7 @@ describe('magnite analytics adapter', function () {
       });
 
       it('should overwrite matching localstorge value and use its remaining values', function () {
-        sandbox.stub(utils, 'getWindowLocation').returns({ 'search': '?utm_source=fb&utm_click=dog' });
+        refererDetection.getRefererInfo.returns({ page: PAGE_URL, frameLocation: 'http://a-test-domain.com/?utm_source=fb&utm_click=dog' });
 
         // set some localStorage
         const inputlocalStorage = {

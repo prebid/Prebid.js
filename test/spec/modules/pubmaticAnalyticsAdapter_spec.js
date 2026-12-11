@@ -6,6 +6,7 @@ import { setConfig } from 'modules/currency.js';
 import { server } from '../../mocks/xhr.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import 'src/prebid.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 const events = require('src/events');
 const utils = require('src/utils');
@@ -288,6 +289,7 @@ describe('pubmatic analytics adapter', function () {
     requests = server.requests;
 
     sandbox.stub(events, 'getEvents').returns([]);
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ topmostLocation: 'http://www.test.com/page.html', canonicalUrl: null });
 
     clock = sandbox.useFakeTimers(1519767013781);
 
@@ -1604,6 +1606,50 @@ describe('pubmatic analytics adapter', function () {
       expect(data.rd.dm).to.equal(DISPLAY_MANAGER);
       // Verify display manager version using global Prebid version
       expect(data.rd.dmv).to.equal('$prebid.version$');
+    });
+  });
+
+  describe('purl', function () {
+    beforeEach(function () {
+      pubmaticAnalyticsAdapter.enableAnalytics({
+        options: {
+          publisherId: 9999,
+          profileId: 1111,
+          profileVersionId: 20
+        }
+      });
+    });
+
+    afterEach(function () {
+      pubmaticAnalyticsAdapter.disableAnalytics();
+    });
+
+    function sentPurl() {
+      events.emit(AUCTION_INIT, MOCK.AUCTION_INIT);
+      events.emit(BID_REQUESTED, MOCK.BID_REQUESTED);
+      events.emit(BID_RESPONSE, MOCK.BID_RESPONSE[0]);
+      events.emit(BIDDER_DONE, MOCK.BIDDER_DONE);
+      events.emit(AUCTION_END, MOCK.AUCTION_END);
+      clock.tick(2000 + 1000);
+      const logger = requests.find(request => request.url.startsWith('https://t.pubmatic.com/wl'));
+      return getLoggerJsonFromRequest(logger.requestBody).rd.purl;
+    }
+
+    it('sends its own topmostLocation, not the one from the bidder requests', function () {
+      refererDetection.getRefererInfo.returns({ topmostLocation: 'https://own.example/article?id=1', canonicalUrl: null });
+      expect(sentPurl()).to.equal('https://own.example/article?id=1');
+    });
+
+    it('sends its own view of pageUrl when it is set', function () {
+      config.setConfig({ pageUrl: 'https://configured.example/page' });
+      refererDetection.getRefererInfo.returns({ topmostLocation: 'https://own.example/article', canonicalUrl: 'https://own.example/canonical' });
+      expect(sentPurl()).to.equal('https://own.example/canonical');
+    });
+
+    it('sends only the home page when page detail is denied, even with pageUrl set', function () {
+      refererDetection.getRefererInfo.callThrough();
+      config.setConfig({ pageUrl: 'https://configured.example/page', pageDetail: { reduce: true } });
+      expect(sentPurl()).to.equal('https://configured.example/');
     });
   });
 });

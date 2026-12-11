@@ -3,6 +3,8 @@ import pubwiseAnalytics from 'modules/pubwiseAnalyticsAdapter.js';
 import { expectEvents } from '../../helpers/analytics.js';
 import { server } from '../../mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
+import { config } from 'src/config.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 const events = require('src/events');
 
@@ -145,6 +147,45 @@ describe('PubWise Prebid Analytics', function () {
 
       // the extra prop should still exist
       expect(eventArgs.extraProp, 'adUnitCodes property').to.exist;
+    });
+  });
+
+  describe('page URL', function () {
+    const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+    const auctionInit = {
+      auctionId: '53c35d77-bd62-41e7-b920-244140e30c77',
+      bidderRequests: [{ refererInfo: { legacy: { referer: 'https://bidder.example/article?id=1', reachedTop: true } } }]
+    };
+
+    function sent() {
+      pubwiseAnalytics.enableAnalytics(mock.DEFAULT_PW_CONFIG);
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      clock.tick(500);
+      const data = JSON.parse(requests[requests.length - 1].requestBody);
+      return { refererInfo: data.eventList[0].args.refererInfo, metaData: data.metaData };
+    }
+
+    beforeEach(function () {
+      UTM_KEYS.forEach(key => window.localStorage.removeItem(`pubwise_${key}`));
+    });
+
+    afterEach(function () {
+      UTM_KEYS.forEach(key => window.localStorage.removeItem(`pubwise_${key}`));
+      config.resetConfig();
+    });
+
+    it('sends its own refererInfo and utm values, not the bidder request ones', function () {
+      const own = { referer: 'https://own.example/article?utm_source=src', reachedTop: true };
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({ legacy: own, frameLocation: 'https://own.example/article?utm_source=src' });
+      const { refererInfo, metaData } = sent();
+      expect(refererInfo).to.deep.equal(own);
+      expect(metaData.utm_source).to.equal('src');
+    });
+
+    it('sends only the home page when page detail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const { refererInfo } = sent();
+      expect(refererInfo.referer).to.equal(`${new URL(refererDetection.getUnredactedRefererInfo().topmostLocation).origin}/`);
     });
   });
 });
