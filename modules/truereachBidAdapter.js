@@ -118,8 +118,8 @@ function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
     adH = adSizes[0][1];
   }
 
-  // the frame's own host, and its host + pathname + search + hash, as before (window.location); you may prefer
-  // refererInfo.domain and refererInfo.page (the page) here
+  // the host, and host + pathname + search + hash, of the frame Prebid runs in;
+  // you may prefer refererInfo.domain and refererInfo.page (the page)
   let domain = '';
   let page = '';
   try {

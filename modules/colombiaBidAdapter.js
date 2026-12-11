@@ -47,7 +47,7 @@ export const spec = {
         t: 'i',
         d: HOST_NAME,
         fpc: params.fpc,
-        // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
         _u: bidderRequest?.refererInfo?.frameLocation || '',
         mediaTypes: Object.assign({}, mediaTypes, bidRequest.mediaTypes)
       };

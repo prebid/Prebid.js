@@ -421,7 +421,7 @@ function buildRequests(bidRequests, bidderRequest) {
   // convert Native ORTB definition to old-style prebid native definition
   bidRequests = convertOrtbRequestToProprietaryNative(bidRequests);
   const data = {
-    // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
     med: encodeURIComponent(bidderRequest.refererInfo?.frameLocation || ''),
     // TODO: fix auctionId leak: https://github.com/prebid/Prebid.js/issues/9781
     auid: bidderRequest.auctionId,

@@ -100,7 +100,7 @@ function getSyncUrl(gdprConsent, usPrivacy, bidderCode = BIDDER_CODE) {
 }
 
 function getPublisherUrl(refererInfo) {
-  // as before: the top window's location, or (when it cannot be read) the parent page that document.referrer named
+  // the top window's URL, or (when it cannot be read) the parent page that document.referrer names
   return refererInfo?.topmostLocation || '';
 }
 

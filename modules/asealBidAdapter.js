@@ -76,7 +76,7 @@ export const spec = {
           drs: ref,
           drt: (topAccessible && ref) || '',
           dt: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), w),
-          // the location of `w` (the top window if accessible, else this frame), as before
+          // the location of `w` (the top window if accessible, else this frame)
           dl: (topAccessible ? refererInfo.topmostLocation : refererInfo.frameLocation) || '',
         },
       },

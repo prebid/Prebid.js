@@ -77,7 +77,7 @@ export const spec = {
 };
 
 export function getPageUrl(bidderRequest) {
-  // the frame's own location, as before (window.location); you may prefer refererInfo.page (the page) here
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
   return bidderRequest?.refererInfo?.frameLocation || '';
 }
 

@@ -18,7 +18,7 @@ function getPageUrl(bidRequest, bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  // as before: in an iframe the parent page (which document.referrer named), else the frame's own location
+  // in an iframe, the parent page (as document.referrer names it); else the URL of the frame Prebid runs in
   const refererInfo = bidderRequest?.refererInfo;
   const pageUrl = (isInIframe() && refererInfo?.topmostLocation)
     ? refererInfo.topmostLocation
