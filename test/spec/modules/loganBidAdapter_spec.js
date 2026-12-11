@@ -18,8 +18,9 @@ describe('LoganBidAdapter', function () {
 
   const bidderRequest = {
     refererInfo: {
-      domain: 'publisher.example:8443',
-      page: 'https://publisher.example:8443/articles/hello?secret=1#fragment'
+      domain: 'publisher.example',
+      page: 'https://publisher.example/canonical',
+      topmostLocation: 'https://top.example:8443/articles/hello?secret=1#fragment'
     }
   };
 
@@ -35,15 +36,13 @@ describe('LoganBidAdapter', function () {
 
   describe('buildRequests', function () {
     let serverRequest = spec.buildRequests([bid], bidderRequest);
-    it('uses the request domain and pathname, including a redacted or missing page', function () {
+    it('takes the host and path from refererInfo.topmostLocation, not the browser', function () {
       const build = refererInfo => spec.buildRequests([bid], { refererInfo }).data;
-      expect(build(bidderRequest.refererInfo)).to.include({ host: 'publisher.example:8443', page: '/articles/hello' });
-      expect(build({ domain: 'publisher.example', page: 'https://publisher.example/' })).to.include({ host: 'publisher.example', page: '/' });
-      expect(build({ domain: 'publisher.example', page: null }).page).to.be.undefined;
-      expect(build({ page: null, topmostLocation: 'https://publisher.example/fallback?secret=1' }).page).to.equal('/fallback');
-      expect(build({ page: null, topmostLocation: 'https://publisher.example/' }).page).to.equal('/');
-      expect(build({ domain: null, page: '/relative' }).host).to.be.null;
-      expect(build({ page: '/relative' }).page).to.be.undefined;
+      expect(build(bidderRequest.refererInfo)).to.include({ host: 'top.example:8443', page: '/articles/hello' });
+      expect(build({ domain: 'publisher.example', page: 'https://publisher.example/canonical', topmostLocation: 'https://top.example/' })).to.include({ host: 'top.example', page: '/' });
+      const missing = build({ domain: 'publisher.example', page: 'https://publisher.example/', topmostLocation: null });
+      expect(missing.host).to.be.undefined;
+      expect(missing.page).to.be.undefined;
     });
     it('Creates a ServerRequest object with method, URL and data', function () {
       expect(serverRequest).to.exist;

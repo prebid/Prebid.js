@@ -5,6 +5,7 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -351,7 +352,8 @@ function raiGetTimeoutURL(data) {
 
   url = url.replace('[timeout_publisher]', timeout);
   url = url.replace('[placement_hash]', params[0].pid);
-  url = url.replace('[domain]', getRefererInfo(activityParams(MODULE_TYPE_BIDDER, data[0]?.bidder || BIDDER_CODE))?.domain || '');
+  // the frame's host, as before; you may prefer refererInfo.domain (the page's domain) here
+  url = url.replace('[domain]', getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, data[0]?.bidder || BIDDER_CODE)), 'host') || '');
   return url;
 }
 

@@ -13,6 +13,7 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getFirstSize, getOsVersion, getVideoSizes, getBannerSizes, isConnectedTV, isMobile, isBannerBid, isVideoBid, getBannerBidFloor, getVideoBidFloor, getVideoTargetingParams, getTopWindowLocation } from '../libraries/advangUtils/index.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const ADAPTER_VERSION = '1.21';
 const GVLID = 157;
@@ -260,7 +261,8 @@ function createVideoRequestData(bid, bidderRequest) {
   const payload = {
     isPrebid: true,
     appId: appId,
-    domain: bidderRequest?.refererInfo?.domain,
+    // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+    domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     id: getUniqueIdentifierStr(),
     imp: [{
       video: Object.assign({
@@ -277,7 +279,7 @@ function createVideoRequestData(bid, bidderRequest) {
     site: {
       ...deepAccess(ortb2, 'site', {}),
       page: topLocation.href,
-      domain: bidderRequest?.refererInfo?.domain
+      domain: topLocation.hostname
     },
     device: {
       ua: navigator.userAgent,
@@ -338,7 +340,7 @@ function createBannerRequestData(bids, bidderRequest) {
     slots: slots,
     ortb2: ortb2,
     page: topLocation.href,
-    domain: bidderRequest?.refererInfo?.domain,
+    domain: topLocation.hostname,
     search: topLocation.search,
     secure: topLocation.protocol.indexOf('https') === 0 ? 1 : 0,
     referrer: topReferrer,

@@ -1,4 +1,5 @@
 import { getRefererInfo } from '../src/refererDetection.js';
+import { getTopmostLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
@@ -391,7 +392,7 @@ const getUserSyncs = function (syncOptions, _, gdprConsent = {}) {
   } else if (pixelEnabled) {
     mySyncs.push({
       type: 'image',
-      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${getRefererInfo(activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE))?.domain || ''}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
+      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${getTopmostLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE)), 'host') || ''}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
     });
   }
   return mySyncs;

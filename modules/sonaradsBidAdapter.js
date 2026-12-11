@@ -3,7 +3,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { fetch } from '../src/ajax.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
-import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
@@ -36,7 +36,8 @@ function reportEvents(eventType, eventData) {
   }
 
   const payload = JSON.stringify({
-    domain: getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE))?.domain,
+    // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+    domain: getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, eventData?.bidder || BIDDER_CODE)), 'hostname'),
     prebidVersion: '$prebid.version$',
     eventType: eventType,
     eventPayload: eventData

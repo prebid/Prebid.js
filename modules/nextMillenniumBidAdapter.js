@@ -14,6 +14,7 @@ import {
 } from '../src/utils.js';
 
 import { getAd } from '../libraries/targetVideoUtils/bidderUtils.js';
+import { getTopmostLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 import { EVENTS } from '../src/constants.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
@@ -530,12 +531,13 @@ export function getPlacementId(bid, bidderRequest) {
     if (bid.mediaTypes.video) sizes.push(bid.mediaTypes.video.playerSize);
   };
 
-  const host = bidderRequest?.refererInfo?.domain || '';
+  const host = getTopmostLocationPart(bidderRequest?.refererInfo, 'host') || '';
   return `g${groupId};${sizes.map(size => size.join('x')).join('|')};${host}`;
 }
 
 function getSiteObj(bidderRequest) {
   const refInfo = bidderRequest?.refererInfo || {};
+
   let language = navigator.language;
   let content;
   if (language) {
@@ -547,9 +549,9 @@ function getSiteObj(bidderRequest) {
   };
 
   return {
-    page: refInfo?.page,
-    ref: refInfo?.ref,
-    domain: refInfo?.domain,
+    page: refInfo.page,
+    ref: refInfo.ref,
+    domain: refInfo.domain,
     content,
   };
 }

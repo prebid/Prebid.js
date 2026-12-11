@@ -7,6 +7,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getUniqueIdentifierStr, deepSetValue, logInfo } from '../src/utils.js';
 import { fetch } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -74,7 +75,8 @@ function buildRequests(bidRequests, bidderRequest) {
     url: `${endpointUrl}/go/prebid/sra`,
     data: JSON.stringify({
       request_id: bidderRequest.bidderRequestId,
-      domain: bidderRequest?.refererInfo?.domain,
+      // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+      domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
       bid_requests: bidRequests.map(bidRequest => {
         return {
           bid_id: bidRequest.bidId,
@@ -121,7 +123,7 @@ function report(type, data, bid) {
   return dep.fetch(`${endpointUrl}/go/report/${type}`, {
     body: JSON.stringify({
       ...data,
-      domain: getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bid?.bidder || bidderCode))?.domain,
+      domain: getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bid?.bidder || bidderCode)), 'hostname'),
     }),
     method: 'POST',
     contentType: 'text/plain',

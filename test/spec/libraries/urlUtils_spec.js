@@ -1,4 +1,4 @@
-import { getFrameLocationPart, getPagePath, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, getTopmostLocationPart, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
 import assert from 'assert';
 
 describe('tryAppendQueryString', function () {
@@ -43,12 +43,18 @@ describe('getFrameLocationPart', function () {
   });
 });
 
-describe('getPagePath', function () {
-  it('only extracts paths from absolute HTTP URLs', function () {
-    assert.equal(getPagePath('https://publisher.example/article%2Fone?private=1#section'), '/article%2Fone');
-    assert.equal(getPagePath('https://publisher.example/'), '/');
-    [null, '', '/private', 'not-a-url', 'file:///private'].forEach(page => {
-      assert.equal(getPagePath(page), undefined);
+describe('getTopmostLocationPart', function () {
+  it('should return the host, hostname and pathname of refererInfo.topmostLocation', function () {
+    const refererInfo = { topmostLocation: 'https://top.example:8443/article%2Fone?private=1#section', frameLocation: 'https://frame.example/ad' };
+    assert.equal(getTopmostLocationPart(refererInfo, 'host'), 'top.example:8443');
+    assert.equal(getTopmostLocationPart(refererInfo, 'hostname'), 'top.example');
+    assert.equal(getTopmostLocationPart(refererInfo, 'pathname'), '/article%2Fone');
+  });
+
+  it('should return undefined without a usable topmost location', function () {
+    [null, '', '/private', 'not-a-url'].forEach(topmostLocation => {
+      assert.equal(getTopmostLocationPart({ topmostLocation }, 'pathname'), undefined);
     });
+    assert.equal(getTopmostLocationPart(undefined, 'host'), undefined);
   });
 });

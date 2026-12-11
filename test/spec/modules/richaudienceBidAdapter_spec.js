@@ -1328,6 +1328,15 @@ describe('Richaudience adapter tests', function () {
       expect(utils.triggerPixel.called).to.equal(true);
       expect(utils.triggerPixel.firstCall.args[0]).to.equal('https://s.richaudience.com/err/?ec=6&ev=3000&pla=ADb1f40rmi&int=PREBID&pltfm=&node=&dm=' + window.location.host);
     });
+    it('should take the timeout domain from the frame location in refererInfo', function () {
+      const getRefererInfo = sinon.stub(refererDetection, 'getRefererInfo').returns({ domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad' });
+      try {
+        spec.onTimeout(DEFAULT_PARAMS_VIDEO_TIMEOUT);
+      } finally {
+        getRefererInfo.restore();
+      }
+      expect(utils.triggerPixel.firstCall.args[0]).to.match(/&dm=frame\.example:8443$/);
+    });
   });
 
   describe('userSync', function () {

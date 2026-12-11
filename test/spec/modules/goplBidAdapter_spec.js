@@ -1099,10 +1099,10 @@ describe('gopl adapter functionality', function () {
       expect(() => spec.buildRequests([bids[0]], bidRequestSingle)).to.not.throw();
     });
 
-    it('takes the pixel sync host from its own refererInfo, not the top window', function () {
-      const getRefererInfo = sandbox.stub(refererDetection, 'getRefererInfo').returns({ domain: 'publisher.example' });
+    it('takes the pixel sync host from refererInfo.topmostLocation, not the browser', function () {
+      const getRefererInfo = sandbox.stub(refererDetection, 'getRefererInfo').returns({ domain: 'publisher.example', topmostLocation: 'https://top.example:8443/article' });
       const [sync] = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {});
-      expect(sync.url).to.include('host=publisher.example&');
+      expect(sync.url).to.include('host=top.example:8443&');
       expect(getRefererInfo.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'gopl' });
       spec.getUserSyncs.call({ ...spec, code: 'sspBC' }, { iframeEnabled: false, pixelEnabled: true }, [], {});
       expect(getRefererInfo.secondCall.args[0]).to.include({ componentType: 'bidder', componentName: 'sspBC' });

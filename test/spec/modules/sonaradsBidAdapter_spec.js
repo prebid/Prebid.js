@@ -13,6 +13,7 @@ import 'modules/consentManagementUsp.js';
 import 'modules/consentManagementGpp.js';
 import 'modules/priceFloors.js';
 import sinon from 'sinon';
+import * as refererDetection from 'src/refererDetection.js';
 
 // constants
 const SITE_DOMAIN_NAME = 'sonargames.com';
@@ -918,7 +919,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         prebidVersion: '$prebid.version$',
         eventType: 'onTimeout',
         eventPayload: bid
@@ -965,7 +966,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         prebidVersion: '$prebid.version$',
         eventType: 'onSetTargeting',
         eventPayload: bid
@@ -1013,7 +1014,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         prebidVersion: '$prebid.version$',
         eventType: 'onAdRenderSucceeded',
         eventPayload: bid
@@ -1060,7 +1061,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         prebidVersion: '$prebid.version$',
         eventType: 'onBidderError',
         eventPayload: bid
@@ -1091,6 +1092,15 @@ describe('bridgeuppBidAdapter_spec', function () {
       expect(spec.onBidWon).to.exist.and.to.be.a('function');
     });
 
+    it('reports the frame hostname from refererInfo', function () {
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad'
+      });
+      spec.reportEventsEnabled = true;
+      spec.onBidWon({ bidder: 'sonarads', bidId: 'sonar-bid-id-1' });
+      expect(JSON.parse(server.requests[0].requestBody).domain).to.equal('frame.example');
+    });
+
     it('should invoke onBidWon, resolving the eventType and domain', function () {
       const bid = [
         {
@@ -1107,7 +1117,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       // expected url and payload
       const expectedUrl = `${SERVER_PATH_US1_EVENTS}`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         prebidVersion: '$prebid.version$',
         eventType: 'onBidWon',
         eventPayload: bid

@@ -909,10 +909,10 @@ describe('nextMillenniumBidAdapterTests', () => {
 
   describe('check parameters group_id or placement_id', function() {
     it('uses the bidder request page and domain in the site and group placement', function () {
-      const refererInfo = { domain: 'publisher.example:8443', page: 'https://publisher.example:8443/', ref: null };
+      const refererInfo = { domain: 'publisher.example', page: 'https://publisher.example/', ref: null, topmostLocation: 'https://top.example:8443/article' };
       const data = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo })[0].data);
-      expect(data.site).to.include(refererInfo);
-      expect(data.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;publisher.example:8443');
+      expect(data.site).to.include({ domain: refererInfo.domain, page: refererInfo.page, ref: null });
+      expect(data.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;top.example:8443');
       const missing = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo: {} })[0].data);
       expect(missing.site).not.to.have.property('page');
       expect(missing.site).not.to.have.property('domain');

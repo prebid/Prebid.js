@@ -14,6 +14,7 @@ import 'modules/consentManagementUsp.js';
 import 'modules/consentManagementGpp.js';
 import 'modules/priceFloors.js';
 import sinon from 'sinon';
+import * as refererDetection from 'src/refererDetection.js';
 
 // constants
 
@@ -43,6 +44,15 @@ describe('The inmobi bidding adapter', function () {
       expect(spec.onBidWon).to.exist.and.to.be.a('function');
     });
 
+    it('reports the frame hostname from refererInfo, read for the bid\'s bidder code', function () {
+      const getRefererInfo = sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad'
+      });
+      spec.onBidWon({ bidder: 'inmobiAlias', meta: { loggingPercentage: 100 } });
+      expect(JSON.parse(server.requests[0].requestBody).domain).to.equal('frame.example');
+      expect(getRefererInfo.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'inmobiAlias' });
+    });
+
     it('It should invoke onBidWon, resolving the eventType and domain', function () {
       const bid = {
         bidder: 'inmobi',
@@ -69,7 +79,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onBidWon`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         eventPayload: bid.meta
       });
       // assert statements
@@ -147,7 +157,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onBidderError`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         eventPayload: bid
       });
       // assert statements
@@ -195,7 +205,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onAdRenderSucceeded`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         eventPayload: bid.meta
       });
       // assert statements
@@ -267,7 +277,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onTimeout`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         eventPayload: bid
       });
       // assert statements
@@ -322,7 +332,7 @@ describe('The inmobi bidding adapter', function () {
       // expected url and payload
       const expectedUrl = `${EVENT_ENDPOINT}/report/onSetTargeting`;
       const expectedPayload = JSON.stringify({
-        domain: location.host,
+        domain: location.hostname,
         eventPayload: bid.meta
       });
       // assert statements

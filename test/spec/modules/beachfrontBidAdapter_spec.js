@@ -35,13 +35,14 @@ describe('BeachfrontAdapter', function () {
     it(`uses request page information for ${endpoint}`, function () {
       const bid = bidRequests[0];
       bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
-      const refererInfo = { domain: 'publisher.example:8443', page: 'https://publisher.example:8443/story?secret=1' };
+      const refererInfo = { domain: 'publisher.example:8443', page: 'https://publisher.example:8443/story?secret=1', frameLocation: 'https://frame.example:8080/ad.html' };
       const data = spec.buildRequests([bid], { refererInfo })[0].data;
-      expect(data.domain).to.equal(refererInfo.domain);
       if (endpoint === VIDEO_ENDPOINT) {
-        expect(data.site.domain).to.equal(refererInfo.domain);
+        expect(data.domain).to.equal('frame.example');
+        expect(data.site.domain).to.equal('publisher.example');
         expect(data.site.page).to.equal(refererInfo.page);
       } else {
+        expect(data.domain).to.equal('publisher.example');
         expect(data.page).to.equal(refererInfo.page);
       }
     });
@@ -50,12 +51,14 @@ describe('BeachfrontAdapter', function () {
       it(`does not resolve an unavailable page against the browser for ${endpoint}`, function () {
         const bid = bidRequests[0];
         bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
-        const data = spec.buildRequests([bid], { refererInfo: { domain: 'publisher.example', page } })[0].data;
-        expect(data.domain).to.equal('publisher.example');
+        const data = spec.buildRequests([bid], { refererInfo: { domain: 'publisher.example', page, frameLocation: 'https://frame.example/ad.html' } })[0].data;
         if (endpoint === VIDEO_ENDPOINT) {
+          expect(data.domain).to.equal('frame.example');
+          expect(data.site.domain).to.equal('');
           expect(data.site.page).to.equal('');
           expect(data.imp[0].secure).to.equal(1);
         } else {
+          expect(data.domain).to.equal('');
           expect(data.page).to.equal('');
           expect(data.search).to.equal('');
           expect(data.secure).to.equal(1);
@@ -196,14 +199,14 @@ describe('BeachfrontAdapter', function () {
         const bidderRequest = {
           refererInfo: {
             page: topLocation.href,
-            domain: topLocation.hostname
+            frameLocation: 'https://frame.example:8080/ad.html'
           }
         };
         const requests = spec.buildRequests([bidRequest], bidderRequest);
         const data = requests[0].data;
         expect(data.isPrebid).to.equal(true);
         expect(data.appId).to.equal(bidRequest.params.appId);
-        expect(data.domain).to.equal(topLocation.hostname);
+        expect(data.domain).to.equal('frame.example');
         expect(data.id).to.be.a('string');
         expect(data.imp[0].video).to.deep.contain({ w: width, h: height, mimes: DEFAULT_MIMES });
         expect(data.imp[0].bidfloor).to.equal(bidRequest.params.bidfloor);
@@ -415,8 +418,7 @@ describe('BeachfrontAdapter', function () {
         const topLocation = parseUrl('http://www.example.com?foo=bar', { decodeSearchAsString: true });
         const bidderRequest = {
           refererInfo: {
-            page: topLocation.href,
-            domain: topLocation.hostname
+            page: topLocation.href
           }
         };
         const requests = spec.buildRequests([bidRequest], bidderRequest);
@@ -598,8 +600,7 @@ describe('BeachfrontAdapter', function () {
         bidRequest.mediaTypes = { video: {} };
         const bidderRequest = {
           refererInfo: {
-            page: 'http://example.com/page.html',
-            domain: 'example.com'
+            page: 'http://example.com/page.html'
           },
           ortb2
         };
