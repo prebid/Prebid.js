@@ -1,5 +1,7 @@
 import * as utils from '../../../src/utils.js';
 import { server } from '../../mocks/xhr.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 import { fabrickIdSubmodule, appendUrl } from 'modules/fabrickIdSystem.js';
 
@@ -110,6 +112,38 @@ describe('Fabrick ID System', function() {
       JSON.stringify({})
     );
     expect(callBackSpy.calledOnce).to.be.true;
+  });
+
+  it('should send refererInfo.frameLocation as the last referrer', function() {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    sandbox.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: 'https://frame.example/f' }));
+    const configParams = Object.assign({}, defaultConfigParams, {
+      refererInfo: {
+        topmostLocation: 'r-0',
+        stack: ['s-0'],
+        canonicalUrl: 'cu-0'
+      }
+    });
+    fabrickIdSubmodule.getId({
+      name: 'fabrickId',
+      params: configParams
+    }).callback(sinon.spy());
+    expect(server.requests[0].url).to.match(new RegExp(`r=r-0&r=s-0&r=cu-0&r=${encodeURIComponent('https://frame.example/f')}$`));
+  });
+
+  it('should send only the origin of the frame location when transmitPageDetail is denied', function() {
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      fabrickIdSubmodule.getId({
+        name: 'fabrickId',
+        params: defaultConfigParams
+      }).callback(sinon.spy());
+      const refs = new URL(server.requests[0].url).searchParams.getAll('r');
+      expect(refs).to.not.include(window.location.href);
+      expect(refs).to.include(`${window.location.origin}/`);
+    } finally {
+      config.setConfig({ pageDetail: { reduce: false } });
+    }
   });
 
   it('should truncate 2', function() {

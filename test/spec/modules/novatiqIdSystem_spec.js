@@ -1,5 +1,7 @@
 import { novatiqIdSubmodule } from 'modules/novatiqIdSystem.js';
 import 'src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 describe('novatiqIdSystem', function () {
   const urlParams = {
@@ -135,6 +137,29 @@ describe('novatiqIdSystem', function () {
       const url = novatiqIdSubmodule.getSyncUrl(false, '', defaultUrlParams);
       const response = novatiqIdSubmodule.sendAsyncSyncRequest('testuuid', url);
       expect(response.callback).should.not.be.empty;
+    });
+  });
+
+  describe('getSyncUrl ssphost', function() {
+    it('should take ssphost from the hostname of refererInfo.frameLocation', function() {
+      const getRefererInfo = refererDetection.getRefererInfo;
+      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: 'https://frame.example/path?q=1' }));
+      try {
+        const { url } = novatiqIdSubmodule.getSyncUrl(undefined, '123', urlParams);
+        expect(new URL(url).searchParams.get('ssphost')).to.equal('frame.example');
+      } finally {
+        refererStub.restore();
+      }
+    });
+
+    it('should send only the hostname when transmitPageDetail is denied', function() {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const { url } = novatiqIdSubmodule.getSyncUrl(undefined, '123', urlParams);
+        expect(new URL(url).searchParams.get('ssphost')).to.equal(window.location.hostname);
+      } finally {
+        config.setConfig({ pageDetail: { reduce: false } });
+      }
     });
   });
 

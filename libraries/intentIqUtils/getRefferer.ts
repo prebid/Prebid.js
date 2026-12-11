@@ -1,19 +1,23 @@
-import { getWindowTop, logError, getWindowLocation, getWindowSelf } from '../../src/utils.js';
+import { canAccessWindowTop, getWindowTop, logError, getWindowSelf } from '../../src/utils.js';
+import { getRefererInfo } from '../../src/refererDetection.js';
+import type { ActivityParams } from '../../src/activities/params.js';
 
 /**
  * Determines if the script is running inside an iframe and retrieves the URL.
+ * @param {ActivityParams} params - The calling module's activity params, used to read its copy of refererInfo.
  * @return {string} The encoded vrref value representing the relevant URL.
  */
-export function getCurrentUrl(): string {
+export function getCurrentUrl(params: ActivityParams): string {
   let url: string;
 
   try {
+    const refererInfo = getRefererInfo(params);
     if (getWindowSelf() === getWindowTop()) {
       // top page
-      url = getWindowLocation().href || '';
+      url = refererInfo.frameLocation || '';
     } else {
-      // iframe
-      url = getWindowTop().location.href || '';
+      // iframe: only when the top window is readable, as before (a cross-origin top gave no URL)
+      url = canAccessWindowTop() ? (refererInfo.topmostLocation || '') : '';
     }
 
     if (url.length >= 50) {
@@ -34,10 +38,11 @@ export function getCurrentUrl(): string {
  * Otherwise, it appends `fui=1`. If a domain name is provided, it may also append `vrref` with the domain.
  * @param {string} url - The URL to append parameters to.
  * @param {string} domainName - The domain name used to determine the relevant referrer.
+ * @param {ActivityParams} params - The calling module's activity params, used to read its copy of refererInfo.
  * @return {string} The modified URL with appended `vrref` or `fui` parameters.
  */
-export function appendVrrefAndFui(url: string, domainName?: string): string {
-  const fullUrl = getCurrentUrl();
+export function appendVrrefAndFui(url: string, domainName: string | undefined, params: ActivityParams): string {
+  const fullUrl = getCurrentUrl(params);
 
   if (fullUrl) {
     return url + '&vrref=' + getRelevantRefferer(domainName, fullUrl);

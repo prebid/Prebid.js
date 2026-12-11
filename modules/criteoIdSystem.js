@@ -192,9 +192,10 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
 function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
   const cw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) && storage.cookiesAreEnabled();
   const lsw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) && storage.localStorageIsEnabled();
-  const topUrl = extractProtocolHost(getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode)).page);
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode));
+  const topUrl = extractProtocolHost(refererInfo.page);
   // TODO: should domain really be extracted from the current frame?
-  const domain = extractProtocolHost(document.location.href, true);
+  const domain = extractProtocolHost(refererInfo.frameLocation, true);
   const isPublishertagPresent = typeof criteo_pubtag !== 'undefined'; // eslint-disable-line camelcase
 
   const url = buildCriteoUsersyncUrl(

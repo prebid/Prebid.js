@@ -20,6 +20,8 @@ import { gamPredictionReport } from '../libraries/intentIqUtils/gamPredictionRep
 import { defineABTestingGroup, IntentIqABConfigSource } from '../libraries/intentIqUtils/defineABTestingGroupUtils.ts';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { auctionManager } from '../src/auctionManager.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * Payload passed to `window.intentIqAnalyticsAdapter_<partnerId>.reportExternalWin()`.
@@ -467,7 +469,7 @@ function getRandom(start: number, end: number): number {
 
 export function preparePayload(data: any): Record<string, any> | void {
   const result = getDefaultDataObject();
-  const fullUrl = getCurrentUrl();
+  const fullUrl = getCurrentUrl(activityParams(MODULE_TYPE_ANALYTICS, MODULE_NAME));
   result[PARAMS_NAMES.partnerId] = iiqAnalyticsAnalyticsAdapter.initOptions.partner;
   result[PARAMS_NAMES.prebidVersion] = prebidVersion;
   result[PARAMS_NAMES.referrer] = getRelevantRefferer(iiqAnalyticsAnalyticsAdapter.initOptions.domainName, fullUrl);
@@ -664,7 +666,7 @@ function constructFullUrl(data: Record<string, any>): any {
         (cmpData.gdprApplies && isValidValue(cmpData.tcfApiVersion) ? '&tcfv=' + encodeURIComponent(cmpData.tcfApiVersion as string) : '');
 
   url = appendSPData(url, partnerData);
-  url = appendVrrefAndFui(url, iiqAnalyticsAnalyticsAdapter.initOptions.domainName);
+  url = appendVrrefAndFui(url, iiqAnalyticsAnalyticsAdapter.initOptions.domainName, activityParams(MODULE_TYPE_ANALYTICS, MODULE_NAME));
 
   if (reportMethod !== 'POST') {
     url += '&payload=' + encodeURIComponent(JSON.stringify(report));

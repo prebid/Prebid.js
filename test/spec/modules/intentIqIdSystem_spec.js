@@ -23,6 +23,8 @@ import { getGlobal } from '../../../src/prebidGlobal.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
 import { ACTIVITY_PARAM_COMPONENT_NAME } from '../../../src/activities/params.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 const partner = 10;
 const pai = '11';
@@ -313,6 +315,25 @@ describe('IntentIQ tests', function () {
     const request = server.requests[0];
 
     expect(request.url).to.contain(`&source=${PREBID}`);
+  });
+
+  it('should send the page URL from refererInfo as vrref', async function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    sandbox.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: 'https://publisher.example/page' }));
+    intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+    await waitForClientHints();
+    expect(new URL(server.requests[0].url).searchParams.get('vrref')).to.equal('https://publisher.example/page');
+  });
+
+  it('should send only the origin as vrref when transmitPageDetail is denied', async function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+      await waitForClientHints();
+      expect(new URL(server.requests[0].url).searchParams.get('vrref')).to.equal(`${window.location.origin}/`);
+    } finally {
+      config.setConfig({ pageDetail: { reduce: false } });
+    }
   });
 
   it('should call the IntentIQ endpoint with only partner, pai', async function () {
