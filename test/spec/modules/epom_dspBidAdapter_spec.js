@@ -55,7 +55,6 @@ describe('epomDspBidAdapter', function () {
       expect(req.url).to.equal(VALID_BID_REQUEST.params.endpoint);
       expect(req.data).to.include.keys(['referer', 'gdprConsent', 'uspConsent', 'imp']);
       expect(req.options).to.deep.equal({
-        contentType: 'application/json',
         withCredentials: false
       });
     });
