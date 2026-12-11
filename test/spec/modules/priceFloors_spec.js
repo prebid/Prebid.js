@@ -25,6 +25,7 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { guardTids } from '../../../src/adapters/bidderFactory.js';
 import * as activities from '../../../src/activities/rules.js';
 import { server } from '../../mocks/xhr.js';
+import { stubTimeoutQueueDelay } from '../../helpers/timeoutQueue.js';
 
 describe('the price floors module', function () {
   let logErrorSpy;
@@ -135,6 +136,7 @@ describe('the price floors module', function () {
   beforeEach(function() {
     clock = sinon.useFakeTimers();
     sandbox = sinon.createSandbox();
+    stubTimeoutQueueDelay(sandbox);
     logErrorSpy = sinon.spy(utils, 'logError');
     logWarnSpy = sinon.spy(utils, 'logWarn');
   });
