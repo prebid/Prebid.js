@@ -3,6 +3,8 @@ import { getRefererInfo } from 'src/refererDetection.js';
 import { activityParams } from 'src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
 import { config } from 'src/config.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { spec, acceptPostMessage, getStorageData, setStorageData } from 'modules/trionBidAdapter.js';
 
 import { getGlobal } from '../../../src/prebidGlobal.js';
@@ -363,6 +365,20 @@ describe('Trion adapter tests', function () {
       const sectionId = 2;
       const syncString = `?p=${pubId}&s=${sectionId}&u=${pageUrl}`;
       expect(syncs[0]).to.deep.equal({ type: 'iframe', url: USER_SYNC_URL + syncString });
+    });
+
+    it('should apply an alias-specific page detail rule to the user sync url', function () {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => componentName === 'trionAlias' ? { allow: false } : undefined);
+      try {
+        const aliasUrl = spec.getUserSyncs.call({ ...spec, code: 'trionAlias' }, { iframeEnabled: true })[0].url;
+        const trionUrl = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+        const page = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, 'trion')).page;
+        expect(trionUrl).to.include('&u=' + page);
+        expect(aliasUrl).to.include('&u=' + new URL(page).origin + '/');
+        expect(aliasUrl).to.not.include('&u=' + page);
+      } finally {
+        unregister();
+      }
     });
 
     it('should take the user sync url from the redacted refererInfo', function () {

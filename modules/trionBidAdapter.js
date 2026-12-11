@@ -71,7 +71,8 @@ export const spec = {
       handlePostMessage();
       return [{
         type: 'iframe',
-        url: getSyncUrl(gdprConsent, usPrivacy)
+        // `this.code` is the alias when registered as one, so alias-specific activity rules apply
+        url: getSyncUrl(gdprConsent, usPrivacy, this?.code || BIDDER_CODE)
       }];
     }
   }
@@ -79,12 +80,12 @@ export const spec = {
 };
 registerBidder(spec);
 
-function getSyncUrl(gdprConsent, usPrivacy) {
+function getSyncUrl(gdprConsent, usPrivacy, bidderCode = BIDDER_CODE) {
   var unParsedPubAndSection = getStorageData(BASE_KEY + 'lps') || ':';
   var pubSectionArray = unParsedPubAndSection.split(':') || [];
   var pubId = pubSectionArray[0] || -1;
   var sectionId = pubSectionArray[1] || -1;
-  var url = getPublisherUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
+  var url = getPublisherUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode)));
   var consentParams = '';
   if (gdprConsent) {
     if (gdprConsent.consentString) {
