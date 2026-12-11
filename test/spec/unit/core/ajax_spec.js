@@ -601,16 +601,26 @@ describe('ajax', () => {
         expect(server.requests[0].requestBody).to.eql('data');
       });
 
-      it('should send again without keepalive if the keepalive request is refused', async () => {
-        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data');
+      it('should not send again when the request fails', async () => {
+        expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
         server.requests[0].error();
         await new Promise(resolve => setTimeout(resolve));
-        expect(server.requests.length).to.equal(2);
-        const request = server.requests[1].fetch.request;
-        expect(request.keepalive).to.be.false;
-        expect(request.method).to.eql('POST');
-        expect(request.referrerPolicy).to.eql('no-referrer');
-        expect(server.requests[1].requestBody).to.eql('data');
+        expect(server.requests.length).to.equal(1);
+      });
+
+      it('should send without keepalive when its beacons in flight leave too little keepalive quota', async () => {
+        const send = sendBeacon.withCallers([['analytics', 'test']]);
+        const body = 'x'.repeat(40 * 1024);
+        expect(send(EXAMPLE_URL, body)).to.be.true;
+        expect(send(EXAMPLE_URL, body)).to.be.true;
+        expect(server.requests.map(r => r.fetch.request.keepalive)).to.eql([true, false]);
+        expect(server.requests[1].fetch.request.referrerPolicy).to.eql('no-referrer');
+        server.requests[0].respond(204);
+        await new Promise(resolve => setTimeout(resolve));
+        send(EXAMPLE_URL, body);
+        expect(server.requests[2].fetch.request.keepalive).to.be.true;
+        server.requests.slice(1).forEach(r => r.respond(204));
+        await new Promise(resolve => setTimeout(resolve));
       });
 
       it('should use a CORS request for a Blob whose content type requires it', () => {

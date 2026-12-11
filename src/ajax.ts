@@ -370,11 +370,14 @@ function ajaxBuilderImpl(context, timeout = 3000, { request, done } = {} as any,
 }
 
 const CORS_SAFELISTED_CONTENT_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+// body bytes of the keepalive requests `fetchBeacon` has in flight
+let beaconBytesInFlight = 0;
 
 /**
  * Send `data` to `url` the way `navigator.sendBeacon` does (a POST that outlives the page, with credentials),
- * through a keepalive `fetch` that sets `referrerPolicy`. If the browser refuses the keepalive request (e.g. because
- * other keepalive requests in flight use up its quota), sends it again without keepalive.
+ * through a keepalive `fetch` that sets `referrerPolicy`. When its other keepalive beacons still in flight leave
+ * too little of the browser's keepalive quota for this one, it is sent without keepalive instead (a refused keepalive
+ * request can't be told apart from one that failed after reaching the server, so it is never sent again).
  * Returns false, without sending, if the body is larger than the keepalive limit or the request cannot be made.
  */
 function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
@@ -383,16 +386,21 @@ function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
   // like sendBeacon, use a CORS request only when the body's content type requires one
   const contentType = data instanceof Blob ? data.type.split(';')[0].trim().toLowerCase() : '';
   const mode = contentType && !CORS_SAFELISTED_CONTENT_TYPES.includes(contentType) ? 'cors' : 'no-cors';
-  const send = (keepalive: boolean) => dep.fetch(dep.makeRequest(url, {
-    method: POST,
-    body: data,
-    credentials: 'include',
-    mode,
-    keepalive,
-    referrerPolicy
-  }));
+  const keepalive = size == null || beaconBytesInFlight + size <= KEEPALIVE_MAX_BODY_SIZE;
   try {
-    send(true).catch(() => send(false)).catch(() => null);
+    let sent = dep.fetch(dep.makeRequest(url, {
+      method: POST,
+      body: data,
+      credentials: 'include',
+      mode,
+      keepalive,
+      referrerPolicy
+    }));
+    if (keepalive && size) {
+      beaconBytesInFlight += size;
+      sent = sent.finally(() => { beaconBytesInFlight -= size; });
+    }
+    sent.catch(() => null);
     return true;
   } catch (e) {
     return false;
