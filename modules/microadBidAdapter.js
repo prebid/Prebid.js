@@ -56,8 +56,7 @@ export const spec = {
       const bidParams = bid.params;
       const params = {
         spot: bidParams.spot,
-        // TODO: are these the right refererInfo values - does the fallback make sense here?
-        url: bidderRequest.refererInfo.page || window.location.href,
+        url: bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation,
         referrer: bidderRequest.refererInfo.ref,
         bid_id: bid.bidId,
         transaction_id: bid.ortb2Imp?.ext?.tid,

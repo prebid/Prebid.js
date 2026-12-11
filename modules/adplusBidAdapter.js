@@ -71,9 +71,9 @@ function createBidRequest(bid, bidderRequest) {
 
   const refererInfo = bidderRequest?.refererInfo;
 
-  const pageUrl = refererInfo?.page || window.location.href || '';
-  const domain = refererInfo?.domain || window.location.hostname || '';
-  const referrer = refererInfo?.ref || window.document.referrer || '';
+  const pageUrl = refererInfo?.page || refererInfo?.topmostLocation || '';
+  const domain = refererInfo?.domain || '';
+  const referrer = refererInfo?.ref || '';
 
   return {
     method: 'POST',

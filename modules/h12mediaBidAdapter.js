@@ -66,9 +66,8 @@ export const spec = {
           gdpr_cs: deepAccess(bidderRequest, 'gdprConsent.consentString', ''),
           usp: !!deepAccess(bidderRequest, 'uspConsent', false),
           usp_cs: deepAccess(bidderRequest, 'uspConsent', ''),
-          topLevelUrl: deepAccess(bidderRequest, 'refererInfo.page', ''),
-          // TODO: does the fallback make sense here?
-          refererUrl: deepAccess(bidderRequest, 'refererInfo.ref', window.document.referrer),
+          topLevelUrl: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '',
+          refererUrl: bidderRequest?.refererInfo?.ref || '',
           isiframe,
           version: '$prebid.version$',
           visitorInfo: {
