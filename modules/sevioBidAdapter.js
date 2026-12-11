@@ -50,7 +50,7 @@ const getPageUrl = (bidderRequest) => {
     return page;
   }
 
-  // the top window's location, as before; an unreached top's topmostLocation may be an intermediate frame
+  // the top window's URL, only when Prebid reached the top (otherwise topmostLocation may be an intermediate frame's)
   const topWindowUrl = bidderRequest?.refererInfo?.reachedTop ? bidderRequest.refererInfo.topmostLocation : '';
 
   return isUsablePageUrl(topWindowUrl) ? topWindowUrl : '';

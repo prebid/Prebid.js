@@ -23,7 +23,7 @@ export const spec = {
                         navigator.language,
           d: document.domain,
           // TODO: what are 'tp' and 'pp'?
-          // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+          // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
           tp: bidderRequest.refererInfo.stack[0] || bidderRequest.refererInfo.frameLocation,
           pp: bidderRequest.refererInfo.topmostLocation,
           gdpr: ((_a = bidderRequest.gdprConsent) === null || _a === void 0 ? void 0 : _a.gdprApplies) ? 1 : 0,

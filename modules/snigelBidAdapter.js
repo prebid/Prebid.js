@@ -117,7 +117,7 @@ export const spec = {
 registerBidder(spec);
 
 function getPage(bidderRequest) {
-  // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+  // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
   return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || bidderRequest?.refererInfo?.frameLocation;
 }
 

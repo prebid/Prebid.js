@@ -187,7 +187,7 @@ function onTimeout(timeoutData) {
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
   const refererPage = refererInfo.page;
   const ortb2Page = deepAccess(timeoutData[0], 'ortb2.site.page');
-  // frameLocation preserves the previous window.location fallback; you may prefer refererInfo.topmostLocation (the top window) here
+  // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
   const page = resolveSitePage(ortb2Page, refererPage) || refererPage || refererInfo.frameLocation;
   ajax(`${TIMEOUT_MONITORING_HOST}/bid_timeout`, null, JSON.stringify({ ...timeoutData[0], location: page }), {
     method: 'POST',
