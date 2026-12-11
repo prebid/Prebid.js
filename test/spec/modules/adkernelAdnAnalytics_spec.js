@@ -4,6 +4,7 @@ import adapterManager from 'src/adapterManager';
 import { EVENTS } from 'src/constants.js';
 import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
+import { redactor } from 'src/activities/redactor.js';
 
 const events = require('../../../src/events.js');
 
@@ -294,24 +295,44 @@ describe('', function () {
       analyticsAdapter.enableAnalytics({ provider: 'adkernelAdn', options: { pubId: 777 } });
       return analyticsAdapter.context.requestTemplate;
     }
+    // getRefererInfo with the real per-component redaction, over a page with a non-root path
+    function stubPage() {
+      return sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => redactor(params).refererInfo({
+        page: 'https://publisher.example/deep/article?x=1',
+        topmostLocation: 'https://publisher.example/deep/article?x=1',
+        location: 'https://publisher.example/deep/article?x=1',
+        frameLocation: 'https://publisher.example/deep/article?x=1',
+        canonicalUrl: null,
+        stack: ['https://publisher.example/deep/article?x=1'],
+        ref: 'https://ref.example/from',
+        domain: 'publisher.example',
+        reachedTop: true,
+        isAmp: false,
+        numIframes: 0,
+        legacy: {}
+      }));
+    }
     it('reads domain and path from refererInfo.topmostLocation', function () {
-      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
-        topmostLocation: 'https://top.example/some/path?utm_campaign=c&utm_source=s',
-        frameLocation: 'https://frame.example/f',
-        ref: 'https://ref.example/from'
-      });
+      const stub = stubPage();
       let template;
       try {
         template = enable();
       } finally {
         stub.restore();
       }
-      expect(template.domain).to.equal('top.example');
-      expect(template.path).to.equal('/some/path');
+      expect(template.domain).to.equal('publisher.example');
+      expect(template.path).to.equal('/deep/article');
     });
     it('sends only the home page path when transmitPageDetail is denied', function () {
       config.setConfig({ pageDetail: { reduce: true } });
-      const template = enable();
+      const stub = stubPage();
+      let template;
+      try {
+        template = enable();
+      } finally {
+        stub.restore();
+      }
+      expect(template.domain).to.equal('publisher.example');
       expect(template.path).to.equal('/');
     });
   });
