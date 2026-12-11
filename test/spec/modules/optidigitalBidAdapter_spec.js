@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { spec, resetSync } from 'modules/optidigitalBidAdapter.js';
-import { resetWinDimensions } from 'src/utils.js';
+import * as winDimensions from 'src/utils/winDimensions.js';
 
 const ENDPOINT = 'https://pbs.optidigital.com/bidder';
 
@@ -221,17 +221,15 @@ describe('optidigitalAdapterTests', function () {
     });
 
     it('sends the window inner width as deviceWidth', function () {
-      const sandbox = sinon.createSandbox();
+      const dimensions = sinon.stub(winDimensions, 'getWinDimensions').returns({
+        innerWidth: 1200,
+        document: { documentElement: { clientWidth: 1180 } }
+      });
       try {
-        sandbox.stub(window, 'innerWidth').value(1200);
-        sandbox.stub(document.documentElement, 'clientWidth').value(1180);
-        resetWinDimensions();
-
         const payload = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest).data);
         expect(payload.deviceWidth).to.equal(1200);
       } finally {
-        sandbox.restore();
-        resetWinDimensions();
+        dimensions.restore();
       }
     });
 
