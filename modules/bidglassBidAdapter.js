@@ -40,8 +40,8 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
     let isPage = null;
     try {
       const { innerWidth, innerHeight, screen } = getWinDimensions(frame);
-      // a frame holding only the ad is about the ad's size; a page is much bigger, or fills the screen
-      isPage = frame === top || innerWidth * innerHeight >= adArea * 4 ||
+      // a frame holding only the ad has little room beyond it; a page has plenty, or fills the screen
+      isPage = frame === top || innerWidth * innerHeight - adArea >= 150000 ||
         (innerWidth >= screen.width * 0.9 && innerHeight >= screen.height * 0.6);
     } catch (e) {
       // a cross-origin frame cannot be measured
