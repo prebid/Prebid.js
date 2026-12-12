@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import 'src/ajax.js';
 import * as gptUtils from 'libraries/gptUtils/gptUtils.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 import * as mobianProvider from 'modules/mobianRtdProvider.js';
 import {
   CONTEXT_KEYS,
@@ -165,6 +167,32 @@ describe('Mobian RTD Submodule', function () {
         expect(requestedUrl).to.equal(`https://prebid.outcomes.net/api/prebid/v1/assessment/async?url=${pageUrl}`);
       } finally {
         history.replaceState({}, '', originalHref);
+      }
+    });
+  });
+
+  describe('getPageUrl', function () {
+    it('returns refererInfo.frameLocation', function () {
+      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/article?x=1' });
+      try {
+        expect(getPageUrl()).to.equal('https://example.com/article?x=1');
+      } finally {
+        getRefererInfoStub.restore();
+      }
+    });
+
+    it('sends only the origin for context data when transmitPageDetail is denied', async function () {
+      let requestedUrl;
+      ajaxStub = sinon.stub(dep, 'ajaxBuilder').returns(function(url, callbacks) {
+        requestedUrl = url;
+        callbacks.success(mockResponse);
+      });
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        await fetchContextData();
+        expect(requestedUrl).to.equal(`https://prebid.outcomes.net/api/prebid/v1/assessment/async?url=${encodeURIComponent(window.location.origin + '/')}`);
+      } finally {
+        config.resetConfig();
       }
     });
   });

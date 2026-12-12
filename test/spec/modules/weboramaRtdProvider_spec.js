@@ -10,6 +10,8 @@ import {
 } from 'test/mocks/xhr.js';
 
 import 'src/prebid.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const responseHeader = {
   'Content-Type': 'application/json'
@@ -3875,5 +3877,55 @@ describe('weboramaRtdProvider', function() {
         });
       });
     });
+  });
+});
+
+describe('weboramaRtdProvider default targetURL', function() {
+  let getRefererInfoStub;
+
+  afterEach(function() {
+    if (getRefererInfoStub) {
+      getRefererInfoStub.restore();
+      getRefererInfoStub = undefined;
+    }
+    config.resetConfig();
+  });
+
+  function requestedTargetURL() {
+    const moduleConfig = {
+      params: {
+        weboCtxConf: {
+          token: 'foo',
+        }
+      }
+    };
+    const reqBidsConfigObj = {
+      ortb2Fragments: {
+        global: {},
+        bidder: {}
+      },
+      adUnits: [{
+        code: 'adunit1',
+        bids: [{ bidder: 'appnexus' }]
+      }]
+    };
+
+    expect(weboramaSubmodule.init(moduleConfig)).to.be.true;
+    weboramaSubmodule.getBidRequestData(reqBidsConfigObj, sinon.spy(), moduleConfig);
+
+    const request = server.requests[server.requests.length - 1];
+    return new URL(request.url).searchParams.get('url');
+  }
+
+  it('profiles refererInfo.frameLocation when no targetURL is set', function() {
+    getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/article?x=1' });
+
+    expect(requestedTargetURL()).to.equal('https://example.com/article?x=1');
+  });
+
+  it('profiles only the origin when transmitPageDetail is denied', function() {
+    config.setConfig({ pageDetail: { reduce: true } });
+
+    expect(requestedTargetURL()).to.equal(window.location.origin + '/');
   });
 });
