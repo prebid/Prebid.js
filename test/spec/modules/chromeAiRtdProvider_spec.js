@@ -1113,6 +1113,24 @@ describe('Chrome AI RTD Provider', function () {
         await chromeAiRtdProvider.chromeAiSubmodule.init({});
         expect(self.LanguageDetector.create.calledOnce).to.be.true;
       });
+
+      ['false', 0, null].forEach(value => {
+        it(`warns that ${JSON.stringify(value)} is not a boolean and keeps downloads allowed`, async function () {
+          const logWarnStub = sandbox.stub(utils, 'logWarn');
+          self.LanguageDetector.availability.resolves('downloadable');
+          await chromeAiRtdProvider.chromeAiSubmodule.init({ params: { allowModelDownload: value } });
+          expect(logWarnStub.calledWith(sinon.match(`allowModelDownload must be true or false, not ${JSON.stringify(value)}`))).to.be.true;
+          expect(self.LanguageDetector.create.calledOnce).to.be.true;
+        });
+      });
+
+      [true, false].forEach(value => {
+        it(`does not warn about allowModelDownload: ${value}`, async function () {
+          const logWarnStub = sandbox.stub(utils, 'logWarn');
+          await chromeAiRtdProvider.chromeAiSubmodule.init({ params: { allowModelDownload: value } });
+          expect(logWarnStub.calledWith(sinon.match('allowModelDownload'))).to.be.false;
+        });
+      });
     });
 
     describe('selectCategories', function () {

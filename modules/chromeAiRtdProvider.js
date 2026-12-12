@@ -144,7 +144,6 @@ const getAiApi = (name) => (typeof self[name] === 'function' ? self[name] : null
 
 const isUserActive = () => navigator.userActivation?.isActive === true;
 
-/** With `allowModelDownload: false`, only models already on the device are used, and no download is started. */
 const isModelDownloadAllowed = () => moduleConfig.allowModelDownload !== false;
 
 const withDownloadMonitor = (apiName, options) => ({
@@ -161,7 +160,7 @@ const withDownloadMonitor = (apiName, options) => ({
  */
 const createApiInstance = (apiName, options) => getAiApi(apiName).create(withDownloadMonitor(apiName, options));
 
-// LanguageDetector keeps its original flow: no user activation check, unavailable APIs are errors.
+// LanguageDetector doesn't wait for user activation, and treats unavailable APIs as errors.
 const _createAiApiInstance = async (apiName, options) => {
   try {
     const Api = getAiApi(apiName);
@@ -844,6 +843,10 @@ const init = async (config) => {
       delete moduleConfig[feature].prompt;
     }
   });
+  const { allowModelDownload } = moduleConfig;
+  if (allowModelDownload !== undefined && typeof allowModelDownload !== 'boolean') {
+    logWarn(`${CONSTANTS.LOG_PRE_FIX} allowModelDownload must be true or false, not ${JSON.stringify(allowModelDownload)}; model downloads stay allowed.`);
+  }
   logMessage(`${CONSTANTS.LOG_PRE_FIX} Initializing with config:`, moduleConfig);
 
   const activeInitializations = [];
