@@ -352,6 +352,24 @@ describe('caminoBidAdapter', function () {
       expect(ortb2.regs.ext.gdpr).to.be.undefined;
     });
 
+    it('sends the GPP consent in regs.gpp and regs.gpp_sid', function () {
+      const request = { ...bidderRequest, ortb2: {}, gppConsent: { gppString: 'DBACNY~CPXxRfAPXxRfAAfKABENB', applicableSections: [7] } };
+      const data = JSON.parse(buildRequest([bannerBid], request).data);
+      expect(data.regs.gpp).to.equal('DBACNY~CPXxRfAPXxRfAAfKABENB');
+      expect(data.regs.gpp_sid).to.deep.equal([7]);
+      expect(data.regs.ext).to.not.have.property('gpp');
+      expect(data.regs.ext).to.not.have.property('gpp_sid');
+      expect(request.ortb2).to.deep.equal({});
+    });
+
+    it('keeps the GPP fields of the publisher ortb2.regs', function () {
+      const ortb2 = { regs: { gpp: 'DBACNY~CPXxRfAPXxRfAAfKABENB', gpp_sid: [2, 6] } };
+      const data = JSON.parse(buildRequest([bannerBid], { ...bidderRequest, ortb2 }).data);
+      expect(data.regs.gpp).to.equal('DBACNY~CPXxRfAPXxRfAAfKABENB');
+      expect(data.regs.gpp_sid).to.deep.equal([2, 6]);
+      expect(data.regs.ext).to.not.have.property('gpp');
+    });
+
     it('builds user consent from gdpr', function () {
       const data = JSON.parse(buildRequest([bannerBid], bidderRequest).data);
       expect(data.user.ext.consent).to.equal('CONSENT_STR');
@@ -362,6 +380,26 @@ describe('caminoBidAdapter', function () {
       const bid = Object.assign({}, bannerBid, { userIdAsEids: eids });
       const data = JSON.parse(buildRequest([bid], bidderRequest).data);
       expect(data.user.ext.eids).to.deep.equal(eids);
+    });
+
+    it('leaves the publisher ortb2.user unchanged across account requests', function () {
+      const eids = [{ source: 'example.com', uids: [{ id: 'abc' }] }];
+      const ortb2 = { user: { keywords: 'sports', ext: { data: { segment: 'a' } } } };
+      const request = { ...bidderRequest, ortb2 };
+      const bids = [
+        { ...bannerBid, userIdAsEids: eids },
+        { ...bannerBid, bidId: 'bid-banner-2', params: { publisherId: '654' }, userIdAsEids: eids }
+      ];
+      const requests = spec.buildRequests(bids, request);
+      expect(requests).to.have.lengthOf(2);
+      requests.forEach((req) => {
+        const user = JSON.parse(req.data).user;
+        expect(user.keywords).to.equal('sports');
+        expect(user.ext.data).to.deep.equal({ segment: 'a' });
+        expect(user.ext.consent).to.equal('CONSENT_STR');
+        expect(user.ext.eids).to.deep.equal(eids);
+      });
+      expect(ortb2.user).to.deep.equal({ keywords: 'sports', ext: { data: { segment: 'a' } } });
     });
 
     it('includes schain when present', function () {
@@ -570,6 +608,29 @@ describe('caminoBidAdapter', function () {
       expect(bid.mediaType).to.equal(BANNER);
       expect(bid.ad).to.equal('<div>ad</div>');
       expect(bid.meta.advertiserDomains).to.deep.equal(['advertiser.com']);
+    });
+
+    it('uses the currency of the response', function () {
+      const serverResponse = {
+        body: {
+          id: 'resp-1',
+          cur: 'EUR',
+          seatbid: [{ bid: [{ impid: 'bid-banner-1', price: 2.5, w: 300, h: 250, adm: '<div>ad</div>', mtype: 1 }] }]
+        }
+      };
+      const [bid] = spec.interpretResponse(serverResponse);
+      expect(bid.currency).to.equal('EUR');
+    });
+
+    it('defaults the currency to USD when the response has no cur', function () {
+      const serverResponse = {
+        body: {
+          id: 'resp-1',
+          seatbid: [{ bid: [{ impid: 'bid-banner-1', price: 2.5, w: 300, h: 250, adm: '<div>ad</div>', mtype: 1 }] }]
+        }
+      };
+      const [bid] = spec.interpretResponse(serverResponse);
+      expect(bid.currency).to.equal('USD');
     });
 
     it('appends a tracking pixel to the ad markup when nurl is present', function () {
