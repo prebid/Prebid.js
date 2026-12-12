@@ -114,6 +114,20 @@ describe('MediaimpactAdapter', function () {
       expect(payload[2].sizes).to.deep.equal([[300, 250]]);
       expect(payload[2].bidId).to.equal('5d4531d5a6c013');
     });
+
+    it('falls back to refererInfo.frameLocation, not the browser, for the referer', function () {
+      const request = spec.buildRequests(validRequest, {
+        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
+      });
+      expect(request.url).to.contain('referer=' + encodeURIComponent('https://frame.example/ad.html'));
+      expect(JSON.parse(request.data)[0].referer).to.equal('https://frame.example/ad.html');
+    });
+
+    it('sends an empty referer when refererInfo has no page', function () {
+      const request = spec.buildRequests(validRequest, { refererInfo: {} });
+      expect(request.url).to.not.contain(encodeURIComponent(window.location.href));
+      expect(JSON.parse(request.data)[0].referer).to.equal('');
+    });
   });
 
   describe('joinSizesToString', function () {

@@ -128,10 +128,12 @@ describe('microadBidAdapter', () => {
       ]);
     });
 
-    it('should use window.location.href if there is no page', () => {
+    it('uses frameLocation if there is no page', () => {
       const bidderRequestWithoutCanonicalUrl = {
         refererInfo: {
-          ref: 'https://example.com/from'
+          ref: 'https://example.com/from',
+          topmostLocation: 'https://topmost.example/',
+          frameLocation: 'https://example.com/'
         }
       };
       const requests = spec.buildRequests([bidRequestTemplate], bidderRequestWithoutCanonicalUrl);
@@ -139,7 +141,7 @@ describe('microadBidAdapter', () => {
         expect(request.data).to.deep.equal(
           Object.assign({}, expectedResultTemplate, {
             cbt: request.data.cbt,
-            url: window.location.href
+            url: 'https://example.com/'
           })
         );
       });

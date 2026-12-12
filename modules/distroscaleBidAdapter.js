@@ -131,8 +131,8 @@ export const spec = {
   },
 
   buildRequests: (validBidRequests, bidderRequest) => {
-    // TODO: does the fallback to window.location make sense?
-    var pageUrl = bidderRequest?.refererInfo?.page || window.location.href;
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+    var pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation;
 
     // check if dstag is already loaded in ancestry tree
     var dsloaded = 0;
@@ -186,7 +186,9 @@ export const spec = {
       return;
     }
 
-    payload.site.domain = _getHost(payload.site.page);
+    if (payload.site.page) {
+      payload.site.domain = _getHost(payload.site.page);
+    }
 
     // add the content object from config in request
     if (typeof config.getConfig('content') === 'object') {

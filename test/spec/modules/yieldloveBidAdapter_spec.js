@@ -64,6 +64,12 @@ describe('Yieldlove Bid Adaper', function () {
   });
 
   describe('buildRequests', () => {
+    it('takes the page from refererInfo.frameLocation', () => {
+      const info = { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/', frameLocation: 'https://frame.example/ad.html' };
+      expect(spec.buildRequests(bidRequests, { refererInfo: info }).data.site.page).to.equal(info.frameLocation);
+      expect(spec.buildRequests(bidRequests, {}).data.site.page).to.be.undefined;
+    });
+
     it('should build the request', function () {
       const request = spec.buildRequests(bidRequests, {});
       const payload = request.data;

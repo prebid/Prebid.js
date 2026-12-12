@@ -38,25 +38,24 @@ export const internal = {
   },
 
   /**
-   * Extracts the pageUrl from given bidderRequest.refererInfo or gobal "pageUrl" config or from (top) window location
+   * Extracts the page URL from bidderRequest.refererInfo
    *
    * @param {BidderRequest} bidderRequest
    * @returns {string}
    */
   extractPageUrl: (bidderRequest) => {
-    // TODO: does it make sense to fall back here?
-    return bidderRequest?.refererInfo?.page || window.location.href;
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+    return bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation;
   },
 
   /**
-   * Extracts the referrer based on given bidderRequest.refererInfo or from (top) document referrer
+   * Extracts the referrer from bidderRequest.refererInfo
    *
    * @param {BidderRequest} bidderRequest
    * @returns {string}
    */
   extractReferrer: (bidderRequest) => {
-    // TODO: does it make sense to fall back here?
-    return bidderRequest?.refererInfo?.ref || window.document.referrer;
+    return bidderRequest?.refererInfo?.ref;
   },
 
   /**
