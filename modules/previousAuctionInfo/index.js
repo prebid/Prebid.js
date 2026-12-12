@@ -1,7 +1,7 @@
 import { on as onEvent, off as offEvent } from '../../src/events.js';
 import { EVENTS, S2S } from '../../src/constants.js';
 import { config } from '../../src/config.js';
-import { deepSetValue } from '../../src/utils.js';
+import { deepSetValue, groupBy } from '../../src/utils.js';
 import { startAuction } from '../../src/prebid.js';
 export const CONFIG_NS = 'previousAuctionInfo';
 export let previousAuctionInfoEnabled = false;
@@ -57,8 +57,8 @@ const deinitHandlers = () => {
 export const onAuctionEndHandler = (auctionDetails) => {
   try {
     const highestBidsByAdUnitCode = {};
-    const received = groupByRequestId(auctionDetails.bidsReceived);
-    const rejected = groupByRequestId(auctionDetails.bidsRejected);
+    const received = groupBy(auctionDetails.bidsReceived || [], 'requestId');
+    const rejected = groupBy(auctionDetails.bidsRejected || [], 'requestId');
 
     (auctionDetails.bidsReceived || []).forEach((bid) => {
       if (!highestBidsByAdUnitCode[bid.adUnitCode] || bid.cpm > highestBidsByAdUnitCode[bid.adUnitCode].cpm) {
@@ -123,14 +123,6 @@ export const onAuctionEndHandler = (auctionDetails) => {
     }));
   } catch (error) {}
 };
-
-function groupByRequestId(bids = []) {
-  const groups = {};
-  bids.forEach(bid => {
-    (groups[bid.requestId] = groups[bid.requestId] || []).push(bid);
-  });
-  return groups;
-}
 
 /**
  * The publisher's `bidders` list decides who receives previous auction info. Without a list, every bidder requested
