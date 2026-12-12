@@ -1,4 +1,4 @@
-import { getFrameLocationPart, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, getTopmostLocationPart, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
 import assert from 'assert';
 
 describe('tryAppendQueryString', function () {
@@ -40,5 +40,21 @@ describe('getFrameLocationPart', function () {
     assert.equal(getFrameLocationPart({ frameLocation: null }, 'hostname'), undefined);
     assert.equal(getFrameLocationPart({}, 'host'), undefined);
     assert.equal(getFrameLocationPart(undefined, 'host'), undefined);
+  });
+});
+
+describe('getTopmostLocationPart', function () {
+  it('should return the host, hostname and pathname of refererInfo.topmostLocation', function () {
+    const refererInfo = { topmostLocation: 'https://top.example:8443/article%2Fone?private=1#section', frameLocation: 'https://frame.example/ad' };
+    assert.equal(getTopmostLocationPart(refererInfo, 'host'), 'top.example:8443');
+    assert.equal(getTopmostLocationPart(refererInfo, 'hostname'), 'top.example');
+    assert.equal(getTopmostLocationPart(refererInfo, 'pathname'), '/article%2Fone');
+  });
+
+  it('should return undefined without a usable topmost location', function () {
+    [null, '', '/private', 'not-a-url'].forEach(topmostLocation => {
+      assert.equal(getTopmostLocationPart({ topmostLocation }, 'pathname'), undefined);
+    });
+    assert.equal(getTopmostLocationPart(undefined, 'host'), undefined);
   });
 });

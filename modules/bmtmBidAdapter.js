@@ -3,6 +3,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const BIDDER_CODE = 'bmtm';
 const AD_URL = 'https://one.elitebidder.com/api/hb?sid=';
@@ -153,9 +154,10 @@ registerBidder(spec);
 function buildSite(bidderRequest) {
   // TODO: should name/domain be the domain?
   const site = {
-    name: window.location.hostname,
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+    name: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     publisher: {
-      domain: window.location.hostname,
+      domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     }
   };
 

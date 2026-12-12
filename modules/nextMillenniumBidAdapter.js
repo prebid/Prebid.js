@@ -11,10 +11,10 @@ import {
   parseGPTSingleSizeArrayToRtbSize,
   parseUrl,
   triggerPixel,
-  getParentWindow,
 } from '../src/utils.js';
 
 import { getAd } from '../libraries/targetVideoUtils/bidderUtils.js';
+import { getTopmostLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 import { EVENTS } from '../src/constants.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
@@ -179,7 +179,7 @@ export const spec = {
 
     _each(validBidRequests, (bid, i) => {
       window.nmmRefreshCounts[bid.adUnitCode] = window.nmmRefreshCounts[bid.adUnitCode] || 0;
-      const id = getPlacementId(bid);
+      const id = getPlacementId(bid, bidderRequest);
       const { cur, mediaTypes } = getCurrency(bid);
       if (i === 0) postBody.cur = cur;
 
@@ -520,34 +520,19 @@ function getCurrency(bid = {}) {
   return { cur, mediaTypes };
 }
 
-export function getPlacementId(bid) {
+export function getPlacementId(bid, bidderRequest) {
   const groupId = getBidIdParameter('group_id', bid.params);
   const placementId = getBidIdParameter('placement_id', bid.params);
   if (!groupId) return placementId;
 
-  const windowTop = getTopWindow(window);
   let sizes = [];
   if (bid.mediaTypes) {
     if (bid.mediaTypes.banner) sizes = [...bid.mediaTypes.banner.sizes];
     if (bid.mediaTypes.video) sizes.push(bid.mediaTypes.video.playerSize);
   };
 
-  const host = (windowTop && windowTop.location && windowTop.location.host) || '';
+  const host = getTopmostLocationPart(bidderRequest?.refererInfo, 'host') || '';
   return `g${groupId};${sizes.map(size => size.join('x')).join('|')};${host}`;
-}
-
-function getTopWindow(curWindow, nesting = 0) {
-  if (nesting > 10) {
-    return curWindow;
-  };
-
-  try {
-    if (getParentWindow(curWindow).document) {
-      return getTopWindow(getParentWindow(curWindow).window, ++nesting);
-    };
-  } catch (err) {
-    return curWindow;
-  };
 }
 
 function getSiteObj(bidderRequest) {
