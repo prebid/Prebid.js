@@ -230,6 +230,21 @@ export class Uid2StorageManager {
   }
 }
 
+// The parts of a stored value that say whose identity it is: the token the publisher supplied, or the (hashed) DII used
+// for client-side token generation. Refreshing a token changes latestToken but none of these.
+function storedIdentityKey(storedValue) {
+  if (!storedValue || typeof storedValue !== 'object') return JSON.stringify(storedValue ?? null);
+  return JSON.stringify([
+    storedValue.originalToken?.advertising_token ?? null,
+    storedValue.originalIdentity?.identity ?? null,
+    storedValue.originalIdentity?.salt ?? null,
+  ]);
+}
+
+// For each storage name, the identity of the most recent refresh started on this page. A refresh that resolves after a
+// refresh for a different identity was started is out of date, even if neither has written to storage yet.
+const latestRefreshIdentity = {};
+
 /**
  * Refresh `token` and store the result.
  * @param {string} baseUrl
@@ -241,18 +256,38 @@ export class Uid2StorageManager {
  * @param {object} [original] what the refreshed token was originally derived from, kept in storage so later page
  * loads can tell whether it still belongs to the current user: `originalToken` (the token the publisher supplied,
  * defaults to `token`) and `originalIdentity` (for client-side token generation).
- * @returns {Promise<object>} the stored tokens.
+ * @returns {Promise<object>} the stored tokens. If the stored identity changed while the request was in flight (another
+ * user logged in), or a refresh for a different identity was started since, the result is discarded. The tokens now in
+ * storage are returned instead if they were stored while the request was in flight or belong to the newer refresh;
+ * otherwise null, so that tokens Uid2GetId ignored are not used.
  */
 function refreshTokenAndStore(baseUrl, token, clientId, storageManager, _logInfo, _logWarn, original = {}) {
   _logInfo('UID2 base url provided: ', baseUrl);
   const client = new Uid2ApiClient({ baseUrl }, clientId, _logInfo, _logWarn);
+  const tokens = {
+    originalToken: original.originalToken ?? token,
+  };
+  if (original.originalIdentity) tokens.originalIdentity = original.originalIdentity;
+  const requestIdentity = storedIdentityKey(tokens);
+  const storageName = storageManager._storageName;
+  latestRefreshIdentity[storageName] = requestIdentity;
+  const identityAtRequest = storedIdentityKey(storageManager.getStoredValueWithFallback());
   return client.callRefreshApi(token).then((response) => {
     _logInfo('Refresh endpoint responded with:', response);
-    const tokens = {
-      originalToken: original.originalToken ?? token,
-      latestToken: response.identity,
-    };
-    if (original.originalIdentity) tokens.originalIdentity = original.originalIdentity;
+    const storedTokens = storageManager.getStoredValueWithFallback();
+    const latestIdentity = latestRefreshIdentity[storageName];
+    if (latestIdentity !== requestIdentity) {
+      _logWarn('UID2 shared library - Stored identity changed while a token refresh was in flight; discarding the refreshed token.');
+      // Storage may still hold tokens that Uid2GetId ignored for this page (e.g. another user's from an earlier visit).
+      // Only hand them on if they belong to the newer refresh; otherwise leave the ID to that refresh.
+      return storedTokens && storedIdentityKey(storedTokens) === latestIdentity ? storedTokens : null;
+    }
+    if (storedTokens && storedIdentityKey(storedTokens) !== identityAtRequest) {
+      _logWarn('UID2 shared library - Stored identity changed while a token refresh was in flight; discarding the refreshed token.');
+      // Storage was written while the request was in flight, so it holds the newer identity.
+      return storedTokens;
+    }
+    tokens.latestToken = response.identity;
     storageManager.storeValue(tokens);
     return tokens;
   });
