@@ -120,7 +120,7 @@ export const spec = {
     }
     return body.seatbid
       .filter((seat) => isArray(seat.bid))
-      .flatMap((seat) => seat.bid.map(toBidResponse));
+      .flatMap((seat) => seat.bid.map((bid) => toBidResponse(bid, body.cur)));
   },
 
   getUserSyncs(
@@ -186,8 +186,8 @@ function buildRequest(bidRequests, bidderRequest, session) {
     }
   });
 
-  // Starts from the publisher's ortb2.regs (coppa, ext.gpc, ext.dsa, ...),
-  // with the consent modules' values set on top.
+  // Starts from the publisher's ortb2.regs (coppa, gpp, gpp_sid, ext.gpc,
+  // ext.dsa, ...), with the consent modules' values set on top.
   const regs = deepClone(deepAccess(bidderRequest, "ortb2.regs") || {});
   const gdpr = bidderRequest?.gdprConsent;
   if (gdpr) {
@@ -196,23 +196,21 @@ function buildRequest(bidRequests, bidderRequest, session) {
   if (bidderRequest?.uspConsent) {
     deepSetValue(regs, "ext.us_privacy", bidderRequest.uspConsent);
   }
-  const gpp =
-    deepAccess(bidderRequest, "gppConsent.gppString") ||
-    deepAccess(bidderRequest, "ortb2.regs.gpp");
+  const gpp = deepAccess(bidderRequest, "gppConsent.gppString");
   if (gpp) {
-    deepSetValue(regs, "ext.gpp", gpp);
-    const sid =
-      deepAccess(bidderRequest, "gppConsent.applicableSections") ||
-      deepAccess(bidderRequest, "ortb2.regs.gpp_sid");
+    regs.gpp = gpp;
+    const sid = deepAccess(bidderRequest, "gppConsent.applicableSections");
     if (sid) {
-      deepSetValue(regs, "ext.gpp_sid", sid);
+      regs.gpp_sid = sid;
     }
   }
   if (Object.keys(regs).length) {
     ortb.regs = regs;
   }
 
-  const user = { ...deepAccess(bidderRequest, "ortb2.user") };
+  // A copy of the publisher's ortb2.user: the consent string and eids set
+  // below stay out of bidderRequest, which every account's request reads.
+  const user = deepClone(deepAccess(bidderRequest, "ortb2.user") || {});
   if (gdpr?.consentString) {
     deepSetValue(user, "ext.consent", gdpr.consentString);
   }
@@ -504,14 +502,14 @@ function resolveFloor(bidRequest, mediaType, sizes) {
   return floors.length ? Math.min(...floors) : null;
 }
 
-function toBidResponse(bid) {
+function toBidResponse(bid, currency) {
   const mediaType = bid.mtype === 2 ? VIDEO : BANNER;
   const adm = replaceAuctionPrice(bid.adm, bid.price);
   const nurl = bid.nurl && replaceAuctionPrice(bid.nurl, bid.price);
   const response = {
     requestId: bid.impid,
     cpm: parseFloat(bid.price),
-    currency: CURRENCY,
+    currency: currency || CURRENCY,
     width: parseInt(bid.w, 10),
     height: parseInt(bid.h, 10),
     creativeId: bid.crid || bid.id,
