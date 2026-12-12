@@ -4,7 +4,6 @@ import {
   cleanObj,
   deepClone,
   generateUUID,
-  getWindowSelf,
   isArray,
   isFn,
   isNumber,
@@ -15,7 +14,7 @@ import {
   mergeDeep,
   uniques,
 } from '../src/utils.js';
-import { getRefererInfo, parseDomain } from '../src/refererDetection.js';
+import { parseDomain } from '../src/refererDetection.js';
 import { OUTSTREAM } from '../src/video.js';
 import { Renderer } from '../src/Renderer.js';
 import { _ADAGIO } from '../libraries/adagioUtils/adagioUtils.js';
@@ -74,7 +73,7 @@ function getSite(bidderRequest) {
   return {
     domain: parseDomain(refererInfo.topmostLocation) || '',
     page: refererInfo.topmostLocation || '',
-    referrer: refererInfo.ref || getWindowSelf().document.referrer || '',
+    referrer: refererInfo.ref || '',
     top: refererInfo.reachedTop
   };
 };
@@ -122,7 +121,6 @@ export const _internal = {
   },
   getDevice,
   getSite,
-  getRefererInfo,
   hasRtd,
   isRendererPreferredFromPublisher,
 };

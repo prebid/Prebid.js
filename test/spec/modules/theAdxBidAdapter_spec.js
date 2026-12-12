@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/theAdxBidAdapter.js';
+import { config } from 'src/config.js';
 
 describe('TheAdxAdapter', function () {
   it('getUserSyncs should return iframe and image syncs from the response', () => {
@@ -108,6 +109,34 @@ describe('TheAdxAdapter', function () {
       expect(result.url).to.not.be.null;
 
       expect(result.url).to.include('tagid=' + placementId);
+    });
+
+    describe('page meta tags', function () {
+      let metas;
+      beforeEach(function () {
+        metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+          const meta = document.createElement('meta');
+          meta.name = name;
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+      });
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        config.resetConfig();
+      });
+
+      it('should send the keywords meta tag as site.keywords', function () {
+        const payload = JSON.parse(spec.buildRequests([sampleBidRequest], sampleBidderRequest).pop().data);
+        expect(payload.site.keywords).to.equal('kw-one,kw-two');
+      });
+
+      it('should not send site.keywords when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const payload = JSON.parse(spec.buildRequests([sampleBidRequest], sampleBidderRequest).pop().data);
+        expect(payload.site).to.not.have.property('keywords');
+      });
     });
 
     it('uses the bidId id as the openRtb request ID', function () {

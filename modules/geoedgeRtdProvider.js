@@ -29,6 +29,7 @@ import { loadExternalScript } from '../src/adloader.js';
 import { isRendererRequired } from '../src/Renderer.js';
 import { auctionManager } from '../src/auctionManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 const SUBMODULE_NAME = 'geoedge';
@@ -57,7 +58,7 @@ let clientFrame;
 let videoWaiters = [];
 
 /** @type {object} */
-const refererInfo = getRefererInfo();
+const refererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
 /** @type {object} */
 const overrides = window.grumi?.overrides;
 
@@ -95,8 +96,8 @@ export function getInitialParams(key, display, outstream, bidders) {
     wver: '1.1.2',
     wtype: 'pbjs-module',
     key,
-    meta: { topUrl: refererInfo.page },
-    site: refererInfo.domain,
+    meta: { topUrl: refererInfo().page },
+    site: refererInfo().domain,
     pimp: PV_ID,
     fsRan: true,
     frameApi: true,
@@ -221,7 +222,7 @@ export function getMacros(bid, key) {
     '%_hbcid!': bid.creativeId || '',
     '%_hbadomains': bid.meta && bid.meta.advertiserDomains,
     '%%PATTERN:hb_pb%%': bid.pbHg,
-    '%%SITE%%': overrides?.site || refererInfo.domain,
+    '%%SITE%%': overrides?.site || refererInfo().domain,
     '%_pimp%': PV_ID,
     '%_hbCpm!': bid.cpm,
     '%_hbCurrency!': bid.currency

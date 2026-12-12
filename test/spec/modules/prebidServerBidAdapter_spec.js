@@ -40,7 +40,7 @@ import {
   resetPreviousAuctionInfo,
   startAuctionHook
 } from '../../../modules/previousAuctionInfo/index.js';
-import { ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../../../src/activities/modules.js';
 import { ACTIVITY_PARAM_S2S_NAME } from '../../../src/activities/params.js';
 import {
@@ -996,6 +996,22 @@ describe('S2S Adapter', function () {
       adapter.callBids(badCfgRequest, BID_REQUESTS, addBidResponse, done, ajax);
 
       expect(server.requests.length).to.equal(0);
+    });
+
+    it('should not throw and should finish when a later config drops the endpoint', function () {
+      config.setConfig({ s2sConfig: CONFIG });
+      const badConfig = utils.deepClone(CONFIG);
+      delete badConfig.endpoint;
+      // Validation rejects this, so the adapter keeps the earlier config and still tries to bid.
+      config.setConfig({ s2sConfig: badConfig });
+
+      const badCfgRequest = utils.deepClone(REQUEST);
+      badCfgRequest.s2sConfig = badConfig;
+
+      expect(() => adapter.callBids(badCfgRequest, BID_REQUESTS, addBidResponse, done, ajax)).to.not.throw();
+      expect(server.requests.length).to.equal(0);
+      sinon.assert.calledOnce(done);
+      expect(done.firstCall.args[0]).to.equal(false);
     });
 
     it('filters ad units without bidders when filterBidderlessCalls is true', function () {
@@ -4293,7 +4309,7 @@ describe('S2S Adapter', function () {
 
     let bidderRequests, unregisterRules;
 
-    function runAuction() {
+    function runAuction(globalSite = { domain: 'global.example' }) {
       const adUnits = [{
         code: 'au',
         mediaTypes: { banner: { sizes: [[300, 250]] } },
@@ -4303,7 +4319,7 @@ describe('S2S Adapter', function () {
         ]
       }];
       const ortb2Fragments = {
-        global: { site: { domain: 'global.example' }, user: { keywords: 'global-kw' } },
+        global: { site: globalSite, user: { keywords: 'global-kw' } },
         bidder: {
           [ALIAS]: {
             source: { ext: { schain: SCHAIN } },
@@ -4360,6 +4376,35 @@ describe('S2S Adapter', function () {
         expect(bodyA.user.keywords).to.equal('global-kw');
         expect(bodyB.site.domain).to.equal('global.example');
         expect(bodyB.user?.keywords).to.not.exist;
+      });
+
+      it('limits the page URL in the requests of the servers and bidders transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' || params.component === `bidder.${ALIAS}` ? { allow: false } : undefined));
+        const site = {
+          domain: 'global.example',
+          page: 'https://global.example/story?id=1',
+          ref: 'https://ref.example/search?q=story',
+          content: { title: 'Story', url: 'https://global.example/video/1', language: 'en' }
+        };
+        runAuction(site);
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        const [, bodyB] = requestTo(ENDPOINT_B);
+        expect(bodyA.site).to.include({ page: site.page, ref: site.ref });
+        expect(bodyA.site.content).to.eql(site.content);
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(bodyB.site).to.eql({ domain: 'global.example', page: 'https://global.example/', publisher: { id: 'b' }, content: { language: 'en' } });
+      });
+
+      it('applies a PBS-only transmitPageDetail denial to bidder-specific FPD too', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'a' ? { allow: false } : undefined));
+        runAuction({ domain: 'global.example', page: 'https://global.example/story?id=1' });
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        expect(bodyA.site.page).to.equal('https://global.example/');
+        // the alias's own FPD has `site.keywords`
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(requestTo(ENDPOINT_B)[1].site.page).to.equal('https://global.example/story?id=1');
       });
     });
 

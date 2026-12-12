@@ -4,9 +4,12 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
-import { getRefererInfo } from '../src/refererDetection.js';
+import { parseDomain } from '../src/refererDetection.js';
 import { Renderer } from '../src/Renderer.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const ADAPTER_VERSION = '2.1.0';
 const PREBID_VERSION = '$prebid.version$';
@@ -140,7 +143,7 @@ function createRenderer_(bidAd, scriptUrl, createFcn) {
   return renderer;
 }
 
-function getMiscDims_() {
+function getMiscDims_(bidderRequest) {
   const ret = {
     pageurl: '',
     domain: '',
@@ -148,14 +151,11 @@ function getMiscDims_() {
     mkeywords: ''
   };
   try {
-    // TODO: this should pick refererInfo from bidderRequest
-    const refererInfo_ = getRefererInfo();
-    // TODO: does the fallback make sense here?
-    const url_ = refererInfo_?.page || window.location.href;
-    ret.pageurl = url_;
-    ret.domain = refererInfo_?.domain || window.location.host;
+    const refererInfo_ = bidderRequest?.refererInfo;
+    ret.pageurl = refererInfo_?.page || refererInfo_?.topmostLocation || '';
+    ret.domain = refererInfo_?.domain || parseDomain(refererInfo_?.topmostLocation) || '';
     ret.device = getDevice_();
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+    const keywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       ret.mkeywords = keywords.content;
     }
@@ -166,7 +166,6 @@ function getMiscDims_() {
 // easier for replacement in the unit test
 export const internal = {
   getDevice: getDevice_,
-  getRefererInfo: getRefererInfo,
   ajax: ajax,
   getMiscDims: getMiscDims_
 };
@@ -209,7 +208,7 @@ export const spec = {
 
     const ids = fetchIds_(jxCfg);
     let eids = [];
-    const miscDims = internal.getMiscDims();
+    const miscDims = internal.getMiscDims(bidderRequest);
     const schain = deepAccess(validBidRequests[0], 'ortb2.source.ext.schain');
 
     const eids1 = validBidRequests[0].userIdAsEids;

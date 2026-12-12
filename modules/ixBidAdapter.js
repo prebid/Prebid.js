@@ -695,7 +695,7 @@ function buildRequest(validBidRequests, bidderRequest, impressions, version) {
   r = addRequestedFeatureToggles(r, FEATURE_TOGGLES.REQUESTED_FEATURE_TOGGLES);
 
   // getting ixdiags for adunits of the video, outstream & multi format (MF) style
-  const ixdiag = buildIXDiag(validBidRequests);
+  const ixdiag = buildIXDiag(validBidRequests, bidderRequest);
   for (const key in ixdiag) {
     r.ext.ixdiag[key] = ixdiag[key];
   }
@@ -884,8 +884,9 @@ function enrichRequest(r, bidderRequest, impressions, validBidRequests, userEids
     r.user.eids = userEids;
   }
 
-  if (document.referrer && document.referrer !== '') {
-    r.site.ref = document.referrer;
+  const ref = bidderRequest?.refererInfo?.ref;
+  if (ref) {
+    r.site.ref = ref;
   }
 
   return r;
@@ -1282,9 +1283,10 @@ function addIdentifiersInfo(impressions, r, impKeys, adUnitIndex, payload, baseU
  * Calculates IX diagnostics values and packages them into an object
  *
  * @param {Array} validBidRequests - The valid bid requests from prebid
+ * @param {Object} bidderRequest - The bidder request object
  * @return {Object} IX diag values for ad units
  */
-function buildIXDiag(validBidRequests) {
+function buildIXDiag(validBidRequests, bidderRequest) {
   var adUnitMap = validBidRequests
     .map(bidRequest => bidRequest.adUnitCode)
     .filter((value, index, arr) => arr.indexOf(value) === index);
@@ -1299,7 +1301,7 @@ function buildIXDiag(validBidRequests) {
     allu: 0,
     ren: false,
     version: '$prebid.version$',
-    url: window.location.href.split('?')[0],
+    url: (bidderRequest?.refererInfo?.frameLocation || '').split('?')[0],
     vpd: defaultVideoPlacement,
     eidLength: allEids.length
   };

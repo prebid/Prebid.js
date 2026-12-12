@@ -1870,6 +1870,21 @@ describe('User ID', function () {
           allConsent.reset();
           gdprDataHandler.enable();
         });
+        it('finishes pending ID initialization with the replacement consent', async () => {
+          mockIdCallback.callsFake(cb => cb(MOCK_ID));
+          startInit();
+          const ids = getGlobal().getUserIdsAsync();
+          await clearStack();
+          sinon.assert.notCalled(mockIdSystem.getId);
+          gdprDataHandler.reset();
+          gdprDataHandler.enable();
+          gdprDataHandler.setConsentData({ consentString: 'replacement' });
+          expect(await ids).to.deep.equal(getGlobal().getUserIds());
+          sinon.assert.calledWith(mockIdSystem.getId, sinon.match.any, sinon.match({
+            gdpr: { consentString: 'replacement' }
+          }));
+        });
+
         it('should not trigger if consent changes before first init', async () => {
           gdprDataHandler.setConsentData({ 'consentString': 'first' });
           startInit();
@@ -1905,6 +1920,95 @@ describe('User ID', function () {
           expect(resolvedUserIds).to.eql({
             mid: 'second'
           });
+        });
+      });
+
+      describe('when storage access changes after init', () => {
+        let allowStorage, unregisterRule;
+        beforeEach(() => {
+          unregisterRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'testStorageAccess', (params) => {
+            if (params[ACTIVITY_PARAM_COMPONENT_TYPE] === MODULE_TYPE_UID && !allowStorage) {
+              return { allow: false };
+            }
+          });
+          mockIdCallback.callsFake((cb) => cb(MOCK_ID));
+        });
+        afterEach(() => {
+          unregisterRule();
+        });
+
+        function expectNoId() {
+          sinon.assert.notCalled(mockIdSystem.getId);
+          expect(getGlobal().getUserIds()).to.eql({});
+        }
+
+        function expectId() {
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(mockIdSystem.getId.getCall(0).args[0].enabledStorageTypes).to.eql(['cookie']);
+          expect(getGlobal().getUserIds()).to.eql({ mid: '1111' });
+          expect(coreStorage.getCookie('MOCKID')).to.include('1111');
+        }
+
+        it('should fetch IDs on refreshUserIds once access is granted', async () => {
+          allowStorage = false;
+          startInit();
+          await clearStack();
+          expectNoId();
+          allowStorage = true;
+          await getGlobal().refreshUserIds();
+          expectId();
+        });
+
+        it('should fetch IDs on a consent change that grants access', async () => {
+          consentSandbox.restore();
+          allConsent.reset();
+          gdprDataHandler.enable();
+          allowStorage = false;
+          gdprDataHandler.setConsentData({ consentString: 'denied' });
+          startInit();
+          await clearStack();
+          expectNoId();
+          allowStorage = true;
+          gdprDataHandler.setConsentData({ consentString: 'granted' });
+          await clearStack();
+          expectId();
+        });
+
+        it('should drop IDs, and leave storage alone, on a refresh after access is revoked', async () => {
+          allowStorage = true;
+          startInit();
+          await clearStack();
+          expectId();
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(getGlobal().getUserIds()).to.eql({});
+          allowStorage = true;
+          expect(coreStorage.getCookie('MOCKID')).to.include('1111');
+        });
+
+        it('should still delete stored IDs on requestDataDeletion after access is revoked', async () => {
+          allowStorage = true;
+          startInit();
+          await clearStack();
+          expectId();
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          requestDataDeletion(sinon.stub());
+          expect(coreStorage.getCookie('MOCKID')).to.not.exist;
+        });
+
+        it('should ignore a callback that completes after access is revoked', async () => {
+          allowStorage = true;
+          mockIdCallback.reset();
+          startInit();
+          await clearStack();
+          sinon.assert.calledOnce(mockIdCallback);
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          mockIdCallback.callArg(0, MOCK_ID);
+          await clearStack();
+          expect(getGlobal().getUserIds()).to.eql({});
         });
       });
 
@@ -3822,6 +3926,36 @@ describe('User ID', function () {
           mockId1: 'mockId1Module'
         }));
       });
+    });
+
+    it('should log, not throw, when a module with several IDs does not declare primaryIds', () => {
+      // a distinct name: the registry keeps the first module registered under a name
+      const withoutPrimaryIds = { ...mockIdSubmodule('mockId2', 'mockId3'), name: 'noPrimaryIdsModule' };
+      delete withoutPrimaryIds.primaryIds;
+      // logError emits AUCTION_DEBUG; listening there works whichever module calls it
+      const errors = [];
+      const onDebug = (event) => { if (event.type === 'ERROR') errors.push(event.arguments.join(' ')); };
+      events.on(EVENTS.AUCTION_DEBUG, onDebug);
+      setSubmoduleRegistry([mockIdSubmodule('mockId1'), withoutPrimaryIds]);
+      config.setConfig({
+        userSync: {
+          userIds: [
+            { name: 'mockId1Module' },
+            { name: 'noPrimaryIdsModule' },
+          ]
+        }
+      });
+      return enrich()
+        .then(({ global }) => {
+          expect(global.user.ext.eids.map(eid => eid.source)).to.have.members(['mockId1.com', 'mockId2.com', 'mockId3.com']);
+          return getGlobal().refreshUserIds();
+        })
+        .then(() => {
+          const reports = errors.filter(message => message.includes("does not specify 'primaryIds'"));
+          expect(reports).to.have.length(1);
+          expect(reports[0]).to.include('noPrimaryIdsModule');
+        })
+        .finally(() => events.off(EVENTS.AUCTION_DEBUG, onDebug));
     });
 
     it('should not choke if no id is available for a module', () => {

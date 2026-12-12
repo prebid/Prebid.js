@@ -105,6 +105,23 @@ describe('AdmixerAdapter', function () {
       },
     };
 
+    it('should send the page referrer from refererInfo as docReferrer', function () {
+      const request = spec.buildRequests(validRequest, {
+        ...bidderRequest,
+        refererInfo: { ...bidderRequest.refererInfo, ref: 'https://search.example/?q=1' }
+      });
+      expect(request.data.docReferrer).to.equal('https://search.example/?q=1');
+    });
+
+    it('should send an empty docReferrer when there is none', function () {
+      expect(spec.buildRequests(validRequest, bidderRequest).data.docReferrer).to.equal('');
+      const noRef = spec.buildRequests(validRequest, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://example.com/', ref: null }
+      });
+      expect(noRef.data.docReferrer).to.equal('');
+    });
+
     it('should add referrer and imp to be equal bidRequest', function () {
       const request = spec.buildRequests(validRequest, bidderRequest);
       const payload = request.data;

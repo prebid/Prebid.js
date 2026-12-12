@@ -5,6 +5,7 @@ import { makeSlot } from '../integration/faker/googletag.js';
 import { config } from '../../../src/config.js';
 import { server } from '../../mocks/xhr.js';
 import { deepClone, resetWinDimensions } from '../../../src/utils.js';
+import * as utils from '../../../src/utils.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import * as adUnits from 'src/utils/adUnits';
 
@@ -527,12 +528,12 @@ const VALID_PAYLOAD_INVALID_BIDFLOOR = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -562,12 +563,12 @@ const VALID_PAYLOAD_INVALID_BIDFLOOR = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -630,12 +631,12 @@ const VALID_PAYLOAD_NATIVE = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -665,12 +666,12 @@ const VALID_PAYLOAD_NATIVE = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -734,12 +735,12 @@ const VALID_PAYLOAD = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -768,12 +769,12 @@ const VALID_PAYLOAD = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -837,12 +838,12 @@ const VALID_PAYLOAD_WITH_USERID = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -873,12 +874,12 @@ const VALID_PAYLOAD_WITH_USERID = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -943,12 +944,12 @@ const VALID_PAYLOAD_WITH_USERIDASEIDS = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -979,12 +980,12 @@ const VALID_PAYLOAD_WITH_USERIDASEIDS = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1062,12 +1063,12 @@ const VALID_PAYLOAD_WITH_CRID = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1098,12 +1099,12 @@ const VALID_PAYLOAD_WITH_CRID = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1512,12 +1513,12 @@ const VALID_PAYLOAD_FOR_GDPR = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1546,12 +1547,12 @@ const VALID_PAYLOAD_FOR_GDPR = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1631,12 +1632,12 @@ const VALID_PAYLOAD_FOR_GPP_ORTB2 = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1665,12 +1666,12 @@ const VALID_PAYLOAD_FOR_GPP_ORTB2 = {
       'viewability': 1,
       'coordinates': {
         'top_left': {
-          x: 50,
-          y: 50
+          x: 100,
+          y: 150
         },
         'bottom_right': {
-          x: 100,
-          y: 100
+          x: 150,
+          y: 200
         }
       },
       'display_count': 1,
@@ -1699,13 +1700,13 @@ const VALID_PAYLOAD_FOR_GPP_ORTB2 = {
   'tmax': config.getConfig('bidderTimeout')
 };
 describe('Media.net bid adapter', function () {
-  let sandbox;
+  let sandbox, scrollX, scrollY;
   beforeEach(function () {
     sandbox = sinon.createSandbox();
-    sandbox.stub(window.top, 'innerHeight').value(780);
-    sandbox.stub(window.top, 'innerWidth').value(440);
-    sandbox.stub(window.top, 'scrollY').value(100);
-    sandbox.stub(window.top, 'scrollX').value(50);
+    sandbox.stub(utils.getWindowTop(), 'innerHeight').value(780);
+    sandbox.stub(utils.getWindowTop(), 'innerWidth').value(440);
+    scrollY = sandbox.stub(utils.getWindowTop(), 'scrollY').value(100);
+    scrollX = sandbox.stub(utils.getWindowTop(), 'scrollX').value(50);
   });
 
   afterEach(function () {
@@ -1763,6 +1764,28 @@ describe('Media.net bid adapter', function () {
     it('should build valid payload on bid', function () {
       const requestObj = spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA);
       expect(JSON.parse(requestObj.data)).to.deep.include(VALID_PAYLOAD);
+    });
+
+    it('should read site.ref from bidderRequest.refererInfo when params.site has none', function () {
+      const bidRequests = deepClone(VALID_BID_REQUEST);
+      bidRequests.forEach(bid => { delete bid.params.site; });
+      const auctionData = deepClone(VALID_AUCTIONDATA);
+      auctionData.refererInfo.ref = 'https://video-referrer.example/list';
+      const data = JSON.parse(spec.buildRequests(bidRequests, auctionData).data);
+      expect(data.site.ref).to.equal('https://video-referrer.example/list');
+    });
+
+    [
+      ['an empty referrer when refererInfo has none', { ref: null }, ''],
+    ].forEach(([t, refererInfo, expected]) => {
+      it(`should send ${t} when params.site has no ref`, function () {
+        const bidRequests = deepClone(VALID_BID_REQUEST);
+        bidRequests.forEach(bid => { delete bid.params.site; });
+        const auctionData = deepClone(VALID_AUCTIONDATA);
+        auctionData.refererInfo = { ...auctionData.refererInfo, ...refererInfo };
+        const data = JSON.parse(spec.buildRequests(bidRequests, auctionData).data);
+        expect(data.site.ref).to.equal(expected);
+      });
     });
 
     it('should accept size as a one dimensional array', function () {
@@ -1826,24 +1849,21 @@ describe('Media.net bid adapter', function () {
       expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD_WITH_USERIDASEIDS);
     });
 
-    describe('build requests: when page meta-data is available', () => {
-      beforeEach(() => {
-        spec.clearPageMeta();
+    describe('build requests: canonical URL', () => {
+      it('should pass the canonical URL from refererInfo', () => {
+        const auctionData = deepClone(VALID_AUCTIONDATA);
+        auctionData.refererInfo.canonicalUrl = 'http://localhost:9999/canonical-test';
+        const bidReq = spec.buildRequests(VALID_BID_REQUEST, auctionData);
+        expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD_PAGE_META);
       });
 
-      it('should pass canonical, twitter and fb parameters if available', () => {
-        const documentStub = sandbox.stub(window.top.document, 'querySelector');
+      it('should not read the canonical link from the page when refererInfo has none (e.g. redacted)', () => {
+        const documentStub = sandbox.stub(utils.getWindowTop().document, 'querySelector');
         documentStub.withArgs('link[rel="canonical"]').returns({
           href: 'http://localhost:9999/canonical-test'
         });
-        documentStub.withArgs('meta[property="og:url"]').returns({
-          content: 'http://localhost:9999/fb-test'
-        });
-        documentStub.withArgs('meta[name="twitter:url"]').returns({
-          content: 'http://localhost:9999/twitter-test'
-        });
         const bidReq = spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA);
-        expect(JSON.parse(bidReq.data)).to.deep.equal(VALID_PAYLOAD_PAGE_META);
+        expect(JSON.parse(bidReq.data).site).to.not.have.property('canonical_url');
       });
     });
   });
@@ -1851,6 +1871,8 @@ describe('Media.net bid adapter', function () {
   describe('slot visibility', function () {
     let elementStub;
     beforeEach(function () {
+      scrollX.value(0);
+      scrollY.value(0);
       const windowSizeStub = sandbox.stub(spec, 'getWindowSize');
       windowSizeStub.returns({
         w: 1000,
@@ -2097,6 +2119,52 @@ describe('Media.net bid adapter', function () {
       assert.equal(reqBody.get('event'), EVENTS.BIDDER_ERROR);
       assert.equal(reqBody.get('rd'), `timedOut:${error.timedOut}|status:${error.status}|message:${error.reason.message}`);
       assert.equal(reqBody.get('acid[]'), bids[0].auctionId);
+    });
+  });
+
+  describe('trustedstack event logging', function () {
+    const TRUSTEDSTACK_LOG_URL = 'https://navvy.trustedstack.com/log';
+    let bid;
+
+    beforeEach(function () {
+      bid = {
+        bidder: 'trustedstack',
+        bidId: 'ts-4644-442a-b5e0-93f268cf8d19',
+        adUnitCode: 'adUnit-code',
+        timeout: 3000,
+        auctionId: '12a34b56c',
+        cpm: 12.24
+      };
+    });
+
+    it('should send timeout data to trustedstack endpoint', function () {
+      spec.onTimeout([bid]);
+      assert.equal(server.requests[0].url, TRUSTEDSTACK_LOG_URL);
+      assert.equal(new URLSearchParams(server.requests[0].requestBody).get('event'), EVENTS.TIMEOUT_EVENT_NAME);
+    });
+
+    it('should send winning bid data to trustedstack endpoint', function () {
+      spec.onBidWon(bid);
+      assert.equal(server.requests[0].url, TRUSTEDSTACK_LOG_URL);
+      assert.equal(new URLSearchParams(server.requests[0].requestBody).get('event'), EVENTS.BID_WON_EVENT_NAME);
+    });
+
+    it('should send targeting data to trustedstack endpoint', function () {
+      sandbox.stub(config, 'getConfig').withArgs('enableSendAllBids').returns(false);
+      spec.onSetTargeting(bid);
+      assert.equal(server.requests[0].url, TRUSTEDSTACK_LOG_URL);
+      assert.equal(new URLSearchParams(server.requests[0].requestBody).get('event'), EVENTS.SET_TARGETING);
+    });
+
+    it('should send bidderError data to trustedstack endpoint', function () {
+      const error = {
+        reason: { message: 'Failed to fetch', status: 500 },
+        timedOut: true,
+        status: 0
+      };
+      spec.onBidderError({ error, bidderRequest: { bids: [bid] } });
+      assert.equal(server.requests[0].url, TRUSTEDSTACK_LOG_URL);
+      assert.equal(new URLSearchParams(server.requests[0].requestBody).get('event'), EVENTS.BIDDER_ERROR);
     });
   });
 
