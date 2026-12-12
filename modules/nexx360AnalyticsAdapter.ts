@@ -5,6 +5,10 @@ import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { auctionManager } from '../src/auctionManager.js';
 import { logInfo, logError } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { Nexx360ImpressionAuction, Nexx360ServerAuction } from '../libraries/nexx360Utils/types.js';
 
 const analyticsType = 'endpoint';
@@ -453,14 +457,15 @@ function createBaseEvent(
   auctionId: string,
   connectionType: ConnectionType = 'client',
 ): BaseEvent {
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
   return {
     eventType: EVENT_TYPE_MAP[eventType] || eventType,
     auctionId,
     timestamp: Date.now(),
     publisherId: analyticsOptions.publisherId,
     prebidVersion: '$prebid.version$',
-    referrer: window.location.href,
-    domain: window.location.hostname,
+    referrer: refererInfo.frameLocation ?? '',
+    domain: getFrameLocationPart(refererInfo, 'hostname') ?? '',
     connectionType,
     ...(analyticsOptions.abTestLabel ? { abTestLabel: analyticsOptions.abTestLabel } : {}),
   };

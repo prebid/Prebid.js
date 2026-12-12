@@ -4,9 +4,13 @@ import adapterManager from 'src/adapterManager.js';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
 import * as ajax from 'src/ajax.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
+import * as utils from 'src/utils.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 
 const events = require('src/events');
-const utils = require('src/utils.js');
 
 describe('tercept analytics adapter', function () {
   let clock;
@@ -189,6 +193,18 @@ describe('tercept analytics adapter', function () {
     }]
   };
 
+  // the sent URL comes from refererInfo; is_pl detection keys on the local window location
+  function stubHref(getHref) {
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake(() => ({ frameLocation: getHref() }));
+    const locationStub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({ href: getHref() }));
+    return {
+      restore() {
+        refererStub.restore();
+        locationStub.restore();
+      }
+    };
+  }
+
   function emitFullAuction(id = AUCTION_ID) {
     const init = id === AUCTION_ID ? auctionInit : { ...auctionInit, auctionId: id };
     const req = id === AUCTION_ID ? bidRequested : {
@@ -282,12 +298,7 @@ describe('tercept analytics adapter', function () {
       adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, analyticsBatchTimeout: 2000 } });
 
       let href = 'https://example.com/article-1';
-      const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({
-        href,
-        hostname: 'example.com',
-        pathname: '/article-1',
-        search: ''
-      }));
+      const stub = stubHref(() => href);
 
       events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: 'auction-1' });
       events.emit(EVENTS.BID_REQUESTED, {
@@ -304,6 +315,130 @@ describe('tercept analytics adapter', function () {
       expect(ai.path).to.equal('/article-1');
 
       stub.restore();
+    });
+
+    describe('page URL', function () {
+      const bidderRefererInfo = { page: 'https://example.com/full/path?q=1', frameLocation: 'https://example.com/full/path?q=1' };
+      const initWithRefererInfo = {
+        ...auctionInit,
+        bidderRequests: [{ ...auctionInit.bidderRequests[0], refererInfo: bidderRefererInfo }]
+      };
+
+      afterEach(function () {
+        config.resetConfig();
+      });
+
+      it('reads host, path and search from refererInfo and sends its own refererInfo in place of the bidder\'s', function () {
+        const ownRefererInfo = { page: 'https://frame.example/page', frameLocation: 'https://frame.example:8080/some/path?q=2' };
+        const stub = sinon.stub(refererDetection, 'getRefererInfo').returns(ownRefererInfo);
+        try {
+          events.emit(EVENTS.AUCTION_INIT, initWithRefererInfo);
+          events.emit(EVENTS.BID_REQUESTED, bidRequested);
+          events.emit(EVENTS.AUCTION_END, auctionEnd);
+          events.emit(EVENTS.BID_WON, bidWon);
+          clock.tick(0);
+          const { bidWon: bw } = JSON.parse(server.requests[0].requestBody);
+          expect(bw).to.include({ host: 'frame.example', path: '/some/path', search: '?q=2' });
+          const { auctionInit: ai } = JSON.parse(server.requests[1].requestBody);
+          expect(ai).to.include({ host: 'frame.example', path: '/some/path', search: '?q=2' });
+          expect(ai.bidderRequests[0].refererInfo).to.deep.equal(ownRefererInfo);
+        } finally {
+          stub.restore();
+        }
+      });
+
+      it('sends only the origin when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        events.emit(EVENTS.AUCTION_INIT, initWithRefererInfo);
+        events.emit(EVENTS.BID_REQUESTED, bidRequested);
+        events.emit(EVENTS.AUCTION_END, auctionEnd);
+        events.emit(EVENTS.BID_WON, bidWon);
+        clock.tick(0);
+        const { bidWon: bw } = JSON.parse(server.requests[0].requestBody);
+        expect(bw).to.include({ host: window.location.hostname, path: '/', search: '' });
+        const { auctionInit: ai } = JSON.parse(server.requests[1].requestBody);
+        expect(ai).to.include({ host: window.location.hostname, path: '/', search: '' });
+        expect(ai.bidderRequests[0].refererInfo.page).to.equal(window.location.origin + '/');
+        expect(ai.bidderRequests[0].refererInfo.frameLocation).to.equal(window.location.origin + '/');
+      });
+
+      describe('forwarded ortb2', function () {
+        const bidderOrtb2 = () => ({ site: { page: 'https://example.com/full/path?q=1', ref: 'https://referrer.example/', domain: 'example.com' } });
+        let initWithOrtb2;
+
+        beforeEach(function () {
+          initWithOrtb2 = {
+            ...auctionInit,
+            bidderRequests: [{
+              ...auctionInit.bidderRequests[0],
+              ortb2: bidderOrtb2(),
+              bids: auctionInit.bidderRequests[0].bids.map(bid => ({ ...bid, ortb2: bidderOrtb2() }))
+            }]
+          };
+        });
+
+        function sentBidderRequest() {
+          events.emit(EVENTS.AUCTION_INIT, initWithOrtb2);
+          events.emit(EVENTS.BID_REQUESTED, bidRequested);
+          events.emit(EVENTS.AUCTION_END, auctionEnd);
+          clock.tick(0);
+          return JSON.parse(server.requests[0].requestBody).auctionInit.bidderRequests[0];
+        }
+
+        it('sends the bidder ortb2 unchanged when tercept is allowed', function () {
+          const br = sentBidderRequest();
+          expect(br.ortb2).to.deep.equal(bidderOrtb2());
+          expect(br.bids[0].ortb2).to.deep.equal(bidderOrtb2());
+        });
+
+        it('redacts the bidder ortb2 for tercept when only tercept is denied transmitPageDetail', function () {
+          const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'tercept test', (params) => {
+            if (params.componentName === 'tercept') return { allow: false };
+          });
+          try {
+            const br = sentBidderRequest();
+            [br.ortb2, br.bids[0].ortb2].forEach(ortb2 => {
+              expect(ortb2.site.page).to.equal('https://example.com/');
+              expect(ortb2.site).to.not.have.property('ref');
+              expect(ortb2.site.domain).to.equal('example.com');
+            });
+            // the bidder's own objects are not modified
+            expect(initWithOrtb2.bidderRequests[0].ortb2).to.deep.equal(bidderOrtb2());
+          } finally {
+            unregister();
+          }
+        });
+      });
+
+      it('leaves out host, path and search when there is no frame location', function () {
+        const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: null });
+        try {
+          emitFullAuction();
+          clock.tick(0);
+          const { auctionInit: ai } = JSON.parse(server.requests[0].requestBody);
+          expect(ai).to.not.have.any.keys('host', 'path', 'search');
+        } finally {
+          stub.restore();
+        }
+      });
+
+      it('still sets is_pl after an in-page navigation when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        let href = 'https://example.com/article-1';
+        const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({ href }));
+        try {
+          emitFullAuction();
+          clock.tick(0);
+          href = 'https://example.com/article-2';
+          emitFullAuction('auction-2');
+          clock.tick(0);
+          const p2 = JSON.parse(server.requests[1].requestBody);
+          expect(p2.bids[0].is_pl).to.equal(true);
+          expect(p2.auctionInit.path).to.equal('/');
+        } finally {
+          stub.restore();
+        }
+      });
     });
 
     it('includes initOptions in the payload', function () {
@@ -620,12 +755,7 @@ describe('tercept analytics adapter', function () {
 
     it('sets is_pl true again after an in-page navigation changes the URL', function () {
       let href = 'https://example.com/article';
-      const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({
-        href,
-        hostname: 'example.com',
-        pathname: '/article',
-        search: ''
-      }));
+      const stub = stubHref(() => href);
 
       emitFullAuction();
       clock.tick(0);
@@ -643,12 +773,7 @@ describe('tercept analytics adapter', function () {
 
     it('does not set is_pl false for a second auction on the same URL after a navigation was already counted', function () {
       let href = 'https://example.com/article';
-      const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({
-        href,
-        hostname: 'example.com',
-        pathname: '/article',
-        search: ''
-      }));
+      const stub = stubHref(() => href);
 
       emitFullAuction();
       clock.tick(0);
@@ -670,12 +795,7 @@ describe('tercept analytics adapter', function () {
       adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, analyticsBatchTimeout: 2000 } });
 
       let href = 'https://example.com/article-1';
-      const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({
-        href,
-        hostname: 'example.com',
-        pathname: '/article-1',
-        search: ''
-      }));
+      const stub = stubHref(() => href);
 
       events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: 'auction-1' });
       events.emit(EVENTS.BID_REQUESTED, {
@@ -721,12 +841,7 @@ describe('tercept analytics adapter', function () {
 
     it('does not let a stale auction rewind the tracked page after a newer auction already flushed', function () {
       let href = 'https://example.com/article-a';
-      const stub = sinon.stub(utils, 'getWindowLocation').callsFake(() => ({
-        href,
-        hostname: 'example.com',
-        pathname: '/article-a',
-        search: ''
-      }));
+      const stub = stubHref(() => href);
 
       // auction-1: first auction on page A, flushes immediately
       events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: 'auction-1' });

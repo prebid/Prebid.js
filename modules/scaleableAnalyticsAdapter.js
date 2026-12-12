@@ -764,7 +764,7 @@ function flushAllAuctions() {
  */
 function buildMetadata(auctionStart) {
   const ref = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, PROVIDER_NAME));
-  const pageUrl = ref.page || (typeof location !== 'undefined' ? location.href : '');
+  const pageUrl = ref.page || ref.frameLocation || '';
   return {
     url: pageUrl,
     referrer: ref.ref || '',
