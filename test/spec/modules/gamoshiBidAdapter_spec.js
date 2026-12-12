@@ -675,3 +675,108 @@ describe('Gamoshi alias GVL IDs', function () {
     expect(spec.aliases).to.deep.include({ code: 'gambid', gvlid: 644 });
   });
 });
+
+describe('Gamoshi ORTB conversion', function () {
+  let sandbox;
+
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    sandbox.stub(utils, 'logWarn');
+    sandbox.stub(utils, 'logError');
+  });
+
+  afterEach(function () {
+    sandbox.restore();
+  });
+
+  function makeBidRequest(mediaTypes, extra = {}) {
+    return {
+      bidId: 'bid-1',
+      bidder: 'gamoshi',
+      adUnitCode: 'ad-unit',
+      mediaTypes,
+      params: { supplyPartnerId: '1234' },
+      ...extra
+    };
+  }
+
+  function buildRequest(bidRequest, bidderRequest = {}) {
+    return spec.buildRequests([bidRequest], {
+      bidderCode: 'gamoshi',
+      bids: [bidRequest],
+      refererInfo: { page: 'https://example.com/' },
+      ...bidderRequest
+    })[0];
+  }
+
+  function interpret(request, bid) {
+    return spec.interpretResponse({
+      body: {
+        id: 'response-1',
+        cur: 'USD',
+        seatbid: [{ bid: [{ id: 'b1', impid: 'bid-1', price: 1.5, w: 300, h: 250, crid: 'cr-1', mtype: 1, ...bid }] }]
+      }
+    }, request);
+  }
+
+  it('caps tmax at the Gamoshi maximum', function () {
+    const request = buildRequest(makeBidRequest({ banner: { sizes: [[300, 250]] } }), { timeout: 3000 });
+    expect(request.data.tmax).to.equal(1000);
+  });
+
+  it('reads flat and missing banner sizes', function () {
+    let request = buildRequest(makeBidRequest({ banner: { sizes: [[728, 90]] } }, { sizes: [728, 90] }));
+    expect(request.data.imp[0].banner.w).to.equal(728);
+    expect(request.data.imp[0].banner.h).to.equal(90);
+
+    const flat = makeBidRequest({ banner: {} }, { sizes: [320, 50] });
+    request = buildRequest(flat);
+    expect(request.data.imp[0].banner.w).to.equal(320);
+    expect(request.data.imp[0].banner.h).to.equal(50);
+
+    request = buildRequest(makeBidRequest({ banner: {} }, { sizes: ['bad'] }));
+    expect(request.data.imp[0].banner.w).to.equal(300);
+    expect(request.data.imp[0].banner.h).to.equal(250);
+  });
+
+  it('converts a banner bid with its markup and advertiser domains', function () {
+    const request = buildRequest(makeBidRequest({ banner: { sizes: [[300, 250]] } }));
+    const [bid] = interpret(request, { adm: '<div>ad</div>', adomain: ['advertiser.com'] });
+    expect(bid.mediaType).to.equal('banner');
+    expect(bid.cpm).to.equal(1.5);
+    expect(bid.ad).to.equal('<div>ad</div>');
+    expect(bid.meta.advertiserDomains).to.deep.equal(['advertiser.com']);
+  });
+
+  it('treats a bid with an ext but no media type or VAST URL as banner', function () {
+    const request = buildRequest(makeBidRequest({ banner: { sizes: [[300, 250]] } }));
+    const [bid] = interpret(request, { adm: '<div>ad</div>', ext: {} });
+    expect(bid.mediaType).to.equal('banner');
+  });
+
+  it('converts an outstream video bid with a renderer and video metadata', function () {
+    const request = buildRequest(makeBidRequest({ video: { context: 'outstream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }));
+    const [bid] = interpret(request, {
+      mtype: 2,
+      adm: '<VAST></VAST>',
+      ext: { media_type: 'VIDEO', vast_url: 'https://example.com/vast.xml', renderer_url: 'https://example.com/renderer.js', video: { duration: 30 } }
+    });
+    expect(bid.mediaType).to.equal('video');
+    expect(bid.vastXml).to.equal('<VAST></VAST>');
+    expect(bid.vastUrl).to.equal('https://example.com/vast.xml');
+    expect(bid.meta.duration).to.equal(30);
+    expect(bid.renderer.url).to.equal('https://example.com/renderer.js');
+  });
+
+  it('detects video bids from a VAST URL', function () {
+    const request = buildRequest(makeBidRequest({ video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }));
+    const [bid] = interpret(request, { mtype: 2, ext: { vast_url: 'https://example.com/vast.xml' } });
+    expect(bid.mediaType).to.equal('video');
+    expect(bid.vastUrl).to.equal('https://example.com/vast.xml');
+    expect(bid.renderer).to.equal(undefined);
+  });
+
+  it('falls back to 300x250 for sizes it cannot read', function () {
+    expect(helper.getWidthAndHeight('bad')).to.deep.equal({ width: 300, height: 250 });
+  });
+});
