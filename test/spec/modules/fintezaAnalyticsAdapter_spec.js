@@ -335,21 +335,26 @@ describe('finteza analytics adapter', function () {
       window.localStorage.removeItem('_fz_uniq');
     });
 
-    it('reads the visitor id from localStorage when there is no cookie, and stores it in a cookie', function () {
-      setCookie('_fz_uniq', '', new Date(0));
-      window.localStorage.setItem('_fz_uniq', '1234567890');
-      reenable();
-      events.emit(EVENTS.BID_REQUESTED, bidRequest);
-      expect(sentParams().fz_uniq).to.equal('1234567890');
-      expect(document.cookie).to.contain('_fz_uniq=1234567890');
-    });
+    describe('without a visitor cookie', () => {
+      // The cookie is expired in a hook so that WebKit has applied the expiry before the adapter writes it again
+      beforeEach(() => {
+        setCookie('_fz_uniq', '', new Date(0));
+      });
 
-    it('does not send a visitor id that is not numeric', function () {
-      setCookie('_fz_uniq', '', new Date(0));
-      window.localStorage.setItem('_fz_uniq', 'not-a-number');
-      reenable();
-      events.emit(EVENTS.BID_REQUESTED, bidRequest);
-      expect(sentParams()).to.not.have.property('fz_uniq');
+      it('reads the visitor id from localStorage and stores it in a cookie', function () {
+        window.localStorage.setItem('_fz_uniq', '1234567890');
+        reenable();
+        events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        expect(sentParams().fz_uniq).to.equal('1234567890');
+        expect(document.cookie).to.contain('_fz_uniq=1234567890');
+      });
+
+      it('does not send a visitor id that is not numeric', function () {
+        window.localStorage.setItem('_fz_uniq', 'not-a-number');
+        reenable();
+        events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        expect(sentParams()).to.not.have.property('fz_uniq');
+      });
     });
 
     it('sends nothing when the client id is missing', function () {
