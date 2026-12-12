@@ -560,21 +560,30 @@ describe("IntentIQ tests all", function () {
     expect(referrer).to.equal("http://example.com/");
   });
 
-  it("should return refererInfo.topmostLocation when window.self !== window.top and the top window is accessible", function () {
+  it("should return refererInfo.location when window.self !== window.top and the top window is accessible", function () {
     // Stub helper functions to simulate iframe
     getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns({});
     canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(true);
-    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://frame.example/", topmostLocation: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://frame.example/", location: "http://example.com/" });
 
     const referrer = getCurrentUrl(iiqParams());
 
     expect(referrer).to.equal("http://example.com/");
   });
 
+  it("should return an empty string, not an iframe URL, when referer detection stops below the top window", function () {
+    getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns({});
+    canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(true);
+    // maxNestedIframes reached: topmostLocation is an intermediate frame and location is null
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "about:blank", topmostLocation: "http://frame.example/", location: null });
+
+    expect(getCurrentUrl(iiqParams())).to.equal("");
+  });
+
   it("should return an empty string when window.self !== window.top and the top window is not accessible", function () {
     getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns({});
     canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(false);
-    getWindowLocationStub = stubRefererInfo({ topmostLocation: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ location: "http://example.com/" });
 
     expect(getCurrentUrl(iiqParams())).to.equal("");
   });
@@ -929,7 +938,7 @@ describe("IntentIQ tests all", function () {
           .stub(utils, "getWindowTop")
           .returns(getWindowTop);
         canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(true);
-        getWindowLocationStub = stubRefererInfo({ topmostLocation: getWindowTop.location.href, frameLocation: getWindowLocation.href });
+        getWindowLocationStub = stubRefererInfo({ location: getWindowTop.location.href, frameLocation: getWindowLocation.href });
 
         const url = "https://reports.intentiq.com/report?pid=10";
         const modifiedUrl = appendVrrefAndFui(url, domainName, iiqParams());

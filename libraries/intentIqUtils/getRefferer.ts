@@ -16,8 +16,9 @@ export function getCurrentUrl(params: ActivityParams): string {
       // top page
       url = refererInfo.frameLocation || '';
     } else {
-      // iframe: the top window's URL, only when the top window is readable (none under a cross-origin top)
-      url = canAccessWindowTop() ? (refererInfo.topmostLocation || '') : '';
+      // iframe: the top window's URL, only when the top window is readable (none under a cross-origin top).
+      // `location` is null when referer detection stops below the top window (maxNestedIframes).
+      url = canAccessWindowTop() ? (refererInfo.location || '') : '';
     }
 
     if (url.length >= 50) {
