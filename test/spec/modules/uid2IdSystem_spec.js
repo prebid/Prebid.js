@@ -864,7 +864,8 @@ describe(`UID2 module`, function () {
       expect(getStored().latestToken.advertising_token).to.equal('new-refreshed-token');
     });
 
-    it('discards a refresh if a different token was stored while it was in flight', async function () {
+    it('does not store a refresh if a different token was stored while it was in flight, and hands on its own tokens', async function () {
+      // Another tab, with its own JavaScript context, stores token-b while this page's refresh of token-a is in flight.
       const otherUser = { originalToken: makeToken('token-b'), latestToken: makeToken('token-b') };
 
       const result = getId({ paramToken: expiredToken('token-a') });
@@ -873,8 +874,34 @@ describe(`UID2 module`, function () {
       const tokens = await runCallback(result);
 
       expect(getStored()).to.eql(otherUser);
-      expect(tokens).to.eql(otherUser);
+      expect(tokens.originalToken.advertising_token).to.equal('token-a');
+      expect(tokens.latestToken.advertising_token).to.equal('refreshed-a');
       sinon.assert.calledWithMatch(logWarn, /Stored identity changed/);
+    });
+
+    it('does not hand another tab\'s refreshed identity to this page when that tab\'s refresh finishes first', async function () {
+      // Two tabs refresh different expired tokens with empty storage. The other tab, with its own module state, stores
+      // its refreshed token-a while this page's refresh of token-b is in flight.
+      const resultB = getId({ paramToken: expiredToken('token-b') });
+      const tabA = { originalToken: expiredToken('token-a'), latestToken: makeToken('refreshed-a') };
+      setStored(tabA);
+      respondToRefresh(0, makeToken('refreshed-b'));
+      const tokensB = await runCallback(resultB);
+
+      expect(tokensB.originalToken.advertising_token).to.equal('token-b');
+      expect(tokensB.latestToken.advertising_token).to.equal('refreshed-b');
+      expect(getStored()).to.eql(tabA);
+    });
+
+    it('stores a refresh if another tab stored the same identity while it was in flight', async function () {
+      const supplied = expiredToken('token-a');
+      const result = getId({ paramToken: supplied });
+      setStored({ originalToken: supplied, latestToken: makeToken('refreshed-elsewhere') });
+      respondToRefresh(0, makeToken('refreshed-a'));
+      await runCallback(result);
+
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-a');
+      sinon.assert.neverCalledWithMatch(logWarn, /Stored identity changed/);
     });
 
     it('discards a refresh if a refresh for a different token was started after it', async function () {
@@ -932,7 +959,7 @@ describe(`UID2 module`, function () {
     });
 
     if (FEATURES.UID2_CSTG) {
-      it('does not give a refreshed CSTG token the identity of a user who logged in while it was in flight', async function () {
+      it('does not store a refreshed CSTG token over a user who logged in while it was in flight', async function () {
         setStored({ originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: expiredToken('token-a') });
         const otherUser = { originalIdentity: makeOriginalIdentity('b@example.com', 2), latestToken: makeToken('token-b') };
 
@@ -943,7 +970,8 @@ describe(`UID2 module`, function () {
         const tokens = await runCallback(result);
 
         expect(getStored()).to.eql(otherUser);
-        expect(tokens).to.eql(otherUser);
+        expect(tokens.originalIdentity).to.eql(makeOriginalIdentity('a@example.com'));
+        expect(tokens.latestToken.advertising_token).to.equal('refreshed-a');
         sinon.assert.calledWithMatch(logWarn, /Stored identity changed/);
       });
 

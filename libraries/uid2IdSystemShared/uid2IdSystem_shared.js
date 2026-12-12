@@ -256,10 +256,11 @@ const latestRefreshIdentity = {};
  * @param {object} [original] what the refreshed token was originally derived from, kept in storage so later page
  * loads can tell whether it still belongs to the current user: `originalToken` (the token the publisher supplied,
  * defaults to `token`) and `originalIdentity` (for client-side token generation).
- * @returns {Promise<object>} the stored tokens. If the stored identity changed while the request was in flight (another
- * user logged in), or a refresh for a different identity was started since, the result is discarded. The tokens now in
- * storage are returned instead if they were stored while the request was in flight or belong to the newer refresh;
- * otherwise null, so that tokens Uid2GetId ignored are not used.
+ * @returns {Promise<object>} the refreshed tokens, which are stored. If a refresh for a different identity was started
+ * on this page since, the result is discarded, and the tokens in storage are returned if they belong to that newer
+ * refresh, otherwise null, so that tokens Uid2GetId ignored are not used. If storage was given a different identity
+ * while the request was in flight (by another tab, or because another user logged in), the refreshed tokens are
+ * returned but not stored, so that neither user's tokens are handed to the other.
  */
 function refreshTokenAndStore(baseUrl, token, clientId, storageManager, _logInfo, _logWarn, original = {}) {
   _logInfo('UID2 base url provided: ', baseUrl);
@@ -282,12 +283,15 @@ function refreshTokenAndStore(baseUrl, token, clientId, storageManager, _logInfo
       // Only hand them on if they belong to the newer refresh; otherwise leave the ID to that refresh.
       return storedTokens && storedIdentityKey(storedTokens) === latestIdentity ? storedTokens : null;
     }
-    if (storedTokens && storedIdentityKey(storedTokens) !== identityAtRequest) {
-      _logWarn('UID2 shared library - Stored identity changed while a token refresh was in flight; discarding the refreshed token.');
-      // Storage was written while the request was in flight, so it holds the newer identity.
-      return storedTokens;
-    }
     tokens.latestToken = response.identity;
+    const storedIdentity = storedTokens ? storedIdentityKey(storedTokens) : identityAtRequest;
+    if (storedIdentity !== identityAtRequest && storedIdentity !== requestIdentity) {
+      _logWarn('UID2 shared library - Stored identity changed while a token refresh was in flight; not storing the refreshed token.');
+      // Another page (e.g. a different tab, with its own user) or a later invocation on this page stored a different
+      // identity while the request was in flight. Its tokens are left in storage, and this page gets the tokens of the
+      // identity it refreshed. The userId module ignores the callback of an invocation superseded on this page.
+      return tokens;
+    }
     storageManager.storeValue(tokens);
     return tokens;
   });
