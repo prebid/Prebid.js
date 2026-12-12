@@ -625,6 +625,22 @@ describe('ajax', () => {
         expect(server.requests[0].requestBody).to.eql('data');
       });
 
+      it('should use navigator.sendBeacon when the fetch implementation does not carry referrerPolicy', () => {
+        // the XHR-backed fetch ponyfill of ES5 builds builds requests without a referrerPolicy
+        server.restore();
+        const sandbox = sinon.createSandbox();
+        try {
+          sandbox.stub(dep, 'makeRequest').callsFake((url, options) => ({ url, ...options, referrerPolicy: undefined }));
+          const fetchStub = sandbox.stub(dep, 'fetch').resolves();
+          expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
+          sinon.assert.notCalled(fetchStub);
+        } finally {
+          sandbox.restore();
+          server.enable();
+        }
+        sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
+      });
+
       it('should not send again when the request fails', async () => {
         expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
         server.requests[0].error();

@@ -420,9 +420,11 @@ let beaconBytesInFlight = 0;
  * through a keepalive `fetch` that sets `referrerPolicy`. When its other keepalive beacons still in flight leave
  * too little of the browser's keepalive quota for this one, it is sent without keepalive instead (a refused keepalive
  * request can't be told apart from one that failed after reaching the server, so it is never sent again).
- * Returns false, without sending, if the body is larger than the keepalive limit or the request cannot be made.
+ * Returns false, without sending, if the body is larger than the keepalive limit or the request cannot be made, and
+ * undefined, without sending, if the fetch implementation does not carry `referrerPolicy` (the XHR-backed ponyfill
+ * of ES5 builds, which can restrict the Referer for no transport).
  */
-function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
+function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean | undefined {
   const size = beaconBodySize(data);
   if (size > KEEPALIVE_MAX_BODY_SIZE) return false;
   // like sendBeacon, use a CORS request only when the body's content type requires one
@@ -430,14 +432,16 @@ function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
   const mode = contentType && !isCorsSafelistedContentType(contentType) ? 'cors' : 'no-cors';
   const keepalive = beaconBytesInFlight + size <= KEEPALIVE_MAX_BODY_SIZE;
   try {
-    let sent = dep.fetch(dep.makeRequest(url, {
+    const request = dep.makeRequest(url, {
       method: POST,
       body: data,
       credentials: 'include',
       mode,
       keepalive,
       referrerPolicy
-    }));
+    });
+    if (request.referrerPolicy !== referrerPolicy) return undefined;
+    let sent = dep.fetch(request);
     if (keepalive && size) {
       beaconBytesInFlight += size;
       sent = sent.finally(() => { beaconBytesInFlight -= size; });
@@ -455,7 +459,8 @@ const beaconContext = callerContext();
  * simple wrapper around sendBeacon such that invocations of navigator.sendBeacon can be centrally maintained.
  * verifies that the navigator and sendBeacon are defined for maximum compatibility.
  * When `transmitPageDetail` is denied to the caller (see plugins/callerContext.js), sends through a keepalive
- * `fetch` that sets a restrictive referrer policy instead, as `navigator.sendBeacon` cannot set one.
+ * `fetch` that sets a restrictive referrer policy instead, as `navigator.sendBeacon` cannot set one; when the fetch
+ * implementation does not carry `referrerPolicy`, uses `navigator.sendBeacon`.
  * @param url The URL that will receive the data. Can be relative or absolute.
  * @param data An ArrayBuffer, a TypedArray, a DataView, a Blob, a string literal or object, a FormData or a URLSearchParams object containing the data to send.
  * @returns true if the user agent successfully queued the data for transfer. Otherwise, it returns false.
@@ -463,7 +468,8 @@ const beaconContext = callerContext();
 export function sendBeacon(url: string, data?): boolean {
   const referrerPolicy = getReferrerPolicy(beaconContext.getCallers().map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)));
   if (referrerPolicy != null) {
-    return fetchBeacon(url, data, referrerPolicy);
+    const sent = fetchBeacon(url, data, referrerPolicy);
+    if (sent !== undefined) return sent;
   }
   if (!window.navigator || !window.navigator.sendBeacon) {
     return false;
