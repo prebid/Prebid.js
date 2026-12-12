@@ -1089,4 +1089,84 @@ describe('sevioBidAdapter', function () {
       expect(out[0].data.xPageUrl).to.not.match(/^about:/);
     });
   });
+
+  describe('isBidRequestValid rejections', function () {
+    it('rejects a missing bid', function () {
+      expect(spec.isBidRequestValid(undefined)).to.equal(false);
+    });
+
+    it('rejects a bid without params', function () {
+      expect(spec.isBidRequestValid({ bidder: 'sevio' })).to.equal(false);
+    });
+
+    it('rejects a bid without a zone', function () {
+      expect(spec.isBidRequestValid({ bidder: 'sevio', params: {} })).to.equal(false);
+    });
+  });
+
+  describe('getUserSyncs', function () {
+    const serverResponses = [
+      { body: { userSyncs: [{ type: 'image', url: 'https://sync.example/img' }, { type: 'iframe', url: 'https://sync.example/frame' }] } },
+      { body: { bids: [] } },
+      { body: { userSyncs: [{ type: 'image' }, { type: 'script', url: 'https://sync.example/script' }] } }
+    ];
+
+    it('returns image and iframe syncs from every response when both are enabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: true }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' },
+        { type: 'iframe', url: 'https://sync.example/frame' }
+      ]);
+    });
+
+    it('returns only image syncs when iframes are not enabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: false }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' }
+      ]);
+    });
+
+    it('returns no syncs when pixels are not enabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: false, iframeEnabled: true }, serverResponses)).to.deep.equal([]);
+    });
+
+    it('returns no syncs when there are no responses', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: true }, [])).to.deep.equal([]);
+    });
+  });
+
+  describe('native data assets', function () {
+    function parse(assets) {
+      const [bid] = spec.interpretResponse({
+        body: { bids: [{ requestId: 'n1', cpm: 1, mediaType: 'native', ad: JSON.stringify({ assets }) }] }
+      });
+      return bid.native;
+    }
+
+    it('maps every OpenRTB data asset type to its native field', function () {
+      const types = { 1: 'sponsored', 2: 'desc', 3: 'rating', 4: 'likes', 5: 'downloads', 6: 'price', 7: 'saleprice', 8: 'phone', 9: 'address', 10: 'desc2', 11: 'displayurl', 12: 'ctatext' };
+      const native = parse(Object.keys(types).map(type => ({ data: { type: Number(type), value: 'v' + type } })));
+      Object.entries(types).forEach(([type, field]) => {
+        expect(native[field]).to.equal('v' + type);
+      });
+    });
+
+    it('takes the data type from the asset id when the data has no type', function () {
+      expect(parse([{ id: 12, data: { value: 'Buy now' } }]).ctatext).to.equal('Buy now');
+    });
+
+    it('ignores data assets of unknown type', function () {
+      expect(parse([{ data: { value: 'mystery' } }, { id: 99, data: { value: 'other' } }])).to.deep.equal({});
+    });
+
+    it('does not set native when the ad is not valid JSON', function () {
+      const [bid] = spec.interpretResponse({ body: { bids: [{ requestId: 'n1', cpm: 1, mediaType: 'native', ad: '{not json' }] } });
+      expect(bid).to.not.have.property('native');
+    });
+  });
+
+  describe('interpretResponse without bids', function () {
+    it('returns no bids for a missing or malformed body', function () {
+      expect(spec.interpretResponse(undefined)).to.deep.equal([]);
+      expect(spec.interpretResponse({ body: { bids: 'none' } })).to.deep.equal([]);
+    });
+  });
 });
