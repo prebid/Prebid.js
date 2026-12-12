@@ -5,6 +5,8 @@ import { server } from '../../mocks/xhr.js';
 import { attachIdSystem } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
 import { expect } from 'chai/index.mjs';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 const pastDateString = new Date(0).toString();
 
@@ -136,6 +138,49 @@ describe('CriteoId module', function () {
       JSON.stringify({})
     );
     expect(callBackSpy.calledOnce).to.be.true;
+  });
+
+  it('should take the domain from refererInfo.frameLocation', function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
+      ...getRefererInfo(params),
+      page: 'https://page.example/article',
+      frameLocation: 'https://frame.example/iframe.html'
+    }));
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      expect(parseUrlStub.calledWith('https://page.example/article')).to.be.true;
+      expect(parseUrlStub.calledWith('https://frame.example/iframe.html')).to.be.true;
+    } finally {
+      refererStub.restore();
+    }
+  });
+
+  it('should send no domain when refererInfo.frameLocation is null', function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
+      ...getRefererInfo(params),
+      frameLocation: null
+    }));
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      expect(parseUrlStub.calledWith(null)).to.be.false;
+      expect(new URL(server.requests[0].url).searchParams.has('domain')).to.be.false;
+    } finally {
+      refererStub.restore();
+    }
+  });
+
+  it('should read only the origin of the frame location when transmitPageDetail is denied', function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      const parsed = parseUrlStub.getCalls().map(call => call.args[0]);
+      expect(parsed).to.not.include(window.location.href);
+      expect(parsed).to.include(`${window.location.origin}/`);
+    } finally {
+      config.setConfig({ pageDetail: { reduce: false } });
+    }
   });
 
   const responses = [

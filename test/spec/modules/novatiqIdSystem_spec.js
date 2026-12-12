@@ -1,5 +1,8 @@
 import { novatiqIdSubmodule } from 'modules/novatiqIdSystem.js';
 import 'src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
+import { server } from 'test/mocks/xhr.js';
 
 describe('novatiqIdSystem', function () {
   const urlParams = {
@@ -138,6 +141,41 @@ describe('novatiqIdSystem', function () {
     });
   });
 
+  describe('getSyncUrl ssphost', function() {
+    it('should take ssphost from the hostname of refererInfo.frameLocation', function() {
+      const getRefererInfo = refererDetection.getRefererInfo;
+      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: 'https://frame.example/path?q=1' }));
+      try {
+        const { url } = novatiqIdSubmodule.getSyncUrl(undefined, '123', urlParams);
+        expect(new URL(url).searchParams.get('ssphost')).to.equal('frame.example');
+      } finally {
+        refererStub.restore();
+      }
+    });
+
+    it('should send only the hostname when transmitPageDetail is denied', function() {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const { url } = novatiqIdSubmodule.getSyncUrl(undefined, '123', urlParams);
+        expect(new URL(url).searchParams.get('ssphost')).to.equal(window.location.hostname);
+      } finally {
+        config.setConfig({ pageDetail: { reduce: false } });
+      }
+    });
+
+    it('should send an empty ssphost when refererInfo.frameLocation is null', function() {
+      const getRefererInfo = refererDetection.getRefererInfo;
+      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: null }));
+      try {
+        const { url } = novatiqIdSubmodule.getSyncUrl(undefined, '123', urlParams);
+        expect(url).to.contain('&ssphost=');
+        expect(new URL(url).searchParams.get('ssphost')).to.equal('');
+      } finally {
+        refererStub.restore();
+      }
+    });
+  });
+
   describe('decode', function() {
     it('should return the same novatiqId as passed in if not async', function() {
       const novatiqId = '81b001ec-8914-488c-a96e-8c220d4ee08895ef';
@@ -164,6 +202,81 @@ describe('novatiqIdSystem', function () {
       expect(response.novatiq.ext.syncResponse).should.be.not.empty;
       expect(response.novatiq.snowflake.id).should.be.not.empty;
       should.equal(response.novatiq.snowflake.syncResponse, undefined);
+    });
+  });
+
+  describe('async sync request', function() {
+    function sync(status) {
+      const { callback } = novatiqIdSubmodule.sendAsyncSyncRequest('test-uuid', 'https://spadsync.com/sync?snowflake=test-uuid');
+      const result = sinon.spy();
+      callback(result);
+      const request = server.requests[server.requests.length - 1];
+      expect(request.url).to.equal('https://spadsync.com/sync?snowflake=test-uuid');
+      expect(request.withCredentials).to.equal(false);
+      request.respond(status, {}, status === 204 ? null : '');
+      return result;
+    }
+
+    it('reports a successful sync (200) with the id', function() {
+      expect(sync(200).firstCall.args[0]).to.deep.equal({ id: 'test-uuid', syncResponse: 1 });
+    });
+
+    it('reports a sync with no content (204) with the id', function() {
+      expect(sync(204).firstCall.args[0]).to.deep.equal({ id: 'test-uuid', syncResponse: 2 });
+    });
+
+    it('reports other statuses without an id', function() {
+      expect(sync(202).firstCall.args[0]).to.deep.equal({ syncResponse: 0 });
+    });
+  });
+
+  describe('getSharedId', function() {
+    afterEach(function() {
+      window.localStorage.removeItem('_pubcid');
+      window.localStorage.removeItem('customShared');
+      document.cookie = '_pubcid=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+    });
+
+    it('returns null when useSharedId is not enabled', function() {
+      window.localStorage.setItem('_pubcid', 'from-storage');
+      expect(novatiqIdSubmodule.getSharedId({})).to.equal(null);
+    });
+
+    it('reads the shared ID from local storage', function() {
+      window.localStorage.setItem('_pubcid', 'from-storage');
+      expect(novatiqIdSubmodule.getSharedId({ useSharedId: true })).to.equal('from-storage');
+    });
+
+    it('falls back to the cookie when local storage has no shared ID', function() {
+      document.cookie = '_pubcid=from-cookie; path=/';
+      expect(novatiqIdSubmodule.getSharedId({ useSharedId: true })).to.equal('from-cookie');
+    });
+
+    it('reads the shared ID under a configured name', function() {
+      window.localStorage.setItem('customShared', 'custom-id');
+      expect(novatiqIdSubmodule.getSharedId({ useSharedId: true, sharedIdName: 'customShared' })).to.equal('custom-id');
+    });
+  });
+
+  describe('getSrcId without sspid', function() {
+    it('returns an empty source id when useSspId is false', function() {
+      expect(novatiqIdSubmodule.getSrcId({ sourceid: '123' }, { ...urlParams, useSspId: false })).to.equal('');
+    });
+  });
+
+  describe('eids', function() {
+    const { getValue, source } = novatiqIdSubmodule.eids.novatiq;
+
+    it('uses the novatiq.com source', function() {
+      expect(source).to.equal('novatiq.com');
+    });
+
+    it('returns the snowflake string from a simple sync', function() {
+      expect(getValue({ snowflake: 'abc' })).to.equal('abc');
+    });
+
+    it('returns the id from an async sync result', function() {
+      expect(getValue({ snowflake: { id: 'abc', syncResponse: 1 } })).to.equal('abc');
     });
   });
 });
