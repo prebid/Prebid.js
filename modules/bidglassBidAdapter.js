@@ -51,7 +51,12 @@ export const spec = {
 
     const imps = [];
     const getReferer = function() {
-      return window === getWindowTop() ? window.location.href : getParentWindow(window) === getWindowTop() ? document.referrer : null;
+      // this window's URL in the top window, the top page's URL one frame below it, else null;
+      // you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      const refererInfo = bidderRequest?.refererInfo;
+      if (refererInfo?.numIframes === 0) return refererInfo.frameLocation ?? null;
+      if (refererInfo?.numIframes === 1) return refererInfo.topmostLocation ?? null;
+      return null;
     };
     const getOrigins = function() {
       var ori = [window.location.protocol + '//' + window.location.hostname];
