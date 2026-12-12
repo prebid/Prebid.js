@@ -2,6 +2,9 @@ import analyticsAdapter, { ExpiringQueue, getUmtSource, storage } from 'modules/
 import { expect } from 'chai';
 import adapterManager from 'src/adapterManager';
 import { EVENTS } from 'src/constants.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
+import { redactor } from 'src/activities/redactor.js';
 
 const events = require('../../../src/events.js');
 
@@ -272,6 +275,65 @@ describe('', function () {
       expect(ajaxStub.calledTwice).to.be.equal(true);
       const ev = JSON.parse(ajaxStub.secondCall.args[0]).hb_ev;
       expect(ev[0]).to.be.eql({ event: 'bidWon', adapter: 'adapter', tagid: 'container-1', val: 0.015 });
+    });
+  });
+
+  describe('page location from refererInfo', function () {
+    let ajaxStub;
+    beforeEach(function () {
+      ajaxStub = sinon.stub(analyticsAdapter, 'ajaxCall');
+      sinon.stub(events, 'getEvents').returns([]);
+    });
+    afterEach(function () {
+      analyticsAdapter.disableAnalytics();
+      ajaxStub.restore();
+      events.getEvents.restore();
+      config.resetConfig();
+    });
+    function enable() {
+      analyticsAdapter.disableAnalytics();
+      analyticsAdapter.enableAnalytics({ provider: 'adkernelAdn', options: { pubId: 777 } });
+      return analyticsAdapter.context.requestTemplate;
+    }
+    // getRefererInfo with the real per-component redaction, over a page with a non-root path
+    function stubPage() {
+      return sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => redactor(params).refererInfo({
+        page: 'https://publisher.example/deep/article?x=1',
+        topmostLocation: 'https://publisher.example/deep/article?x=1',
+        location: 'https://publisher.example/deep/article?x=1',
+        frameLocation: 'https://publisher.example/deep/article?x=1',
+        canonicalUrl: null,
+        stack: ['https://publisher.example/deep/article?x=1'],
+        ref: 'https://ref.example/from',
+        domain: 'publisher.example',
+        reachedTop: true,
+        isAmp: false,
+        numIframes: 0,
+        legacy: {}
+      }));
+    }
+    it('reads domain and path from refererInfo.topmostLocation', function () {
+      const stub = stubPage();
+      let template;
+      try {
+        template = enable();
+      } finally {
+        stub.restore();
+      }
+      expect(template.domain).to.equal('publisher.example');
+      expect(template.path).to.equal('/deep/article');
+    });
+    it('sends only the home page path when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const stub = stubPage();
+      let template;
+      try {
+        template = enable();
+      } finally {
+        stub.restore();
+      }
+      expect(template.domain).to.equal('publisher.example');
+      expect(template.path).to.equal('/');
     });
   });
 });

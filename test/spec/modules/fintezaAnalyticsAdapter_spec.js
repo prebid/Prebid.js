@@ -4,6 +4,7 @@ import { parseUrl } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
 import { config } from 'src/config.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 const adapterManager = require('src/adapterManager').default;
 const events = require('src/events');
@@ -93,6 +94,43 @@ describe('finteza analytics adapter', function () {
         sinon.assert.calledWith(fntzAnalyticsAdapter.track, sinon.match({
           eventType: EVENTS.BID_REQUESTED
         }));
+      });
+    });
+
+    describe('page url', () => {
+      const bidRequest = {
+        bidderCode: 'Bidder789',
+        auctionId: 'a1',
+        bidderRequestId: 'r1',
+        bids: [{ bidder: 'Bidder789', placementCode: 'c1', bidId: 'b1', bidderRequestId: 'r1', auctionId: 'a1', sizes: [[300, 250]] }],
+      };
+
+      afterEach(() => {
+        config.resetConfig();
+      });
+
+      it('reads ref from refererInfo.frameLocation', function () {
+        const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+          frameLocation: 'https://frame.example/path',
+          topmostLocation: 'https://top.example/page',
+          page: 'https://top.example/page'
+        });
+        try {
+          events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        } finally {
+          stub.restore();
+        }
+        const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+        expect(reqs.length).to.eql(1);
+        expect(decodeURIComponent(parseUrl(reqs[0].url).search.ref)).to.equal('https://frame.example/path');
+      });
+
+      it('sends only the origin as ref when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+        expect(reqs.length).to.eql(1);
+        expect(decodeURIComponent(parseUrl(reqs[0].url).search.ref)).to.equal(window.location.origin + '/');
       });
     });
 
@@ -271,6 +309,102 @@ describe('finteza analytics adapter', function () {
 
         sinon.assert.callCount(fntzAnalyticsAdapter.track, 1);
       });
+    });
+  });
+
+  describe('visitor id', () => {
+    const bidRequest = {
+      bidderCode: 'Bidder789',
+      auctionId: 'a1',
+      bidderRequestId: 'r1',
+      bids: [{ bidder: 'Bidder789', placementCode: 'c1', bidId: 'b1', bidderRequestId: 'r1', auctionId: 'a1', sizes: [[300, 250]] }],
+    };
+
+    function reenable(options = { id: clientId }) {
+      fntzAnalyticsAdapter.disableAnalytics();
+      fntzAnalyticsAdapter.enableAnalytics({ provider: 'finteza', options });
+    }
+
+    function sentParams() {
+      const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+      expect(reqs.length).to.eql(1);
+      return parseUrl(reqs[0].url).search;
+    }
+
+    afterEach(() => {
+      window.localStorage.removeItem('_fz_uniq');
+    });
+
+    describe('without a visitor cookie', () => {
+      // The cookie is expired in a hook so that WebKit has applied the expiry before the adapter writes it again
+      beforeEach(() => {
+        setCookie('_fz_uniq', '', new Date(0));
+      });
+
+      it('reads the visitor id from localStorage and stores it in a cookie', function () {
+        window.localStorage.setItem('_fz_uniq', '1234567890');
+        reenable();
+        events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        expect(sentParams().fz_uniq).to.equal('1234567890');
+        expect(document.cookie).to.contain('_fz_uniq=1234567890');
+      });
+
+      it('does not send a visitor id that is not numeric', function () {
+        window.localStorage.setItem('_fz_uniq', 'not-a-number');
+        reenable();
+        events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        expect(sentParams()).to.not.have.property('fz_uniq');
+      });
+    });
+
+    it('sends nothing when the client id is missing', function () {
+      reenable({});
+      events.emit(EVENTS.BID_REQUESTED, bidRequest);
+      expect(server.requests.filter(req => req.url.startsWith('https://content.mql5.com'))).to.have.length(0);
+    });
+  });
+
+  describe('session', () => {
+    const bidRequest = {
+      bidderCode: 'Bidder789',
+      auctionId: 'a1',
+      bidderRequestId: 'r1',
+      bids: [{ bidder: 'Bidder789', placementCode: 'c1', bidId: 'b1', bidderRequestId: 'r1', auctionId: 'a1', sizes: [[300, 250]] }],
+    };
+
+    function sentParams() {
+      return server.requests
+        .filter(req => req.url.startsWith('https://content.mql5.com'))
+        .map(req => parseUrl(req.url).search);
+    }
+
+    beforeEach(() => {
+      setCookie('_fz_ssn', '', new Date(0));
+      window.localStorage.removeItem('_fz_tr');
+    });
+
+    afterEach(() => {
+      setCookie('_fz_ssn', '', new Date(0));
+      window.localStorage.removeItem('_fz_tr');
+    });
+
+    it('starts a session on the first tracking request and continues it on the next one', function () {
+      events.emit(EVENTS.BID_REQUESTED, bidRequest);
+      events.emit(EVENTS.BID_REQUESTED, bidRequest);
+      const [first, second] = sentParams();
+      expect(first.ssn_start).to.equal('1');
+      expect(first.ssn).to.match(/^\d+$/);
+      expect(second).to.not.have.property('ssn_start');
+      expect(second.ssn).to.equal(first.ssn);
+      expect(Number(second.ssn_dr)).to.be.at.least(0);
+    });
+
+    it('starts a new session when the last tracking request is older than 30 minutes', function () {
+      events.emit(EVENTS.BID_REQUESTED, bidRequest);
+      window.localStorage.setItem('_fz_tr', String(Date.now() - 31 * 60 * 1000));
+      events.emit(EVENTS.BID_REQUESTED, bidRequest);
+      const [, second] = sentParams();
+      expect(second.ssn_start).to.equal('1');
     });
   });
 });

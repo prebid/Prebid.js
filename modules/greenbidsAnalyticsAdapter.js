@@ -3,6 +3,9 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { deepClone, generateUUID, logError, logInfo, logWarn, getParameterByName } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
@@ -115,7 +118,8 @@ export const greenbidsAnalyticsAdapter = Object.assign(adapter({ ANALYTICS_SERVE
     return {
       version: ANALYTICS_VERSION,
       auctionId: auctionId,
-      referrer: window.location.href,
+      // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      referrer: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'greenbids')).frameLocation,
       sampling: analyticsOptions.options.greenbidsSampling,
       prebid: '$prebid.version$',
       greenbidsId: cachedAuction.greenbidsId,

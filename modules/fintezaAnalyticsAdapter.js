@@ -7,6 +7,7 @@ import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const MODULE_CODE = 'finteza';
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_CODE });
@@ -36,6 +37,11 @@ function getPageInfo() {
   }
 
   return pageInfo;
+}
+
+function getFrameLocation() {
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).frameLocation;
 }
 
 function getUniqId() {
@@ -171,19 +177,10 @@ function initSession() {
   const expires = new Date(now.getTime() + SESSION_DURATION);
   const timestamp = Math.floor(now.getTime() / 1000);
   let begin;
-  let cookies;
-  let sessionId;
   let sessionDuration;
   let isNew = false;
 
-  try {
-    // TODO: commented out because of rule violations
-    cookies = {}; // parseCookies(document.cookie);
-  } catch (a) {
-    cookies = {};
-  }
-
-  sessionId = cookies[SESSION_ID];
+  let sessionId = storage.getCookie(SESSION_ID);
 
   if (!sessionId ||
       !checkSessionByExpires() ||
@@ -299,7 +296,7 @@ function replaceBidder(str, bidder) {
 function prepareBidRequestedParams(args) {
   return [{
     event: encodeURIComponent(replaceBidder(fntzAnalyticsAdapter.context.bidRequestTrack, args.bidderCode)),
-    ref: encodeURIComponent(window.location.href),
+    ref: encodeURIComponent(getFrameLocation()),
   }];
 }
 
@@ -362,7 +359,7 @@ function prepareTrackData(evtype, args) {
   return data.map(d => {
     const trackData = Object.assign(d, {
       id: fntzAnalyticsAdapter.context.id,
-      ref: encodeURIComponent(window.location.href),
+      ref: encodeURIComponent(getFrameLocation()),
       title: encodeURIComponent(getDocumentTitle(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE))),
       scr_res: fntzAnalyticsAdapter.context.screenResolution,
       fv_date: fntzAnalyticsAdapter.context.firstVisit,
