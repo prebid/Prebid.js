@@ -380,6 +380,7 @@ const getPath = (url) => {
  * by commas or semicolons are split, and repeats and the page title are left out.
  */
 const getSectionAndTags = (nodes) => {
+  // eslint-disable-next-line prebid/no-direct-page-detail-read -- input to on-device classification; only derived categories and keywords leave the page
   const seen = new Set([document.title, ...getMetaContents('meta[property="og:title"]'), ...nodes.map(node => node.headline)]
     .filter(isStr).map(normalizeName));
   const breadcrumbs = nodes.filter(node => hasType(node, ['BreadcrumbList']))
@@ -424,6 +425,7 @@ export const getPageText = () => {
   const nodes = getJsonLdNodes();
   const field = (value) => normalizeSpace(decodeHtml(value)).substring(0, CONSTANTS.MAX_FIELD_LENGTH);
   const lines = [
+    // eslint-disable-next-line prebid/no-direct-page-detail-read -- prompt for the on-device model; only derived categories and keywords leave the page
     ['Title', field(document.title || getMetaContents('meta[property="og:title"]')[0])],
     ['Description', field([...getMetaContents('meta[name="description"]'), ...getMetaContents('meta[property="og:description"]')][0])],
     ['Section and tags', field(getSectionAndTags(nodes))],

@@ -320,6 +320,17 @@ module.exports = [
     }
   },
   {
+    // core may read the DOM (e.g. refererDetection's canonical link); modules and libraries send page detail through
+    // src/activities/pageDetail.ts so that transmitPageDetail applies
+    files: ['modules', 'libraries'].flatMap(sourcePattern),
+    plugins: {
+      prebid,
+    },
+    rules: {
+      'prebid/no-direct-page-detail-read': 'error',
+    }
+  },
+  {
     files: [
       '**/*BidAdapter.{js,mjs,ts,mts}',
       '**/*BidAdapter/**/*.{js,mjs,ts,mts}'
