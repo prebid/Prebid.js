@@ -837,7 +837,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
       const run = beginAuction();
       // the real digest runs off the main thread, so wait for it by time rather than by task turns
       let lookup = pendingLookup();
-      for (const deadline = Date.now() + 2000; !lookup && Date.now() < deadline;) {
+      for (const deadline = performance.now() + 2000; !lookup && performance.now() < deadline;) {
         await new Promise(resolve => setTimeout(resolve, 5));
         lookup = pendingLookup();
       }
