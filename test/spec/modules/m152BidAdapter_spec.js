@@ -144,6 +144,14 @@ describe('M152BidAdapter', function () {
       expect(serverRequest.url).to.equal('https://east.152media-ssp.com/pbjs');
     });
 
+    [undefined, 'apac', ''].forEach(region => {
+      it(`Falls back to the US-EAST URL when region is ${JSON.stringify(region)}`, function () {
+        bids[0].params.region = region;
+        const serverRequest = spec.buildRequests(bids, bidderRequest);
+        expect(serverRequest.url).to.equal('https://east.152media-ssp.com/pbjs');
+      });
+    });
+
     it('Returns general data valid', function () {
       const data = serverRequest.data;
       expect(data).to.be.an('object');

@@ -9,6 +9,7 @@ import {
   getParameterByName,
   isArray,
   isBoolean,
+  isFn,
   isPlainObject,
   isStr,
   logError,
@@ -67,8 +68,9 @@ function attachProperties(config, useDefaultValues = true) {
   const validateauctionOptions = (() => {
     const boolKeys = ['suppressStaleRender', 'suppressExpiredRender', 'legacyRender', 'rejectUnknownMediaTypes', 'rejectInvalidMediaTypes', 'yield'];
     const arrKeys = ['secondaryBidders'];
+    const fnKeys = ['replaceExpiredBid'];
     const enumKeys = { viewabilityMeasurement: ['observer', 'boundingBox'] };
-    const allKeys = [].concat(boolKeys).concat(arrKeys).concat(Object.keys(enumKeys));
+    const allKeys = [].concat(boolKeys).concat(arrKeys).concat(fnKeys).concat(Object.keys(enumKeys));
 
     return function validateauctionOptions(val) {
       if (!isPlainObject(val)) {
@@ -92,6 +94,11 @@ function attachProperties(config, useDefaultValues = true) {
         } else if (boolKeys.includes(k)) {
           if (!isBoolean(val[k])) {
             logWarn(`Auction Options ${k} must be of type boolean`);
+            return false;
+          }
+        } else if (fnKeys.includes(k)) {
+          if (!isFn(val[k])) {
+            logWarn(`Auction Options ${k} must be a function`);
             return false;
           }
         } else if (enumKeys.hasOwnProperty(k)) {
@@ -208,7 +215,8 @@ function attachProperties(config, useDefaultValues = true) {
   }
 }
 
-export interface Config {
+/** P is inferred by the setters to keep each provider's configuration tied to its name. */
+export interface Config<P extends string = string> {
   /**
    * Enable debug mode. In debug mode, Prebid.js will post additional messages to the browser console and cause
    * Prebid Server to return additional information in its response.
@@ -258,7 +266,7 @@ export interface Config {
    * The default maxBid value is 5000.
    */
   maxBid?: number;
-  userSync?: UserSyncConfig;
+  userSync?: UserSyncConfig<P>;
   /**
    * Set the order in which bidders are called.
    */
@@ -294,10 +302,10 @@ export interface Config {
   disableFingerprintingApis?: Array<'devicepixelratio' | 'webdriver' | 'resolvedoptions'>;
 }
 
-type PartialConfig = Partial<Config> & { [setting: string]: unknown };
-type BidderConfig = {
+type PartialConfig<P extends string = string> = Partial<Config<P>> & { [setting: string]: unknown };
+type BidderConfig<P extends string = string> = {
   bidders: BidderCode[];
-  config: PartialConfig;
+  config: PartialConfig<P>;
 };
 
 type TopicalConfig<S extends string> = { [K in DeepPropertyName<S>]: S extends DeepProperty<Config> ? TypeOfDeepProperty<Config, S> : unknown };
@@ -379,64 +387,58 @@ export function newConfig() {
       const topics = new Set([...Object.keys(config), ...Object.keys(curr)]);
       const merged = {};
       for (const topic of topics) {
-        const base = config[topic];
-        const override = curr[topic];
-        merged[topic] = override === undefined ? base
-          : base === undefined ? override
-            : isPlainObject(override) ? mergeDeep({}, base, override)
-              : override;
+        merged[topic] = _getConfigValue(topic);
       }
       return merged;
     }
     return { ...config };
   }
 
-  function _getRestrictedConfig() {
-    // This causes reading 'ortb2' to throw an error; with prebid 7, that will almost
-    // always be the incorrect way to access FPD configuration (https://github.com/prebid/Prebid.js/issues/7651)
-    // code that needs the ortb2 config should explicitly use `getAnyConfig`
-    // TODO: this is meant as a temporary tripwire to catch inadvertent use of `getConfig('ortb')` as we transition.
-    // It should be removed once the risk of that happening is low enough.
-    const conf = _getConfig();
-    Object.defineProperty(conf, 'ortb2', {
-      get: function () {
-        throw new Error('invalid access to \'ortb2\' config - use request parameters instead');
-      }
-    });
-    return conf;
+  function _getConfigValue(topic) {
+    if (currBidder && bidderConfig && isPlainObject(bidderConfig[currBidder])) {
+      const base = config[topic];
+      const override = bidderConfig[currBidder][topic];
+      return override === undefined ? base
+        : base === undefined ? override
+          : isPlainObject(override) ? mergeDeep({}, base, override)
+            : override;
+    } else {
+      return config[topic];
+    }
   }
 
-  const [getAnyConfig, getConfig]: [GetConfig, GetConfig] = [_getConfig, _getRestrictedConfig].map(accessor => {
-    /*
-     * Returns configuration object if called without parameters,
-     * or single configuration property if given a string matching a configuration
-     * property name.  Allows deep access e.g. getConfig('currency.adServerCurrency')
-     *
-     * If called with callback parameter, or a string and a callback parameter,
-     * subscribes to configuration updates. See `subscribe` function for usage.
-     */
-    return function getConfig(...args) {
-      if (args.length <= 1 && typeof args[0] !== 'function') {
-        const option = args[0];
-        return option ? deepAccess(accessor(), option) : _getConfig();
+  /*
+   * Returns configuration object if called without parameters,
+   * or single configuration property if given a string matching a configuration
+   * property name.  Allows deep access e.g. getConfig('currency.adServerCurrency')
+   *
+   * If called with callback parameter, or a string and a callback parameter,
+   * subscribes to configuration updates. See `subscribe` function for usage.
+   */
+  const getConfig: GetConfig = function getConfig(...args) {
+    if (args.length <= 1 && typeof args[0] !== 'function') {
+      const option = args[0];
+      if (option && (isStr(option) || isArray(option))) {
+        const [topic, ...path] = isStr(option) ? option.split('.') : option;
+        const value = _getConfigValue(topic);
+        return path.length ? deepAccess(value, path) : value;
       }
+      return _getConfig();
+    }
 
-      return subscribe(...args);
-    };
-  }) as any;
+    return subscribe(...args);
+  } as any;
 
-  const [readConfig, readAnyConfig]: [GetConfig, GetConfig] = [getConfig, getAnyConfig].map(wrapee => {
-    /*
-     * Like getConfig, except that it returns a deepClone of the result.
-     */
-    return function readConfig(...args) {
-      let res = (wrapee as any)(...args);
-      if (res && typeof res === 'object') {
-        res = deepClone(res);
-      }
-      return res;
-    };
-  }) as any;
+  /*
+   * Like getConfig, except that it returns a deepClone of the result.
+   */
+  const readConfig: GetConfig = function readConfig(...args) {
+    let res = (getConfig as any)(...args);
+    if (res && typeof res === 'object') {
+      res = deepClone(res);
+    }
+    return res;
+  } as any;
 
   /**
    * Internal API for modules (such as prebid-server) that might need access to all bidder config
@@ -448,7 +450,7 @@ export function newConfig() {
   /*
    * Set configuration.
    */
-  function setConfig(options: PartialConfig) {
+  function setConfig<const P extends string>(options: PartialConfig<P>) {
     if (!isPlainObject(options)) {
       logError('setConfig options must be an object');
       return;
@@ -566,7 +568,7 @@ export function newConfig() {
       .forEach(listener => listener.callback(options));
   }
 
-  function setBidderConfig(config: BidderConfig, mergeFlag = false) {
+  function setBidderConfig<const P extends string>(config: BidderConfig<P>, mergeFlag = false) {
     try {
       check(config);
       config.bidders.forEach(bidder => {
@@ -601,7 +603,7 @@ export function newConfig() {
     }
   }
 
-  function mergeConfig(config: PartialConfig) {
+  function mergeConfig<const P extends string>(config: PartialConfig<P>) {
     if (!isPlainObject(config)) {
       logError('mergeConfig input must be an object');
       return;
@@ -619,7 +621,7 @@ export function newConfig() {
     return mergedConfig;
   }
 
-  function mergeBidderConfig(config: BidderConfig) {
+  function mergeBidderConfig<const P extends string>(config: BidderConfig<P>) {
     return setBidderConfig(config, true);
   }
 
@@ -627,11 +629,12 @@ export function newConfig() {
    * Internal functions for core to execute some synchronous code while having an active bidder set.
    */
   function runWithBidder(bidder, fn) {
+    const prevBidder = currBidder;
     currBidder = bidder;
     try {
       return fn();
     } finally {
-      resetBidder();
+      currBidder = prevBidder;
     }
   }
   function callbackWithBidder(bidder) {
@@ -660,9 +663,7 @@ export function newConfig() {
     getCurrentBidder,
     resetBidder,
     getConfig,
-    getAnyConfig,
     readConfig,
-    readAnyConfig,
     setConfig,
     mergeConfig,
     setDefaults,

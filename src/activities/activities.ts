@@ -52,6 +52,12 @@ export const ACTIVITY_TRANSMIT_PRECISE_GEO = 'transmitPreciseGeo';
 export const ACTIVITY_TRANSMIT_TID = 'transmitTid';
 
 /**
+ * transmitPageDetail: some component wants access to (and send along) the full page URL, the referrer,
+ * and the fields that identify the page and its content (such as the content's title).
+ */
+export const ACTIVITY_TRANSMIT_PAGE_DETAIL = 'transmitPageDetail';
+
+/**
  * loadExternalScript: adLoader.js is allowed to load external script
  */
 export const ACTIVITY_LOAD_EXTERNAL_SCRIPT = 'loadExternalScript';
@@ -76,6 +82,7 @@ export type Activity = typeof ACTIVITY_ACCESS_DEVICE
   | typeof ACTIVITY_TRANSMIT_UFPD
   | typeof ACTIVITY_TRANSMIT_PRECISE_GEO
   | typeof ACTIVITY_TRANSMIT_TID
+  | typeof ACTIVITY_TRANSMIT_PAGE_DETAIL
   | typeof ACTIVITY_LOAD_EXTERNAL_SCRIPT
   | typeof ACTIVITY_ACCESS_REQUEST_CREDENTIALS
   | typeof ACTIVITY_ADD_BID_RESPONSE;

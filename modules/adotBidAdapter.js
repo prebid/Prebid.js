@@ -109,15 +109,13 @@ function tryParse(data) {
  * @returns {Site|null} Formatted Site OpenRtb object or null
  */
 function getOpenRTBSiteObject(bidderRequest) {
-  const refererInfo = (bidderRequest && bidderRequest.refererInfo) || null;
-
-  const domain = refererInfo ? refererInfo.domain : window.location.hostname;
+  const { page, domain } = bidderRequest.refererInfo;
   const publisherId = config.getConfig('adot.publisherId');
 
   if (!domain) return null;
 
   return {
-    page: refererInfo ? refererInfo.page : window.location.href,
+    page: page,
     domain: domain,
     name: domain,
     publisher: {

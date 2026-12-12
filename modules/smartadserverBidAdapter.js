@@ -8,7 +8,6 @@ import {
   logError
 } from '../src/utils.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { getBidFloor } from '../libraries/equativUtils/equativUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
@@ -18,6 +17,7 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  * @typedef {import('../src/adapters/bidderFactory.js').ServerRequest} ServerRequest
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
+ * @typedef {import('./smartadserverBidAdapter.d.ts').SmartadserverBidParams} SmartadserverBidParams
  */
 
 const BIDDER_CODE = 'smartadserver';
@@ -182,8 +182,6 @@ export const spec = {
   buildRequests: function (validBidRequests, bidderRequest) {
     // use bidderRequest.bids[] to get bidder-dependent request info
     const adServerCurrency = getCurrencyFromBidderRequest(bidderRequest);
-    const sellerDefinedAudience = deepAccess(bidderRequest, 'ortb2.user.data', config.getAnyConfig('ortb2.user.data'));
-    const sellerDefinedContext = deepAccess(bidderRequest, 'ortb2.site.content.data', config.getAnyConfig('ortb2.site.content.data'));
 
     // pull requested transaction ID from bidderRequest.bids[].transactionId
     return validBidRequests.reduce((bidRequests, bid) => {
@@ -201,12 +199,12 @@ export const spec = {
         // TODO: is 'page' the right value here?
         pageDomain: bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page ? bidderRequest.refererInfo.page : undefined,
         transactionId: bid.ortb2Imp?.ext?.tid,
-        timeout: config.getConfig('bidderTimeout'),
+        timeout: bidderRequest?.timeout,
         bidId: bid.bidId,
         prebidVersion: '$prebid.version$',
         schain: spec.serializeSupplyChain(bid?.ortb2?.source?.ext?.schain),
-        sda: sellerDefinedAudience,
-        sdc: sellerDefinedContext
+        sda: bidderRequest?.ortb2?.user?.data,
+        sdc: bidderRequest?.ortb2?.site?.content?.data
       };
 
       const gpid = deepAccess(bid, 'ortb2Imp.ext.gpid');

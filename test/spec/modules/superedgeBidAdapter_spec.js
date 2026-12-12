@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/superedgeBidAdapter.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 
 describe('superedge Bid Adapter', function () {
   describe('isBidRequestValid', function () {
@@ -140,6 +141,40 @@ describe('superedge Bid Adapter', function () {
       expect(data.site.page).to.equal('https://example.com/page');
       expect(data.site.ref).to.equal('https://referrer.com');
       expect(data.site.publisher.id).to.equal('pub-1');
+    });
+
+    describe('page title and meta tags', function () {
+      let topDoc, originalTitle, metas;
+
+      beforeEach(function () {
+        topDoc = utils.getWindowTop().document;
+        originalTitle = topDoc.title;
+        topDoc.title = 'Page Title';
+        metas = [['description', 'Page Description'], ['keywords', 'k1, k2']].map(([name, content]) => {
+          const meta = topDoc.createElement('meta');
+          meta.setAttribute('name', name);
+          meta.setAttribute('content', content);
+          topDoc.head.appendChild(meta);
+          return meta;
+        });
+      });
+
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        topDoc.title = originalTitle;
+        config.resetConfig();
+      });
+
+      it('should send the page title, description and keywords', function () {
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        expect(data.ext.page).to.include({ title: 'Page Title', desc: 'Page Description', keywords: 'k1, k2' });
+      });
+
+      it('should not send them when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        expect(data.ext.page).to.not.have.any.keys('title', 'desc', 'keywords');
+      });
     });
 
     it('should include user id from crumbs.pubcid', function () {

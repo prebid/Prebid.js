@@ -55,7 +55,6 @@ describe('epomDspBidAdapter', function () {
       expect(req.url).to.equal(VALID_BID_REQUEST.params.endpoint);
       expect(req.data).to.include.keys(['referer', 'gdprConsent', 'uspConsent', 'imp']);
       expect(req.options).to.deep.equal({
-        contentType: 'application/json',
         withCredentials: false
       });
     });
@@ -169,5 +168,15 @@ describe('epomDspBidAdapter', function () {
       const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, []);
       expect(syncs).to.be.an('array').that.is.empty;
     });
+  });
+});
+
+describe('epom_dspBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(849);
+  });
+
+  it('declares the same GVL ID on its aliases', function () {
+    expect(spec.aliases.find(alias => alias.code === 'epomdsp')).to.have.property('gvlid', 849);
   });
 });

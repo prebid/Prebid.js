@@ -3,6 +3,10 @@ import { fetcherFactory } from '../src/ajax.js';
 import { gdprDataHandler, gppDataHandler, type AllConsentData } from '../src/consentHandler.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { RTDProviderConfig, RtdProviderSpec } from './rtdModule/spec.ts';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const REAL_TIME_MODULE = 'realTimeData';
 export const MODULE_NAME = 'encypher';
@@ -112,9 +116,14 @@ function decodeJson(segment: string): unknown {
 
 /** Canonical page URL under the generated v1 URL profile. */
 export function getCanonicalUrl(): string {
-  const link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-  const raw = (link && link.href) ? link.href : window.location.href;
-  const parsed = new URL(raw, window.location.href);
+  // The canonical link is page detail: null when transmitPageDetail is denied for this module.
+  // This is the canonical link of the frame Prebid runs in; you may prefer refererInfo.canonicalUrl (the top window's).
+  const params = activityParams(MODULE_TYPE_RTD, MODULE_NAME);
+  const link = getPageDocument(params)?.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  // This frame's URL; reduced to its home page when transmitPageDetail is denied for this module.
+  const frameLocation = getRefererInfo(params).frameLocation;
+  const raw = (link && link.href) ? link.href : frameLocation;
+  const parsed = new URL(raw, frameLocation);
   parsed.hash = '';
   parsed.pathname = normalizePercentEncoding(parsed.pathname);
   const query: Array<[string, string]> = [];

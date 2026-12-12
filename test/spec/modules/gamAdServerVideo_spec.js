@@ -16,6 +16,8 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 /**
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
@@ -101,6 +103,85 @@ describe('The DFP video support module', function () {
         sandbox.stub(dep, 'ri').callsFake(() => ({ page: 'https://example.com?iu=/99999999/news&cust_params=current_hour%3D12%26newscat%3Dtravel&pbjs_debug=true' }));
         const prm = getQueryParams(options);
         expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%3Fiu%3D%2F99999999%2Fnews%26cust_params%3Dcurrent_hour%253D12%2526newscat%253Dtravel%26pbjs_debug%3Dtrue');
+      });
+    });
+  });
+
+  describe('pageDetail.gamVideo', () => {
+    const PAGE = 'https://example.com/news/story?id=1';
+    const HOME = encodeURIComponent('https://example.com/');
+
+    function expectFull(prm) {
+      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    }
+
+    function expectHome(prm) {
+      expect(prm.description_url).to.eql(HOME);
+      expect(prm.url).to.eql(HOME);
+    }
+
+    beforeEach(() => {
+      sandbox.stub(dep, 'ri').callsFake(() => ({ page: PAGE }));
+    });
+
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    it('does not change url or description_url without gamVideo', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      expectFull(getQueryParams());
+    });
+
+    it('does not change url or description_url when transmitPageDetail is allowed', () => {
+      config.setConfig({ pageDetail: { gamVideo: true } });
+      expectFull(getQueryParams());
+    });
+
+    it('uses the home page for url and description_url when reduce is set', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      expectHome(getQueryParams());
+    });
+
+    it('uses the home page for ad units that are not video-only too', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
+      expectHome(getQueryParams());
+    });
+
+    it('uses the home page for description_url when given an ad server url', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      const prm = getQueryParams({ params: undefined, url: 'https://some-example-url.com' });
+      expect(prm.description_url).to.eql(HOME);
+    });
+
+    it('keeps a publisher-supplied description_url', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page' } });
+      expect(prm.description_url).to.eql('https://example.com/video-page');
+    });
+
+    describe('with activity rules for the GAM video module', () => {
+      let unreg;
+      afterEach(() => {
+        unreg();
+      });
+
+      it('uses the home page when a rule denies transmitPageDetail to prebid.gamAdServerVideo', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        config.setConfig({ pageDetail: { gamVideo: true } });
+        expectHome(getQueryParams());
+      });
+
+      it('keeps the page when a higher-priority rule allows it', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: true };
+        }, 1);
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+        expectFull(getQueryParams());
       });
     });
   });

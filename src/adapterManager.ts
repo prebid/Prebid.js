@@ -40,7 +40,7 @@ import {
   incrementBidderWinsCounter,
   incrementRequestsCounter
 } from './adUnits.js';
-import { getRefererInfo, type RefererInfo } from './refererDetection.js';
+import { getUnredactedRefererInfo, type RefererInfo } from './refererDetection.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS, gdprDataHandler, gppDataHandler, uspDataHandler, type GVLIDs } from './consentHandler.js';
 import * as events from './events.js';
 import { EVENTS, S2S } from './constants.js';
@@ -73,8 +73,10 @@ import type {
 } from "../libraries/analyticsAdapter/AnalyticsAdapter.ts";
 import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
+import { type MediaType } from "./mediaTypes.ts";
+import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
 
-export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler } from './consentHandler.js';
+export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
 export const PBS_ADAPTER_NAME = 'pbsBidAdapter';
 export const PARTITIONS = {
@@ -114,7 +116,7 @@ export function s2sActivityParams(s2sConfig) {
   });
 }
 
-export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | typeof RENDERER_PROPERTIES[number] | 'mediaTypes' | 'ortb2Imp'> {
+export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | typeof RENDERER_TYPES[number] | 'mediaTypes' | 'ortb2Imp'> {
   /**
    * Unique ID for this request.
    */
@@ -158,6 +160,22 @@ export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof 
    * FPD is in `ortb2Imp`.
    */
   ortb2: DeepPartial<ORTBRequest>;
+  /**
+   * Flags indicating whether a bidder-provided renderer will be used for this request.
+   *
+   * A bid response may set `.renderer` and/or `.safeRenderer`, but whether they will
+   * be used to render the bid depends on publisher configuration.
+   *
+   * For any `mediaType` in this request, `rendererSupport[mediaType].renderer` is true
+   * when core will use a matching response's `.renderer`, false otherwise; likewise for `.safeRenderer`
+   * (but note that when both are provided, `.safeRenderer` is preferred).
+   */
+  rendererSupport: {
+    [K in MediaType]?: {
+      renderer: boolean,
+      safeRenderer: boolean,
+    }
+  }
 }
 
 export interface StoredBidRequest extends BaseBidRequest, Omit<{ [K in keyof AdUnitBidderBid<BidderCode>]?: undefined | null }, keyof BaseBidRequest> {
@@ -227,11 +245,6 @@ const ADUNIT_BID_PROPERTIES = [
   'element',
 ] as const;
 
-const RENDERER_PROPERTIES = [
-  'renderer',
-  'safeRenderer',
-] as const;
-
 type GetBidsOptions<SRC extends BidSource, BIDDER extends BidderCode | null> = {
   bidderCode: BIDDER;
   auctionId: Identifier;
@@ -278,7 +291,7 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
       bids.reduce((bids: BidRequest<BIDDER>[], bid: BidRequest<BIDDER>) => {
         const [tid, tidSource] = getTid(bid.bidder, adUnit.transactionId, bid.ortb2Imp?.ext?.tid ?? adUnit.ortb2Imp?.ext?.tid);
         bid = Object.assign({},
-          getDefinedParams(adUnit, RENDERER_PROPERTIES),
+          getDefinedParams(adUnit, RENDERER_TYPES),
           bid,
           {
             ortb2Imp: mergeDeep(
@@ -320,7 +333,24 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           bidRequestsCount: getRequestsCounter(adUnit.code),
           bidderRequestsCount: getBidderRequestsCounter(adUnit.code, bid.bidder),
           bidderWinsCount: getBidderWinsCounter(adUnit.code, bid.bidder),
-          deferBilling: !!adUnit.deferBilling
+          deferBilling: !!adUnit.deferBilling,
+          rendererSupport: Object.fromEntries(
+            Object.entries(mediaTypes).map(([mediaType, mediaTypeDef]) => {
+              const rendererAllowed = isRendererAllowed('renderer', bid.bidder, mediaType as MediaType, adUnit);
+              const safeRendererAllowed = isRendererAllowed('safeRenderer', bid.bidder, mediaType as MediaType, adUnit);
+              return [
+                mediaType,
+                {
+                  renderer: rendererAllowed &&
+                    getRendererDef('renderer', false, bid, mediaTypeDef, adUnit) == null &&
+                    // any safeRenderer will be used over a bidder-provided renderer
+                    !(safeRendererAllowed && getRendererDef('safeRenderer', true, bid, mediaTypeDef, adUnit) != null),
+                  safeRenderer: safeRendererAllowed &&
+                    getRendererDef('safeRenderer', false, bid, mediaTypeDef, adUnit) == null,
+                }
+              ];
+            })
+          )
         }));
         return bids;
       }, [])
@@ -607,13 +637,15 @@ const adapterManager = {
     if (config.getConfig('bidderSequence') === RANDOM) {
       clientBidders = shuffle(clientBidders);
     }
-    const refererInfo = getRefererInfo();
+    const refererInfo = getUnredactedRefererInfo();
 
     const bidRequests: BidderRequest<any>[] = [];
 
     function addOrtb2<T extends BidderRequest<any>>(bidderRequest: Partial<T>, s2sActivityParams?): T {
       const [fpd, redact] = mergeBidderFpd(bidderRequest.auctionId, bidderRequest.bidderCode, s2sActivityParams);
       bidderRequest.ortb2 = fpd;
+      // redaction is in place, and `refererInfo` is shared with the other requests
+      bidderRequest.refererInfo = redact.refererInfo(deepClone(bidderRequest.refererInfo));
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
@@ -703,7 +735,11 @@ const adapterManager = {
           bidderCode,
           auctionId,
           bidderRequestId,
-          'adUnits': deepClone(adUnitsClientCopy),
+          'adUnits': adUnitsClientCopy
+            .filter(adUnit => adUnit.bids.some(bid => bid.bidder === bidderCode))
+            .map(({ bids, ...adUnit }) => Object.assign(deepClone(adUnit), {
+              bids: deepClone(bids.filter(bid => bid.bidder === bidderCode))
+            })),
           src: 'client',
           metrics,
           getTid,
@@ -802,13 +838,21 @@ const adapterManager = {
             });
 
             // make bid requests
-            s2sAdapter.callBids(
-              s2sBidRequest,
-              uniqueServerRequests,
-              addBidResponse,
-              (timedOut) => doneCbs.forEach(done => done(timedOut)),
-              s2sAjax
-            );
+            try {
+              s2sAdapter.callBids(
+                s2sBidRequest,
+                uniqueServerRequests,
+                addBidResponse,
+                (timedOut) => doneCbs.forEach(done => done(timedOut)),
+                s2sAjax
+              );
+            } catch (e) {
+              // Client adapters already isolate a throw so the next bidder still runs.
+              // yieldAll stops the queue when this call throws, which drops every later bidder.
+              logError(`${s2sConfig.adapter} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: s2sBidRequest });
+              // A synchronous throw means no request went out: an error, not a timeout.
+              doneCbs.forEach(done => done(false));
+            }
           }
         } else {
           logError('missing ' + s2sConfig.adapter);
@@ -844,6 +888,8 @@ const adapterManager = {
         );
       } catch (e) {
         logError(`${bidderRequest.bidderCode} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: bidderRequest });
+        // A synchronous throw means no request went out: an error, not a timeout.
+        onTimelyResponse(bidderRequest.bidderRequestId);
         adapterDone();
       }
     });
@@ -930,13 +976,7 @@ const adapterManager = {
     }
   },
   resolveAlias(alias) {
-    let code = alias;
-    let visited;
-    while (_aliasRegistry[code] && (!visited || !visited.has(code))) {
-      code = _aliasRegistry[code];
-      (visited = visited || new Set()).add(code);
-    }
-    return code;
+    return resolveAlias(alias);
   },
   registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid, acpId }: {
     adapter: AnalyticsAdapter<P>,

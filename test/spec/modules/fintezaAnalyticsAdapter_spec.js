@@ -3,6 +3,7 @@ import { expect } from 'chai';
 import { parseUrl } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
+import { config } from 'src/config.js';
 
 const adapterManager = require('src/adapterManager').default;
 const events = require('src/events');
@@ -92,6 +93,43 @@ describe('finteza analytics adapter', function () {
         sinon.assert.calledWith(fntzAnalyticsAdapter.track, sinon.match({
           eventType: EVENTS.BID_REQUESTED
         }));
+      });
+    });
+
+    describe('page title', () => {
+      const bidRequest = {
+        bidderCode: 'Bidder789',
+        auctionId: 'a1',
+        bidderRequestId: 'r1',
+        bids: [{ bidder: 'Bidder789', placementCode: 'c1', bidId: 'b1', bidderRequestId: 'r1', auctionId: 'a1', sizes: [[300, 250]] }],
+      };
+
+      afterEach(() => {
+        config.resetConfig();
+      });
+
+      it('sends the document title when transmitPageDetail is allowed', function () {
+        const stub = sinon.stub(document, 'title').value('Finteza Title');
+        try {
+          events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        } finally {
+          stub.restore();
+        }
+        const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+        expect(decodeURIComponent(parseUrl(reqs[0].url).search.title)).to.equal('Finteza Title');
+      });
+
+      it('sends an empty title when transmitPageDetail is denied', function () {
+        const stub = sinon.stub(document, 'title').value('Finteza Title');
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          events.emit(EVENTS.BID_REQUESTED, bidRequest);
+        } finally {
+          stub.restore();
+        }
+        const reqs = server.requests.filter(req => req.url.startsWith('https://content.mql5.com'));
+        expect(reqs.length).to.eql(1);
+        expect(parseUrl(reqs[0].url).search.title).to.equal('');
       });
     });
 
