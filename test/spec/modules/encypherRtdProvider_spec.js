@@ -835,9 +835,10 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     try {
       const homePage = window.location.origin + '/';
       const run = beginAuction();
+      // the real digest runs off the main thread, so wait for it by time rather than by task turns
       let lookup = pendingLookup();
-      for (let attempt = 0; !lookup && attempt < 30; attempt += 1) {
-        await nextTask();
+      for (const deadline = performance.now() + 2000; !lookup && performance.now() < deadline;) {
+        await new Promise(resolve => setTimeout(resolve, 5));
         lookup = pendingLookup();
       }
       assertCanonicalLookup(lookup, base64url(await sha256(homePage)), homePage, window.location.hostname);
