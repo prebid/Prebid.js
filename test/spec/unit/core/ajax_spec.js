@@ -652,6 +652,19 @@ describe('ajax', () => {
         expect(server.requests[0].fetch.request.mode).to.eql('cors');
       });
 
+      it('should use a CORS request for a Blob whose content type has CORS-unsafe characters', () => {
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['a'], { type: 'text/plain; charset="utf-8"' }));
+        expect(server.requests[0].fetch.request.mode).to.eql('cors');
+        expect(server.requests[0].fetch.request.headers.get('Content-Type')).to.eql('text/plain; charset="utf-8"');
+      });
+
+      it('should use a CORS request for a Blob whose content type is longer than 128 bytes', () => {
+        const type = `text/plain; x=${'a'.repeat(120)}`;
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['a'], { type }));
+        expect(server.requests[0].fetch.request.mode).to.eql('cors');
+        expect(server.requests[0].fetch.request.headers.get('Content-Type')).to.eql(type);
+      });
+
       it('should use a no-cors request for a Blob with a CORS-safelisted content type', () => {
         sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['a=b'], { type: 'application/x-www-form-urlencoded' }));
         expect(server.requests[0].fetch.request.mode).to.eql('no-cors');

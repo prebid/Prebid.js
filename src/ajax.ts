@@ -378,6 +378,16 @@ function ajaxBuilderImpl(context, timeout = 3000, { request, done } = {} as any,
 }
 
 const CORS_SAFELISTED_CONTENT_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+// bytes that make a request header value CORS-unsafe (https://fetch.spec.whatwg.org/#cors-unsafe-request-header-byte)
+// eslint-disable-next-line no-control-regex
+const CORS_UNSAFE_HEADER_BYTES = /[\x00-\x08\x0a-\x1f"():<>?@[\\\]{}\x7f]/;
+
+/** True if `contentType` is a CORS-safelisted Content-Type value, which a no-cors request keeps. */
+function isCorsSafelistedContentType(contentType: string): boolean {
+  return contentType.length <= 128 &&
+    !CORS_UNSAFE_HEADER_BYTES.test(contentType) &&
+    CORS_SAFELISTED_CONTENT_TYPES.includes(contentType.split(';')[0].trim().toLowerCase());
+}
 // per-field allowance for the multipart boundary and headers of a FormData body
 const FORM_DATA_FIELD_OVERHEAD = 128;
 
@@ -416,8 +426,8 @@ function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
   const size = beaconBodySize(data);
   if (size > KEEPALIVE_MAX_BODY_SIZE) return false;
   // like sendBeacon, use a CORS request only when the body's content type requires one
-  const contentType = data instanceof Blob ? data.type.split(';')[0].trim().toLowerCase() : '';
-  const mode = contentType && !CORS_SAFELISTED_CONTENT_TYPES.includes(contentType) ? 'cors' : 'no-cors';
+  const contentType = data instanceof Blob ? data.type : '';
+  const mode = contentType && !isCorsSafelistedContentType(contentType) ? 'cors' : 'no-cors';
   const keepalive = beaconBytesInFlight + size <= KEEPALIVE_MAX_BODY_SIZE;
   try {
     let sent = dep.fetch(dep.makeRequest(url, {
