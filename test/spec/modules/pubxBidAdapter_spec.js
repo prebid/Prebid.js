@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import { spec } from 'modules/pubxBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 describe('pubxAdapter', function () {
   const adapter = newBidder(spec);
@@ -75,22 +77,20 @@ describe('pubxAdapter', function () {
     const keywordsText = 'meta1,meta2,meta3,meta4,meta5';
     const descriptionText = 'description1description2description3description4description5description';
 
-    let documentStubMeta;
+    let metaEls;
 
     beforeEach(function () {
-      documentStubMeta = sandbox.stub(document, 'getElementsByName');
-      const metaElKeywords = document.createElement('meta');
-      metaElKeywords.setAttribute('name', 'keywords');
-      metaElKeywords.setAttribute('content', keywordsText);
-      documentStubMeta.withArgs('keywords').returns([metaElKeywords]);
-
-      const metaElDescription = document.createElement('meta');
-      metaElDescription.setAttribute('name', 'description');
-      metaElDescription.setAttribute('content', descriptionText);
-      documentStubMeta.withArgs('description').returns([metaElDescription]);
+      metaEls = [['keywords', keywordsText], ['description', descriptionText]].map(([name, content]) => {
+        const el = document.createElement('meta');
+        el.setAttribute('name', name);
+        el.setAttribute('content', content);
+        document.head.appendChild(el);
+        return el;
+      });
     });
 
     afterEach(function () {
+      metaEls.forEach(el => el.remove());
       sandbox.restore();
     });
 
@@ -131,6 +131,31 @@ describe('pubxAdapter', function () {
 
       const syncs = spec.getUserSyncs({ iframeEnabled: true });
       expect(syncs[0].url).to.include(`pt=${encodeURIComponent(titleText)}`);
+    });
+
+    it('returns pd with the description truncated to 60 characters', function () {
+      const syncs = spec.getUserSyncs({ iframeEnabled: true });
+      expect(syncs[0].url).to.include(`pd=${encodeURIComponent(descriptionText.substr(0, 60))}&`);
+    });
+
+    it('checks transmitPageDetail for the alias that registers the syncs', function () {
+      const docStub = sandbox.stub(pageDetail, 'getPageDocument').returns(null);
+      spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true });
+      spec.getUserSyncs({ iframeEnabled: true });
+      expect(docStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
+      expect(docStub.secondCall.args[0]).to.include({ componentName: 'pubx' });
+    });
+
+    it('does not send keywords, description or title when transmitPageDetail is denied', function () {
+      sandbox.stub(document, 'title').value('a title');
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+        expect(url).to.include('?pkw=&pd=&');
+        expect(url).to.match(/&pt=$/);
+      } finally {
+        config.resetConfig();
+      }
     });
   });
 

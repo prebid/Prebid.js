@@ -8,6 +8,9 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -16,6 +19,7 @@ import { coppaDataHandler } from '../src/consentHandler.js';
  * @typedef {import('../src/adapters/bidderFactory.js').SyncOptions} SyncOptions
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
  * @typedef {import('../src/adapters/bidderFactory.js').validBidRequests} validBidRequests
+ * @typedef {import('./gumgumBidAdapter.d.ts').GumgumBidParams} GumgumBidParams
  */
 
 const BIDDER_CODE = 'gumgum';
@@ -33,7 +37,7 @@ const invalidRequestIds = {};
 let pageViewId = null;
 
 // TODO: potential 0 values for browserParams sent to ad server
-function _getBrowserParams(topWindowUrl, mosttopLocation) {
+function _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest) {
   const paramRegex = paramName => new RegExp(`[?#&](${paramName}=(.*?))($|&)`, 'i');
 
   let browserParams;
@@ -52,12 +56,10 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
   }
 
   function getOgURL () {
-    let ogURL;
     const ogURLSelector = "meta[property='og:url']";
-    const head = document && document.getElementsByTagName('head')[0];
-    const ogURLElement = head.querySelector(ogURLSelector);
-    ogURL = ogURLElement ? ogURLElement.content : null;
-    return ogURL;
+    const head = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.head;
+    const ogURLElement = head?.querySelector(ogURLSelector);
+    return ogURLElement ? ogURLElement.content : null;
   }
 
   function stripGGParams (url) {
@@ -116,7 +118,9 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
 }
 
 function getWrapperCode(wrapper, data) {
-  return wrapper.replace('AD_JSON', window.btoa(JSON.stringify(data)));
+  // btoa only takes Latin-1, and gumgum.js decodes with plain atob, so escape the rest for JSON.parse.
+  const json = JSON.stringify(data).replace(/[\u0100-\uffff]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return wrapper.replace('AD_JSON', window.btoa(json));
 }
 
 /**
@@ -544,7 +548,7 @@ function buildRequests(validBidRequests, bidderRequest) {
       sizes = mediaTypes.banner.sizes;
     } else if (mediaTypes.video) {
       sizes = mediaTypes.video.playerSize;
-      data = _getVidParams(mediaTypes.video);
+      Object.assign(data, _getVidParams(mediaTypes.video));
     }
 
     // ADJS-1024 & ADSS-1297 & ADTS-175
@@ -627,7 +631,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     data.tId = tId;
     Object.assign(
       data,
-      _getBrowserParams(topWindowUrl, mosttopLocation),
+      _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest),
       _getDeviceData(bidderRequest?.ortb2),
     );
 
@@ -649,7 +653,8 @@ export function getCids(site) {
   if (site.content && Array.isArray(site.content.data)) {
     for (const dataItem of site.content.data) {
       if (typeof dataItem?.name === 'string' && (dataItem.name.includes('iris.com') || dataItem.name.includes('iris.tv'))) {
-        return Array.isArray(dataItem.ext?.cids) ? dataItem.ext.cids.join(',') : '';
+        const cids = dataItem.cids ?? dataItem.ext?.cids;
+        return Array.isArray(cids) ? cids.join(',') : '';
       }
     }
   }

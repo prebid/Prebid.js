@@ -7,6 +7,8 @@ import { getStorageManager } from '../src/storageManager.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink, getReferrer } from '../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getDevice } from '../libraries/fpdUtils/deviceInfo.js';
 import { getBidFloor } from '../libraries/currencyUtils/floor.js';
 import { transformSizesOrtb, normalAdSize } from '../libraries/sizeUtils/tranformSize.js';
@@ -269,9 +271,10 @@ function getParam(validBidRequests, bidderRequest) {
 
   const timeout = bidderRequest.timeout || 2000;
   const firstPartyData = bidderRequest.ortb2;
-  const title = getPageTitle();
-  const desc = getPageDescription();
-  const keywords = getPageKeywords();
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  const title = getPageTitle(pageDetailParams);
+  const desc = getPageDescription(pageDetailParams);
+  const keywords = getPageKeywords(pageDetailParams);
 
   if (items && items.length) {
     const pmguid = getPmgUID();

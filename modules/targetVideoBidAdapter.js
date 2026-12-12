@@ -61,7 +61,7 @@ export const spec = {
             const params = bid.params;
             const video = mediaTypes[VIDEO];
             const placementId = params.placementId;
-            const site = getSiteObj();
+            const site = getSiteObj(bidderRequest);
             const floor = getBidFloor(bid);
 
             if (sizes && !Array.isArray(sizes[0])) sizes = [sizes];

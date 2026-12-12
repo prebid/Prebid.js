@@ -4,7 +4,7 @@ import {
   spec,
   getDefaultParams,
   mergeParams,
-  paramsToQueryString, setCurrentURL
+  paramsToQueryString, getCurrentURL
 } from 'modules/ampliffyBidAdapter.js';
 import { expect } from 'chai';
 import { BANNER, VIDEO } from 'src/mediaTypes';
@@ -211,6 +211,24 @@ describe('Ampliffy bid adapter Test', function () {
       };
       expect(spec.isBidRequestValid(bidRequest)).to.be.true;
     });
+    it('Should build the server from type, region and adnetwork when server is missing', function () {
+      const bidRequest = {
+        bidder: 'ampliffy',
+        params: { placementId: 1, format: 'all', type: 'bidder.', region: 'eu.', adnetwork: 'ampliffy.com' },
+        mediaTypes: { banner: { sizes: [1, 1] } }
+      };
+      expect(spec.isBidRequestValid(bidRequest)).to.be.true;
+      expect(bidRequest.params.server).to.equal('bidder.eu.ampliffy.com');
+    });
+    it('Should use the default server when server and its parts are missing', function () {
+      const bidRequest = {
+        bidder: 'ampliffy',
+        params: { placementId: 1, format: 'all', type: '', region: '', adnetwork: '' },
+        mediaTypes: { banner: { sizes: [1, 1] } }
+      };
+      expect(spec.isBidRequestValid(bidRequest)).to.be.true;
+      expect(bidRequest.params.server).to.equal('bidder.ampliffy.com');
+    });
     it('Should return false without placementId param', function () {
       const bidRequest = {
         bidder: 'ampliffy',
@@ -311,6 +329,34 @@ describe('Ampliffy bid adapter Test', function () {
     ];
     it('Should return one or more bid requests', function () {
       expect(spec.buildRequests(validBidRequests, bidderRequest).length).to.be.greaterThan(0);
+    });
+    it('Should send GDPR consent arguments', function () {
+      const requests = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        gdprConsent: { gdprApplies: true, consentString: 'CONSENT', addtlConsent: '1~7.12' }
+      });
+      expect(requests[0].data.gdpr).to.equal('1');
+      expect(requests[0].data.consent_string).to.equal('CONSENT');
+      expect(requests[0].data.addtl_consent).to.equal('1~7.12');
+    });
+    it('Should not send addtl_consent without a provider list', function () {
+      const requests = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        gdprConsent: { gdprApplies: false, addtlConsent: '1' }
+      });
+      expect(requests[0].data.gdpr).to.equal('0');
+      expect(requests[0].data).to.not.have.property('consent_string');
+      expect(requests[0].data).to.not.have.property('addtl_consent');
+    });
+    it('Should read the page URL from bidderRequest.refererInfo', function () {
+      const requests = spec.buildRequests(validBidRequests, {
+        ...bidderRequest,
+        refererInfo: { ...bidderRequest.refererInfo, page: 'https://video-publisher.example/watch/123' }
+      });
+      expect(requests[0].data.url).to.equal('https://video-publisher.example/watch/123');
+      expect(requests[0].data.description_url).to.equal('https://video-publisher.example/watch/123');
+      expect(getCurrentURL()).to.equal('https://video-publisher.example/watch/123');
+      expect(requests[0].pageUrl).to.equal('https://video-publisher.example/watch/123');
     });
   });
   describe('Interpret response', function () {
@@ -544,7 +590,7 @@ describe('Ampliffy bid adapter Test', function () {
       const serverResponse = {
         'body': xmlStr,
       };
-      setCurrentURL('https://www.sports.com');
+      bidRequest.pageUrl = 'https://www.sports.com';
       const bidResponses = spec.interpretResponse(serverResponse, bidRequest);
       expect(bidResponses.length).greaterThan(0);
       expect(bidResponses[0].mediaType).to.be.equal(BANNER);
@@ -554,7 +600,7 @@ describe('Ampliffy bid adapter Test', function () {
       const serverResponse = {
         'body': xmlStr,
       };
-      setCurrentURL('https://www.sports.com');
+      bidRequest.pageUrl = 'https://www.sports.com';
       bidRequest.bidRequest.mediaTypes = {
         video: {
           sizes: [

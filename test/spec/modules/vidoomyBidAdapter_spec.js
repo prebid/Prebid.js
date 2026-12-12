@@ -134,6 +134,11 @@ describe('vidoomyBidAdapter', function() {
 
     const request = spec.buildRequests(bidRequests, bidderRequest);
 
+    it('falls back to the hostname of the topmost location in refererInfo, not the frame URL', function () {
+      const req = spec.buildRequests(bidRequests, { refererInfo: { domain: null, topmostLocation: 'https://www.publisher.example/article', frameLocation: 'https://www.frame.example/ad?slot=1' } });
+      expect(req[0].data.d).to.equal('publisher.example');
+    });
+
     it('sends bid request to our endpoint via GET', function () {
       expect(request[0].method).to.equal('GET');
       expect(request[1].method).to.equal('GET');

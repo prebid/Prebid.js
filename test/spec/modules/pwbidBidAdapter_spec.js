@@ -499,6 +499,20 @@ describe('PubWiseAdapter', function () {
       expect(result.url).to.equal(referenceEndpoint);
     });
 
+    it('reads site.page and site.domain from bidderRequest.refererInfo', function () {
+      const result = spec.buildRequests(utils.deepClone(sampleValidBidRequests), {
+        auctionId: 'placeholder',
+        refererInfo: { page: 'https://video-publisher.example/watch/123' }
+      });
+      expect(result.data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(result.data.site.domain).to.equal('video-publisher.example');
+    });
+
+    it('sends an empty site.domain without a page URL', function () {
+      const result = spec.buildRequests(utils.deepClone(sampleValidBidRequests), { auctionId: 'placeholder' });
+      expect(result.data.site.domain).to.equal('');
+    });
+
     it('allows endpoint to be reset', function () {
       const newEndpoint = 'http://www.pubwise.io/endpointtest';
       const endpointBidRequest = utils.deepClone(sampleValidBidRequests);
@@ -572,6 +586,24 @@ describe('PubWiseAdapter', function () {
     it('must conform to API for buildRequests', function() {
       const request = spec.buildRequests(sampleValidBidRequests);
       expect(request.bidderRequest).to.be.undefined;
+    });
+  });
+
+  describe('Floors module', function () {
+    it('asks for floors in the impression currency and uses one returned in it', function () {
+      const bid = utils.deepClone(sampleValidBannerBidRequest);
+      const getFloor = sinon.stub().returns({ currency: 'USD', floor: 1.5 });
+      bid.getFloor = getFloor;
+      const request = spec.buildRequests([bid]);
+      sinon.assert.calledWith(getFloor, sinon.match({ currency: 'USD', mediaType: 'banner', size: '*' }));
+      expect(request.data.imp[0].bidfloor).to.equal(1.5);
+    });
+
+    it('ignores a floor returned in another currency', function () {
+      const bid = utils.deepClone(sampleValidBannerBidRequest);
+      bid.getFloor = () => ({ currency: 'EUR', floor: 1.5 });
+      const request = spec.buildRequests([bid]);
+      expect(request.data.imp[0].bidfloor).to.not.equal(1.5);
     });
   });
 

@@ -289,6 +289,12 @@ describe('SmartyTechDSPAdapter: buildRequests', () => {
       expect(req.referer).to.be.equal(mockReferer.refererInfo.page);
     });
   });
+  it('falls back to refererInfo.topmostLocation, not the frame URL, when refererInfo.page is not available', () => {
+    const request = spec.buildRequests(mockBidRequest, { refererInfo: { page: null, topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad?slot=1' } });
+    request.flatMap(resp => resp.data).forEach(req => {
+      expect(req.referer).to.equal('https://publisher.example/article');
+    });
+  });
 });
 
 describe('SmartyTechDSPAdapter: buildRequests banner custom size', () => {

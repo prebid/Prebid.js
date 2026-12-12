@@ -2,6 +2,7 @@
 import { expect } from 'chai';
 import * as utils from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
+import { targetingConfigApi } from 'test/mocks/gpt.js';
 import {
   intentIqIdSubmodule,
   handleClientHints,
@@ -16,8 +17,12 @@ import { gppDataHandler, uspDataHandler, gdprDataHandler } from '../../../src/co
 import { clearAllCookies } from '../../helpers/cookies.js';
 import { detectBrowser, detectBrowserFromUserAgent, detectBrowserFromUserAgentData } from '../../../libraries/intentIqUtils/detectBrowserUtils.js';
 import { CLIENT_HINTS_KEY, FIRST_PARTY_KEY, PREBID, WITH_IIQ, WITHOUT_IIQ } from '../../../libraries/intentIqConstants/intentIqConstants.js';
-import { decryptData } from '../../../libraries/intentIqUtils/cryptionUtils.js';
+import { decryptData, encryptData } from '../../../libraries/intentIqUtils/cryptionUtils.js';
 import { highEntropyValuesAccessor } from '../../../src/fpd/sua.js';
+import { getGlobal } from '../../../src/prebidGlobal.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
+import { ACTIVITY_PARAM_COMPONENT_NAME } from '../../../src/activities/params.js';
 
 const partner = 10;
 const pai = '11';
@@ -91,23 +96,12 @@ async function waitForClientHints() {
 
 const testAPILink = 'https://new-test-api.intentiq.com';
 const syncTestAPILink = 'https://new-test-sync.intentiq.com';
-const mockGAM = () => {
-  const targetingObject = {};
-  return {
-    cmd: [],
-    pubads: () => ({
-      setTargeting: (key, value) => {
-        targetingObject[key] = value;
-      },
-      getTargeting: (key) => {
-        return [targetingObject[key]];
-      },
-      getTargetingKeys: () => {
-        return Object.keys(targetingObject);
-      }
-    })
-  };
-};
+const mockGAM = () => ({
+  cmd: [],
+  ...targetingConfigApi()
+});
+const getGamTargeting = (gam, key) => gam.getConfig('targeting').targeting[key];
+const getGamTargetingKeys = (gam) => Object.keys(gam.getConfig('targeting').targeting);
 
 const regionCases = [
   { name: 'no region (default)', region: undefined, expected: 'https://api.intentiq.com' },
@@ -128,7 +122,9 @@ describe('IntentIQ tests', function () {
   let sandbox;
   let logErrorStub;
   let clock;
+  let politeTriggerPixelStub;
   let getHighEntropyValuesStub;
+  const syncPixels = () => politeTriggerPixelStub.getCalls().map((call) => ({ url: call.args[0], args: call.args }));
   const testLSValue = {
     'date': Date.now(),
     'cttl': 2000,
@@ -157,6 +153,7 @@ describe('IntentIQ tests', function () {
     storage.setCookie(FIRST_PARTY_KEY, '', expiredDate, 'Lax');
     storage.setCookie(FIRST_PARTY_KEY + '_' + partner, '', expiredDate, 'Lax');
     sandbox = sinon.createSandbox();
+    politeTriggerPixelStub = sandbox.stub(utils, 'politeTriggerPixel');
     getHighEntropyValuesStub = sandbox.stub(dep, 'getHighEntropyValues').resolves(null);
     logErrorStub = sinon.stub(utils, 'logError');
     clock = sinon.useFakeTimers({ now: Date.now() });
@@ -208,7 +205,7 @@ describe('IntentIQ tests', function () {
     expect(submodule).to.be.undefined;
   });
 
-  it('should use setConfig when available in setGamReporting', function () {
+  it('should use setConfig in setGamReporting', function () {
     const setConfigSpy = sinon.spy();
     const pubadsSetTargetingSpy = sinon.spy();
     const mockGAM = {
@@ -230,22 +227,6 @@ describe('IntentIQ tests', function () {
       }
     });
     expect(pubadsSetTargetingSpy.called).to.equal(false);
-  });
-
-  it('should fall back to pubads.setTargeting when setConfig is missing', function () {
-    const pubadsSetTargetingSpy = sinon.spy();
-    const mockGAM = {
-      cmd: [],
-      pubads: () => ({
-        setTargeting: pubadsSetTargetingSpy
-      })
-    };
-
-    setGamReporting(mockGAM, 'intent_iq_group', 'B');
-    mockGAM.cmd.forEach((fn) => fn());
-
-    expect(pubadsSetTargetingSpy.calledOnce).to.equal(true);
-    expect(pubadsSetTargetingSpy.firstCall.args).to.deep.equal(['intent_iq_group', 'B']);
   });
 
   it('should not save data in cookie if relevant type not set', async function () {
@@ -318,7 +299,7 @@ describe('IntentIQ tests', function () {
 
     if (currentBrowserLowerCase === usedBrowser) {
       await waitForClientHints();
-      const at20request = server.requests[0];
+      const at20request = syncPixels()[0];
       expect(at20request.url).to.contain(`&source=${PREBID}`);
       expect(at20request.url).to.contain(`at=20`);
     }
@@ -389,17 +370,7 @@ describe('IntentIQ tests', function () {
     const expectedGamParameterName = 'intent_iq_group';
     defaultConfigParams.params.abPercentage = 0; // "B" provided percentage by user
 
-    const originalPubads = mockGamObject.pubads;
-    const setTargetingSpy = sinon.spy();
-    mockGamObject.pubads = function () {
-      const obj = { ...originalPubads.apply(this, arguments) };
-      const originalSetTargeting = obj.setTargeting;
-      obj.setTargeting = function (...args) {
-        setTargetingSpy(...args);
-        return originalSetTargeting.apply(this, args);
-      };
-      return obj;
-    };
+    const setTargetingSpy = sinon.spy(mockGamObject, 'setConfig');
 
     defaultConfigParams.params.gamObjectReference = mockGamObject;
 
@@ -411,14 +382,14 @@ describe('IntentIQ tests', function () {
     mockGamObject.cmd.forEach(cb => cb());
     mockGamObject.cmd = [];
 
-    const groupBeforeResponse = mockGamObject.pubads().getTargeting(expectedGamParameterName);
+    const groupBeforeResponse = getGamTargeting(mockGamObject, expectedGamParameterName);
 
     request.respond(200, responseHeader, JSON.stringify({ tc: 20 }));
 
     mockGamObject.cmd.forEach(cb => cb());
     mockGamObject.cmd = [];
 
-    const groupAfterResponse = mockGamObject.pubads().getTargeting(expectedGamParameterName);
+    const groupAfterResponse = getGamTargeting(mockGamObject, expectedGamParameterName);
 
     expect(request.url).to.contain('https://api.intentiq.com/profiles_engine/ProfilesEngineServlet?at=39');
     expect(groupBeforeResponse).to.deep.equal([WITHOUT_IIQ]);
@@ -438,11 +409,11 @@ describe('IntentIQ tests', function () {
 
     const req = server.requests[0];
     mockGam.cmd.forEach(fn => fn());
-    const before = mockGam.pubads().getTargeting('intent_iq_group');
+    const before = getGamTargeting(mockGam, 'intent_iq_group');
 
     req.respond(200, responseHeader, JSON.stringify({ tc: 41 }));
     mockGam.cmd.forEach(fn => fn());
-    const after = mockGam.pubads().getTargeting('intent_iq_group');
+    const after = getGamTargeting(mockGam, 'intent_iq_group');
 
     expect(before).to.deep.equal([WITH_IIQ]);
     expect(after).to.deep.equal([WITHOUT_IIQ]);
@@ -462,7 +433,7 @@ describe('IntentIQ tests', function () {
     await waitForClientHints();
 
     mockGam.cmd.forEach(fn => fn());
-    const group = mockGam.pubads().getTargeting('intent_iq_group');
+    const group = getGamTargeting(mockGam, 'intent_iq_group');
 
     expect(group).to.deep.equal([WITHOUT_IIQ]);
   });
@@ -478,7 +449,7 @@ describe('IntentIQ tests', function () {
     const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     mockGamObject.cmd.forEach(cb => cb());
-    const targetingKeys = mockGamObject.pubads().getTargetingKeys();
+    const targetingKeys = getGamTargetingKeys(mockGamObject);
 
     expect(targetingKeys).to.include(customParamName);
   });
@@ -486,15 +457,7 @@ describe('IntentIQ tests', function () {
   it('should NOT call GAM setTargeting when current browser is in browserBlackList', function () {
     const usedBrowser = 'chrome';
     const gam = mockGAM();
-    const pa = gam.pubads();
-    sinon.stub(gam, 'pubads').returns(pa);
-
-    const originalSetTargeting = pa.setTargeting;
-    let setTargetingCalls = 0;
-    pa.setTargeting = function (...args) {
-      setTargetingCalls++;
-      return originalSetTargeting.apply(this, args);
-    };
+    const setConfigSpy = sinon.spy(gam, 'setConfig');
 
     localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
       pcid: 'pcid-1',
@@ -517,8 +480,8 @@ describe('IntentIQ tests', function () {
     gam.cmd.forEach(fn => fn());
     const currentBrowserLowerCase = detectBrowser();
     if (currentBrowserLowerCase === usedBrowser) {
-      expect(setTargetingCalls).to.equal(0);
-      expect(pa.getTargetingKeys()).to.not.include('custom_gam_param');
+      sinon.assert.notCalled(setConfigSpy);
+      expect(getGamTargetingKeys(gam)).to.not.include('custom_gam_param');
     }
   });
 
@@ -603,6 +566,317 @@ describe('IntentIQ tests', function () {
     expect(callBackSpy.args[0][0]).to.deep.equal([testResponseWithValues.data]);
   });
 
+  describe('wsrvcll (was server called) flag', function () {
+    const globalName = `iiq_identity_${partner}`;
+
+    beforeEach(function () {
+      // every test starts as a new page: no global object yet
+      delete window[globalName];
+    });
+
+    it('should set wsrvcll to true in global partnerData when VR request is sent', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      expect(server.requests.length).to.equal(1);
+      expect(server.requests[0].url).to.contain('at=39');
+      expect(window[globalName].wsrvcll).to.be.true;
+      expect(window[globalName].partnerData).to.not.have.property('wsrvcll');
+      expect(JSON.parse(localStorage.getItem('_iiq_fdata_' + partner))).to.not.have.property('wsrvcll');
+    });
+
+    it('should keep wsrvcll true when getId is called again on the same page without a new VR request', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(
+        200,
+        responseHeader,
+        JSON.stringify({ ...testResponseWithValues, cttl: 9999999 })
+      );
+      expect(window[globalName].wsrvcll, 'wsrvcll after first VR request').to.be.true;
+
+      // Second getId on the same page (e.g. pbjs.refreshUserIds()): cttl is still valid, so no VR request
+      const secondResult = intentIqIdSubmodule.getId(defaultConfigParams);
+      await waitForClientHints();
+      expect(secondResult.callback).to.be.undefined;
+      expect(server.requests.length).to.equal(1);
+      expect(window[globalName].wsrvcll, 'wsrvcll after second getId').to.be.true;
+    });
+
+    it('should not take wsrvcll from LS on a new page without VR request, and should drop it from partnerData', function () {
+      const now = Date.now();
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'test_pcid', pcidDate: now, sCal: now }));
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify({ ...testLSValueWithData, wsrvcll: true }));
+      const returnedValue = intentIqIdSubmodule.getId(defaultConfigParams);
+      expect(returnedValue.callback).to.be.undefined;
+      expect(server.requests.length).to.equal(0);
+      expect(window[globalName]).to.not.have.property('wsrvcll');
+      expect(window[globalName].partnerData).to.not.have.property('wsrvcll');
+    });
+  });
+
+  describe('rrtt (request round-trip time) in global object', function () {
+    const globalName = `iiq_identity_${partner}`;
+
+    beforeEach(function () {
+      // every test starts as a new page: no global object yet
+      delete window[globalName];
+    });
+
+    afterEach(async function () {
+      await waitForClientHints(); // flush pending getId timers before they write to the global object
+      delete window[globalName];
+    });
+
+    it('should set rrtt on the global object after a successful VR response', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      clock.tick(40);
+      server.requests[0].respond(200, responseHeader, JSON.stringify(testResponseWithValues));
+
+      const partnerDataFromLS = JSON.parse(localStorage.getItem('_iiq_fdata_' + partner));
+      expect(window[globalName].rrtt).to.be.a('number').and.to.be.at.least(40);
+      expect(window[globalName].rrtt).to.equal(partnerDataFromLS.rrtt);
+    });
+
+    it('should not take rrtt from LS into the global object on a page without VR request', function () {
+      const now = Date.now();
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'test_pcid', pcidDate: now, sCal: now }));
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValueWithData));
+      const returnedValue = intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(returnedValue.callback).to.be.undefined;
+      expect(server.requests.length).to.equal(0);
+      expect(window[globalName]).to.not.have.property('rrtt');
+    });
+
+    it('rrtt = elapsed on VR network error', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy()); // VR start time is taken here
+      await clock.tickAsync(20); // client hints wait (chTimeout is 10ms)
+      expect(server.requests.length).to.equal(1);
+      clock.tick(70);
+      server.requests[0].respond(500, responseHeader, '');
+
+      expect(window[globalName].rrtt).to.equal(20 + 70);
+      expect(window[globalName].wsrvcll).to.be.true;
+    });
+
+    it('rrtt = -1 on VR timeout', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      clock.tick(70);
+      // what fetch rejects with when the ajax timeout aborts the request
+      server.requests[0].error(new DOMException('signal is aborted without reason', 'AbortError'));
+
+      expect(window[globalName].rrtt).to.equal(-1);
+      expect(window[globalName].wsrvcll).to.be.true;
+    });
+
+    it('should keep sending rrtt from LS in the next VR request', async function () {
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValue));
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+
+      expect(server.requests[0].url).to.contain('rrtt=' + testLSValue.rrtt);
+      expect(window[globalName]).to.not.have.property('rrtt');
+    });
+  });
+
+  describe('eidt (eids read time) in global object', function () {
+    const globalName = `iiq_identity_${partner}`;
+    const vrResponseWithEids = { ...testResponseWithValues, data: { eids: ['vr_eid'] } };
+
+    beforeEach(function () {
+      // every test starts as a new page: no global object yet
+      delete window[globalName];
+    });
+
+    afterEach(async function () {
+      await waitForClientHints(); // flush pending getId timers before they write to the global object
+      delete window[globalName];
+    });
+
+    it('eidt set on LS read', function () {
+      const now = Date.now();
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'test_pcid', pcidDate: now, sCal: now }));
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValueWithData));
+      intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(window[globalName].eidt).to.equal(now);
+    });
+
+    it('eidt set on VR response when no LS eids', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      expect(window[globalName]).to.not.have.property('eidt');
+
+      clock.tick(50);
+      server.requests[0].respond(200, responseHeader, JSON.stringify(vrResponseWithEids));
+
+      expect(window[globalName].eidt).to.equal(Date.now());
+    });
+
+    it('eidt not set on VR response without eids', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ...testResponseWithValues, data: { eids: [] } }));
+
+      expect(window[globalName]).to.not.have.property('eidt');
+    });
+
+    it('eidt not redefined on refreshUserIds reading eids from LS', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ...vrResponseWithEids, cttl: 9999999 }));
+      const firstEidt = window[globalName].eidt;
+      expect(firstEidt).to.be.a('number');
+
+      clock.tick(1000);
+      const secondResult = intentIqIdSubmodule.getId(defaultConfigParams);
+      expect(secondResult.callback).to.be.undefined;
+      expect(secondResult.id).to.deep.equal(vrResponseWithEids.data.eids);
+      expect(window[globalName].eidt).to.equal(firstEidt);
+    });
+
+    it('eidt not redefined on second VR response', async function () {
+      const firstCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      firstCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ...vrResponseWithEids, cttl: 1 }));
+      const firstEidt = window[globalName].eidt;
+      expect(firstEidt).to.be.a('number');
+
+      clock.tick(1000);
+      const secondCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      secondCallback(sinon.spy());
+      await waitForClientHints();
+      expect(server.requests.length).to.equal(2);
+      server.requests[1].respond(200, responseHeader, JSON.stringify(vrResponseWithEids));
+
+      expect(window[globalName].eidt).to.equal(firstEidt);
+    });
+  });
+
+  describe('eidl (eids length) in global object', function () {
+    const globalName = `iiq_identity_${partner}`;
+
+    beforeEach(function () {
+      // every test starts as a new page: no global object yet
+      delete window[globalName];
+    });
+
+    afterEach(async function () {
+      await waitForClientHints(); // flush pending getId timers before they write to the global object
+      delete window[globalName];
+    });
+
+    it('eidl stored on window global, not in LS', async function () {
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ...testResponseWithValues, data: { eids: ['a', 'b'] } }));
+
+      const partnerDataFromLS = JSON.parse(localStorage.getItem('_iiq_fdata_' + partner));
+      expect(window[globalName].eidl).to.equal(2);
+      expect(partnerDataFromLS).to.not.have.property('eidl');
+    });
+
+    const lsEids = [{ source: 'a.com', uids: [{ id: '1' }] }, { source: 'b.com', uids: [{ id: '2' }] }, { source: 'c.com', uids: [{ id: '3' }] }];
+    const setLsOnlyPage = (extraPartnerData = {}) => {
+      const now = Date.now();
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'test_pcid', pcidDate: now, sCal: now }));
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify({
+        ...testLSValueWithData,
+        data: encryptData(JSON.stringify({ eids: lsEids })),
+        ...extraPartnerData
+      }));
+    };
+
+    it('eidl set on LS-only page', function () {
+      setLsOnlyPage();
+      const returnedValue = intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(returnedValue.callback).to.be.undefined;
+      expect(server.requests.length).to.equal(0);
+      expect(window[globalName].eidl).to.equal(lsEids.length);
+    });
+
+    it('stale eidl in LS is ignored, eidl is computed from the current eids', function () {
+      setLsOnlyPage({ eidl: 7 });
+      const returnedValue = intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(returnedValue.callback).to.be.undefined;
+      expect(window[globalName].eidl).to.equal(lsEids.length);
+    });
+
+    it('stale eidl is dropped from LS when VR data is stored, other fields are kept', async function () {
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify({ ...testLSValue, eidl: 7, agentField: 'keep' }));
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ...testResponseWithValues, data: { eids: [] } }));
+
+      const partnerDataFromLS = JSON.parse(localStorage.getItem('_iiq_fdata_' + partner));
+      expect(partnerDataFromLS).to.not.have.property('eidl');
+      expect(partnerDataFromLS.agentField).to.equal('keep');
+      expect(window[globalName].eidl).to.equal(-1);
+    });
+
+    it('stale eidl is removed from LS on LS-only page', function () {
+      setLsOnlyPage({ eidl: 7, agentField: 'keep' });
+      const returnedValue = intentIqIdSubmodule.getId(defaultConfigParams);
+
+      expect(returnedValue.callback).to.be.undefined;
+      const partnerDataFromLS = JSON.parse(localStorage.getItem('_iiq_fdata_' + partner));
+      expect(partnerDataFromLS).to.not.have.property('eidl');
+      expect(partnerDataFromLS.agentField).to.equal('keep');
+    });
+
+    // LS has eids, but there is no sCal in FPD, so VR is called on this page
+    const setVrPageWithLsEids = () => {
+      const now = Date.now();
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'test_pcid', pcidDate: now }));
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify({
+        ...testLSValueWithData,
+        data: encryptData(JSON.stringify({ eids: lsEids }))
+      }));
+    };
+
+    it('eidl is set on global from LS eids when VR is called (before response)', async function () {
+      setVrPageWithLsEids();
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+
+      expect(server.requests.length).to.equal(1);
+      expect(window[globalName].eidl).to.equal(lsEids.length);
+    });
+
+    it('eidl/eidt on VR isOptedOut response', async function () {
+      setVrPageWithLsEids();
+      const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      const eidtFromLsRead = window[globalName].eidt;
+      expect(eidtFromLsRead).to.be.a('number');
+
+      clock.tick(100);
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 41 }));
+
+      // same as the Agent: opt-out drops the eids, but "had eids in LS" and the eids read time stay
+      expect(window[globalName].eidl).to.equal(lsEids.length);
+      expect(window[globalName].eidt).to.equal(eidtFromLsRead);
+    });
+  });
+
   it('return data stored in local storage ', function () {
     localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValueWithData));
     const returnedValue = intentIqIdSubmodule.getId(allConfigParams);
@@ -651,7 +925,7 @@ describe('IntentIQ tests', function () {
 
     await waitForClientHints();
 
-    const at20request = server.requests[0];
+    const at20request = syncPixels()[0];
     expect(at20request.url).to.contain(`&spd=${encodedSpd}`);
     expect(at20request.url).to.contain(`at=20`);
   });
@@ -670,7 +944,7 @@ describe('IntentIQ tests', function () {
 
     await waitForClientHints();
 
-    const at20request = server.requests[0];
+    const at20request = syncPixels()[0];
     expect(at20request.url).to.contain(`&spd=${encodedSpd}`);
     expect(at20request.url).to.contain(`at=20`);
   });
@@ -878,9 +1152,11 @@ describe('IntentIQ tests', function () {
       localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify(FPD));
       localStorage.setItem(partnerDataKey, JSON.stringify(strippedPartnerData));
 
-      intentIqIdSubmodule.getId(defaultConfigParams);
+      const result = intentIqIdSubmodule.getId(defaultConfigParams);
+      result?.callback?.(sinon.spy());
       await waitForClientHints();
 
+      expect(result?.callback, 'VR callback').to.be.undefined;
       expect(server.requests.length).to.equal(0);
     });
 
@@ -1226,7 +1502,7 @@ describe('IntentIQ tests', function () {
       intentIqIdSubmodule.getId({ ...callbackConfigParams });
       await waitForClientHints();
 
-      const request = server.requests[0];
+      const request = syncPixels()[0];
       expect(request.url).to.contain(syncTestAPILink);
     });
 
@@ -1275,7 +1551,7 @@ describe('IntentIQ tests', function () {
 
         await waitForClientHints();
 
-        const request = server.requests[0];
+        const request = syncPixels()[0];
         expect(request.url).to.contain(expected);
         expect(wasCallbackCalled).to.equal(true);
       });
@@ -1470,11 +1746,11 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(cfg);
 
-    const firstReq = server.requests[0];
+    const firstReq = syncPixels()[0];
     expect(firstReq).to.exist;
     expect(firstReq.url).to.include('at=20');
     expect(firstReq.url).to.include('&uh=OLD_CH_VALUE');
-    expect(server.requests.length).to.equal(1);
+    expect(syncPixels().length).to.equal(1);
 
     // Now deliver fresh CH from browser and wait for background handlers
     resolve(testClientHints);
@@ -1483,7 +1759,7 @@ describe('IntentIQ tests', function () {
     // LS updated, network not re-fired
     const expectedFresh = handleClientHints(testClientHints);
     expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedFresh);
-    expect(server.requests.length).to.equal(1);
+    expect(syncPixels().length).to.equal(1);
   });
 
   it('blacklist: should send sync with uh when CH supported and ready', async () => {
@@ -1504,7 +1780,7 @@ describe('IntentIQ tests', function () {
     intentIqIdSubmodule.getId(cfg);
     await waitForClientHints();
 
-    const req = server.requests[0];
+    const req = syncPixels()[0];
     expect(req).to.exist;
     expect(req.url).to.include('at=20');
     expect(req.url).to.include(`&uh=${encodeURIComponent(expectedCH)}`);
@@ -1527,7 +1803,7 @@ describe('IntentIQ tests', function () {
     expect(server.requests).to.have.lengthOf(0);
     await clock.tickAsync(11);
 
-    const req = server.requests[0];
+    const req = syncPixels()[0];
     expect(req).to.exist;
     expect(req.url).to.include('at=20');
     expect(req.url).to.not.include('&uh=');
@@ -1535,7 +1811,17 @@ describe('IntentIQ tests', function () {
     resolve(testClientHints);
     await waitForClientHints();
     expect(readData(CLIENT_HINTS_KEY, ['html5'])).to.equal(expectedCH);
-    expect(server.requests).to.have.lengthOf(1);
+    expect(syncPixels().length).to.equal(1);
+  });
+
+  it('blacklist: should send the sync as a polite pixel with its default credentials instead of an XHR', async () => {
+    intentIqIdSubmodule.getId({ params: { ...defaultConfigParams.params, browserBlackList: detectBrowser() } });
+    await waitForClientHints();
+
+    expect(syncPixels().length).to.equal(1);
+    expect(syncPixels()[0].url).to.include('at=20');
+    expect(syncPixels()[0].args).to.have.length(1);
+    expect(server.requests.length).to.equal(0);
   });
 
   it('should return true if CMP strings are the same', function () {
@@ -1627,6 +1913,149 @@ describe('IntentIQ tests', function () {
     const cmpData = { gdprString: 'consent123', gppString: null, uspString: null };
 
     expect(isCMPStringTheSame(fpData, cmpData)).to.be.false;
+  });
+
+  describe('partner client id and third-party ids', function () {
+    const baseParams = { partner: 10, domainName: 'example.com' };
+    const pixelUrl = (params) => createPixelUrl({}, undefined, { ...baseParams, ...params }, {}, {});
+    const pairsFrom = (url) => {
+      const match = url.match(/&3rdpartyPairs=([^&]*)/);
+      return match ? JSON.parse(decodeURIComponent(match[1])) : null;
+    };
+
+    it('sends partnerClientId as type 0 when partnerClientIdType is omitted', function () {
+      const url = pixelUrl({ partnerClientId: 'abc' });
+      expect(url).to.include('&pcid=abc&idtype=0');
+    });
+
+    it('sends type 0 and type 1 as configured', function () {
+      expect(pixelUrl({ partnerClientId: 'abc', partnerClientIdType: 0 })).to.include('&pcid=abc&idtype=0');
+      expect(pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 1 })).to.include('&pcid=idfv&idtype=1');
+    });
+
+    it('sends type 4 as pcid without did', function () {
+      const url = pixelUrl({ partnerClientId: 'maid', partnerClientIdType: 4, partnerClientMaid: 'ignored' });
+      expect(url).to.include('&pcid=maid&idtype=4');
+      expect(url).to.not.include('&did=');
+    });
+
+    it('sends MAID as did and IDFV as pcid for type 3', function () {
+      const url = pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 3, partnerClientMaid: 'maid 1' });
+      expect(url).to.include('&did=maid%201&pcid=idfv&idtype=3');
+    });
+
+    it('sends type 3 without a MAID as IDFV (type 1)', function () {
+      const url = pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 3 });
+      expect(url).to.include('&pcid=idfv&idtype=1');
+      expect(url).to.not.include('&did=');
+    });
+
+    it('ignores partnerClientMaid for types other than 3', function () {
+      const url = pixelUrl({ partnerClientId: 'idfv', partnerClientIdType: 1, partnerClientMaid: 'maid' });
+      expect(url).to.include('&pcid=idfv&idtype=1');
+      expect(url).to.not.include('&did=');
+    });
+
+    it('accepts a numeric partnerClientId', function () {
+      expect(pixelUrl({ partnerClientId: 12345, partnerClientIdType: 0 })).to.include('&pcid=12345&idtype=0');
+    });
+
+    [2, 5, -1, 'wrong', 1.5].forEach((partnerClientIdType) => {
+      it(`does not send pcid for unsupported partnerClientIdType ${JSON.stringify(partnerClientIdType)}`, function () {
+        const url = pixelUrl({ partnerClientId: 'abc', partnerClientIdType, partnerClientMaid: 'maid' });
+        expect(url).to.not.include('&pcid=');
+        expect(url).to.not.include('&idtype=');
+        expect(url).to.not.include('&did=');
+      });
+    });
+
+    ['', '0', 0, null, undefined].forEach((partnerClientId) => {
+      it(`does not send pcid for empty or zero partnerClientId ${JSON.stringify(partnerClientId)}`, function () {
+        const url = pixelUrl({ partnerClientId, partnerClientIdType: 3, partnerClientMaid: 'maid' });
+        expect(url).to.not.include('&pcid=');
+        expect(url).to.not.include('&idtype=');
+        expect(url).to.not.include('&did=');
+      });
+    });
+
+    it('does not send idtype from the server client type on the pixel', function () {
+      const url = createPixelUrl({}, undefined, { ...baseParams, partnerClientId: 'abc', partnerClientIdType: 1 }, { clientType: 2 }, {});
+      expect(url.match(/&idtype=/g)).to.have.length(1);
+      expect(url).to.include('&idtype=1');
+    });
+
+    it('does not send idtype when only the server client type is known', function () {
+      const url = createPixelUrl({}, undefined, baseParams, { clientType: 2 }, {});
+      expect(url).to.not.include('&idtype=');
+    });
+
+    it('sends third-party ids as one JSON param, in the given order', function () {
+      const url = pixelUrl({
+        thirdPartyIds: [{ '3rddpi': 2051551071, '3rdpcid': 'abc123' }, { '3rddpi': '53', '3rdpcid': 'xyz789' }]
+      });
+      expect(url).to.include('&3rdpartyPairs=' + encodeURIComponent('[{"3rddpi":2051551071,"3rdpcid":"abc123"},{"3rddpi":53,"3rdpcid":"xyz789"}]'));
+      expect(url).to.not.match(/&3rddpi=|&3rdpcid=/);
+    });
+
+    it('skips incomplete, invalid and repeated pairs', function () {
+      const url = pixelUrl({
+        thirdPartyIds: [
+          { '3rddpi': 1, '3rdpcid': 'a' },
+          { '3rddpi': 2 },
+          { '3rdpcid': 'b' },
+          { '3rddpi': 'abc', '3rdpcid': 'c' },
+          { '3rddpi': 0, '3rdpcid': 'd' },
+          { '3rddpi': 1.5, '3rdpcid': 'e' },
+          { '3rddpi': 3, '3rdpcid': '' },
+          null,
+          'junk',
+          { '3rddpi': '1', '3rdpcid': 'a' },
+          { '3rddpi': 1, '3rdpcid': 'other' }
+        ]
+      });
+      expect(pairsFrom(url)).to.deep.equal([
+        { '3rddpi': 1, '3rdpcid': 'a' },
+        { '3rddpi': 1, '3rdpcid': 'other' }
+      ]);
+    });
+
+    it('keeps platform ids that do not fit a safe integer as text', function () {
+      const url = pixelUrl({ thirdPartyIds: [{ '3rddpi': '12345678901234567890', '3rdpcid': 'a' }] });
+      expect(pairsFrom(url)).to.deep.equal([{ '3rddpi': '12345678901234567890', '3rdpcid': 'a' }]);
+    });
+
+    it('sends every valid pair, without a count limit', function () {
+      const thirdPartyIds = Array.from({ length: 25 }, (_, i) => ({ '3rddpi': i + 1, '3rdpcid': 'u' + i }));
+      const pairs = pairsFrom(pixelUrl({ thirdPartyIds }));
+      expect(pairs).to.have.length(25);
+      expect(pairs[24]).to.deep.equal({ '3rddpi': 25, '3rdpcid': 'u24' });
+    });
+
+    it('does not send the param when no pair is valid or thirdPartyIds is not an array', function () {
+      expect(pixelUrl({ thirdPartyIds: [{ '3rddpi': 1 }] })).to.not.include('3rdpartyPairs');
+      expect(pixelUrl({ thirdPartyIds: { '3rddpi': 1, '3rdpcid': 'a' } })).to.not.include('3rdpartyPairs');
+      expect(pixelUrl({})).to.not.include('3rdpartyPairs');
+    });
+
+    it('sends type 3 ids and third-party ids in AT=39', async function () {
+      const configParams = {
+        params: {
+          ...allConfigParams.params,
+          partnerClientId: 'idfv',
+          partnerClientIdType: 3,
+          partnerClientMaid: 'maid',
+          thirdPartyIds: [{ '3rddpi': 53, '3rdpcid': 'xyz789' }]
+        }
+      };
+      const submoduleCallback = intentIqIdSubmodule.getId(configParams).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+
+      const request = server.requests[0];
+      expect(request.url).to.include('?at=39');
+      expect(request.url).to.include('&did=maid&pcid=idfv&idtype=3');
+      expect(pairsFrom(request.url)).to.deep.equal([{ '3rddpi': 53, '3rdpcid': 'xyz789' }]);
+    });
   });
 
   describe('appendCMPData via createPixelUrl', function () {
@@ -1754,7 +2183,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include(`fbp=${translatedMetaDataValue}`);
@@ -1765,7 +2194,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.not.include('&fbp=');
@@ -1778,21 +2207,21 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include(`&pcid=${encodeURIComponent(partnerClientId)}`);
     expect(request.url).to.include(`&idtype=${partnerClientIdType}`);
   });
 
-  it('should NOT send pcid and idtype in AT=20 if partnerClientId is NOT a string', async function () {
-    const partnerClientId = 123;
+  it('should NOT send pcid and idtype in AT=20 if partnerClientId is neither a string nor a number', async function () {
+    const partnerClientId = { id: 123 };
     const partnerClientIdType = 0;
     const configParams = { params: { ...allConfigParams.params, browserBlackList: 'chrome', partnerClientId, partnerClientIdType } };
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).not.to.include(`&pcid=`);
@@ -1806,7 +2235,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).not.to.include(`&pcid=`);
@@ -1829,8 +2258,8 @@ describe('IntentIQ tests', function () {
     expect(request.url).to.include(`&idtype=${partnerClientIdType}`);
   });
 
-  it('should NOT send partnerClientId and partnerClientIdType in AT=39 if partnerClientId is not a string', async function () {
-    const partnerClientId = 123;
+  it('should NOT send partnerClientId and partnerClientIdType in AT=39 if partnerClientId is neither a string nor a number', async function () {
+    const partnerClientId = true;
     const partnerClientIdType = 0;
     const callBackSpy = sinon.spy();
     const configParams = { params: { ...allConfigParams.params, partnerClientId, partnerClientIdType } };
@@ -1866,7 +2295,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const request = server.requests[0];
+    const request = syncPixels()[0];
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include('&fbp=123');
@@ -1971,7 +2400,7 @@ describe('IntentIQ tests', function () {
 
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
-    const syncRequest = server.requests[0];
+    const syncRequest = syncPixels()[0];
 
     expect(syncRequest.url).to.include('general=Lee');
   });
@@ -2157,7 +2586,7 @@ describe('IntentIQ tests', function () {
     intentIqIdSubmodule.getId(configParams);
     await waitForClientHints();
 
-    const pixelRequest = server.requests[0];
+    const pixelRequest = syncPixels()[0];
     expect(pixelRequest).to.exist;
     expect(pixelRequest.url).to.include('at=20');
     expect(pixelRequest.url).to.not.include('testGroup=');
@@ -2212,5 +2641,120 @@ describe('IntentIQ tests', function () {
     const request = server.requests[0];
 
     expect(request.url).to.contain('testPercentage=100');
+  });
+
+  describe('partnerClientIdSource', function () {
+    const sharedId = 'shared id/1';
+    const sharedIdEid = { source: 'pubcid.org', uids: [{ id: sharedId, atype: 1 }] };
+    const otherEid = { source: 'other.com', uids: [{ id: 'other-id', atype: 1 }] };
+    const sourceConfig = (extra = {}) => ({ params: { partner, partnerClientIdSource: 'pubcid.org', ...extra } });
+    let pbjs, originalGetEids, currentEids, unregisterRule;
+
+    beforeEach(function () {
+      pbjs = getGlobal();
+      originalGetEids = pbjs.getUserIdsAsEids;
+      currentEids = [otherEid, sharedIdEid];
+      pbjs.getUserIdsAsEids = sinon.spy(() => currentEids);
+    });
+
+    afterEach(function () {
+      unregisterRule?.();
+      unregisterRule = undefined;
+      if (originalGetEids) {
+        pbjs.getUserIdsAsEids = originalGetEids;
+      } else {
+        delete pbjs.getUserIdsAsEids;
+      }
+    });
+
+    async function requestUrl(config) {
+      const submoduleCallback = intentIqIdSubmodule.getId(config).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      return server.requests[0].url;
+    }
+
+    it('sends the EID for that source as pcid with idtype 0 (first-party) by default', async function () {
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.include('?at=39');
+      expect(url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
+
+    it('reads the EIDs when the request is made, not when getId runs', async function () {
+      currentEids = [];
+      const submoduleCallback = intentIqIdSubmodule.getId(sourceConfig()).callback;
+      currentEids = [sharedIdEid];
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      expect(server.requests[0].url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
+
+    it('sends the source ID again when IntentIQ storage has been cleared', async function () {
+      const first = await requestUrl(sourceConfig());
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, data: { eids: ['abc'] } }));
+      await waitForClientHints();
+      localStorage.clear();
+
+      const submoduleCallback = intentIqIdSubmodule.getId(sourceConfig()).callback;
+      submoduleCallback(sinon.spy());
+      await waitForClientHints();
+      const second = server.requests[1].url;
+
+      const iiqpcid = (url) => new URL(url).searchParams.get('iiqpcid');
+      expect(iiqpcid(second)).to.not.equal(iiqpcid(first));
+      expect(second).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
+
+    it('uses an explicit partnerClientIdType', async function () {
+      const url = await requestUrl(sourceConfig({ partnerClientIdType: 4 }));
+      expect(url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=4`);
+    });
+
+    it('prefers an explicit partnerClientId', async function () {
+      const url = await requestUrl(sourceConfig({ partnerClientId: 'static', partnerClientIdType: 0 }));
+      expect(url).to.include('&pcid=static&idtype=0');
+      expect(url).to.not.include(encodeURIComponent(sharedId));
+      expect(pbjs.getUserIdsAsEids.called).to.be.false;
+    });
+
+    it('sends no pcid when no EID for that source is available', async function () {
+      currentEids = [otherEid];
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.not.include('&pcid=');
+      expect(url).to.not.include('&idtype=');
+    });
+
+    it('sends no pcid when the User ID module API is not available', async function () {
+      delete pbjs.getUserIdsAsEids;
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.not.include('&pcid=');
+    });
+
+    it('sends no pcid when EIDs may not be transmitted to IntentIQ', async function () {
+      unregisterRule = registerActivityControl(ACTIVITY_TRANSMIT_EIDS, 'iiq test', (params) => {
+        if (params[ACTIVITY_PARAM_COMPONENT_NAME] === 'intentIqId') return { allow: false };
+      });
+      const url = await requestUrl(sourceConfig());
+      expect(url).to.not.include('&pcid=');
+      expect(pbjs.getUserIdsAsEids.called).to.be.false;
+    });
+
+    it('ignores a source that is not a string, with a warning', async function () {
+      const logWarnStub = sandbox.stub(utils, 'logWarn');
+      const url = await requestUrl(sourceConfig({ partnerClientIdSource: 123 }));
+      expect(url).to.not.include('&pcid=');
+      expect(logWarnStub.calledWithMatch(sinon.match('partnerClientIdSource'))).to.be.true;
+    });
+
+    it('sends the source ID in the AT=20 pixel when client hints are already stored', async function () {
+      localStorage.setItem(CLIENT_HINTS_KEY, 'STORED_CH');
+      currentEids = [];
+      intentIqIdSubmodule.getId(sourceConfig({ browserBlackList: 'chrome' }));
+      currentEids = [sharedIdEid];
+      await waitForClientHints();
+      const request = syncPixels()[0];
+      expect(request.url).to.include('?at=20');
+      expect(request.url).to.include(`&pcid=${encodeURIComponent(sharedId)}&idtype=0`);
+    });
   });
 });
