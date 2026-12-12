@@ -196,7 +196,6 @@ function buildRequest(bidRequests, bidderRequest, session) {
   if (bidderRequest?.uspConsent) {
     deepSetValue(regs, "ext.us_privacy", bidderRequest.uspConsent);
   }
-  // GPP goes in the OpenRTB 2.6 fields regs.gpp and regs.gpp_sid.
   const gpp = deepAccess(bidderRequest, "gppConsent.gppString");
   if (gpp) {
     regs.gpp = gpp;
@@ -503,7 +502,6 @@ function resolveFloor(bidRequest, mediaType, sizes) {
   return floors.length ? Math.min(...floors) : null;
 }
 
-// currency is the response's cur, USD when it has none.
 function toBidResponse(bid, currency) {
   const mediaType = bid.mtype === 2 ? VIDEO : BANNER;
   const adm = replaceAuctionPrice(bid.adm, bid.price);
