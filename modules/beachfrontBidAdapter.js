@@ -242,7 +242,8 @@ function getPageLocation(bidderRequest) {
   const page = refererInfo?.page || refererInfo?.topmostLocation;
   try {
     const url = refererInfo?.page ? decodeURIComponent(page) : page;
-    if (url && /^https?:$/.test(new URL(url).protocol)) {
+    // a protocol-relative URL names its own host, so only its protocol comes from the browser
+    if (url && /^https?:$/.test(new URL(url.startsWith('//') ? 'https:' + url : url).protocol)) {
       return getTopWindowLocation(bidderRequest);
     }
   } catch (e) {}

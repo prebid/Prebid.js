@@ -66,6 +66,16 @@ describe('BeachfrontAdapter', function () {
       });
     });
 
+    it(`accepts a protocol-relative page for ${endpoint}`, function () {
+      const bid = bidRequests[0];
+      bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+      const refererInfo = { domain: 'publisher.example', page: '//publisher.example/story', frameLocation: 'https://frame.example/ad.html' };
+      const data = spec.buildRequests([bid], { refererInfo })[0].data;
+      const [domain, page] = endpoint === VIDEO_ENDPOINT ? [data.site.domain, data.site.page] : [data.domain, data.page];
+      expect(domain).to.equal('publisher.example');
+      expect(page).to.match(/^https?:\/\/publisher\.example\/story$/);
+    });
+
     it(`uses topmostLocation when page is unavailable for ${endpoint}`, function () {
       const bid = bidRequests[0];
       bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
