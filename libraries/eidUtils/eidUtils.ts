@@ -36,7 +36,14 @@ export function eidValue(ortb2: ORTB2, source: string): string | undefined {
  */
 const auctionInitFPD = new WeakMap<object, ORTB2>();
 
+/**
+ * Auction ID to AUCTION_INIT snapshot index over the event history, built on first use and dropped on the next task
+ * (or when another AUCTION_INIT is emitted), so that one synchronous replay of many events scans the history once.
+ */
+let historyIndex: Map<string, ORTB2> | null = null;
+
 on(EVENTS.AUCTION_INIT, (args) => {
+  historyIndex = null;
   const global = auctionManager.index.getAuction({ auctionId: args?.auctionId })?.getFPD()?.global as ORTB2;
   if (args != null && global != null) {
     auctionInitFPD.set(args, global);
@@ -49,14 +56,21 @@ on(EVENTS.AUCTION_INIT, (args) => {
  * so the payload is matched by auction ID.
  */
 function historyAuctionInitFPD(auctionId: string): ORTB2 | undefined {
-  const history = getEvents();
-  for (let i = history.length - 1; i >= 0; i--) {
-    const { eventType } = history[i];
-    const args = history[i].args as any;
-    if (eventType === EVENTS.AUCTION_INIT && args?.auctionId === auctionId && auctionInitFPD.has(args)) {
-      return auctionInitFPD.get(args);
-    }
+  if (historyIndex == null) {
+    const index = new Map<string, ORTB2>();
+    getEvents().forEach(({ eventType, args }) => {
+      if (eventType === EVENTS.AUCTION_INIT && auctionInitFPD.has(args as object)) {
+        index.set((args as any).auctionId, auctionInitFPD.get(args as object));
+      }
+    });
+    historyIndex = index;
+    setTimeout(() => {
+      if (historyIndex === index) {
+        historyIndex = null;
+      }
+    });
   }
+  return historyIndex.get(auctionId);
 }
 
 /**

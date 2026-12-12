@@ -116,6 +116,23 @@ describe('eidUtils', () => {
         expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(undefined);
       });
 
+      it('indexes the event history once per task', async () => {
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(GLOBAL_FPD);
+        events.clearEvents();
+        // same task: the index built by the first lookup is reused
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(GLOBAL_FPD);
+        await new Promise(resolve => setTimeout(resolve));
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(undefined);
+      });
+
+      it('rebuilds the index when another AUCTION_INIT is emitted', () => {
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-2' }, 'testAnalytics')).to.equal(undefined);
+        auctionManager.index.getAuction.callsFake(({ auctionId }) => auctionId === 'auction-2' ? { getFPD: () => ({ global: GLOBAL_FPD }) } : undefined);
+        events.emit(EVENTS.AUCTION_INIT, { auctionId: 'auction-2' });
+        auctionManager.index.getAuction.callsFake(() => undefined);
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-2' }, 'testAnalytics')).to.equal(GLOBAL_FPD);
+      });
+
       describe('to an analytics adapter enabled with analyticsLabels', () => {
         let adapter, tracked, previousDelay;
         beforeEach(() => {
