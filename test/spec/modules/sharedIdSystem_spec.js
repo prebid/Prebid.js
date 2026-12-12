@@ -645,6 +645,13 @@ describe('SharedId System', function () {
           sinon.assert.notCalled(again.remove);
         });
 
+        it('should take over the handle when there is no stored id, so the ID in memory is cleared', function () {
+          const handle = mockHandle();
+          invoke(handle, undefined);
+          sinon.assert.calledOnce(handle.manage);
+          sinon.assert.notCalled(handle.remove);
+        });
+
         it('should not report an id or fire the pixel', function () {
           const result = invoke(mockHandle(), 'stored-id');
           expect(result?.id).to.be.undefined;
@@ -719,6 +726,26 @@ describe('SharedId System', function () {
         expect(storage.getCookie(OPTOUT)).to.equal('1');
         expect(getGlobal().getUserIds().pubcid).to.be.undefined;
         sinon.assert.notCalled(utils.triggerPixel);
+      });
+
+      it('should drop the ID this page holds when another tab opts out and deletes the ID cookie', async function () {
+        localStorage.removeItem(OPTOUT);
+        storage.setCookie(NAME, 'stored-id');
+        config.setConfig({
+          userSync: {
+            auctionDelay: 50,
+            userIds: [{ name: 'sharedId', storage: { type: 'cookie', name: NAME, expires: 10 } }]
+          }
+        });
+        await getGlobal().refreshUserIds();
+        expect(getGlobal().getUserIds().pubcid).to.equal('stored-id');
+
+        // another tab: opt out with the cookie only, and delete the ID cookie
+        storage.setCookie(OPTOUT, '1');
+        eraseCookie(NAME);
+        await getGlobal().refreshUserIds();
+        expect(getGlobal().getUserIds().pubcid).to.be.undefined;
+        expect(storage.getCookie(NAME)).to.not.be.ok;
       });
     });
   });

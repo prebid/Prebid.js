@@ -204,7 +204,9 @@ function hasOptedOut() {
 
 /**
  * Make an opt-out durable: copy a localStorage-only opt-out into the cookie, where a first-party SharedID endpoint
- * (which can't read localStorage) sees it on its next request, and delete the stored ID.
+ * (which can't read localStorage) sees it on its next request, and delete the stored ID. With no stored ID (for
+ * example because another tab deleted it), the handle is still taken over, so the User ID module clears the ID
+ * this page view holds in memory instead of keeping it.
  */
 function enforceOptOut(storedId, handle?: IdHandle) {
   if (!storage.cookiesAreEnabled()) {
@@ -218,6 +220,8 @@ function enforceOptOut(storedId, handle?: IdHandle) {
   }
   if (storedId) {
     handle?.remove();
+  } else {
+    handle?.manage();
   }
 }
 
