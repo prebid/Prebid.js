@@ -1,6 +1,7 @@
 import { ACTIVITY_LOAD_EXTERNAL_SCRIPT } from './activities/activities.js';
 import { activityParams } from './activities/activityParams.js';
 import { isActivityAllowed } from './activities/rules.js';
+import { getReferrerPolicy } from './activities/pageDetail.js';
 import { defer } from "./utils/promise.ts";
 import { insertElement, logError, logWarn, memoize } from './utils.js';
 import type { ModuleType } from './activities/modules.ts';
@@ -11,6 +12,20 @@ function isAllowed(url, moduleType, moduleCode) {
     return false;
   }
   return isActivityAllowed(ACTIVITY_LOAD_EXTERNAL_SCRIPT, activityParams(moduleType, moduleCode));
+}
+
+/**
+ * `attributes` with a restrictive `referrerpolicy` if `transmitPageDetail` is denied to the module, so that
+ * fetching the script does not send the page URL in the Referer header; `attributes` unchanged otherwise.
+ */
+function withReferrerPolicy(attributes: Record<string, unknown> = {}, moduleType: ModuleType, moduleCode: string) {
+  const [key, policy] = Object.entries(attributes).find(([name]) => name.toLowerCase() === 'referrerpolicy') ?? [];
+  const referrerPolicy = getReferrerPolicy(activityParams(moduleType, moduleCode), policy as ReferrerPolicy);
+  if (referrerPolicy === policy) return attributes;
+  const result = { ...attributes };
+  if (key != null) delete result[key];
+  result.referrerpolicy = referrerPolicy;
+  return result;
 }
 
 function denyError() {
@@ -72,7 +87,7 @@ const PRELOAD_LINKS = makeLoader((doc, url) => {
 
 export async function preloadExternalScript(url: string, moduleType: ModuleType, moduleCode: string): Promise<void> {
   if (!isAllowed(url, moduleType, moduleCode)) throw denyError();
-  return PRELOAD_LINKS.load(document, url);
+  return PRELOAD_LINKS.load(document, url, withReferrerPolicy({}, moduleType, moduleCode));
 }
 
 preloadExternalScript.clear = PRELOAD_LINKS.clear;
@@ -118,7 +133,7 @@ export function loadExternalScript(
   }
 
   const allowed = isAllowed(url, moduleType, moduleCode);
-  (allowed ? loadScript(doc, url, attributes, moduleCode) : Promise.reject(denyError()))
+  (allowed ? loadScript(doc, url, withReferrerPolicy(attributes, moduleType, moduleCode), moduleCode) : Promise.reject(denyError()))
     .then(() => {
       if (typeof callback === 'function') {
         runCallback(callback);
@@ -144,5 +159,5 @@ export async function fetchExternalScript(
   attributes: Record<string, unknown> = {}
 ): Promise<void> {
   if (!isAllowed(url, moduleType, moduleCode)) throw denyError();
-  return loadScript(doc, url, attributes, moduleCode);
+  return loadScript(doc, url, withReferrerPolicy(attributes, moduleType, moduleCode), moduleCode);
 }

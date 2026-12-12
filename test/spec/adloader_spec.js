@@ -1,6 +1,7 @@
 import * as utils from 'src/utils.js';
 import * as adLoader from 'test/mocks/adloaderStub.js';
-import { ACTIVITY_LOAD_EXTERNAL_SCRIPT } from '../../src/activities/activities.js';
+import { ACTIVITY_LOAD_EXTERNAL_SCRIPT, ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../src/activities/activities.js';
+import { config } from 'src/config.js';
 import { registerActivityControl } from '../../src/activities/rules.js';
 import { MODULE_TYPE_PREBID } from '../../src/activities/modules.js';
 import { preloadExternalScript } from '../../src/adloader.js';
@@ -428,6 +429,87 @@ describe('adLoader', function () {
       preloadExternalScript('url', 'type', 'code');
       await flush();
       sinon.assert.called(utilsinsertElementStub);
+    });
+  });
+
+  describe('referrer policy', () => {
+    let ruleHandle, denyPageDetail;
+    let n = 0;
+    beforeEach(() => {
+      denyPageDetail = false;
+      ruleHandle = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (params) => {
+        if (denyPageDetail && params.component === 'rtd.denied') return { allow: false };
+      });
+      preloadExternalScript.clear();
+    });
+    afterEach(() => {
+      ruleHandle();
+      config.resetConfig();
+    });
+    function url() {
+      return `https://example.com/referrer-policy-${n++}.js`;
+    }
+
+    it('is not set on the script when transmitPageDetail is allowed', async () => {
+      adLoader.loadExternalScript(url(), 'rtd', 'denied');
+      await flush();
+      expect(insertedScript().hasAttribute('referrerpolicy')).to.be.false;
+    });
+
+    it('keeps the attribute passed by the module when transmitPageDetail is allowed', async () => {
+      adLoader.loadExternalScript(url(), 'rtd', 'denied', undefined, document, { referrerpolicy: 'unsafe-url' });
+      await flush();
+      expect(insertedScript().getAttribute('referrerpolicy')).to.eql('unsafe-url');
+    });
+
+    Object.entries({
+      'denied by an activity control': () => { denyPageDetail = true; },
+      'reduced by pageDetail config': () => { config.setConfig({ pageDetail: { reduce: true } }); }
+    }).forEach(([t, deny]) => {
+      describe(`when transmitPageDetail is ${t}`, () => {
+        beforeEach(deny);
+
+        it('loadExternalScript sets a restrictive policy on the script', async () => {
+          adLoader.loadExternalScript(url(), 'rtd', 'denied');
+          await flush();
+          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
+        });
+
+        it('fetchExternalScript sets a restrictive policy on the script', async () => {
+          adLoader.fetchExternalScript(url(), 'rtd', 'denied');
+          await flush();
+          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
+        });
+
+        it('preloadExternalScript sets a restrictive policy on the link', async () => {
+          preloadExternalScript(url(), 'rtd', 'denied');
+          await flush();
+          expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
+        });
+      });
+    });
+
+    describe('when transmitPageDetail is denied', () => {
+      beforeEach(() => { denyPageDetail = true; });
+
+      it('overrides a looser policy passed by the module, whatever its case', async () => {
+        adLoader.loadExternalScript(url(), 'rtd', 'denied', undefined, document, { referrerPolicy: 'unsafe-url', other: 'x' });
+        await flush();
+        expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
+        expect(scriptEl.getAttribute('other')).to.eql('x');
+      });
+
+      it('overrides a policy passed by the module that sends an origin', async () => {
+        adLoader.loadExternalScript(url(), 'rtd', 'denied', undefined, document, { referrerpolicy: 'strict-origin' });
+        await flush();
+        expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
+      });
+
+      it('does not change scripts of other modules', async () => {
+        adLoader.loadExternalScript(url(), 'rtd', 'allowed');
+        await flush();
+        expect(insertedScript().hasAttribute('referrerpolicy')).to.be.false;
+      });
     });
   });
 

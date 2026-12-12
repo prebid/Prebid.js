@@ -4,7 +4,7 @@ const osPath = require('path');
 
 const NAMES = {
   'src/ajax.js': {
-    names: ['ajax', 'ajaxBuilder', 'fetch', 'fetcherFactory'],
+    names: ['ajax', 'ajaxBuilder', 'fetch', 'fetcherFactory', 'sendBeacon', 'noCredsAjax', 'noCredsFetch'],
     message: 'Request credentials may be unexpectedly denied. Consider using one of the "qualified" or "noCreds" variants of ajax / fetch instead.'
   }
 }

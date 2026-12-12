@@ -5,13 +5,16 @@ import {
   dep,
   fetch,
   fetcherFactory,
+  noCredsAjax,
+  noCredsFetch,
+  sendBeacon,
   toFetchRequest
 } from '../../../../src/ajax.js';
 import { config } from 'src/config.js';
 import { server } from '../../../mocks/xhr.js';
 import * as utils from 'src/utils.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
-import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from '../../../../src/activities/activities.js';
+import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS, ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../../src/activities/activities.js';
 import { defer } from 'src/utils/promise.js';
 
 const EXAMPLE_URL = 'https://www.example.com';
@@ -427,6 +430,299 @@ describe('ajax', () => {
             sinon.assert.calledOnce(arqRule);
           });
         });
+      });
+    });
+  });
+
+  describe('referrer policy', () => {
+    let resetRule, denyPageDetail, pageDetailRule;
+    beforeEach(() => {
+      denyPageDetail = false;
+      pageDetailRule = sinon.stub().callsFake(() => {
+        if (denyPageDetail) {
+          return { allow: false };
+        }
+      });
+      resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', pageDetailRule);
+    });
+    afterEach(() => {
+      resetRule();
+      config.resetConfig();
+    });
+
+    function sentPolicy() {
+      return server.requests[0].fetch.request.referrerPolicy;
+    }
+
+    Object.entries({
+      'fetch URL': {
+        factory: fetcherFactory,
+        fn: fetch,
+        args: (referrerPolicy) => [EXAMPLE_URL, referrerPolicy ? { referrerPolicy } : {}]
+      },
+      'fetch request object': {
+        factory: fetcherFactory,
+        fn: fetch,
+        args: (referrerPolicy) => [new Request(EXAMPLE_URL, referrerPolicy ? { referrerPolicy } : {})]
+      },
+      'ajax': {
+        factory: ajaxBuilder,
+        fn: ajax,
+        args: (referrerPolicy) => [EXAMPLE_URL, null, null, referrerPolicy ? { referrerPolicy } : {}]
+      }
+    }).forEach(([t, { factory, fn, args }]) => {
+      describe(t, () => {
+        it('should not be set when transmitPageDetail is allowed', () => {
+          factory(1000, {}, 'bidder', 'test')(...args());
+          sinon.assert.calledWith(pageDetailRule, sinon.match({ component: 'bidder.test' }));
+          expect(sentPolicy()).to.eql('');
+        });
+        it('should keep a strict policy from the caller when transmitPageDetail is allowed', () => {
+          factory(1000, {}, 'bidder', 'test')(...args('no-referrer'));
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should be no-referrer when transmitPageDetail is denied', () => {
+          denyPageDetail = true;
+          factory(1000, {}, 'bidder', 'test')(...args());
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should be no-referrer when pageDetail.reduce is set', () => {
+          config.setConfig({ pageDetail: { reduce: true } });
+          factory(1000, {}, 'bidder', 'test')(...args());
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should override a looser policy from the caller when transmitPageDetail is denied', () => {
+          denyPageDetail = true;
+          factory(1000, {}, 'bidder', 'test')(...args('unsafe-url'));
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should override a policy from the caller that sends an origin when transmitPageDetail is denied', () => {
+          denyPageDetail = true;
+          factory(1000, {}, 'bidder', 'test')(...args('strict-origin'));
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should be restricted when any of the callers is denied transmitPageDetail', () => {
+          pageDetailRule.callsFake((params) => params.componentName === 'denied' ? { allow: false } : undefined);
+          fn.withCallers([['bidder', 'allowed'], ['bidder', 'denied']])(...args());
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should not be set when the caller is not known', () => {
+          denyPageDetail = true;
+          fn(...args());
+          expect(sentPolicy()).to.eql('');
+        });
+      });
+    });
+
+    ['unsafe-url', 'same-origin', 'strict-origin-when-cross-origin'].forEach(policy => {
+      it(`ajax should ignore '${policy}' from the caller when transmitPageDetail is allowed`, () => {
+        ajaxBuilder(1000, {}, 'rtd', 'test')(EXAMPLE_URL, null, null, { referrerPolicy: policy });
+        expect(sentPolicy()).to.eql('');
+      });
+    });
+
+    it('fetch should ignore a looser policy on a request object when transmitPageDetail is allowed', () => {
+      fetcherFactory(1000, {}, 'rtd', 'test')(new Request(EXAMPLE_URL, { referrerPolicy: 'unsafe-url' }));
+      expect(sentPolicy()).to.eql('');
+    });
+
+    it('fetch should keep the policy from the caller when transmitPageDetail is allowed', () => {
+      fetcherFactory(1000, {}, 'rtd', 'test')(EXAMPLE_URL, { referrerPolicy: 'unsafe-url' });
+      expect(sentPolicy()).to.eql('unsafe-url');
+    });
+
+    [true, false].forEach(deny => {
+      it(`should be kept when credentials are removed (transmitPageDetail ${deny ? 'denied' : 'allowed'})`, () => {
+        denyPageDetail = deny;
+        config.setConfig({ deviceAccess: false });
+        ajaxBuilder(1000, {}, 'bidder', 'test')(EXAMPLE_URL, null, null, { withCredentials: true, referrerPolicy: 'no-referrer' });
+        expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
+        expect(sentPolicy()).to.eql('no-referrer');
+      });
+    });
+
+    Object.entries({
+      noCredsAjax: [noCredsAjax, [EXAMPLE_URL, null, null, { withCredentials: true }]],
+      noCredsFetch: [noCredsFetch, [EXAMPLE_URL, { credentials: 'include' }]]
+    }).forEach(([t, [fn, args]]) => {
+      describe(t, () => {
+        it('should be no-referrer when transmitPageDetail is denied to the caller', () => {
+          denyPageDetail = true;
+          fn.withCallers([['bidder', 'test']])(...args);
+          sinon.assert.calledWith(pageDetailRule, sinon.match({ component: 'bidder.test' }));
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should not be set when transmitPageDetail is allowed', () => {
+          fn.withCallers([['bidder', 'test']])(...args);
+          expect(sentPolicy()).to.eql('');
+        });
+        it('should still not include credentials when the caller is allowed them', () => {
+          fn.withCallers([['bidder', 'test']])(...args);
+          expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
+        });
+      });
+    });
+
+    it('should be kept when keepalive is set', async () => {
+      denyPageDetail = true;
+      ajaxBuilder(1000, {}, 'analytics', 'test')(EXAMPLE_URL, null, 'payload', { method: 'POST', keepalive: true });
+      await new Promise(resolve => setTimeout(resolve));
+      expect(server.requests[0].fetch.request.keepalive).to.be.true;
+      expect(sentPolicy()).to.eql('no-referrer');
+    });
+  });
+
+  describe('sendBeacon', () => {
+    let resetRule, denyPageDetail, beaconStub;
+    beforeEach(() => {
+      denyPageDetail = false;
+      resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (params) => {
+        if (denyPageDetail && params.componentName === 'test') {
+          return { allow: false };
+        }
+      });
+      beaconStub = sinon.stub(navigator, 'sendBeacon').returns(true);
+    });
+    afterEach(() => {
+      resetRule();
+      beaconStub.restore();
+    });
+
+    it('should use navigator.sendBeacon when the caller is not known', () => {
+      denyPageDetail = true;
+      expect(sendBeacon(EXAMPLE_URL, 'data')).to.be.true;
+      sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
+      expect(server.requests.length).to.equal(0);
+    });
+
+    it('should use navigator.sendBeacon when transmitPageDetail is allowed', () => {
+      expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
+      sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
+      expect(server.requests.length).to.equal(0);
+    });
+
+    it('should return what navigator.sendBeacon returns', () => {
+      beaconStub.returns(false);
+      expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.false;
+    });
+
+    describe('when transmitPageDetail is denied', () => {
+      beforeEach(() => {
+        denyPageDetail = true;
+      });
+
+      it('should send a keepalive fetch with a restrictive referrer policy', () => {
+        expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
+        sinon.assert.notCalled(beaconStub);
+        expect(server.requests.length).to.equal(1);
+        const request = server.requests[0].fetch.request;
+        expect(request.url).to.eql(new URL(EXAMPLE_URL).href);
+        expect(request.method).to.eql('POST');
+        expect(request.keepalive).to.be.true;
+        expect(request.credentials).to.eql('include');
+        expect(request.mode).to.eql('no-cors');
+        expect(request.referrerPolicy).to.eql('no-referrer');
+        expect(server.requests[0].requestBody).to.eql('data');
+      });
+
+      it('should use navigator.sendBeacon when the fetch implementation does not carry referrerPolicy', () => {
+        // the XHR-backed fetch ponyfill of ES5 builds builds requests without a referrerPolicy
+        server.restore();
+        const sandbox = sinon.createSandbox();
+        try {
+          sandbox.stub(dep, 'makeRequest').callsFake((url, options) => ({ url, ...options, referrerPolicy: undefined }));
+          const fetchStub = sandbox.stub(dep, 'fetch').resolves();
+          expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
+          sinon.assert.notCalled(fetchStub);
+        } finally {
+          sandbox.restore();
+          server.enable();
+        }
+        sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
+      });
+
+      it('should not send again when the request fails', async () => {
+        expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
+        server.requests[0].error();
+        await new Promise(resolve => setTimeout(resolve));
+        expect(server.requests.length).to.equal(1);
+      });
+
+      it('should send without keepalive when its beacons in flight leave too little keepalive quota', async () => {
+        const send = sendBeacon.withCallers([['analytics', 'test']]);
+        const body = 'x'.repeat(40 * 1024);
+        expect(send(EXAMPLE_URL, body)).to.be.true;
+        expect(send(EXAMPLE_URL, body)).to.be.true;
+        expect(server.requests.map(r => r.fetch.request.keepalive)).to.eql([true, false]);
+        expect(server.requests[1].fetch.request.referrerPolicy).to.eql('no-referrer');
+        server.requests[0].respond(204);
+        await new Promise(resolve => setTimeout(resolve));
+        send(EXAMPLE_URL, body);
+        expect(server.requests[2].fetch.request.keepalive).to.be.true;
+        server.requests.slice(1).forEach(r => r.respond(204));
+        await new Promise(resolve => setTimeout(resolve));
+      });
+
+      it('should use a CORS request for a Blob whose content type requires it', () => {
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['{}'], { type: 'application/json' }));
+        expect(server.requests[0].fetch.request.mode).to.eql('cors');
+      });
+
+      it('should use a CORS request for a Blob whose content type has CORS-unsafe characters', () => {
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['a'], { type: 'text/plain; charset="utf-8"' }));
+        expect(server.requests[0].fetch.request.mode).to.eql('cors');
+        expect(server.requests[0].fetch.request.headers.get('Content-Type')).to.eql('text/plain; charset="utf-8"');
+      });
+
+      it('should use a CORS request for a Blob whose content type is longer than 128 bytes', () => {
+        const type = `text/plain; x=${'a'.repeat(120)}`;
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['a'], { type }));
+        expect(server.requests[0].fetch.request.mode).to.eql('cors');
+        expect(server.requests[0].fetch.request.headers.get('Content-Type')).to.eql(type);
+      });
+
+      it('should use a no-cors request for a Blob with a CORS-safelisted content type', () => {
+        sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, new Blob(['a=b'], { type: 'application/x-www-form-urlencoded' }));
+        expect(server.requests[0].fetch.request.mode).to.eql('no-cors');
+      });
+
+      it('should return false without sending when the body is too large', () => {
+        expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'x'.repeat(64 * 1024 + 1))).to.be.false;
+        expect(server.requests.length).to.equal(0);
+        sinon.assert.notCalled(beaconStub);
+      });
+
+      Object.entries({
+        URLSearchParams: () => new URLSearchParams({ data: 'x'.repeat(64 * 1024) }),
+        FormData: () => {
+          const form = new FormData();
+          form.append('data', 'x'.repeat(64 * 1024));
+          return form;
+        },
+        ArrayBuffer: () => new ArrayBuffer(64 * 1024 + 1)
+      }).forEach(([t, makeBody]) => {
+        it(`should return false without sending when a ${t} body is too large`, () => {
+          expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, makeBody())).to.be.false;
+          expect(server.requests.length).to.equal(0);
+        });
+      });
+
+      it('should send a small FormData body', () => {
+        const form = new FormData();
+        form.append('data', 'value');
+        expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, form)).to.be.true;
+        expect(server.requests.length).to.equal(1);
+        server.requests[0].respond(204);
+      });
+
+      it('should return false when the request cannot be made', () => {
+        expect(sendBeacon.withCallers([['analytics', 'test']])('http://[invalid', 'data')).to.be.false;
+      });
+
+      it('should still use navigator.sendBeacon for callers that are allowed', () => {
+        sendBeacon.withCallers([['analytics', 'other']])(EXAMPLE_URL, 'data');
+        sinon.assert.calledOnce(beaconStub);
+        expect(server.requests.length).to.equal(0);
       });
     });
   });
