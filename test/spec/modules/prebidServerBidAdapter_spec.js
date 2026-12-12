@@ -3938,6 +3938,41 @@ describe('S2S Adapter', function () {
           expect(Object.keys(ortb2Fragments.bidder)).to.eql(['storedImpression']);
           expect(ortb2Fragments.bidder.storedImpression.ext.prebid.previousauctioninfo[0]).to.include({ bidId: 'testId', bidderCpm: 0.5 });
         });
+
+        [undefined, ['storedImpression']].forEach(bidders => {
+          it(`attributes a flagged response to a "module" stored impression when bidders is ${JSON.stringify(bidders)}`, () => {
+            config.setConfig({ previousAuctionInfo: { enabled: true, bidders } });
+            const cfg = { ...CONFIG, name: 'stored', allowUnknownBidderCodes: true };
+            config.setConfig({ s2sConfig: cfg });
+            const adUnits = [{
+              code: 'div-gpt-ad-1460505748561-0',
+              mediaTypes: { banner: { sizes: [[300, 250]] } },
+              ortb2Imp: { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } },
+              bids: [{ module: 'pbsBidAdapter', params: { configName: 'stored' } }]
+            }];
+            const fragments = { global: {}, bidder: {} };
+            const bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], fragments);
+            expect(bidderRequests.map(req => req.bidderCode)).to.eql([null]);
+            adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), fragments);
+            const response = utils.deepClone(RESPONSE_OPENRTB);
+            response.seatbid[0].seat = 'storedImpression';
+            response.seatbid[0].bid[0].ext.prebid.relaypreviousauctioninfo = true;
+            server.requests[0].respond(200, {}, JSON.stringify(response));
+            const bid = addBidResponse.firstCall.args[1];
+            const storedBidId = bidderRequests[0].bids[0].bidId;
+            expect(bid).to.include({ bidderCode: 'storedImpression', requestId: storedBidId, relayPreviousAuctionInfo: true });
+            onAuctionEndHandler({
+              bidsReceived: [{ ...bid, adUnitCode: addBidResponse.firstCall.args[0] }],
+              bidsRejected: [],
+              bidderRequests,
+              timestamp: 1
+            });
+            const ortb2Fragments = { global: {}, bidder: {} };
+            startAuctionHook(() => {}, { ortb2Fragments });
+            expect(Object.keys(ortb2Fragments.bidder)).to.eql(['storedImpression']);
+            expect(ortb2Fragments.bidder.storedImpression.ext.prebid.previousauctioninfo[0]).to.include({ bidId: storedBidId, bidderCpm: 0.5 });
+          });
+        });
       });
     });
 
@@ -4042,6 +4077,16 @@ describe('S2S Adapter', function () {
         const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
         config.setConfig({ s2sConfig: cfg });
         adapter.callBids(mks2sReq(cfg), [bidReq], addBidResponse, done, ajax);
+        server.requests[0].respond(200, {}, JSON.stringify(response));
+        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }));
+      });
+
+      it('uses the "null" request\'s ID for responses to a "module" stored impression, without adding it to the imp', function () {
+        const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
+        config.setConfig({ s2sConfig: cfg });
+        const s2sReq = { ...REQUEST, s2sConfig: cfg, ad_units: [{ ...REQUEST.ad_units[0], bids: [], s2sBid: { module: 'pbsBidAdapter', bid_id: 'testId' } }] };
+        adapter.callBids(s2sReq, [bidReq], addBidResponse, done, ajax);
+        expect(JSON.parse(server.requests[0].requestBody).imp[0].ext.prebid.bidder).to.not.exist;
         server.requests[0].respond(200, {}, JSON.stringify(response));
         sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }));
       });

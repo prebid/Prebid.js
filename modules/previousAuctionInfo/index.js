@@ -134,7 +134,7 @@ function groupByRequestId(bids = []) {
 
 /**
  * The publisher's `bidders` list decides who receives previous auction info. Without a list, every bidder requested
- * by name (client-side or Prebid Server) is recorded, as before. Seats answering a Prebid Server stored impression
+ * by name (client-side or Prebid Server) is recorded. Seats answering a Prebid Server stored impression
  * were not requested by name, so they are recorded only once PBS has flagged them.
  */
 function isRecorded(bidderCode, requestedByName) {
