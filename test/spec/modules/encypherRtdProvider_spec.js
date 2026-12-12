@@ -1072,9 +1072,11 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
 
   it('does not let an invalid high-version ready poison any watermark or decision state', async () => {
     addCanonical(STORY_URL, cleanups);
-    const invalidRecord = Object.assign({}, STORY_SIGNAL, {
-      att: STORY_ATT.slice(0, -1) + (STORY_ATT.endsWith('A') ? 'B' : 'A'),
-    });
+    const segments = STORY_ATT.split('.');
+    const signature = decodeBase64url(segments[2]);
+    signature[0] ^= 0x01;
+    segments[2] = base64url(signature);
+    const invalidRecord = Object.assign({}, STORY_SIGNAL, { att: segments.join('.') });
     const invalid = beginAuction();
     await respondDecision(ready(invalidRecord, 100));
     await invalid.completion;
@@ -2018,6 +2020,8 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
   });
 
   it('rejects a carrier whose canonical JSON exceeds 1024 UTF-8 bytes', async () => {
+    sandbox.stub(window.crypto.subtle, 'importKey').resolves({});
+    sandbox.stub(window.crypto.subtle, 'verify').resolves(true);
     addCanonical(STORY_URL, cleanups);
     const oversized = carrierAtBytes(1025);
     assert.strictEqual(new TextEncoder().encode(JSON.stringify(oversized)).byteLength, 1025);
