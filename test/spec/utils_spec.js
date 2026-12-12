@@ -701,8 +701,8 @@ describe('Utils', function () {
     });
 
     it('sets the referrer policy it is given', () => {
-      utils.triggerPixel('about:blank', undefined, undefined, 'strict-origin-when-cross-origin');
-      expect(images[0].referrerPolicy).to.eql('strict-origin-when-cross-origin');
+      utils.triggerPixel('about:blank', undefined, undefined, 'no-referrer');
+      expect(images[0].referrerPolicy).to.eql('no-referrer');
     });
   });
 
