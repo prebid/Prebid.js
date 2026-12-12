@@ -37,7 +37,6 @@ export const KeysMap = {
       'timeout',
       'bidderRequests.0.ortb2.sup_log',
       'bidderRequests.0.bids.0.floorData',
-      'bidderRequests.0.refererInfo',
       'bidderRequests.0 as consentInfo', (consentInfo) => pick(consentInfo, ['gdprConsent', 'uspConsent', 'gppConsent']),
     ],
     AdSlot: [

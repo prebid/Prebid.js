@@ -601,6 +601,8 @@ function auctionInitHandler(eventType, auction) {
     return;
   }
   auctionObj = pick(auction, KeysMap.Pick.Auction);
+  // this adapter's own view of the page, not the one handed to the first bidder
+  auctionObj.refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
   // addAddSlots
   Object
     .values(groupBy(auction.adUnits, 'code'))

@@ -1,10 +1,12 @@
-import { getParameterByName, logInfo, generateUUID, debugTurnedOn } from '../src/utils.js';
+import { parseQS, logInfo, generateUUID, debugTurnedOn } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 const MODULE_CODE = 'pubwise';
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_CODE });
 
@@ -73,11 +75,17 @@ function enrichWithMetrics(dataBag) {
   return dataBag;
 }
 
+function getPubwiseRefererInfo() {
+  return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE));
+}
+
 function enrichWithUTM(dataBag) {
   let newUtm = false;
   try {
+    // the query string of the window Prebid runs in, as reduced for this adapter when page detail is denied
+    const search = parseQS(new URL(getPubwiseRefererInfo().frameLocation).search);
     for (const prop in utmKeys) {
-      utmKeys[prop] = getParameterByName(prop);
+      utmKeys[prop] = search[prop] || '';
       if (utmKeys[prop]) {
         newUtm = true;
         dataBag[prop] = utmKeys[prop];
@@ -222,7 +230,8 @@ function filterAuctionInit(data) {
   // handle clean referrer, we only need one
   if (typeof modified.bidderRequests !== 'undefined' && typeof modified.bidderRequests[0] !== 'undefined' && typeof modified.bidderRequests[0].refererInfo !== 'undefined') {
     // TODO: please do not send internal data structures over the network
-    modified.refererInfo = modified.bidderRequests[0].refererInfo.legacy;
+    // this adapter's own view of the page, not the one handed to the first bidder
+    modified.refererInfo = getPubwiseRefererInfo().legacy;
   }
 
   if (typeof modified.adUnitCodes !== 'undefined') {

@@ -5,6 +5,8 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 const VERSION = '2.0.2';
 const MODULE_NAME = 'nobidAnalyticsAdapter';
@@ -86,9 +88,17 @@ function sendBidWonEvent (event, eventType) {
   if (nobidAnalytics.topLocation) data.topLocation = nobidAnalytics.topLocation;
   sendEvent(data, eventType);
 }
+// this adapter's own view of the page, not the one handed to a bidder
+function getTopLocation () {
+  return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'nobid')).topmostLocation;
+}
+// the page each auction started on, so auctionEnd reports that page even if an SPA has changed route since
+const auctionTopLocations = {};
 function sendAuctionEndEvent (event, eventType) {
-  if (event?.bidderRequests?.length > 0 && event?.bidderRequests[0]?.refererInfo?.topmostLocation) {
-    nobidAnalytics.topLocation = event.bidderRequests[0].refererInfo.topmostLocation;
+  const topLocation = auctionTopLocations[event?.auctionId] || getTopLocation();
+  delete auctionTopLocations[event?.auctionId];
+  if (event?.bidderRequests?.length > 0 && topLocation) {
+    nobidAnalytics.topLocation = topLocation;
   }
   const data = deepClone(event);
 
@@ -103,14 +113,16 @@ function sendAuctionEndEvent (event, eventType) {
   }
   if (data.bidderRequests) {
     data.bidderRequests.forEach(bidderRequest => {
-      cleanupObjectAttributes(bidderRequest.refererInfo, ['topmostLocation']);
+      if (bidderRequest.refererInfo) bidderRequest.refererInfo = { topmostLocation: topLocation };
     });
   }
   sendEvent(data, eventType);
 }
 function auctionInit (event) {
-  if (event?.bidderRequests?.length > 0 && event?.bidderRequests[0]?.refererInfo?.topmostLocation) {
-    nobidAnalytics.topLocation = event.bidderRequests[0].refererInfo.topmostLocation;
+  const topLocation = getTopLocation();
+  if (event?.auctionId != null) auctionTopLocations[event.auctionId] = topLocation;
+  if (event?.bidderRequests?.length > 0 && topLocation) {
+    nobidAnalytics.topLocation = topLocation;
   }
 }
 let nobidAnalytics = Object.assign(adapter({ url, analyticsType }), {

@@ -2,6 +2,8 @@ import nobidAnalytics from 'modules/nobidAnalyticsAdapter.js';
 import { expect } from 'chai';
 import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
+import { config } from 'src/config.js';
+import * as refererDetection from 'src/refererDetection.js';
 const events = require('src/events');
 const adapterManager = require('src/adapterManager').default;
 
@@ -13,11 +15,13 @@ describe('NoBid Prebid Analytic', function () {
   describe('enableAnalytics', function () {
     beforeEach(function () {
       sinon.stub(events, 'getEvents').returns([]);
+      sinon.stub(refererDetection, 'getRefererInfo').returns({ topmostLocation: TOP_LOCATION });
       clock = sinon.useFakeTimers(Date.now());
     });
 
     afterEach(function () {
       events.getEvents.restore();
+      refererDetection.getRefererInfo.restore();
       clock.restore();
     });
 
@@ -616,6 +620,70 @@ describe('NoBid Prebid Analytic', function () {
       expect(adunits[0].bids.length).to.equal(0);
 
       done();
+    });
+  });
+
+  describe('page URL', function () {
+    const BIDDER_LOCATION = 'https://www.somesite.com/article?id=1';
+    const auctionEnd = () => ({
+      auctionId: '14',
+      timestamp: Date.now(),
+      timeout: 3000,
+      bidderRequests: [{ bidderCode: 'nobid', bids: [], refererInfo: { topmostLocation: BIDDER_LOCATION, page: BIDDER_LOCATION } }],
+      bidsReceived: []
+    });
+
+    beforeEach(function () {
+      sinon.stub(events, 'getEvents').returns([]);
+      clock = sinon.useFakeTimers(Date.now());
+      sinon.stub(nobidAnalytics, 'isAnalyticsDisabled').returns(false);
+      nobidAnalytics.enableAnalytics({ options: { siteId: SITE_ID } });
+      server.requests.length = 0;
+    });
+
+    afterEach(function () {
+      nobidAnalytics.disableAnalytics();
+      nobidAnalytics.isAnalyticsDisabled.restore();
+      events.getEvents.restore();
+      clock.restore();
+      config.resetConfig();
+    });
+
+    it('sends its own topmostLocation, not the one from the bidder requests', function () {
+      sinon.stub(refererDetection, 'getRefererInfo').returns({ topmostLocation: TOP_LOCATION });
+      try {
+        events.emit(EVENTS.AUCTION_END, auctionEnd());
+        clock.tick(5000);
+      } finally {
+        refererDetection.getRefererInfo.restore();
+      }
+      const sent = JSON.parse(server.requests[0].requestBody);
+      expect(nobidAnalytics.topLocation).to.equal(TOP_LOCATION);
+      expect(sent.bidderRequests[0].refererInfo).to.deep.equal({ topmostLocation: TOP_LOCATION });
+    });
+
+    it('sends the page the auction started on', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ topmostLocation: TOP_LOCATION });
+      try {
+        events.emit(EVENTS.AUCTION_INIT, { auctionId: '14', bidderRequests: [{}] });
+        stub.returns({ topmostLocation: TOP_LOCATION + '/next-route' });
+        events.emit(EVENTS.AUCTION_END, auctionEnd());
+        clock.tick(5000);
+      } finally {
+        stub.restore();
+      }
+      const sent = JSON.parse(server.requests[0].requestBody);
+      expect(sent.bidderRequests[0].refererInfo).to.deep.equal({ topmostLocation: TOP_LOCATION });
+    });
+
+    it('sends only the home page when page detail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const home = `${new URL(refererDetection.getUnredactedRefererInfo().topmostLocation).origin}/`;
+      events.emit(EVENTS.AUCTION_END, auctionEnd());
+      clock.tick(5000);
+      const sent = JSON.parse(server.requests[0].requestBody);
+      expect(nobidAnalytics.topLocation).to.equal(home);
+      expect(sent.bidderRequests[0].refererInfo).to.deep.equal({ topmostLocation: home });
     });
   });
 });

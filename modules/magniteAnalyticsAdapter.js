@@ -4,7 +4,6 @@ import {
   deepClone,
   deepSetValue,
   generateUUID,
-  getWindowLocation,
   isAdUnitCodeMatchingSlot,
   isEmpty,
   isGptPubadsDefined,
@@ -25,6 +24,8 @@ import { config } from '../src/config.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 import { getHook } from '../src/hook.js';
 
 const RUBICON_GVL_ID = 52;
@@ -418,6 +419,8 @@ const updateRpaCookie = () => {
   return decodedRpaCookie;
 };
 
+const getMagniteRefererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'magnite'));
+
 /*
   Filters and converts URL Params into an object and returns only KVs that match the 'utm_KEY' format
 */
@@ -425,7 +428,8 @@ const getUtmParams = () => {
   let search;
 
   try {
-    search = parseQS(getWindowLocation().search);
+    // the query string of the window Prebid runs in, as reduced for this adapter when page detail is denied
+    search = parseQS(new URL(getMagniteRefererInfo().frameLocation).search);
   } catch (e) {
     search = {};
   }
@@ -803,7 +807,7 @@ magniteAdapter.track = ({ eventType, args }) => {
       setRubiconAliases(adapterManager.aliasRegistry);
 
       // latest page "referer"
-      pageReferer = deepAccess(args, 'bidderRequests.0.refererInfo.page');
+      pageReferer = getMagniteRefererInfo().page;
 
       // set auction level data
       const auctionData = pick(args, [

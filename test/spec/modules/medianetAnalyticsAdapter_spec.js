@@ -695,6 +695,48 @@ describe('Media.net Analytics Adapter', function () {
       }).catch(done);
     });
 
+    describe('page URL', function () {
+      const BIDDER_REFERER_INFO = {
+        topmostLocation: 'https://bidder.example/article?id=1',
+        domain: 'bidder.example',
+        ref: 'https://bidder-referrer.example/'
+      };
+
+      function performAuctionWithBidderRefererInfo() {
+        const bidderRequests = [{ ...MOCK.AUCTION_INIT.bidderRequests[0], refererInfo: BIDDER_REFERER_INFO }];
+        events.emit(AUCTION_INIT, Object.assign({}, MOCK.AUCTION_INIT, { adUnits: MOCK.AD_UNITS, bidderRequests }));
+        events.emit(BID_REQUESTED, MOCK.MNET_BID_REQUESTED);
+        events.emit(NO_BID, MOCK.MNET_NO_BID);
+        events.emit(AUCTION_END, Object.assign({}, MOCK.AUCTION_END, { bidderRequests: [MOCK.MNET_BID_REQUESTED] }));
+        events.emit(SET_TARGETING, MOCK.MNET_SET_TARGETING);
+        clock.tick(2000);
+        return waitForPromiseResolve(Promise.resolve())
+          .then(() => medianetAnalytics.getlogsQueue().map((log) => getQueryData(log, true))[0]);
+      }
+
+      afterEach(function () {
+        config.resetConfig();
+      });
+
+      it('logs its own page URL, not the one from the bidder requests', function () {
+        const own = refererDetection.getRefererInfo();
+        return performAuctionWithBidderRefererInfo().then((log) => {
+          expect(log.requrl).to.equal(own.topmostLocation);
+          expect(log.dn).to.equal(own.domain || '');
+          expect(log.requrl).to.not.equal(BIDDER_REFERER_INFO.topmostLocation);
+          expect(log.ref).to.not.equal(BIDDER_REFERER_INFO.ref);
+        });
+      });
+
+      it('logs only the home page when page detail is denied', function () {
+        refererDetection.getRefererInfo.callThrough();
+        config.setConfig({ pageDetail: { reduce: true } });
+        return performAuctionWithBidderRefererInfo().then((log) => {
+          expect(log.requrl).to.equal(`${new URL(refererDetection.getUnredactedRefererInfo().topmostLocation).origin}/`);
+        });
+      });
+    });
+
     it('AP log should fire only once', function (done) {
       performNoBidAuction();
       clock.tick(2000);

@@ -1,4 +1,4 @@
-import { isArray, logError, logWarn, pick, isFn } from '../src/utils.js';
+import { deepClone, isArray, logError, logWarn, pick, isFn } from '../src/utils.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { BID_STATUS, STATUS, REJECTION_REASON } from '../src/constants.js';
@@ -6,6 +6,12 @@ import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { getHomePage, redactor } from '../src/activities/redactor.js';
 
 /// /////////// CONSTANTS ///////////////
 const ADAPTER_CODE = 'pubmatic';
@@ -256,8 +262,15 @@ function getListOfIdentityPartners() {
   return identityPartners.length > 0 ? identityPartners : undefined;
 }
 
+// the publisher's `pageUrl` setting, reduced to its home page when page detail is denied to this adapter
+function getPageUrl() {
+  const pageUrl = config.getConfig('pageUrl');
+  if (!pageUrl) return pageUrl;
+  return isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)) ? pageUrl : getHomePage(pageUrl);
+}
+
 function getRootLevelDetails(auctionCache, auctionId) {
-  const referrer = config.getConfig('pageUrl') || auctionCache.referer || '';
+  const referrer = getPageUrl() || auctionCache.referer || '';
   return {
     pubid: `${publisherId}`,
     iid: `${auctionCache?.wiid || auctionId}`,
@@ -387,8 +400,11 @@ const eventHandlers = {
     cacheEntry.adUnitCodes = {};
     cacheEntry.floorData = {};
     cacheEntry.origAdUnits = args.adUnits;
-    cacheEntry.referer = args.bidderRequests[0].refererInfo.topmostLocation;
-    cacheEntry.ortb2 = args.bidderRequests[0].ortb2;
+    // this adapter's own view of the page, not the one handed to the first bidder
+    cacheEntry.referer = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).topmostLocation;
+    // the first bidder's ortb2 is redacted for that bidder; redact a copy for this adapter before sending it
+    const ortb2 = args.bidderRequests[0].ortb2;
+    cacheEntry.ortb2 = ortb2 && redactor(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).ortb2(deepClone(ortb2));
     cache.auctions[args.auctionId] = cacheEntry;
   },
 
