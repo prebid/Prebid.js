@@ -2,8 +2,7 @@ import { getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
-import { buildUserSyncs, interpretResponse, isBidRequestValid, getBidFloor, consentCheck } from '../libraries/precisoUtils/bidUtilsCommon.js';
-import { getTopmostLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { buildUserSyncs, interpretResponse, isBidRequestValid, getBidFloor, consentCheck, getRequestLocation } from '../libraries/precisoUtils/bidUtilsCommon.js';
 
 const BIDDER_CODE = 'logan';
 const GVLID = 1518;
@@ -28,8 +27,7 @@ export const spec = {
       deviceHeight: winTop.screen.height,
       language: (navigator && navigator.language) ? navigator.language.split('-')[0] : '',
       secure: 1,
-      host: getTopmostLocationPart(bidderRequest?.refererInfo, 'host'),
-      page: getTopmostLocationPart(bidderRequest?.refererInfo, 'pathname'),
+      ...getRequestLocation(bidderRequest?.refererInfo),
       placements: placements
     };
 

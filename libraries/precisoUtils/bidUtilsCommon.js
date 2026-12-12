@@ -47,6 +47,16 @@ export function isBidRequestValid(bid) {
   return Boolean(bid.bidId && bid.params && bid.params.placementId);
 }
 
+/**
+ * The `host` and `page` (path) request fields, from `refererInfo.topmostLocation`.
+ */
+export function getRequestLocation(refererInfo) {
+  return {
+    host: getTopmostLocationPart(refererInfo, 'host'),
+    page: getTopmostLocationPart(refererInfo, 'pathname')
+  };
+}
+
 export const buildBidRequests = (adurl) => (validBidRequests = [], bidderRequest) => {
   const winTop = getWindowTop();
   const placements = [];
@@ -55,8 +65,7 @@ export const buildBidRequests = (adurl) => (validBidRequests = [], bidderRequest
     deviceWidth: winTop.screen.width,
     deviceHeight: winTop.screen.height,
     language: (navigator && navigator.language) ? navigator.language.split('-')[0] : '',
-    host: getTopmostLocationPart(bidderRequest?.refererInfo, 'host'),
-    page: getTopmostLocationPart(bidderRequest?.refererInfo, 'pathname'),
+    ...getRequestLocation(bidderRequest?.refererInfo),
     placements: placements
   };
   consentCheck(bidderRequest, request);
