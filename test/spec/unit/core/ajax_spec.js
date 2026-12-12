@@ -663,6 +663,29 @@ describe('ajax', () => {
         sinon.assert.notCalled(beaconStub);
       });
 
+      Object.entries({
+        URLSearchParams: () => new URLSearchParams({ data: 'x'.repeat(64 * 1024) }),
+        FormData: () => {
+          const form = new FormData();
+          form.append('data', 'x'.repeat(64 * 1024));
+          return form;
+        },
+        ArrayBuffer: () => new ArrayBuffer(64 * 1024 + 1)
+      }).forEach(([t, makeBody]) => {
+        it(`should return false without sending when a ${t} body is too large`, () => {
+          expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, makeBody())).to.be.false;
+          expect(server.requests.length).to.equal(0);
+        });
+      });
+
+      it('should send a small FormData body', () => {
+        const form = new FormData();
+        form.append('data', 'value');
+        expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, form)).to.be.true;
+        expect(server.requests.length).to.equal(1);
+        server.requests[0].respond(204);
+      });
+
       it('should return false when the request cannot be made', () => {
         expect(sendBeacon.withCallers([['analytics', 'test']])('http://[invalid', 'data')).to.be.false;
       });

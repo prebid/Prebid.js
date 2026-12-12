@@ -378,6 +378,30 @@ function ajaxBuilderImpl(context, timeout = 3000, { request, done } = {} as any,
 }
 
 const CORS_SAFELISTED_CONTENT_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+// per-field allowance for the multipart boundary and headers of a FormData body
+const FORM_DATA_FIELD_OVERHEAD = 128;
+
+/**
+ * Size in bytes of a beacon body, measured synchronously. For FormData it is an estimate that includes an allowance
+ * for the multipart encoding.
+ */
+function beaconBodySize(data): number {
+  const textSize = (text) => new Blob([String(text)]).size;
+  if (data == null) return 0;
+  if (data instanceof Blob) return data.size;
+  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) return data.byteLength;
+  if (data instanceof FormData) {
+    let size = 0;
+    data.forEach((value, name) => {
+      size += textSize(name) + FORM_DATA_FIELD_OVERHEAD +
+        (value instanceof Blob ? value.size + textSize((value as File).name ?? '') : textSize(value));
+    });
+    return size;
+  }
+  // strings, URLSearchParams and other objects are sent as their string form
+  return textSize(data);
+}
+
 // body bytes of the keepalive requests `fetchBeacon` has in flight
 let beaconBytesInFlight = 0;
 
@@ -389,12 +413,12 @@ let beaconBytesInFlight = 0;
  * Returns false, without sending, if the body is larger than the keepalive limit or the request cannot be made.
  */
 function fetchBeacon(url, data, referrerPolicy: ReferrerPolicy): boolean {
-  const size = data instanceof Blob ? data.size : (data?.byteLength ?? bodySize(data));
-  if (size != null && size > KEEPALIVE_MAX_BODY_SIZE) return false;
+  const size = beaconBodySize(data);
+  if (size > KEEPALIVE_MAX_BODY_SIZE) return false;
   // like sendBeacon, use a CORS request only when the body's content type requires one
   const contentType = data instanceof Blob ? data.type.split(';')[0].trim().toLowerCase() : '';
   const mode = contentType && !CORS_SAFELISTED_CONTENT_TYPES.includes(contentType) ? 'cors' : 'no-cors';
-  const keepalive = size == null || beaconBytesInFlight + size <= KEEPALIVE_MAX_BODY_SIZE;
+  const keepalive = beaconBytesInFlight + size <= KEEPALIVE_MAX_BODY_SIZE;
   try {
     let sent = dep.fetch(dep.makeRequest(url, {
       method: POST,
