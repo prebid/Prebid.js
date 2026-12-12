@@ -140,3 +140,71 @@ describe('Overtone RTD page URL', function () {
     expect(requestedUrl).to.equal(`${OVERTONE_URL}?pageUrl=${encodeURIComponent(window.location.origin + '/')}`);
   });
 });
+
+describe('Overtone RTD response handling', function () {
+  let respond;
+
+  beforeEach(function () {
+    respond = undefined;
+    window.ajaxBuilder = (url, callbacks) => respond(callbacks);
+  });
+
+  afterEach(function () {
+    delete window.ajaxBuilder;
+  });
+
+  it('init returns true so the submodule is enabled', function () {
+    expect(overtoneRtdProvider.init({})).to.equal(true);
+  });
+
+  it('resolves to the segment ids of the first source', async function () {
+    respond = (cb) => cb.success(JSON.stringify({
+      vendor: 'overtone',
+      sources: [{ segments: [{ id: 'ovtn_001' }, { id: 'ovtn_002' }] }, { segments: [{ id: 'ignored' }] }]
+    }));
+    expect(await fetchContextData('https://example.com/')).to.deep.equal({ categories: ['ovtn_001', 'ovtn_002'] });
+  });
+
+  it('rejects when the response has no vendor', async function () {
+    respond = (cb) => cb.success(JSON.stringify({ sources: [] }));
+    let error;
+    try {
+      await fetchContextData('https://example.com/');
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).to.equal('Invalid response format');
+  });
+
+  it('rejects when the response is not JSON', async function () {
+    respond = (cb) => cb.success('not json');
+    let error;
+    try {
+      await fetchContextData('https://example.com/');
+    } catch (e) {
+      error = e;
+    }
+    expect(error.message).to.equal('Invalid response format');
+  });
+
+  it('rejects with the request error when the request fails', async function () {
+    const requestError = new Error('network down');
+    respond = (cb) => cb.error(requestError);
+    let error;
+    try {
+      await fetchContextData('https://example.com/');
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.equal(requestError);
+  });
+
+  it('getBidRequestData still calls back and leaves ortb2 untouched when the request fails', function (done) {
+    respond = (cb) => cb.error('timeout');
+    const bidReqConfig = { ortb2Fragments: { global: { site: { ext: { data: { other: 1 } } } } } };
+    overtoneRtdProvider.getBidRequestData(bidReqConfig, () => {
+      expect(bidReqConfig.ortb2Fragments.global).to.deep.equal({ site: { ext: { data: { other: 1 } } } });
+      done();
+    });
+  });
+});

@@ -377,6 +377,54 @@ describe('sirdataRtdProvider', function () {
     });
   });
 
+  describe('Sirdata response handling', function () {
+    function requestSegments() {
+      sirdataSubmodule.init({ params: { partnerId: 1, key: 1 } });
+      let done = 0;
+      const before = server.requests.length;
+      getSegmentsAndCategories({ adUnits: [], ortb2Fragments: { global: {} } }, () => { done++; }, {}, {});
+      return { request: server.requests[before], doneCalls: () => done };
+    }
+
+    it('finishes without segments when the response has no content (204)', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(204, responseHeader, null);
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the response has no segments', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(200, responseHeader, JSON.stringify({ categories: [] }));
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the response is not valid JSON', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(200, responseHeader, '{not json');
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the request fails', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(500, responseHeader, '');
+      expect(doneCalls()).to.equal(1);
+    });
+  });
+
+  describe('authorizedEids', function () {
+    it('maps user ID module names to their EID sources and drops duplicates', function () {
+      const moduleConfig = { params: { partnerId: 1, key: 1, authorizedEids: ['ID5', 'id5-sync.com', 'SharedId', 'PPID', 'liveramp.com'] } };
+      expect(sirdataSubmodule.init(moduleConfig)).to.equal(true);
+      expect(moduleConfig.params.authorizedEids).to.deep.equal(['id5-sync.com', 'pubcid.org', 'pubProvidedId', 'liveramp.com']);
+    });
+
+    it('ignores authorizedEids that are not an array', function () {
+      const moduleConfig = { params: { partnerId: 1, key: 1, authorizedEids: 'id5' } };
+      sirdataSubmodule.init(moduleConfig);
+      expect(moduleConfig.params).to.not.have.property('authorizedEids');
+    });
+  });
+
   describe('Set ortb2 for bidder', function () {
     it('set ortb2 for a givent bidder', function () {
       const reqBidsConfigObj = {
