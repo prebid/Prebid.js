@@ -114,10 +114,12 @@ auction tested, not a compliance certification.
   via `getSlotElementId()`, `getAdUnitPath()`, or
   `config.customGptSlotMatching`, reads `timeoutMs` from the hook context,
   calls `await pbjs.requestBids` with `timeout` capped to
-  `Math.min(bidderTimeout, timeoutMs - buffer)` (clamped to at least `1` ms),
-  and calls `pbjs.setTargetingForGPTAsync`, while leaving
+  `Math.min(bidderTimeout, remaining - buffer)`, where `remaining` is
+  `timeoutMs` minus the time already spent in the hook (including the
+  `pbjs.que` wait), skips the auction when no time is left, and calls `pbjs.setTargetingForGPTAsync`, while leaving
   `requestHookTimeoutMs` on `"auto"` (the default). Flag a hook that ignores
-  `timeoutMs` and passes its own fixed timeout, or a fixed
+  `timeoutMs` and passes its own fixed timeout, one that budgets the auction
+  from the full `timeoutMs` after awaiting `pbjs.que`, or a fixed
   `requestHookTimeoutMs` shorter than the Prebid auction timeout.
 - Compare Prebid `events` (`auctionInit`, `auctionEnd`, `setTargeting`) against
   outbound GPT ad requests (`gampad/ads` and their `prev_scp` / `scp` targeting
@@ -154,7 +156,8 @@ ad unit's floor data; or coordinate GPT ad requests (for example, via
 `googletag.pubads().registerRequestHook` as shown in
 `integrationExamples/gpt/hello_world_request_hook.html`, leaving
 `requestHookTimeoutMs` on `"auto"` and capping `pbjs.requestBids({ timeout })`
-to `Math.min(bidderTimeout, timeoutMs - buffer)` from the hook context) so
+to `Math.min(bidderTimeout, remaining - buffer)`, where `remaining` is the
+hook context's `timeoutMs` minus the time spent waiting for `pbjs.que`) so
 initial `display()`, lazy loading, and refreshes await a fresh Prebid auction
 and `setTargetingForGPTAsync`. When a hook ignores `timeoutMs` or a fixed
 `requestHookTimeoutMs` cuts auctions short, recommend leaving
