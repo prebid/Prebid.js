@@ -15,6 +15,8 @@ import adapterManager, {
 import { EVENTS } from '../src/constants.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const ANALYTICS_VERSION = '3.0.0';
 const PROVIDER_NAME = 'scaleable';
@@ -761,7 +763,7 @@ function flushAllAuctions() {
  * @returns {AuctionMetadata}
  */
 function buildMetadata(auctionStart) {
-  const ref = getRefererInfo();
+  const ref = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, PROVIDER_NAME));
   const pageUrl = ref.page || (typeof location !== 'undefined' ? location.href : '');
   return {
     url: pageUrl,

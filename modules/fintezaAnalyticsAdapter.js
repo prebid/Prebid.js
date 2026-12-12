@@ -5,6 +5,8 @@ import adapterManager from '../src/adapterManager.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 const MODULE_CODE = 'finteza';
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_CODE });
@@ -361,7 +363,7 @@ function prepareTrackData(evtype, args) {
     const trackData = Object.assign(d, {
       id: fntzAnalyticsAdapter.context.id,
       ref: encodeURIComponent(window.location.href),
-      title: encodeURIComponent(document.title),
+      title: encodeURIComponent(getDocumentTitle(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE))),
       scr_res: fntzAnalyticsAdapter.context.screenResolution,
       fv_date: fntzAnalyticsAdapter.context.firstVisit,
       ac: getAntiCacheParam(),

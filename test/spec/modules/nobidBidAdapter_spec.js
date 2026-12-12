@@ -1,6 +1,6 @@
 import { expect } from 'chai';
-import 'src/utils.js';
 import { spec } from 'modules/nobidBidAdapter.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 
@@ -267,6 +267,34 @@ describe('Nobid Adapter', function () {
       expect(payload.gdpr).to.exist;
     });
 
+    it('should read the page and the referrer from refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://video-publisher.example/watch/123', ref: 'https://video-referrer.example/list', frameLocation: 'https://video-frame.example/player' },
+        bidderCode: BIDDER_CODE
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.l).to.equal(encodeURIComponent('https://video-publisher.example/watch/123'));
+      expect(payload.ref).to.equal('https://video-referrer.example/list');
+    });
+
+    it('should fall back to refererInfo.topmostLocation, not the frame URL, when there is no page', function () {
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: null, ref: null, topmostLocation: 'https://video-publisher.example/watch/123', frameLocation: 'https://video-frame.example/player' }, bidderCode: BIDDER_CODE });
+      const payload = JSON.parse(request.data);
+      expect(payload.l).to.equal(encodeURIComponent('https://video-publisher.example/watch/123'));
+      expect(payload.ref).to.equal('');
+    });
+
+    it('should send the page title from getDocumentTitle, without the characters it strips', function () {
+      const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('News & "views"; today');
+      try {
+        const request = spec.buildRequests(bidRequests, { refererInfo: { page: 'https://video-publisher.example/watch/123' }, bidderCode: BIDDER_CODE });
+        expect(JSON.parse(request.data).tt).to.equal('News%20%20views%3B%20today');
+        expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: BIDDER_CODE });
+      } finally {
+        stub.restore();
+      }
+    });
+
     it('sends bid request to ad size', function () {
       const request = spec.buildRequests(bidRequests);
       const payload = JSON.parse(request.data);
@@ -407,6 +435,7 @@ describe('Nobid Adapter', function () {
       expect(payload.pjbdr).to.equal('nobid');
       expect(payload.pbver).to.equal('$prebid.version$');
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
+      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;
@@ -471,6 +500,7 @@ describe('Nobid Adapter', function () {
       expect(payload.pjbdr).to.equal('nobid');
       expect(payload.sid).to.equal(SITE_ID);
       expect(payload.l).to.exist.and.to.equal(encodeURIComponent(REFERER));
+      expect(payload.tt).to.exist;
       expect(payload.a).to.exist;
       expect(payload.t).to.exist;
       expect(payload.tz).to.exist;

@@ -68,11 +68,6 @@ const BidderRequestBuilder = function BidderRequestBuilder(options) {
 };
 
 describe('Adagio bid adapter', () => {
-  // the adapter keeps this on the top window, which every later spec file shares (test/vitest/stateGuard.mjs)
-  after(() => {
-    delete window.top.ADAGIO;
-  });
-
   let utilsMock;
   let sandbox;
 
@@ -147,7 +142,6 @@ describe('Adagio bid adapter', () => {
     });
 
     it('should compute organizationId and site params from global BidderSettings config', function() {
-      sandbox.stub(_internal, 'getRefererInfo').returns({ reachedTop: true });
       sandbox.stub(config, 'getConfig').withArgs('adagio').returns({
         siteId: '1000:SITE-NAME'
       });
@@ -1663,6 +1657,24 @@ describe('Adagio bid adapter', () => {
   });
 
   describe('site information using refererDetection or window.top', function() {
+    it('should read the referrer from bidderRequest.refererInfo, not from the document', function() {
+      const bidderRequest = new BidderRequestBuilder({
+        refererInfo: {
+          numIframes: 0,
+          reachedTop: true,
+          topmostLocation: 'https://video-publisher.example/watch/123',
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: 'https://video-referrer.example/search?q=clip'
+        }
+      }).build();
+
+      const site = _internal.getSite(bidderRequest);
+      expect(site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(site.domain).to.equal('video-publisher.example');
+      expect(site.referrer).to.equal('https://video-referrer.example/search?q=clip');
+    });
+
     it('should returns domain, page and window.referrer in a window.top context', function() {
       const bidderRequest = new BidderRequestBuilder({
         refererInfo: {
@@ -1685,11 +1697,6 @@ describe('Adagio bid adapter', () => {
 
     it('should returns domain and page in a cross-domain w/ top domain reached context', function() {
       sandbox.stub(utils, 'canAccessWindowTop').returns(false);
-      sandbox.stub(utils, 'getWindowSelf').returns({
-        document: {
-          referrer: 'https://google.com'
-        }
-      });
 
       const info = {
         numIframes: 0,
@@ -1703,7 +1710,7 @@ describe('Adagio bid adapter', () => {
         ],
         canonicalUrl: '',
         domain: 'level.io',
-        ref: null,
+        ref: 'https://google.com',
       };
 
       const bidderRequest = new BidderRequestBuilder({
@@ -1743,8 +1750,23 @@ describe('Adagio bid adapter', () => {
       const s = _internal.getSite(bidderRequest);
       expect(s.domain).equal('example.com');
       expect(s.page).equal('http://example.com/iframe1.html');
-      expect(s.referrer).match(/^https?:\/\/.+/);
+      expect(s.referrer).equal('');
       expect(s.top).equal(false);
+    });
+
+    it('should not send a referrer when refererInfo has none', function() {
+      const bidderRequest = new BidderRequestBuilder({
+        refererInfo: {
+          numIframes: 1,
+          reachedTop: true,
+          topmostLocation: 'https://video-publisher.example/',
+          page: 'https://video-publisher.example/',
+          domain: 'video-publisher.example',
+          ref: null
+        }
+      }).build();
+
+      expect(_internal.getSite(bidderRequest).referrer).to.equal('');
     });
   });
 });

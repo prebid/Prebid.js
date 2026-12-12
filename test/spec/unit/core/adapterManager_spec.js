@@ -32,7 +32,8 @@ import { server } from '../../../mocks/xhr.js';
 import {
   ACTIVITY_ACCESS_REQUEST_CREDENTIALS,
   ACTIVITY_FETCH_BIDS,
-  ACTIVITY_REPORT_ANALYTICS
+  ACTIVITY_REPORT_ANALYTICS,
+  ACTIVITY_TRANSMIT_PAGE_DETAIL
 } from '../../../../src/activities/activities.js';
 import { reset as resetAdUnitCounters } from '../../../../src/adUnits.js';
 import {
@@ -43,6 +44,9 @@ import {
 } from '../../../../src/eventTrackers.js';
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
+import { getUnredactedRefererInfo } from '../../../../src/refererDetection.js';
+import { getHomePage } from '../../../../src/activities/redactor.js';
+import 'modules/allowActivities.js';
 
 var events = require('../../../../src/events.js');
 
@@ -210,7 +214,8 @@ describe('adapterManager tests', function () {
       function mockDoneCB() {
         doneBidders.push(this.bidderCode);
       }
-      adapterManager.callBids(adUnits, bidRequests, () => {}, mockDoneCB);
+      const onTimelyResponse = sinon.stub();
+      adapterManager.callBids(adUnits, bidRequests, () => {}, mockDoneCB, undefined, 1000, onTimelyResponse);
       sinon.assert.calledOnce(appnexusAdapterMock.callBids);
       sinon.assert.calledOnce(badAdapterMock.callBids);
       sinon.assert.calledOnce(rubiconAdapterMock.callBids);
@@ -221,6 +226,7 @@ describe('adapterManager tests', function () {
       )).to.be.true;
       // done should be called for our bidder!
       expect(doneBidders.indexOf('badBidder') === -1).to.be.false;
+      sinon.assert.calledOnceWithExactly(onTimelyResponse, bidRequests.find(br => br.bidderCode === 'badBidder').bidderRequestId);
     });
     it('should emit BID_REQUESTED event', function () {
       // function to count BID_REQUESTED events
@@ -820,6 +826,41 @@ describe('adapterManager tests', function () {
         adequantAdapterMock.callBids.resetHistory();
         delete adapterManager.bidderRegistry['adequant'];
       });
+    });
+
+    it('should catch an s2s adapter error and still call client bidders', function () {
+      prebidServerAdapterMock.callBids.throws(new Error('bad s2s config'));
+      adapterManager.bidderRegistry['rubicon'] = rubiconAdapterMock;
+      rubiconAdapterMock.callBids.resetHistory();
+      rubiconAdapterMock.callBids.resetBehavior();
+      sandbox.stub(utils, 'logError');
+
+      const adUnits = [{
+        code: 'adUnit-code',
+        sizes: [[300, 250]],
+        bids: [
+          { bidder: 'appnexus', params: { placementId: 'id' } },
+          { bidder: 'rubicon', params: { accountId: 1111, siteId: 2222, zoneId: 3333 } }
+        ]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-throw', 1000);
+      const doneBidders = [];
+      function mockDoneCB() {
+        doneBidders.push(this.bidderCode);
+      }
+
+      const onTimelyResponse = sinon.stub();
+
+      expect(() => adapterManager.callBids(adUnits, bidRequests, () => {}, mockDoneCB, undefined, 1000, onTimelyResponse)).to.not.throw();
+      sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
+      sinon.assert.calledOnce(rubiconAdapterMock.callBids);
+      expect(doneBidders).to.include('appnexus');
+      const s2sRequestIds = bidRequests.filter(br => br.src === 's2s').map(br => br.bidderRequestId);
+      expect(s2sRequestIds).to.not.be.empty;
+      expect(onTimelyResponse.args.map(([id]) => id)).to.have.members(s2sRequestIds);
+      sinon.assert.calledWithMatch(utils.logError, 'prebidServer Bid Adapter emitted an uncaught error when parsing their bidRequest');
+
+      delete adapterManager.bidderRegistry['rubicon'];
     });
   }); // end s2s tests
 
@@ -2073,15 +2114,18 @@ describe('adapterManager tests', function () {
     describe('and activity controls', () => {
       let redactOrtb2;
       let redactBidRequest;
+      let redactRefererInfo;
       const MOCK_BIDDERS = ['1', '2', '3', '4', '5'].map((n) => `mockBidder${n}`);
 
       beforeEach(() => {
         sinon.stub(dep, 'isAllowed');
         redactOrtb2 = sinon.stub().callsFake(ob => ob);
         redactBidRequest = sinon.stub().callsFake(ob => ob);
+        redactRefererInfo = sinon.stub().callsFake(ob => ob);
         sinon.stub(dep, 'redact').callsFake(() => ({
           ortb2: redactOrtb2,
-          bidRequest: redactBidRequest
+          bidRequest: redactBidRequest,
+          refererInfo: redactRefererInfo
         }));
         MOCK_BIDDERS.forEach((bidder) => adapterManager.bidderRegistry[bidder] = {});
       });
@@ -2115,6 +2159,17 @@ describe('adapterManager tests', function () {
         const reqs = makeBidRequests();
         sinon.assert.calledWith(redactBidRequest, reqs[0].bids[0]);
         sinon.assert.calledWith(redactOrtb2, reqs[0].ortb2);
+        sinon.assert.calledWith(redactRefererInfo, reqs[0].refererInfo);
+      });
+
+      it('should redact a copy of refererInfo', () => {
+        dep.isAllowed.callsFake(() => true);
+        adUnits = [
+          { code: 'one', bids: [{ bidder: 'mockBidder1' }] }
+        ];
+        const reqs = makeBidRequests();
+        expect(reqs[0].refererInfo).to.not.equal(getUnredactedRefererInfo());
+        expect(reqs[0].refererInfo).to.eql(getUnredactedRefererInfo());
       });
 
       describe('with multiple s2s configs', () => {
@@ -2204,12 +2259,14 @@ describe('adapterManager tests', function () {
 
         it('should keep stored impressions, even if everything else is denied', () => {
           adUnits = [
-            { code: 'one', bids: [{ bidder: null }] },
+            { code: 'one', bids: [{ bidder: null }, { bidder: 'mockBidder1' }] },
             { code: 'two', bids: [{ module: 'pbsBidAdapter', params: { configName: 'mock1' } }, { module: 'pbsBidAdapter', params: { configName: 'mock2' } }] }
           ];
-          dep.isAllowed.callsFake(({ componentType }) => componentType !== 'bidder');
+          dep.isAllowed.callsFake((activity, { componentType } = {}) => componentType !== 'bidder');
           const bidRequests = makeBidRequests();
           expect(new Set(bidRequests.map(br => br.uniquePbsTid)).size).to.equal(3);
+          expect(bidRequests.flatMap(br => br.bids).map(bid => bid.bidder)).to.not.include('mockBidder1');
+          expect(bidRequests.flatMap(br => br.adUnitsS2SCopy).flatMap(au => au.bids).map(bid => bid.bidder)).to.not.include('mockBidder1');
         });
 
         it('should check if the s2s adapter itself is allowed to fetch bids', () => {
@@ -2307,6 +2364,7 @@ describe('adapterManager tests', function () {
         sinon.stub(dep, 'redact').returns({
           ortb2: (o) => o,
           bidRequest: (b) => b,
+          refererInfo: (r) => r,
         });
       });
       afterEach(() => {
@@ -2596,6 +2654,196 @@ describe('adapterManager tests', function () {
           p2: 'one',
           p3: 'bidderA'
         });
+      });
+    });
+
+    describe('transmitPageDetail / pageDetail', () => {
+      const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
+      const BANNER = { banner: { sizes: [[300, 250]] } };
+      const PAGE = 'https://example.com/news/story?id=1';
+      const FULL_SITE = {
+        page: PAGE,
+        ref: 'https://referrer.example/search?q=story',
+        search: 'video=global',
+        domain: 'example.com',
+        publisher: { id: 'pub' },
+        keywords: 'news,story',
+        kwarray: ['news', 'story'],
+        content: {
+          url: 'https://example.com/videos/1',
+          title: 'Story title',
+          keywords: 'story',
+          id: 'video-1',
+          description: 'Story video',
+          data: [{ name: 'player.example', cids: ['video-1'] }],
+          kwarray: ['story'],
+          language: 'en'
+        }
+      };
+      const REDUCED_SITE = {
+        page: 'https://example.com/',
+        domain: 'example.com',
+        publisher: { id: 'pub' },
+        content: { language: 'en' }
+      };
+
+      function adUnit(code, mediaTypes, bidders) {
+        return { code, transactionId: code, mediaTypes, bids: bidders.map(bidder => ({ bidder, params: {} })) };
+      }
+
+      function fragments() {
+        return {
+          global: { site: utils.deepClone(FULL_SITE) },
+          bidder: { rubicon: { site: { search: 'video=bidder', content: { title: 'Bidder title' } } } }
+        };
+      }
+
+      function requests(adUnits, ortb2Fragments = fragments()) {
+        return Object.fromEntries(
+          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], ortb2Fragments)
+            .map(req => [`${req.bidderCode}:${req.src}`, req])
+        );
+      }
+
+      function expectReduced(req) {
+        expect(req.ortb2.site).to.eql(REDUCED_SITE);
+        expect(Object.isFrozen(req.ortb2)).to.be.true;
+        req.bids.forEach(bid => expect(bid.ortb2).to.equal(req.ortb2));
+        const home = getHomePage(getUnredactedRefererInfo().page);
+        expect(req.refererInfo).to.include({ page: home, ref: null });
+        ['topmostLocation', 'location', 'canonicalUrl', 'frameLocation'].forEach(field => {
+          expect([null, home]).to.include(req.refererInfo[field]);
+        });
+        expect(req.refererInfo.frameLocation).to.equal(getHomePage(getUnredactedRefererInfo().frameLocation));
+        req.refererInfo.stack.concat(req.refererInfo.legacy.stack).forEach(url => {
+          expect([null, home]).to.include(url);
+        });
+        expect([null, home]).to.include(req.refererInfo.legacy.referer);
+      }
+
+      function expectFull(req) {
+        expect(req.ortb2.site.page).to.equal(PAGE);
+        expect(req.ortb2.site.ref).to.equal(FULL_SITE.ref);
+        expect(req.ortb2.site.search).to.equal(req.bidderCode === 'rubicon' ? 'video=bidder' : FULL_SITE.search);
+        expect(req.ortb2.site.content.url).to.equal(FULL_SITE.content.url);
+        expect(req.refererInfo).to.eql(getUnredactedRefererInfo());
+      }
+
+      let refererInfo;
+      beforeEach(() => {
+        refererInfo = utils.deepClone(getUnredactedRefererInfo());
+      });
+
+      afterEach(() => {
+        expect(getUnredactedRefererInfo()).to.eql(refererInfo);
+        config.setConfig({ s2sConfig: { enabled: false } });
+        config.resetConfig();
+      });
+
+      it('leaves requests untouched when not configured', () => {
+        const reqs = requests([adUnit('video', VIDEO, ['appnexus', 'rubicon'])]);
+        expectFull(reqs['appnexus:client']);
+        expectFull(reqs['rubicon:client']);
+        expect(reqs['rubicon:client'].ortb2.site.content.title).to.equal('Bidder title');
+      });
+
+      it('leaves requests untouched when pageDetail.reduce is not true', () => {
+        config.setConfig({ pageDetail: { reduce: false } });
+        expectFull(requests([adUnit('video', VIDEO, ['appnexus'])])['appnexus:client']);
+      });
+
+      describe('with pageDetail.reduce', () => {
+        beforeEach(() => {
+          config.setConfig({ pageDetail: { reduce: true } });
+        });
+
+        it('reduces every request, whatever the media types of its ad units', () => {
+          const reqs = requests([
+            adUnit('video', VIDEO, ['appnexus']),
+            adUnit('banner', BANNER, ['appnexus', 'rubicon']),
+            adUnit('multi', { ...VIDEO, ...BANNER }, ['rubicon'])
+          ]);
+          expectReduced(reqs['appnexus:client']);
+          expectReduced(reqs['rubicon:client']);
+        });
+
+        it('removes content fields from bidder-specific FPD', () => {
+          expectReduced(requests([adUnit('banner', BANNER, ['rubicon'])])['rubicon:client']);
+        });
+
+        it('does not modify the auction FPD', () => {
+          const ortb2Fragments = fragments();
+          requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])], ortb2Fragments);
+          expect(ortb2Fragments).to.eql(fragments());
+        });
+
+        it('reduces Prebid Server requests', () => {
+          config.setConfig({
+            s2sConfig: {
+              enabled: true,
+              adapter: 'mockS2S',
+              bidders: ['appnexus', 'rubicon']
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:s2s']);
+          expectReduced(reqs['rubicon:s2s']);
+        });
+
+        it('can be overridden for a bidder by a higher-priority activity rule', () => {
+          const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+            if (componentName === 'rubicon') return { allow: true };
+          }, 1);
+          try {
+            const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+            expectReduced(reqs['appnexus:client']);
+            expectFull(reqs['rubicon:client']);
+          } finally {
+            unreg();
+          }
+        });
+      });
+
+      describe('with allowActivities', () => {
+        afterEach(() => {
+          config.setConfig({ allowActivities: {} });
+        });
+
+        it('denies transmitPageDetail to the bidders it lists', () => {
+          config.setConfig({
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'appnexus', allow: false }] }
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+
+        it('can allow it for a bidder when pageDetail.reduce is set', () => {
+          config.setConfig({
+            pageDetail: { reduce: true },
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'rubicon', allow: true }] }
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+      });
+
+      it('reduces requests for the bidders an activity rule denies transmitPageDetail to', () => {
+        const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+          if (componentName === 'appnexus') return { allow: false };
+        });
+        try {
+          const reqs = requests([adUnit('video', VIDEO, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        } finally {
+          unreg();
+        }
       });
     });
 
@@ -3389,6 +3637,27 @@ describe('adapterManager tests', function () {
         adapterManager.aliasRegistry['alias1'] = 'alias2';
         adapterManager.aliasRegistry['alias2'] = 'alias2';
         expect(adapterManager.resolveAlias('alias2')).to.eql('alias2');
+      });
+      it('resolves alias chains to the underlying bidder', () => {
+        adapterManager.aliasRegistry['chainAlias1'] = 'chainAlias2';
+        adapterManager.aliasRegistry['chainAlias2'] = 'chainAlias3';
+        adapterManager.aliasRegistry['chainAlias3'] = 'mockBidder';
+        try {
+          expect(adapterManager.resolveAlias('chainAlias1')).to.eql('mockBidder');
+          expect(adapterManager.resolveAlias('chainAlias2')).to.eql('mockBidder');
+        } finally {
+          ['chainAlias1', 'chainAlias2', 'chainAlias3'].forEach(alias => delete adapterManager.aliasRegistry[alias]);
+        }
+      });
+      it('terminates on multi-alias cycles', () => {
+        adapterManager.aliasRegistry['cycleAlias1'] = 'cycleAlias2';
+        adapterManager.aliasRegistry['cycleAlias2'] = 'cycleAlias3';
+        adapterManager.aliasRegistry['cycleAlias3'] = 'cycleAlias1';
+        try {
+          expect(adapterManager.resolveAlias('cycleAlias1')).to.be.oneOf(['cycleAlias1', 'cycleAlias2', 'cycleAlias3']);
+        } finally {
+          ['cycleAlias1', 'cycleAlias2', 'cycleAlias3'].forEach(alias => delete adapterManager.aliasRegistry[alias]);
+        }
       });
       it('returns self when not an alias', () => {
         delete adapterManager.aliasRegistry['missing'];

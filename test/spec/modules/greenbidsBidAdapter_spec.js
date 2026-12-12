@@ -1,7 +1,9 @@
 import { expect } from 'chai';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { spec, ENDPOINT_URL } from 'modules/greenbidsBidAdapter.js';
-import { getScreenOrientation } from 'src/utils.js';
+import { getScreenOrientation, getWindowTop } from 'src/utils.js';
+import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 import { getDevicePixelRatio } from '../../../libraries/devicePixelRatio/devicePixelRatio.js';
 const AD_SCRIPT = '<script type="text/javascript" class="greenbids" async="true" src="https://greenbids.ai/settings"></script>"';
 
@@ -44,6 +46,11 @@ describe('greenbidsBidAdapter', () => {
 
   const adapter = newBidder(spec);
   let sandbox;
+
+  function stubInaccessibleTop() {
+    const top = { get document() { throw new Error('cross-origin'); } };
+    sandbox.stub(utils, 'getWindowTop').returns(top);
+  }
 
   beforeEach(function () {
     sandbox = sinon.createSandbox();
@@ -219,42 +226,56 @@ describe('greenbidsBidAdapter', () => {
       expect(payload.referrer).to.deep.equal('https://example.com/page.html');
     });
 
-    const originalConnection = window.navigator.connection;
-    const mockConnection = { downlink: 10 };
+    it('should add networkBandwidth info to payload', function () {
+      const originalConnection = window.navigator.connection;
+      const mockConnection = { downlink: 10 };
 
-    const setNavigatorConnection = (connection) => {
-      Object.defineProperty(window.navigator, 'connection', {
-        value: connection,
-        configurable: true,
+      const setNavigatorConnection = (connection) => {
+        Object.defineProperty(window.navigator, 'connection', {
+          value: connection,
+          configurable: true,
+        });
+      };
+
+      try {
+        setNavigatorConnection(mockConnection);
+
+        const requestWithConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payloadWithConnection = JSON.parse(requestWithConnection.data);
+
+        expect(payloadWithConnection.networkBandwidth).to.exist;
+        expect(payloadWithConnection.networkBandwidth).to.deep.equal(mockConnection.downlink.toString());
+
+        setNavigatorConnection(undefined);
+
+        const requestWithoutConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
+        const payloadWithoutConnection = JSON.parse(requestWithoutConnection.data);
+
+        expect(payloadWithoutConnection.networkBandwidth).to.exist;
+        expect(payloadWithoutConnection.networkBandwidth).to.deep.equal('');
+      } finally {
+        setNavigatorConnection(originalConnection);
+      }
+    });
+
+    it('should add pageReferrer info from bidderRequest.refererInfo.ref to payload', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequestDefault,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          ref: 'https://referrer.example/search?q=video'
+        }
       });
-    };
-
-    try {
-      setNavigatorConnection(mockConnection);
-
-      const requestWithConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
-      const payloadWithConnection = JSON.parse(requestWithConnection.data);
-
-      expect(payloadWithConnection.networkBandwidth).to.exist;
-      expect(payloadWithConnection.networkBandwidth).to.deep.equal(mockConnection.downlink.toString());
-
-      setNavigatorConnection(undefined);
-
-      const requestWithoutConnection = spec.buildRequests(bidRequests, bidderRequestDefault);
-      const payloadWithoutConnection = JSON.parse(requestWithoutConnection.data);
-
-      expect(payloadWithoutConnection.networkBandwidth).to.exist;
-      expect(payloadWithoutConnection.networkBandwidth).to.deep.equal('');
-    } finally {
-      setNavigatorConnection(originalConnection);
-    }
-
-    it('should add pageReferrer info to payload', function () {
-      const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
 
-      expect(payload.pageReferrer).to.exist;
-      expect(payload.pageReferrer).to.deep.equal(document.referrer);
+      expect(payload.pageReferrer).to.equal('https://referrer.example/search?q=video');
+    });
+
+    it('should send an empty pageReferrer when refererInfo.ref is not available', function () {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequestDefault, refererInfo: { ref: null } });
+      const payload = JSON.parse(request.data);
+
+      expect(payload.pageReferrer).to.equal('');
     });
 
     it('should add width info to payload', function () {
@@ -287,7 +308,7 @@ describe('greenbidsBidAdapter', () => {
     it('should add screenOrientation info to payload', function () {
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
-      const orientation = getScreenOrientation(window.top);
+      const orientation = getScreenOrientation(getWindowTop());
 
       if (orientation) {
         expect(payload.screenOrientation).to.exist;
@@ -302,7 +323,7 @@ describe('greenbidsBidAdapter', () => {
       const payload = JSON.parse(request.data);
 
       expect(payload.historyLength).to.exist;
-      expect(payload.historyLength).to.deep.equal(window.top.history.length);
+      expect(payload.historyLength).to.deep.equal(getWindowTop().history.length);
     });
 
     it('should add viewportHeight info to payload', function () {
@@ -310,7 +331,7 @@ describe('greenbidsBidAdapter', () => {
       const payload = JSON.parse(request.data);
 
       expect(payload.viewportHeight).to.exist;
-      expect(payload.viewportHeight).to.deep.equal(window.top.visualViewport.height);
+      expect(payload.viewportHeight).to.deep.equal(getWindowTop().visualViewport.height);
     });
 
     it('should add viewportWidth info to payload', function () {
@@ -318,7 +339,7 @@ describe('greenbidsBidAdapter', () => {
       const payload = JSON.parse(request.data);
 
       expect(payload.viewportWidth).to.exist;
-      expect(payload.viewportWidth).to.deep.equal(window.top.visualViewport.width);
+      expect(payload.viewportWidth).to.deep.equal(getWindowTop().visualViewport.width);
     });
 
     it('should add viewportHeight info to payload', function () {
@@ -326,7 +347,7 @@ describe('greenbidsBidAdapter', () => {
       const payload = JSON.parse(request.data);
 
       expect(payload.viewportHeight).to.exist;
-      expect(payload.viewportHeight).to.deep.equal(window.top.visualViewport.height);
+      expect(payload.viewportHeight).to.deep.equal(getWindowTop().visualViewport.height);
     });
 
     it('should add ortb2 device data to payload', function () {
@@ -360,7 +381,7 @@ describe('greenbidsBidAdapter', () => {
   describe('pageTitle', function () {
     it('should add pageTitle info to payload based on document title', function () {
       const testText = 'This is a title';
-      sandbox.stub(window.top.document, 'title').value(testText);
+      sandbox.stub(getWindowTop().document, 'title').value(testText);
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -371,8 +392,8 @@ describe('greenbidsBidAdapter', () => {
 
     it('should add pageTitle info to payload based on open-graph title', function () {
       const testText = 'This is a title from open-graph';
-      sandbox.stub(window.top.document, 'title').value('');
-      sandbox.stub(window.top.document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document, 'title').value('');
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -383,7 +404,7 @@ describe('greenbidsBidAdapter', () => {
 
     it('should add pageTitle info to payload sliced on 300 first characters', function () {
       const testText = Array(500).join('a');
-      sandbox.stub(window.top.document, 'title').value(testText);
+      sandbox.stub(getWindowTop().document, 'title').value(testText);
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -392,9 +413,9 @@ describe('greenbidsBidAdapter', () => {
       expect(payload.pageTitle).to.have.length(300);
     });
 
-    it('should add pageTitle info to payload when fallbacking from window.top', function () {
+    it('should add pageTitle info to payload when fallbacking from getWindowTop()', function () {
       const testText = 'This is a fallback title';
-      sandbox.stub(window.top.document, 'querySelector').throws();
+      stubInaccessibleTop();
       sandbox.stub(document, 'title').value(testText);
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
@@ -403,12 +424,25 @@ describe('greenbidsBidAdapter', () => {
       expect(payload.pageTitle).to.exist;
       expect(payload.pageTitle).to.deep.equal(testText);
     });
+
+    it('should send an empty pageTitle and pageDescription when transmitPageDetail is denied', function () {
+      sandbox.stub(getWindowTop().document, 'title').value('This is a title');
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'This is a description' });
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const payload = JSON.parse(spec.buildRequests(bidRequests, bidderRequestDefault).data);
+        expect(payload.pageTitle).to.equal('');
+        expect(payload.pageDescription).to.equal('');
+      } finally {
+        config.resetConfig();
+      }
+    });
   });
 
   describe('pageDescription', function () {
     it('should add pageDescription info to payload based on open-graph description', function () {
       const testText = 'This is a description';
-      sandbox.stub(window.top.document, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -419,7 +453,7 @@ describe('greenbidsBidAdapter', () => {
 
     it('should add pageDescription info to payload based on open-graph description', function () {
       const testText = 'This is a description from open-graph';
-      sandbox.stub(window.top.document, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -430,7 +464,7 @@ describe('greenbidsBidAdapter', () => {
 
     it('should add pageDescription info to payload sliced on 300 first characters', function () {
       const testText = Array(500).join('a');
-      sandbox.stub(window.top.document, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
+      sandbox.stub(getWindowTop().document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);
@@ -439,10 +473,10 @@ describe('greenbidsBidAdapter', () => {
       expect(payload.pageDescription).to.have.length(300);
     });
 
-    it('should add pageDescription info to payload when fallbacking from window.top', function () {
+    it('should add pageDescription info to payload when fallbacking from getWindowTop()', function () {
       const testText = 'This is a fallback description';
-      sandbox.stub(window.top.document, 'querySelector').throws();
-      sandbox.stub(document, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
+      stubInaccessibleTop();
+      sandbox.stub(document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: testText });
 
       const request = spec.buildRequests(bidRequests, bidderRequestDefault);
       const payload = JSON.parse(request.data);

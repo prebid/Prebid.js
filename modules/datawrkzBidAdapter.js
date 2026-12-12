@@ -303,8 +303,8 @@ function generateScriptUrl(bidRequest) {
 
 /* Generate request payload for the adunit */
 function generatePayload(imp, bidderRequest) {
-  const domain = window.location.host;
-  const page = window.location.host + window.location.pathname + location.search + location.hash;
+  const domain = bidderRequest?.refererInfo?.domain || '';
+  const page = (bidderRequest?.refererInfo?.page || '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
 
   const site = {
     domain: domain,

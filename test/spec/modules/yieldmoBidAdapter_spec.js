@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { spec } from 'modules/yieldmoBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
 
 /* eslint no-console: ["error", { allow: ["log", "warn", "error"] }] */
 // above is used for debugging purposes only
@@ -135,6 +136,18 @@ describe('YieldmoAdapter', function () {
         expect(spec.isBidRequestValid(getBidAndExclude('mimes'))).to.be.false;
       });
 
+      it('should return false when mediaTypes.video.playerSize is an empty array', function () {
+        const bid = mockVideoBid();
+        bid.mediaTypes.video.playerSize = [];
+        expect(spec.isBidRequestValid(bid)).to.be.false;
+      });
+
+      it('should return true when mediaTypes.video.playerSize is an array of sizes', function () {
+        const bid = mockVideoBid();
+        bid.mediaTypes.video.playerSize = [[640, 480]];
+        expect(spec.isBidRequestValid(bid)).to.be.true;
+      });
+
       it('should return false when required bid.params.* is not found', function () {
         const getBidAndExclude = paramToRemove => getVideoBidWithoutParam('params', paramToRemove);
 
@@ -236,6 +249,55 @@ describe('YieldmoAdapter', function () {
         expect(placementInfo).to.include('"ym_placement_id":"ym_0987654321"');
       });
 
+      it('should send the referrer from bidderRequest.refererInfo as pr', function () {
+        expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: 'https://referring-site.example/' } })).pr).to.equal('https://referring-site.example/');
+        expect(buildAndGetData([mockBannerBid()], 0, mockBidderRequest({ refererInfo: { ref: null } })).pr).to.equal('');
+      });
+
+      it('should send the page title from getDocumentTitle, with its own activity params', function () {
+        const stub = sinon.stub(pageDetail, 'getDocumentTitle').returns('page title');
+        try {
+          expect(buildAndGetData([mockBannerBid()]).title).to.equal('page title');
+          expect(stub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'yieldmo' });
+        } finally {
+          stub.restore();
+        }
+      });
+
+      describe('page meta tags', function () {
+        let metas;
+        beforeEach(function () {
+          metas = [['description', 'page description'], ['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+            const meta = document.createElement('meta');
+            meta.name = name;
+            meta.content = content;
+            document.head.appendChild(meta);
+            return meta;
+          });
+        });
+        afterEach(function () {
+          metas.forEach(meta => meta.remove());
+          config.resetConfig();
+        });
+
+        it('should send the description and (video) keywords meta tags, reading the document through getPageDocument with its own activity params', function () {
+          const spy = sinon.spy(pageDetail, 'getPageDocument');
+          try {
+            expect(buildAndGetData([mockBannerBid()]).description).to.equal('page description');
+            expect(buildAndGetData([mockVideoBid()]).site.keywords).to.equal('kw-one,kw-two');
+            spy.getCalls().forEach(call => expect(call.args[0]).to.include({ componentType: 'bidder', componentName: 'yieldmo' }));
+          } finally {
+            spy.restore();
+          }
+        });
+
+        it('should send neither when transmitPageDetail is denied', function () {
+          config.setConfig({ pageDetail: { reduce: true } });
+          expect(buildAndGetData([mockBannerBid()]).description).to.equal('');
+          expect(buildAndGetData([mockVideoBid()]).site).to.not.have.property('keywords');
+        });
+      });
+
       it('should add additional information to data parameter of request', function () {
         const data = buildAndGetData([mockBannerBid()]);
         expect(data.hasOwnProperty('page_url')).to.be.true;
@@ -251,10 +313,10 @@ describe('YieldmoAdapter', function () {
         expect(data.us_privacy).to.equal('');
       });
 
-      it('should add pubcid as parameter of request', function () {
+      it('should not read pubcid from a raw bid.userId', function () {
         const pubcid = 'c604130c-0144-4b63-9bf2-c2bd8c8d86da2';
         const pubcidBid = mockBannerBid({ crumbs: undefined, userId: { pubcid } });
-        expect(buildAndGetData([pubcidBid]).pubcid).to.deep.equal(pubcid);
+        expect(buildAndGetData([pubcidBid])).to.not.have.property('pubcid');
       });
 
       it('should add transaction id as parameter of request', function () {
@@ -277,28 +339,10 @@ describe('YieldmoAdapter', function () {
         expect(bidRequest.p).to.contain(auctionId);
       });
 
-      it('should add unified id as parameter of request', function () {
-        const unifiedIdBid = mockBannerBid({ crumbs: undefined });
-        expect(buildAndGetData([unifiedIdBid]).tdid).to.deep.equal(mockBannerBid().userId.tdid);
-      });
-
-      it('should use tdid.id when userId.tdid is an object', function () {
-        const tdidObj = {
-          id: '0bf1dcc1-fa25-4aff-a9ff-26c4819dcb17',
-          ext: {
-            rtiPartner: 'TDID',
-            provider: 'www.yahoo.com'
-          }
-        };
-        const bidWithObjectTdid = mockBannerBid({ crumbs: undefined, userId: { tdid: tdidObj } });
-        const data = buildAndGetData([bidWithObjectTdid]);
-        expect(data.tdid).to.equal(tdidObj.id);
-      });
-
-      it('should add CRITEO RTUS id as parameter of request', function () {
-        const criteoId = 'aff4';
-        const criteoIdBid = mockBannerBid({ crumbs: undefined, userId: { criteoId } });
-        expect(buildAndGetData([criteoIdBid]).cri_prebid).to.deep.equal(criteoId);
+      it('should not read tdid or criteoId from a raw bid.userId', function () {
+        const data = buildAndGetData([mockBannerBid({ crumbs: undefined, userId: { tdid: 'tdid-sample', criteoId: 'aff4' } })]);
+        expect(data).to.not.have.property('tdid');
+        expect(data).to.not.have.property('cri_prebid');
       });
 
       it('should add gdpr information to request if available', () => {
@@ -389,10 +433,6 @@ describe('YieldmoAdapter', function () {
 
       it('should not exceed max url length', () => {
         const longString = Array(8000).join('a');
-        const localWindow = utils.getWindowTop();
-
-        const originalTitle = localWindow.document.title;
-        localWindow.document.title = longString;
 
         const request = spec.buildRequests(
           [mockBannerBid()],
@@ -401,22 +441,17 @@ describe('YieldmoAdapter', function () {
               numIframes: 1,
               reachedTop: true,
               referer: longString,
+              ref: longString,
             },
           })
         )[0];
         const url = `${request.url}?${utils.parseQueryStringParameters(request.data)}`;
 
         expect(url.length).equal(8000);
-
-        localWindow.document.title = originalTitle;
       });
 
       it('should only shortcut properties rather then completely remove it', () => {
         const longString = Array(8000).join('a');
-        const localWindow = utils.getWindowTop();
-
-        const originalTitle = localWindow.document.title;
-        localWindow.document.title = `testtitle${longString}`;
 
         const request = spec.buildRequests(
           [mockBannerBid()],
@@ -424,14 +459,12 @@ describe('YieldmoAdapter', function () {
             refererInfo: {
               numIframes: 1,
               reachedTop: true,
-              title: longString,
+              ref: `https://ref.example/${longString}`,
             },
           })
         )[0];
 
-        expect(request.data.title.length).greaterThan(0);
-
-        localWindow.document.title = originalTitle;
+        expect(request.data.pr.length).greaterThan(0);
       });
 
       it('should add ats_envelope to banner bid request', function() {
