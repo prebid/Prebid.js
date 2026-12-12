@@ -99,6 +99,33 @@ describe('sirdataRtdProvider', function () {
       expect(resEmpty).to.be.false;
     });
 
+    describe('when transmitPageDetail is allowed', function () {
+      let sendBeaconStub, marker;
+
+      beforeEach(function () {
+        sendBeaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+        marker = document.createElement('div');
+        marker.id = 'sirdata-page-content-marker';
+        marker.textContent = 'Sirdata page content marker '.repeat(30);
+        document.body.appendChild(marker);
+      });
+
+      afterEach(function () {
+        sendBeaconStub.restore();
+        marker.remove();
+      });
+
+      it('posts the page document content without altering the page', function () {
+        expect(postContentForSemanticAnalysis('1223456', 'https://www.sirdata.com/')).to.be.true;
+        sinon.assert.calledOnce(sendBeaconStub);
+        const [url, payload] = sendBeaconStub.firstCall.args;
+        expect(url).to.contain('post_content_token=1223456');
+        expect(payload).to.contain('sirdata-page-content-marker');
+        expect(document.getElementById('sirdata-page-content-marker')).to.equal(marker);
+        expect(marker.textContent).to.contain('Sirdata page content marker');
+      });
+    });
+
     describe('when transmitPageDetail is denied', function () {
       let sendBeaconStub;
 
