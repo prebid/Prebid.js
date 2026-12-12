@@ -3,7 +3,8 @@ import { spec } from 'modules/koblerBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
-import { getRefererInfo } from 'src/refererDetection.js';
+import { getUnredactedRefererInfo } from 'src/refererDetection.js';
+import * as refererDetection from 'src/refererDetection.js';
 import { setConfig as setCurrencyConfig } from '../../../modules/currency.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
 
@@ -368,6 +369,20 @@ describe('KoblerAdapter', function () {
       const openRtbRequest = JSON.parse(result.data);
       expect(openRtbRequest.site.page).to.be.equal('https://non-testing-url.net');
       expect(openRtbRequest.test).to.be.equal(0);
+    });
+
+    it('should fall back to refererInfo.frameLocation, not the browser, when refererInfo has no page', function () {
+      const validBidRequests = [createValidBidRequest()];
+      const bidderRequest = createBidderRequest();
+      bidderRequest.refererInfo = { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' };
+
+      let openRtbRequest = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest).data);
+      expect(openRtbRequest.site.page).to.be.equal('https://frame.example/ad.html');
+
+      bidderRequest.refererInfo = { page: null, frameLocation: null };
+      openRtbRequest = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest).data);
+      expect(openRtbRequest.site.page).to.not.equal(window.location.href);
+      expect(openRtbRequest.site.page == null).to.be.true;
     });
 
     it('should read floorPrice from valid bid requests', function () {
@@ -838,12 +853,32 @@ describe('KoblerAdapter', function () {
       expect(utils.triggerPixel.callCount).to.be.equal(2);
       expect(utils.triggerPixel.getCall(0).args[0]).to.be.equal(
         'https://bid.essrtb.com/notify/prebid_timeout?ad_unit_code=adunit-code&' +
-        'bid_id=ef236c6c-e934-406b-a877-d7be8e8a839a&timeout=100&page_url=' + encodeURIComponent(getRefererInfo().page)
+        'bid_id=ef236c6c-e934-406b-a877-d7be8e8a839a&timeout=100&page_url=' + encodeURIComponent(getUnredactedRefererInfo().page)
       );
       expect(utils.triggerPixel.getCall(1).args[0]).to.be.equal(
         'https://bid.essrtb.com/notify/prebid_timeout?ad_unit_code=adunit-code-2&' +
-        'bid_id=ca4121c8-9a4a-46ba-a624-e9b64af206f2&timeout=100&page_url=' + encodeURIComponent(getRefererInfo().page)
+        'bid_id=ca4121c8-9a4a-46ba-a624-e9b64af206f2&timeout=100&page_url=' + encodeURIComponent(getUnredactedRefererInfo().page)
       );
+    });
+
+    it('Should report the page from refererInfo, not the browser, when it has no page', function () {
+      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        page: null,
+        topmostLocation: 'https://topmost.example/article.html',
+        frameLocation: 'https://frame.example/ad.html'
+      });
+      try {
+        spec.onTimeout([{ adUnitCode: 'adunit-code', bidId: 'bid-1', timeout: 100, params: [] }]);
+        expect(utils.triggerPixel.firstCall.args[0]).to.contain(
+          'page_url=' + encodeURIComponent('https://frame.example/ad.html')
+        );
+
+        getRefererInfoStub.returns({ page: null, frameLocation: null });
+        spec.onTimeout([{ adUnitCode: 'adunit-code', bidId: 'bid-2', timeout: 100, params: [] }]);
+        expect(utils.triggerPixel.secondCall.args[0]).to.not.contain(encodeURIComponent(window.location.href));
+      } finally {
+        getRefererInfoStub.restore();
+      }
     });
   });
 });

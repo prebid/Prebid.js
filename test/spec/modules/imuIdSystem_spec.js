@@ -12,7 +12,7 @@ import {
 } from 'modules/imuIdSystem.js';
 
 import * as utils from 'src/utils.js';
-import { getRefererInfo } from 'src/refererDetection.js';
+import { getUnredactedRefererInfo } from 'src/refererDetection.js';
 import { attachIdSystem } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
 import { expect } from 'chai/index.mjs';
@@ -83,7 +83,7 @@ describe('imuId module', function () {
 
   describe('getApiUrl()', function () {
     // the page's referrer: empty where the tests usually run, but not on every browser (a BrowserStack device)
-    const ref = () => '&ref=' + encodeURIComponent(getRefererInfo().ref || '');
+    const ref = () => '&ref=' + encodeURIComponent(getUnredactedRefererInfo().ref || '');
 
     it('should return default url when cid only', function () {
       const url = getApiUrl(5126);

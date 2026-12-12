@@ -240,6 +240,48 @@ describe('RevantageBidAdapter', function () {
       expect(data.device).to.be.an('object');
     });
 
+    it('should read site domain and page from refererInfo.frameLocation and ref from refererInfo.ref when ortb2 has no site', function () {
+      const bidderRequestNoOrtb2 = deepClone(bidderRequest);
+      delete bidderRequestNoOrtb2.ortb2;
+      bidderRequestNoOrtb2.refererInfo = {
+        page: 'https://video-publisher.example/watch/123',
+        domain: 'video-publisher.example',
+        ref: 'https://video-referrer.example/list',
+        frameLocation: 'https://video-frame.example/player'
+      };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
+      expect(data.site.domain).to.equal('video-frame.example');
+      expect(data.site.page).to.equal('https://video-frame.example/player');
+      expect(data.site.ref).to.equal('https://video-referrer.example/list');
+    });
+
+    it('should send no domain, page or ref when refererInfo has none', function () {
+      const bidderRequestNoOrtb2 = deepClone(bidderRequest);
+      delete bidderRequestNoOrtb2.ortb2;
+      bidderRequestNoOrtb2.refererInfo = { page: null, ref: null, frameLocation: null };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
+      expect(data.site.domain).to.equal('');
+      expect(data.site.page).to.equal('');
+      expect(data.site.ref).to.equal('');
+    });
+
+    it('should take the domain from a frameLocation that is not valid URI encoding', function () {
+      const bidderRequestNoOrtb2 = deepClone(bidderRequest);
+      delete bidderRequestNoOrtb2.ortb2;
+      bidderRequestNoOrtb2.refererInfo = { frameLocation: 'https://video-frame.example/player?q=%E9' };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
+      expect(data.site.domain).to.equal('video-frame.example');
+      expect(data.site.page).to.equal('https://video-frame.example/player?q=%E9');
+    });
+
+    it('should take the domain from a frameLocation whose query mixes plain and [] keys', function () {
+      const bidderRequestNoOrtb2 = deepClone(bidderRequest);
+      delete bidderRequestNoOrtb2.ortb2;
+      bidderRequestNoOrtb2.refererInfo = { frameLocation: 'https://video-frame.example/?filter=all&filter[]=video' };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequestNoOrtb2).data);
+      expect(data.site.domain).to.equal('video-frame.example');
+    });
+
     it('should include supply chain when present in bidderRequest', function () {
       const bidderRequestWithSchain = deepClone(bidderRequest);
       bidderRequestWithSchain.schain = {

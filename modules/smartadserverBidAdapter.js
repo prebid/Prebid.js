@@ -8,7 +8,6 @@ import {
   logError
 } from '../src/utils.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { getBidFloor } from '../libraries/equativUtils/equativUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
@@ -200,7 +199,7 @@ export const spec = {
         // TODO: is 'page' the right value here?
         pageDomain: bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page ? bidderRequest.refererInfo.page : undefined,
         transactionId: bid.ortb2Imp?.ext?.tid,
-        timeout: config.getConfig('bidderTimeout'),
+        timeout: bidderRequest?.timeout,
         bidId: bid.bidId,
         prebidVersion: '$prebid.version$',
         schain: spec.serializeSupplyChain(bid?.ortb2?.source?.ext?.schain),

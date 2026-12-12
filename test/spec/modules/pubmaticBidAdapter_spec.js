@@ -1407,6 +1407,36 @@ describe('PubMatic adapter', () => {
       expect(bidResponses.length).to.equal(0); // No bid should be returned if adm is invalid
     });
 
+    describe('native adm escapes', () => {
+      function interpretNativeAdm(adm) {
+        const bidRequest = utils.deepClone(validBidRequests[0]);
+        bidRequest.mediaTypes = { native: { title: { required: true, len: 140 } } };
+        bidRequest.sizes = undefined;
+        const request = spec.buildRequests([bidRequest], bidderRequest);
+        const nativeBid = { id: 'bid-id', impid: request.data.imp[0].id, price: 1.2, adm, w: 123, h: 456, adomain: ['example.com'], mtype: 4 };
+        return spec.interpretResponse({ body: { seatbid: [{ bid: [nativeBid] }] } }, request);
+      }
+
+      it('should keep escaped quotes in a native title', () => {
+        const adm = JSON.stringify({ native: { assets: [{ id: 1, title: { text: 'Say "hi"' } }] } });
+        expect(interpretNativeAdm(adm)[0].native.ortb.assets[0].title.text).to.equal('Say "hi"');
+      });
+
+      it('should decode unicode escapes in a native title', () => {
+        const adm = '{"native":{"assets":[{"id":1,"title":{"text":"Caf\\u00e9"}}]}}';
+        expect(interpretNativeAdm(adm)[0].native.ortb.assets[0].title.text).to.equal('Café');
+      });
+
+      it('should still parse a native adm whose JSON is escaped twice', () => {
+        const adm = '{\\"native\\":{\\"assets\\":[{\\"id\\":1,\\"title\\":{\\"text\\":\\"Test\\"}}]}}';
+        expect(interpretNativeAdm(adm)[0].native.ortb.assets[0].title.text).to.equal('Test');
+      });
+
+      it('should drop a bid whose native adm is not a string', () => {
+        expect(interpretNativeAdm({ native: { assets: [] } }).length).to.equal(0);
+      });
+    });
+
     it('should set DEFAULT_WIDTH and DEFAULT_HEIGHT when bid.w and bid.h are missing for native', () => {
       // Prepare a valid native bidRequest
       const bidRequest = utils.deepClone(validBidRequests[0]);
@@ -1810,6 +1840,16 @@ describe('PubMatic adapter', () => {
     expect(request.data.site).to.exist;
     expect(request.data.site.publisher).to.exist;
     expect(request.data.site.publisher.id).to.equal('5670'); // pubId from params
+  });
+
+  it('should keep site.page, matching site.domain, when refererInfo has no page, and send no referrer without refererInfo.ref', () => {
+    const request = spec.buildRequests(validBidRequests, {
+      ...bidderRequest,
+      refererInfo: { page: null, ref: null, topmostLocation: 'https://video-publisher.example/watch/123', frameLocation: 'https://video-frame.example/player' },
+      ortb2: { ...bidderRequest.ortb2, site: { ...bidderRequest.ortb2.site, page: 'https://ortb2.example/page', ref: undefined, publisher: {} } }
+    });
+    expect(request.data.site.page).to.equal('https://ortb2.example/page');
+    expect(request.data.site.ref).to.not.be.ok;
   });
 
   it('should set site.ref from refURL when not already present', () => {

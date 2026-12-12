@@ -1404,6 +1404,43 @@ describe('gumgumAdapter', function () {
       expect(bidRequest.data.pu.includes('ggdeal')).to.be.false;
     });
 
+    describe('ogu', function () {
+      let meta;
+      beforeEach(function () {
+        meta = document.createElement('meta');
+        meta.setAttribute('property', 'og:url');
+        meta.setAttribute('content', 'https://www.prebid.org/og');
+        document.head.appendChild(meta);
+      });
+      afterEach(function () {
+        meta.remove();
+        config.resetConfig();
+      });
+
+      it('should send the og:url meta tag', function () {
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.equal('https://www.prebid.org/og');
+      });
+
+      it('should only look for the og:url meta tag in the head', function () {
+        document.body.appendChild(meta);
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+
+      it('should send null when there is no og:url meta tag', function () {
+        meta.remove();
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+
+      it('should not send the og:url meta tag when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+    });
+
     it('should still set pu when getWindowTop throws', function () {
       const getWindowTopStub = sinon.stub(utils, 'getWindowTop').throws(new Error('cross-origin'));
       const pageUrl = 'https://www.prebid.org/article?param1=foo';

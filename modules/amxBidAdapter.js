@@ -35,7 +35,10 @@ const POST_TRACKING_ENDPOINT = TRACKING_BASE + 'e';
 const AMUID_KEY = '__amuidpb';
 
 function getLocation(request) {
-  return parseUrl(request.refererInfo?.topmostLocation || window.location.href);
+  // the top window's URL, else the URL of the frame Prebid runs in
+  const url = request.refererInfo?.topmostLocation || request.refererInfo?.frameLocation;
+  // never parse an empty URL: parseUrl would resolve it against the browser's location
+  return url ? parseUrl(url) : { href: '', host: '', hostname: '' };
 }
 
 function getTimeoutSize(timeoutData) {

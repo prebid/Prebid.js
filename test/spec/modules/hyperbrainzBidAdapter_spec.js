@@ -167,9 +167,27 @@ describe('HyperBrainz Bid Adapter', function () {
       expect(data.ext.prebid.auctionId).to.equal('auction-1');
       expect(data.site.domain).to.equal('example.com');
       expect(data.site.page).to.equal('https://example.com/page.html');
+      expect(data.site.ref).to.equal('https://referrer.com');
       expect(data.site.publisher.id).to.equal('pub-1');
       expect(data.device).to.be.an('object');
       expect(data.imp).to.be.an('array').with.lengthOf(1);
+    });
+
+    it('falls back to the topmost location, not the frame URL, when the page is not available, and sends no referrer without refererInfo.ref', function () {
+      const bids = [bannerBid()];
+      const request = spec.buildRequests(bids, bidderRequestFor(bids, {
+        refererInfo: {
+          page: null,
+          domain: null,
+          ref: null,
+          topmostLocation: 'https://example.com/article',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        }
+      }))[0];
+      const data = JSON.parse(request.data);
+      expect(data.site.page).to.equal('https://example.com/article');
+      expect(data.site.domain).to.equal('example.com');
+      expect(data.site.ref).to.equal('');
     });
 
     it('maps a banner impression', function () {

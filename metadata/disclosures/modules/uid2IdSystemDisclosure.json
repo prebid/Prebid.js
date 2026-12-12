@@ -1,0 +1,32 @@
+{
+  "disclosures": [
+    {
+      "identifier": "__uid2_advertising_token",
+      "type": "web",
+      "domains": [
+        "*"
+      ],
+      "purposes": [
+        1
+      ]
+    },
+    {
+      "identifier": "__uid2_advertising_token",
+      "type": "cookie",
+      "maxAgeSeconds": 86400,
+      "cookieRefresh": true,
+      "domains": [
+        "*"
+      ],
+      "purposes": [
+        1
+      ]
+    }
+  ],
+  "domains": [
+    {
+      "domain": "*",
+      "use": "The UID2 ID module stores the UID2 token on the publisher's first-party domain (localStorage by default, or a cookie when configured with storage: 'cookie')."
+    }
+  ]
+}

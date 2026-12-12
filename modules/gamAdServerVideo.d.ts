@@ -77,6 +77,17 @@ export interface GamVideoParams {
  */
 export function buildGamVideoUrl(options: RequireAtLeastOne<GamVideoOptions, 'params' | 'url'>): string | undefined;
 
+declare module '../src/activities/redactor' {
+  interface PageDetailConfig {
+    /**
+     * If true, and the `transmitPageDetail` activity is denied to the GAM video module (component
+     * `prebid.gamAdServerVideo`; `reduce: true` denies it to every component), the module uses the site's
+     * home page for the `url` and default `description_url` parameters of the GAM video tag. Defaults to false.
+     */
+    gamVideo?: boolean;
+  }
+}
+
 declare module '../src/prebidGlobal' {
   interface PrebidJS {
     adServers?: {

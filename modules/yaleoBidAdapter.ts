@@ -1,9 +1,11 @@
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
+import { getUserSyncParams } from '../libraries/userSyncUtils/userSyncUtils.js';
 import { BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
+import type { CONSENT_GDPR, CONSENT_GPP, CONSENT_USP, ConsentDataForKey } from '../src/consentHandler.js';
 import { BANNER } from '../src/mediaTypes.js';
-import { getParameterByName, logWarn } from '../src/utils.js';
+import { getParameterByName, logWarn, memoize } from '../src/utils.js';
 
 interface YaleoBidParams {
   /**
@@ -51,6 +53,12 @@ const DEFAULT_ENDPOINT = 'https://bidder.yaleo.com/prebid';
 const ALLOWED_ENDPOINTS = new Set([DEFAULT_ENDPOINT, 'https://dev-bidder.yaleo.com/prebid']);
 const DEFAULT_TTL = 300;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const XANDR_GETUID_URL = 'https://ib.adnxs.com/getuid?';
+const XANDR_UID_MACRO = '$UID';
+const XANDR_VENDOR_ID = 32;
+const SYNC_VENDOR_IDS = [AUDIENZZ_VENDOR_ID, XANDR_VENDOR_ID];
+const DEVICE_ACCESS_PURPOSE_ID = 1;
+const REQUIRE_CONSENT_RESTRICTION = 1;
 
 const converter = ortbConverter<typeof BIDDER_CODE>({
   context: {
@@ -67,13 +75,16 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
   },
 });
 
+const warnOnceAboutIgnoredEndpointOverride = memoize((endpointOverride: string) =>
+  logWarn(`${BIDDER_CODE}: ignoring unapproved endpoint override "${endpointOverride}"`));
+
 const resolveEndpoint = (): string => {
   const customEndpoint = config.getConfig(BIDDER_CODE)?.endpoint;
   if (!customEndpoint) {
     return DEFAULT_ENDPOINT;
   }
   if (!ALLOWED_ENDPOINTS.has(customEndpoint)) {
-    logWarn(`${BIDDER_CODE}: ignoring unapproved endpoint override "${customEndpoint}"`);
+    warnOnceAboutIgnoredEndpointOverride(customEndpoint);
     return DEFAULT_ENDPOINT;
   }
   return customEndpoint;
@@ -128,9 +139,51 @@ const interpretResponse: BidderSpec<typeof BIDDER_CODE>['interpretResponse'] = (
   return response;
 };
 
+type GdprConsent = null | ConsentDataForKey<typeof CONSENT_GDPR>;
+type UspConsent = null | ConsentDataForKey<typeof CONSENT_USP>;
+type GppConsent = null | ConsentDataForKey<typeof CONSENT_GPP>;
+type VendorData = NonNullable<GdprConsent>['vendorData'] | undefined;
+
+const hasOptedOutOfSale = (uspConsent: UspConsent): boolean => uspConsent?.[2] === 'Y';
+
+// Not hasVendorPurposeConsent: it only knows the purpose declarations of vendors in the build, which leaves out Xandr.
+const isDeviceAccessRestrictedByPublisher = (vendorData: VendorData, vendorId: number): boolean => {
+  const restriction = vendorData?.publisher?.restrictions?.[DEVICE_ACCESS_PURPOSE_ID]?.[vendorId];
+  return restriction != null && restriction !== REQUIRE_CONSENT_RESTRICTION;
+};
+
+const hasDeviceAccessConsent = (gdprConsent: GdprConsent): boolean => {
+  const vendorData = gdprConsent?.vendorData;
+  return (
+    !!gdprConsent?.consentString &&
+    vendorData?.purpose?.consents?.[DEVICE_ACCESS_PURPOSE_ID] === true &&
+    SYNC_VENDOR_IDS.every((vendorId) =>
+      vendorData?.vendor?.consents?.[vendorId] === true && !isDeviceAccessRestrictedByPublisher(vendorData, vendorId))
+  );
+};
+
+// Matches /setuid, which treats missing GDPR data as GDPR applying.
+const canSyncXandrUid = (gdprConsent: GdprConsent): boolean =>
+  gdprConsent?.gdprApplies === false || hasDeviceAccessConsent(gdprConsent);
+
+const getSetUidUrl = (gdprConsent: GdprConsent, uspConsent: UspConsent, gppConsent: GppConsent): string => {
+  const params = Object.entries(getUserSyncParams(gdprConsent, uspConsent, gppConsent))
+    .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`);
+  params.push(`uid=${XANDR_UID_MACRO}`);
+  return `${new URL('/setuid', resolveEndpoint()).href}?${params.join('&')}`;
+};
+
+const getUserSyncs: BidderSpec<typeof BIDDER_CODE>['getUserSyncs'] = (syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) => {
+  if (!syncOptions.pixelEnabled || coppa || hasOptedOutOfSale(uspConsent) || !canSyncXandrUid(gdprConsent)) {
+    return [];
+  }
+  return [{ type: 'image', url: `${XANDR_GETUID_URL}${encodeURIComponent(getSetUidUrl(gdprConsent, uspConsent, gppConsent))}` }];
+};
+
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
   buildRequests,
   code: BIDDER_CODE,
+  getUserSyncs,
   gvlid: AUDIENZZ_VENDOR_ID,
   interpretResponse,
   isBidRequestValid,
