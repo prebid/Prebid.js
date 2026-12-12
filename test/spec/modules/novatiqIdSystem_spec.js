@@ -162,6 +162,18 @@ describe('novatiqIdSystem', function () {
         config.setConfig({ pageDetail: { reduce: false } });
       }
     });
+
+    it('should send an empty ssphost when refererInfo.frameLocation is null', function() {
+      const getRefererInfo = refererDetection.getRefererInfo;
+      const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: null }));
+      try {
+        const { url } = novatiqIdSubmodule.getSyncUrl(undefined, '123', urlParams);
+        expect(url).to.contain('&ssphost=');
+        expect(new URL(url).searchParams.get('ssphost')).to.equal('');
+      } finally {
+        refererStub.restore();
+      }
+    });
   });
 
   describe('decode', function() {

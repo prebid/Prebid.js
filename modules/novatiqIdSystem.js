@@ -163,7 +163,7 @@ export const novatiqIdSubmodule = {
     }
 
     if (urlParams.useSspHost) {
-      const ssphost = getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)), 'hostname');
+      const ssphost = getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)), 'hostname') ?? '';
       logInfo('NOVATIQ partner hostname: ' + ssphost);
 
       url = url + '&ssphost=' + ssphost;
