@@ -26,6 +26,40 @@ describe('sevioBidAdapter', function () {
     it('should return true where required params found', function () {
       expect(spec.isBidRequestValid(bid)).to.equal(true);
     });
+
+    it('should return false without a bid, params or zone', function () {
+      expect(spec.isBidRequestValid(undefined)).to.equal(false);
+      expect(spec.isBidRequestValid({ ...bid, params: undefined })).to.equal(false);
+      expect(spec.isBidRequestValid({ ...bid, params: {} })).to.equal(false);
+    });
+  });
+
+  describe('getUserSyncs', function () {
+    const serverResponses = [{
+      body: {
+        userSyncs: [
+          { type: 'image', url: 'https://sync.example/img' },
+          { type: 'iframe', url: 'https://sync.example/frame' }
+        ]
+      }
+    }];
+
+    it('returns image and iframe syncs when both are enabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: true }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' },
+        { type: 'iframe', url: 'https://sync.example/frame' }
+      ]);
+    });
+
+    it('skips iframe syncs when iframes are disabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: false }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' }
+      ]);
+    });
+
+    it('returns no syncs when pixels are disabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: false, iframeEnabled: true }, serverResponses)).to.deep.equal([]);
+    });
   });
 
   describe('buildRequests', function () {

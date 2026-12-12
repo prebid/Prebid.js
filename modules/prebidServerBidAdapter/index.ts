@@ -25,6 +25,7 @@ import * as events from '../../src/events.js';
 import { ajax } from '../../src/ajax.js';
 import { hook } from '../../src/hook.js';
 import { insertUserSyncIframe } from '../../src/userSync.js';
+import { coppaDataHandler } from '../../src/consentHandler.js';
 import { hasPurpose1Consent } from '../../src/utils/gdpr.js';
 import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { hasVendorPurposeConsent } from '../../libraries/consentManagement/consentUtils.js';
@@ -413,11 +414,14 @@ function doBidderSync(type, url, bidder, done, timeout) {
  * Do client-side syncs for bidders.
  *
  * @param {Array} bidders a list of bidder names
+ * @param {Array} bidRequests the bidder requests sent to PBS; a bidder-level `coppa` reaches only its request's `regs.coppa`
  */
-function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
+function doClientSideSyncs(bidders, bidRequests, gdprConsent, uspConsent, gppConsent) {
   bidders.forEach(bidder => {
     const clientAdapter = adapterManager.getBidAdapter(bidder);
     if (clientAdapter && clientAdapter.registerSyncs) {
+      const coppa = coppaDataHandler.getCoppa() ||
+        (bidRequests ?? []).some(bidderRequest => bidderRequest.bidderCode === bidder && bidderRequest.ortb2?.regs?.coppa === 1);
       config.runWithBidder(
         bidder,
         clientAdapter.registerSyncs.bind(
@@ -425,7 +429,8 @@ function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
           [],
           gdprConsent,
           uspConsent,
-          gppConsent
+          gppConsent,
+          coppa
         )
       );
     }
@@ -537,7 +542,7 @@ export function PrebidServer() {
             events.emit(EVENTS.PBS_ANALYTICS, data);
           }
           done(false);
-          doClientSideSyncs(requestedBidders, gdprConsent, uspConsent, gppConsent);
+          doClientSideSyncs(requestedBidders, bidRequests, gdprConsent, uspConsent, gppConsent);
         },
         onError(msg, error) {
           const { p1Consent = '', noP1Consent = '' } = s2sBidRequest?.s2sConfig?.endpoint || {};
