@@ -69,7 +69,16 @@ export function touchStoredValue(submodule) {
   writeStorage(submodule);
 }
 
-function writeStorage(submodule, value?: SerializableId) {
+function isInCookie(submodule, valueStr) {
+  try {
+    return submodule.storageMgr.getCookie(submodule.config.storage.name) === String(valueStr);
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
+  }
+}
+
+function writeStorage(submodule, value?: SerializableId, { keepUnchangedCookie = false } = {}) {
   const storage = submodule.config.storage;
 
   try {
@@ -79,7 +88,7 @@ function writeStorage(submodule, value?: SerializableId) {
     submodule.enabledStorageTypes.forEach(storageType => {
       switch (storageType) {
         case COOKIE:
-          setValueInCookie(submodule, valueStr, expiresStr);
+          setValueInCookie(submodule, keepUnchangedCookie && valueStr != null && isInCookie(submodule, valueStr) ? null : valueStr, expiresStr);
           break;
         case LOCAL_STORAGE:
           setValueInLocalStorage(submodule, valueStr, expiresStr);
@@ -210,7 +219,14 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
+   * True for an extendId invocation.
+   */
+  extend: boolean;
+  /**
    * Store ID data on the submodule's behalf, without it counting as the submodule managing storage.
+   * With `storage.serverSet`, a getId result equal to the value cookie is not written to it again, only to its
+   * bookkeeping cookies, so that the server's expiry stands. An extendId result is always written: returning the
+   * stored ID from extendId is how a submodule renews it.
    */
   store(value: SerializableId): void;
   /**
@@ -279,8 +295,9 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
         },
         managed: false,
         closed: false,
+        extend: false,
         store(value) {
-          if (!isStale() && hasStorage()) setStoredValue(submodule, value);
+          if (!isStale() && hasStorage()) writeStorage(submodule, value, { keepUnchangedCookie: submodule.config.storage.serverSet === true && !handle.extend });
         },
         setId(id?) {
           // callbacks often complete asynchronously: never let an error here leave the batch (and with it the
