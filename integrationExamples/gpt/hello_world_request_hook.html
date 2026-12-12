@@ -55,12 +55,22 @@
             // Run a Prebid auction and apply targeting before every outgoing GPT ad request
             // (initial display, lazy load, or refresh).
             googletag.pubads().registerRequestHook(async ({ slots, timeoutMs }) => {
+                // GPT's timeoutMs deadline starts when the hook is called, so waiting for
+                // Prebid to load spends part of it.
+                const hookStartMs = performance.now();
                 await new Promise(resolve => pbjs.que.push(resolve));
+                const remainingMs = typeof timeoutMs === 'number'
+                    ? timeoutMs - (performance.now() - hookStartMs)
+                    : null;
+                // Not enough time left for an auction before GPT sends the request anyway.
+                if (remainingMs !== null && remainingMs <= TIMEOUT_BUFFER_MS) {
+                    return;
+                }
                 // Map requested GPT slots to Prebid adUnit.code values (div IDs here; use
                 // slot.getAdUnitPath() or a custom matcher if keyed by GPT ad unit path).
                 const adUnitCodes = slots.map(slot => slot.getSlotElementId());
-                const timeout = typeof timeoutMs === 'number'
-                    ? Math.max(1, Math.min(PREBID_TIMEOUT, timeoutMs - TIMEOUT_BUFFER_MS))
+                const timeout = remainingMs !== null
+                    ? Math.max(1, Math.floor(Math.min(PREBID_TIMEOUT, remainingMs - TIMEOUT_BUFFER_MS)))
                     : PREBID_TIMEOUT;
                 await pbjs.requestBids({
                     adUnitCodes,
