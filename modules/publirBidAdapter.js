@@ -67,7 +67,7 @@ export const spec = {
           height: adUnit.height,
           ttl: adUnit.ttl || TTL,
           creativeId: adUnit.creativeId,
-          netRevenue: adUnit.netRevenue || true,
+          netRevenue: adUnit.netRevenue ?? true,
           nurl: adUnit.nurl,
           mediaType: adUnit.mediaType,
           meta: {
