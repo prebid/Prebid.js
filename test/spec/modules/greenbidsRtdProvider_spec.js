@@ -1,3 +1,5 @@
+import * as refererDetection from 'src/refererDetection.js';
+import { config as pbConfig } from 'src/config.js';
 import { expect } from 'chai';
 import sinon from 'sinon';
 import {
@@ -353,5 +355,37 @@ describe('greenbidsRtdProvider', () => {
         ]
       });
     });
+  });
+});
+
+describe('greenbidsRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    pbConfig.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  function sentReferrer() {
+    greenbidsSubmodule.init({ params: { pbuid: '12345', timeout: 200, targetTPR: 0.95 } });
+    greenbidsSubmodule.getBidRequestData({ adUnits: [{ code: 'a', bids: [{ bidder: 'appnexus' }] }] }, () => {}, {});
+    const request = server.requests[server.requests.length - 1];
+    request.respond(500, {}, '');
+    return JSON.parse(request.requestBody).referrer;
+  }
+
+  it('sends refererInfo.frameLocation', function () {
+    stubFrameLocation();
+    expect(sentReferrer()).to.equal('https://frame.example/article?id=1');
+  });
+
+  it('sends only the origin when transmitPageDetail is denied', function () {
+    pbConfig.setConfig({ pageDetail: { reduce: true } });
+    expect(sentReferrer()).to.equal(window.location.origin + '/');
   });
 });

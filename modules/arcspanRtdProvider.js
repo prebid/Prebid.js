@@ -2,6 +2,11 @@ import { submodule } from '../src/hook.js';
 import { mergeDeep } from '../src/utils.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -60,16 +65,23 @@ function alterBidRequests(reqBidsConfigObj, callback, config, userConsent) {
     var _ortb2 = {
       site: {
         name: 'arcspan',
-        domain: new URL(location.href).hostname,
         cat: _v1,
         sectioncat: _v1,
         pagecat: _v1,
-        page: location.href,
-        ref: document.referrer,
         keywords: _v1s.toString(),
         content: _content,
       },
     };
+    const params = activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME);
+    // When page detail is denied for arcspan, leave the page fields already in global FPD alone:
+    // writing arcspan's reduced copy there would also reduce them for bidders that are allowed page detail.
+    if (isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params)) {
+      const refererInfo = getRefererInfo(params);
+      _ortb2.site.domain = getFrameLocationPart(refererInfo, 'hostname');
+      // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      _ortb2.site.page = refererInfo.frameLocation;
+      _ortb2.site.ref = refererInfo.ref || '';
+    }
     mergeDeep(reqBidsConfigObj.ortb2Fragments.global, _ortb2);
   }
   callback();

@@ -10,6 +10,8 @@ import {
 import { qualifiedAjaxBuilder } from '../src/ajax.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 const MODULE_NAME = 'growthCodeRtd';
 const LOG_PREFIX = 'GrowthCodeRtd: ';
@@ -79,7 +81,7 @@ function callServer(configParams, items, expiresAt, userConsent) {
 
     let url = configParams.url ? configParams.url : ENDPOINT_URL;
     url = tryAppendQueryString(url, 'pid', configParams.pid);
-    url = tryAppendQueryString(url, 'u', window.location.href);
+    url = tryAppendQueryString(url, 'u', getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).frameLocation);
     url = tryAppendQueryString(url, 'gcid', gcid);
     if ((userConsent !== null) && (userConsent.gdpr !== null) && (userConsent.gdpr.consentString)) {
       url = tryAppendQueryString(url, 'tcf', userConsent.gdpr.consentString);
