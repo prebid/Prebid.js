@@ -26,7 +26,8 @@ import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getHook } from '../src/hook.js';
-import { analyticsAuctionOrtb2, eidsSources } from '../libraries/eidUtils/eidUtils.js';
+import { eidsSources } from '../libraries/eidUtils/eidUtils.js';
+import { analyticsAuctionOrtb2 } from '../libraries/eidUtils/analyticsEids.js';
 
 const RUBICON_GVL_ID = 52;
 const ANALYTICS_CODE = 'magnite';

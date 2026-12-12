@@ -3,7 +3,8 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager, { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { sendBeacon } from '../src/ajax.js';
-import { analyticsAuctionOrtb2, eidValue } from '../libraries/eidUtils/eidUtils.js';
+import { eidValue } from '../libraries/eidUtils/eidUtils.js';
+import { analyticsAuctionOrtb2 } from '../libraries/eidUtils/analyticsEids.js';
 
 const ANALYTICS_CODE = 'imAnalytics';
 // EID source of the IM-UID (`imuid`) from the imuIdSystem module
