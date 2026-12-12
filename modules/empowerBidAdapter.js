@@ -10,10 +10,10 @@ import {
   getWinDimensions,
 } from "../src/utils.js";
 import { registerBidder } from "../src/adapters/bidderFactory.js";
-import { config } from "../src/config.js";
 import { VIDEO, BANNER } from "../src/mediaTypes.js";
 import { getConnectionType } from "../libraries/connectionInfo/connectionUtils.js";
 import { getDNT } from "../libraries/dnt/index.js";
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 export const ENDPOINT = "https://bid.virgul.com/prebid";
 
@@ -29,8 +29,7 @@ export const spec = {
     !!(bid && bid.params && bid.params.zone && bid.bidder === BIDDER_CODE),
 
   buildRequests: (bidRequests, bidderRequest) => {
-    const currencyObj = config.getConfig("currency");
-    const currency = (currencyObj && currencyObj.adServerCurrency) || "USD";
+    const currency = getCurrencyFromBidderRequest(bidderRequest) || "USD";
 
     const request = {
       id: bidRequests[0].bidderRequestId,

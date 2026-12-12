@@ -1,6 +1,5 @@
 import { expect } from "chai";
 import { spec, ENDPOINT } from "modules/empowerBidAdapter.js";
-import { config } from "src/config.js";
 import { setConfig as setCurrencyConfig } from "../../../modules/currency.js";
 import * as utils from "src/utils.js";
 
@@ -204,13 +203,10 @@ describe("EmpowerAdapter", function () {
       });
 
       it("should attach request data to banner", function () {
-        config.setConfig({
-          currency: {
-            adServerCurrency: "EUR",
-          },
+        const request = spec.buildRequests([bannerBidRequest], {
+          ...bidderRequest,
+          ortb2: { ext: { prebid: { adServerCurrency: "EUR" } } },
         });
-
-        const request = spec.buildRequests([bannerBidRequest], bidderRequest);
 
         const data = JSON.parse(request.data);
 
@@ -317,13 +313,10 @@ describe("EmpowerAdapter", function () {
         });
 
         it("should attach request data to video", function () {
-          config.setConfig({
-            currency: {
-              adServerCurrency: "EUR",
-            },
+          const request = spec.buildRequests([videoBidRequest], {
+            ...bidderRequest,
+            ortb2: { ext: { prebid: { adServerCurrency: "EUR" } } },
           });
-
-          const request = spec.buildRequests([videoBidRequest], bidderRequest);
 
           const data = JSON.parse(request.data);
 

@@ -24,6 +24,7 @@ describe('loglyBidAdapter', function () {
   };
 
   const bidderRequest = {
+    ortb2: { ext: { prebid: { adServerCurrency: 'JPY' } } },
     refererInfo: {
       page: 'https://example.com/article',
       ref: 'https://previous.example.com/',
@@ -40,9 +41,6 @@ describe('loglyBidAdapter', function () {
 
   beforeEach(function () {
     config.setConfig({
-      currency: {
-        adServerCurrency: 'JPY'
-      },
       publisherDomain: 'publisher.example.com'
     });
   });

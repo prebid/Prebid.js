@@ -4,6 +4,7 @@ import { registerBidder } from "../src/adapters/bidderFactory.js";
 import { parseDomain } from "../src/refererDetection.js";
 import { BANNER, NATIVE } from "../src/mediaTypes.js";
 import { config } from "../src/config.js";
+import { getCurrencyFromBidderRequest } from "../libraries/ortb2Utils/currency.js";
 import { getDomComplexity, getPageDescription, getPageTitle } from "../libraries/fpdUtils/pageInfo.js";
 import { activityParams } from "../src/activities/activityParams.js";
 import { MODULE_TYPE_BIDDER } from "../src/activities/modules.js";
@@ -253,11 +254,7 @@ export const spec = {
 
   buildRequests: function (bidRequests, bidderRequest) {
     const userSyncEnabled = config.getConfig("userSync.syncEnabled");
-    const currencyConfig = config.getConfig('currency');
-    const currency =
-      currencyConfig?.adServerCurrency ||
-      currencyConfig?.defaultCurrency ||
-      null;
+    const currency = getCurrencyFromBidderRequest(bidderRequest) || null;
     // (!) that avoids top-level side effects (the thing that can stop registerBidder from running)
     const computeTTFB = (w = (typeof window !== 'undefined' ? window : undefined)) => {
       try {

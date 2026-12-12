@@ -792,13 +792,40 @@ export const requestBids = (function() {
     }
   }
 
+  /**
+   * Map a `currency.adServerCurrency` setting to `ext.prebid.adServerCurrency`, unless the `ortb2` already sets it.
+   * The currency module also writes the global value (in `enrichFPD`); this keeps it on the request without the module.
+   */
+  function mapAdServerCurrency(fpd, adServerCurrency) {
+    if (typeof adServerCurrency === 'string' && adServerCurrency !== '' && fpd.ext?.prebid?.adServerCurrency == null) {
+      deepSetValue(fpd, 'ext.prebid.adServerCurrency', adServerCurrency);
+    }
+    return fpd;
+  }
+
+  /**
+   * A bidder's first party data from its `setBidderConfig`: its `ortb2`, plus the settings core maps onto the
+   * request for the global config (`coppa: true` to `regs.coppa: 1`, `currency.adServerCurrency` to
+   * `ext.prebid.adServerCurrency`), so an adapter reading the request sees the values `getConfig` returns in
+   * that bidder's context. As globally, values the bidder's own `ortb2` sets win.
+   * A bidder-level `coppa: false` is not mapped: it must not clear a child-directed flag set globally.
+   */
+  function bidderOrtb2(cfg) {
+    const bidderFpd = cfg.ortb2 != null ? deepClone(cfg.ortb2) : {};
+    if (cfg.coppa === true && bidderFpd.regs?.coppa == null) {
+      deepSetValue(bidderFpd, 'regs.coppa', 1);
+    }
+    mapAdServerCurrency(bidderFpd, cfg.currency?.adServerCurrency);
+    return cfg.ortb2 != null || Object.keys(bidderFpd).length > 0 ? bidderFpd : null;
+  }
+
   const delegate = hook('async', function (reqBidOptions: PrivRequestBidsOptions): void {
     let { bidsBackHandler, timeout, adUnits, adUnitCodes, labels, auctionId, ttlBuffer, ortb2, metrics, defer } = reqBidOptions ?? {};
     const cbTimeout = timeout || config.getConfig('bidderTimeout');
     ({ included: adUnits, adUnitCodes } = filterAdUnits(adUnits, adUnitCodes));
     let ortb2Fragments = {
-      global: mergeDeep({}, config.getConfig('ortb2') || {}, ortb2 || {}),
-      bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, deepClone(cfg.ortb2)]).filter(([_, ortb2]) => ortb2 != null))
+      global: mapAdServerCurrency(mergeDeep({}, config.getConfig('ortb2') || {}, ortb2 || {}), config.getConfig('currency.adServerCurrency')),
+      bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, bidderOrtb2(cfg)]).filter(([_, ortb2]) => ortb2 != null))
     };
     ortb2Fragments = normalizeFPD(ortb2Fragments);
 
