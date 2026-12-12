@@ -334,6 +334,11 @@ if (FEATURES.UID2_CSTG) {
       }
     },
 
+    // Whether opts names an identity (valid or not) for getValidIdentity to check.
+    hasSuppliedIdentity(opts) {
+      return ['emailHash', 'phoneHash', 'email', 'phone'].some((key) => opts[key]);
+    },
+
     isStoredTokenInvalid(cstgIdentity, storedTokens, _logInfo, _logWarn) {
       if (storedTokens) {
         if (storedTokens.latestToken === 'optout') {
@@ -754,6 +759,12 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
 
   if (FEATURES.UID2_CSTG && isCstgEnabled) {
     const cstgIdentity = clientSideTokenGenerator.getValidIdentity(config.cstg, _logWarn);
+    if (!cstgIdentity && clientSideTokenGenerator.hasSuppliedIdentity(config.cstg)) {
+      // The publisher supplied an identity, but it is invalid. The stored tokens may belong to a different user, so
+      // no ID is returned.
+      logInfo('CSTG supplied identity is invalid - ignoring stored value.');
+      return { id: null };
+    }
     if (cstgIdentity) {
       if (storedTokens && clientSideTokenGenerator.isStoredTokenInvalid(cstgIdentity, storedTokens, logInfo, _logWarn)) {
         storedTokens = null;

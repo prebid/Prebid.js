@@ -886,6 +886,29 @@ describe(`UID2 module`, function () {
           getId({ cstg: { ...cstgConfigParams, [param]: base64Of33Bytes } });
           sinon.assert.calledWith(logWarn, `CSTG opts.${param} is invalid`);
         });
+
+        it(`returns no ID, rather than another user's stored token, for a ${param} that decodes to 33 bytes`, function () {
+          const otherUser = { originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: makeToken('token-a') };
+          setStored(otherUser);
+          const result = getId({ cstg: { ...cstgConfigParams, [param]: base64Of33Bytes } });
+          expect(result).to.eql({ id: null });
+          expect(getStored()).to.eql(otherUser);
+        });
+      });
+
+      it('returns no ID, rather than another user\'s stored token, for an invalid email', function () {
+        const otherUser = { originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: makeToken('token-a') };
+        setStored(otherUser);
+        const result = getId({ cstg: { ...cstgConfigParams, email: 'not an email' } });
+        expect(result).to.eql({ id: null });
+        expect(getStored()).to.eql(otherUser);
+      });
+
+      it('uses a stored CSTG token when no identity is supplied', function () {
+        const stored = { originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: makeToken('token-a') };
+        setStored(stored);
+        const result = getId({ cstg: { ...cstgConfigParams } });
+        expect(result.id.latestToken.advertising_token).to.equal('token-a');
       });
     }
   });
