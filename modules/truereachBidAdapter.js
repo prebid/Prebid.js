@@ -118,8 +118,15 @@ function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
     adH = adSizes[0][1];
   }
 
-  const domain = window.location.host;
-  const page = window.location.host + window.location.pathname + location.search + location.hash;
+  // the host, and host + pathname + search + hash, of the frame Prebid runs in;
+  // you may prefer refererInfo.domain and refererInfo.page (the page)
+  let domain = '';
+  let page = '';
+  try {
+    const frameLocation = new URL(bidderRequest?.refererInfo?.frameLocation);
+    domain = frameLocation.host;
+    page = frameLocation.host + frameLocation.pathname + frameLocation.search + frameLocation.hash;
+  } catch (e) {}
 
   const defaultParams = {
     id: getUniqueIdentifierStr(),

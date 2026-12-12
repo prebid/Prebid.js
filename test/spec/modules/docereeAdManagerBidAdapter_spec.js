@@ -1,7 +1,6 @@
 import { expect } from 'chai';
 import { spec, getPayload, getPageUrl } from '../../../modules/docereeAdManagerBidAdapter.js';
 import { config } from '../../../src/config.js';
-import * as utils from '../../../src/utils.js';
 
 describe('docereeadmanager', function () {
   config.setConfig({
@@ -184,9 +183,14 @@ describe('docereeadmanager', function () {
   });
 
   describe('getPageUrl', function () {
-    it('should return an url string', function () {
-      const result = getPageUrl();
-      expect(result).to.equal(utils.getWindowSelf().location.href);
+    it('should return refererInfo.frameLocation', function () {
+      const result = getPageUrl({ refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad' } });
+      expect(result).to.equal('https://frame.example/ad');
+    });
+
+    it('should not fall back to the browser location', function () {
+      expect(getPageUrl({ refererInfo: { page: 'https://publisher.example/article', frameLocation: null } })).to.equal('');
+      expect(getPageUrl()).to.equal('');
     });
   });
 
@@ -221,6 +225,7 @@ describe('docereeadmanager', function () {
         }
       };
       const payload = getPayload(bid, data, buildRequests);
+      expect(getPayload(bid, data, { ...buildRequests, refererInfo: { page: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad' } }).data.pageurl).to.equal('https://frame.example/ad');
 
       const payloadData = payload.data;
       expect(payloadData).to.have.all.keys(
@@ -269,7 +274,7 @@ describe('docereeadmanager', function () {
       expect(payloadData.requestId).to.equal('testing');
       expect(payloadData.mobile).to.equal('XXXXXXXXXX');
       expect(payloadData.adunit).to.equal('DOC-19-1');
-      expect(payloadData.pageurl).to.equal(window.location.href);
+      expect(payloadData.pageurl).to.equal('xxxxxx.com/xxxx');
       expect(payloadData.consent.gdprstr).to.equal('COwK6gaOwK6gaFmAAAENAPCAAAAAAAAAAAAAAAAAAAAA.IFoEUQQgAIQwgIwQABAEAAAAOIAACAIAAAAQAIAgEAACEAAAAAgAQBAAAAAAAGBAAgAAAAAAAFAAECAAAgAAQARAEQAAAAAJAAIAAgAAAYQEAAAQmAgBC3ZAYzUw');
       expect(payloadData.consent.gdpr).to.equal(0);
     });

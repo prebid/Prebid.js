@@ -90,6 +90,20 @@ describe('Bucksense Adapter', function() {
       var request = spec.buildRequests([bid], bidRequestObj);
       expect(request[0].data).to.exist;
     });
+
+    it('takes href from refererInfo.frameLocation', function () {
+      bidRequestObj.refererInfo.page = 'https://publisher.example/article';
+      bidRequestObj.refererInfo.topmostLocation = 'https://publisher.example/top';
+      bidRequestObj.refererInfo.frameLocation = 'https://frame.example/a b';
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('https://frame.example/a%20b');
+    });
+
+    it('does not fall back to the browser location for href', function () {
+      bidRequestObj.refererInfo.frameLocation = null;
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('');
+    });
   });
 
   describe('interpretResponse', function() {

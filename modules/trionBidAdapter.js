@@ -1,8 +1,11 @@
-import { getBidIdParameter, parseSizesInput, getWindowTop } from '../src/utils.js';
+import { getBidIdParameter, parseSizesInput } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { isWebdriverEnabled } from '../libraries/webdriver/webdriver.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BID_REQUEST_BASE_URL = 'https://in-appadvertising.com/api/bidRequest';
 const USER_SYNC_URL = 'https://in-appadvertising.com/api/userSync.html';
@@ -68,7 +71,8 @@ export const spec = {
       handlePostMessage();
       return [{
         type: 'iframe',
-        url: getSyncUrl(gdprConsent, usPrivacy)
+        // `this.code` is the alias when registered as one, so alias-specific activity rules apply
+        url: getSyncUrl(gdprConsent, usPrivacy, this?.code || BIDDER_CODE)
       }];
     }
   }
@@ -76,12 +80,12 @@ export const spec = {
 };
 registerBidder(spec);
 
-function getSyncUrl(gdprConsent, usPrivacy) {
+function getSyncUrl(gdprConsent, usPrivacy, bidderCode = BIDDER_CODE) {
   var unParsedPubAndSection = getStorageData(BASE_KEY + 'lps') || ':';
   var pubSectionArray = unParsedPubAndSection.split(':') || [];
   var pubId = pubSectionArray[0] || -1;
   var sectionId = pubSectionArray[1] || -1;
-  var url = getPublisherUrl();
+  var url = getPublisherUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode)));
   var consentParams = '';
   if (gdprConsent) {
     if (gdprConsent.consentString) {
@@ -95,27 +99,15 @@ function getSyncUrl(gdprConsent, usPrivacy) {
   return USER_SYNC_URL + `?p=${pubId}&s=${sectionId}${consentParams}&u=${url}`;
 }
 
-function getPublisherUrl() {
-  var url = '';
-  try {
-    if (getWindowTop() === window) {
-      url = window.location.href;
-    } else {
-      try {
-        url = getWindowTop().location.href;
-      } catch (e) {
-        url = document.referrer;
-      }
-    }
-  } catch (e) {
-  }
-  return url;
+function getPublisherUrl(refererInfo) {
+  // the top window's URL, or (when it cannot be read) the parent page that document.referrer names
+  return refererInfo?.topmostLocation || '';
 }
 
 function buildTrionUrlParams(bid, bidderRequest) {
   var pubId = getBidIdParameter('pubId', bid.params);
   var sectionId = getBidIdParameter('sectionId', bid.params);
-  var url = getPublisherUrl();
+  var url = getPublisherUrl(bidderRequest?.refererInfo);
   var bidSizes = getBidSizesFromBidRequest(bid);
   var sizes = parseSizesInput(bidSizes).join(',');
   // Warning: accessing navigator.webdriver may impact fingerprinting scores when this API is included in the built script.

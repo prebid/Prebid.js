@@ -1,5 +1,10 @@
 import { expect } from 'chai';
-import { getWindowTop } from 'src/utils.js';
+import { getRefererInfo } from 'src/refererDetection.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
+import { config } from 'src/config.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { spec, acceptPostMessage, getStorageData, setStorageData } from 'modules/trionBidAdapter.js';
 
 import { getGlobal } from '../../../src/prebidGlobal.js';
@@ -47,20 +52,8 @@ const TRION_BID_RESPONSE = {
 };
 
 const getPublisherUrl = function () {
-  var url = null;
-  try {
-    if (getWindowTop() === window) {
-      url = window.location.href;
-    } else {
-      try {
-        url = getWindowTop().location.href;
-      } catch (e) {
-        url = document.referrer;
-      }
-    }
-  } catch (e) {
-  }
-  return url;
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, 'trion'));
+  return refererInfo.topmostLocation || '';
 };
 
 describe('Trion adapter tests', function () {
@@ -142,10 +135,30 @@ describe('Trion adapter tests', function () {
       expect(bidUrlParams).to.include('vers=$prebid.version$');
     });
 
-    it('should call buildRequests with the correct optional params', function () {
-      const bidRequests = spec.buildRequests(TRION_BID_REQUEST);
+    it('should take the url from refererInfo.topmostLocation', function () {
+      const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
+        ...TRION_BIDDER_REQUEST,
+        refererInfo: { reachedTop: true, page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' }
+      });
       const bidUrlParams = bidRequests[0].data;
-      expect(bidUrlParams).to.include(getPublisherUrl());
+      expect(bidUrlParams).to.include('url=https://publisher.example/article&');
+    });
+
+    it('should take the url from refererInfo.topmostLocation when the top was not reached (nested cross-origin frames)', function () {
+      const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
+        ...TRION_BIDDER_REQUEST,
+        refererInfo: { reachedTop: false, page: null, topmostLocation: 'https://parent.example/page', frameLocation: 'https://frame.example/ad', ref: null }
+      });
+      expect(bidRequests[0].data).to.include('url=https://parent.example/page&');
+    });
+
+    it('should not fall back to the browser location for the url', function () {
+      const bidRequests = spec.buildRequests(TRION_BID_REQUEST, {
+        ...TRION_BIDDER_REQUEST,
+        refererInfo: { reachedTop: true, page: null, topmostLocation: null, ref: null }
+      });
+      expect(bidRequests[0].data).to.not.include('url=');
+      expect(spec.buildRequests(TRION_BID_REQUEST)[0].data).to.not.include('url=');
     });
 
     // describe('webdriver', function () {
@@ -352,6 +365,32 @@ describe('Trion adapter tests', function () {
       const sectionId = 2;
       const syncString = `?p=${pubId}&s=${sectionId}&u=${pageUrl}`;
       expect(syncs[0]).to.deep.equal({ type: 'iframe', url: USER_SYNC_URL + syncString });
+    });
+
+    it('should apply an alias-specific page detail rule to the user sync url', function () {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => componentName === 'trionAlias' ? { allow: false } : undefined);
+      try {
+        const aliasUrl = spec.getUserSyncs.call({ ...spec, code: 'trionAlias' }, { iframeEnabled: true })[0].url;
+        const trionUrl = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+        const page = getPublisherUrl();
+        expect(trionUrl).to.include('&u=' + page);
+        expect(aliasUrl).to.include('&u=' + new URL(page).origin + '/');
+        expect(aliasUrl).to.not.include('&u=' + page);
+      } finally {
+        unregister();
+      }
+    });
+
+    it('should take the user sync url from the redacted refererInfo', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const syncs = spec.getUserSyncs({ iframeEnabled: true });
+        const pageUrl = getPublisherUrl();
+        expect(pageUrl).to.equal(window.location.origin + '/');
+        expect(syncs[0].url).to.equal(`${USER_SYNC_URL}?p=1&s=2&u=${pageUrl}`);
+      } finally {
+        config.resetConfig();
+      }
     });
 
     it('should register trion user script with gdpr params', function () {

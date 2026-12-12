@@ -58,7 +58,10 @@ export const spec = {
     const windowTop = getWindowTop();
     const windowSelf = getWindowSelf();
 
-    const w = canAccessTopWindow() ? windowTop : windowSelf;
+    const topAccessible = canAccessTopWindow();
+    const w = topAccessible ? windowTop : windowSelf;
+    const refererInfo = bidderRequest.refererInfo || {};
+    const ref = refererInfo.ref || '';
 
     const data = {
       bids: validBidRequests,
@@ -69,11 +72,12 @@ export const spec = {
       },
       payload: {
         meta: {
-          dr: w.document.referrer,
-          drs: windowSelf.document.referrer,
-          drt: (canAccessTopWindow() && windowTop.document.referrer) || '',
+          dr: ref,
+          drs: ref,
+          drt: (topAccessible && ref) || '',
           dt: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), w),
-          dl: w.location.href,
+          // the location of `w` (the top window if accessible, else this frame)
+          dl: (topAccessible ? refererInfo.topmostLocation : refererInfo.frameLocation) || '',
         },
       },
     };
