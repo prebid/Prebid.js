@@ -563,7 +563,7 @@ describe('datablocksBidAdapter consent IDs', function () {
       expect(request.data.site.keywords).to.equal('kw-one,kw-two');
     });
 
-    it('should also read a keywords meta tag identified by id, as before', function () {
+    it('should also read a keywords meta tag identified by id', function () {
       metas[0].removeAttribute('name');
       metas[0].id = 'keywords';
       const request = spec.buildRequests([bid], bidderRequest);

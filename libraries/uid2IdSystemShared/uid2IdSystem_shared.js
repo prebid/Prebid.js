@@ -746,6 +746,10 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
 
       if (!storedTokens || Date.now() > storedTokens.latestToken.refresh_expires) {
         const promise = clientSideTokenGenerator.generateTokenAndStore(config.apiBaseUrl, config.cstg, cstgIdentity, storageManager, logInfo, _logWarn);
+        // The request starts now, but with auctionDelay 0 the userId module runs the callback (and its catch)
+        // only after AUCTION_END + syncDelay. Mark the promise handled now, so a failure before then isn't an
+        // unhandled rejection. The callback still sees the rejection and logs it.
+        promise.catch(() => {});
         logInfo('Generate token using CSTG');
         return {
           callback: (cb) => {
@@ -768,6 +772,7 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
   }
   if (Date.now() > newestAvailableToken.identity_expires) {
     const promise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, storageManager, logInfo, _logWarn);
+    promise.catch(() => {});
     logInfo('Token is expired but can be refreshed, attempting refresh.');
     return {
       callback: (cb) => {
@@ -792,6 +797,7 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
   if (Date.now() > newestAvailableToken.refresh_from) {
     logInfo(`Refreshing token in background with low priority.`);
     const refreshPromise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, storageManager, logInfo, _logWarn);
+    refreshPromise.catch(() => {});
     return {
       id: tokens,
       callback: (cb) => {
