@@ -2534,6 +2534,25 @@ describe('adapterManager tests', function () {
       });
     });
 
+    it('gives the "module" bid\'s s2s copy the bid ID of its null bidder request', () => {
+      config.setConfig({
+        s2sConfig: [
+          {
+            enabled: true,
+            adapter: 'mockS2S1',
+          }
+        ]
+      });
+      const adUnit = {
+        code: 'mockau',
+        bids: [{ module: 'pbsBidAdapter' }]
+      };
+      const req = adapterManager.makeBidRequests([adUnit], 123, 'auction-id', 123, [], {})[0];
+      expect(req.bidderCode).to.equal(null);
+      expect(req.bids[0].bidId).to.be.a('string');
+      expect(req.adUnitsS2SCopy[0].s2sBid.bid_id).to.equal(req.bids[0].bidId);
+    });
+
     describe('with named s2s configs', () => {
       beforeEach(() => {
         config.setConfig({
