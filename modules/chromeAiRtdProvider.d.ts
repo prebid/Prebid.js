@@ -111,6 +111,12 @@ export interface ChromeAiDecisionsParams {
 }
 
 export interface ChromeAiRtdParams {
+  /**
+   * Whether the module may make the browser download a model it needs (with user activation, as Chrome requires).
+   * With `false`, every feature, language detection included, uses only models already on the device, and skips
+   * enrichment otherwise. Defaults to `true`.
+   */
+  allowModelDownload?: boolean;
   languageDetector?: ChromeAiLanguageDetectorParams;
   /** @deprecated Use `keywords`. */
   summarizer?: ChromeAiSummarizerParams;

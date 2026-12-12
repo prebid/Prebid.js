@@ -1047,6 +1047,92 @@ describe('Chrome AI RTD Provider', function () {
       });
     });
 
+    describe('allowModelDownload: false', function () {
+      const candidates = [{ name: 'DecisionModel', options: {} }, { name: 'LanguageModel', options: {} }];
+      let addEventListenerSpy;
+      const activationListeners = () => addEventListenerSpy.getCalls()
+        .filter(call => chromeAiRtdProvider.CONSTANTS.ACTIVATION_EVENTS.includes(call.args[0]));
+
+      beforeEach(function () {
+        addEventListenerSpy = sinon.spy(window, 'addEventListener');
+      });
+
+      afterEach(async function () {
+        addEventListenerSpy.restore();
+        // selectApi reads the module config: back to the defaults for the tests that call it directly
+        await init({});
+      });
+
+      ['downloadable', 'downloading'].forEach(availability => {
+        it(`neither downloads nor waits for activation when the model is ${availability}, even with an active user`, async function () {
+          const session = { prompt: sinon.stub().resolves(JSON.stringify({ categories: ['Automotive'] })), destroy: sinon.stub() };
+          const LanguageModel = mockApi('LanguageModel', session, availability);
+          const DecisionModel = mockApi('DecisionModel', {}, availability);
+          setUserActive(true);
+          expect(await init({ allowModelDownload: false, categories: { enabled: true, gamPps: false } })).to.be.false;
+          expect(LanguageModel.create.called).to.be.false;
+          expect(DecisionModel.create.called).to.be.false;
+          expect(activationListeners()).to.have.length(0);
+          expect(runAuction().site).to.be.undefined;
+        });
+      });
+
+      it('uses a model already on the device', async function () {
+        const session = { prompt: sinon.stub().resolves(JSON.stringify({ categories: ['Automotive'] })), destroy: sinon.stub() };
+        const LanguageModel = mockApi('LanguageModel', session, 'available');
+        expect(await init({ allowModelDownload: false, categories: { enabled: true, gamPps: false } })).to.be.true;
+        expect(LanguageModel.create.calledOnce).to.be.true;
+        expect(runAuction().site.pagecat).to.deep.equal(['1']);
+      });
+
+      [
+        ['downloadable', 'available', 'LanguageModel'],
+        ['available', 'downloading', 'DecisionModel'],
+        ['downloading', 'downloadable', null],
+        ['downloadable', 'downloadable', null]
+      ].forEach(([decisionModel, languageModel, expected]) => {
+        it(`selectApi picks ${expected} when DecisionModel is ${decisionModel} and LanguageModel is ${languageModel}`, async function () {
+          await init({ allowModelDownload: false });
+          mockApi('DecisionModel', {}, decisionModel);
+          mockApi('LanguageModel', {}, languageModel);
+          const retry = sinon.stub();
+          const api = await chromeAiRtdProvider.selectApi('Test', candidates, retry);
+          expect(api?.name ?? null).to.equal(expected);
+          expect(activationListeners()).to.have.length(0);
+        });
+      });
+
+      it('does not create a LanguageDetector whose model is not on the device', async function () {
+        self.LanguageDetector.availability.resolves('downloadable');
+        await chromeAiRtdProvider.chromeAiSubmodule.init({ params: { allowModelDownload: false } });
+        expect(self.LanguageDetector.create.called).to.be.false;
+      });
+
+      it('still creates a downloadable LanguageDetector by default', async function () {
+        self.LanguageDetector.availability.resolves('downloadable');
+        await chromeAiRtdProvider.chromeAiSubmodule.init({});
+        expect(self.LanguageDetector.create.calledOnce).to.be.true;
+      });
+
+      ['false', 0, null].forEach(value => {
+        it(`warns that ${JSON.stringify(value)} is not a boolean and keeps downloads allowed`, async function () {
+          const logWarnStub = sandbox.stub(utils, 'logWarn');
+          self.LanguageDetector.availability.resolves('downloadable');
+          await chromeAiRtdProvider.chromeAiSubmodule.init({ params: { allowModelDownload: value } });
+          expect(logWarnStub.calledWith(sinon.match(`allowModelDownload must be true or false, not ${JSON.stringify(value)}`))).to.be.true;
+          expect(self.LanguageDetector.create.calledOnce).to.be.true;
+        });
+      });
+
+      [true, false].forEach(value => {
+        it(`does not warn about allowModelDownload: ${value}`, async function () {
+          const logWarnStub = sandbox.stub(utils, 'logWarn');
+          await chromeAiRtdProvider.chromeAiSubmodule.init({ params: { allowModelDownload: value } });
+          expect(logWarnStub.calledWith(sinon.match('allowModelDownload'))).to.be.false;
+        });
+      });
+    });
+
     describe('selectCategories', function () {
       it('maps names to IDs, dropping unknown names, non-strings and duplicates', function () {
         expect(chromeAiRtdProvider.selectCategories(
