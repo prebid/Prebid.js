@@ -1,6 +1,5 @@
 import { ajax } from '../src/ajax.js';
 import * as utils from '../src/utils.js';
-import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 const BIDDER_CODE = 'colombia';
@@ -97,7 +96,7 @@ export const spec = {
             dealId: dealId,
             currency: currency,
             netRevenue: netRevenue,
-            ttl: config.getConfig('_bidderTimeout') || 300,
+            ttl: 300,
             referrer: bidRequest.data.r,
             ad: response.ad
           };
