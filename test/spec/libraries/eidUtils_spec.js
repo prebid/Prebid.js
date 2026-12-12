@@ -7,6 +7,8 @@ import { ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_ANALYTICS } from '../../../src/activities/modules.js';
 import * as events from '../../../src/events.js';
 import { EVENTS } from '../../../src/constants.js';
+import { config } from '../../../src/config.js';
+import AnalyticsAdapter, { setDebounceDelay } from '../../../libraries/analyticsAdapter/AnalyticsAdapter.js';
 
 describe('eidUtils', () => {
   const ORTB2 = {
@@ -90,6 +92,7 @@ describe('eidUtils', () => {
     describe('for a replayed AUCTION_INIT payload', () => {
       let args;
       beforeEach(() => {
+        events.clearEvents();
         args = { auctionId: 'auction-1' };
         events.emit(EVENTS.AUCTION_INIT, args);
         // the auction is evicted from the auction manager after AUCTION_INIT was emitted
@@ -100,8 +103,45 @@ describe('eidUtils', () => {
         expect(analyticsAuctionOrtb2(args, 'testAnalytics')).to.equal(GLOBAL_FPD);
       });
 
-      it('does not return it for other objects with the same auction ID', () => {
+      it('returns it for a copy of the payload, matched by auction ID', () => {
+        expect(analyticsAuctionOrtb2({ analyticsLabels: { l: 1 }, ...args }, 'testAnalytics')).to.equal(GLOBAL_FPD);
+      });
+
+      it('does not return it for a different auction ID', () => {
+        expect(analyticsAuctionOrtb2({ auctionId: 'auction-2' }, 'testAnalytics')).to.equal(undefined);
+      });
+
+      it('does not return it once the AUCTION_INIT event has left the event history', () => {
+        events.clearEvents();
         expect(analyticsAuctionOrtb2({ auctionId: 'auction-1' }, 'testAnalytics')).to.equal(undefined);
+      });
+
+      describe('to an analytics adapter enabled with analyticsLabels', () => {
+        let adapter, tracked, previousDelay;
+        beforeEach(() => {
+          previousDelay = setDebounceDelay(0);
+          config.setConfig({ analyticsLabels: { label: 'value' } });
+          tracked = [];
+          adapter = new AnalyticsAdapter({ analyticsType: 'endpoint', url: 'https://localhost:9999/endpoint' });
+          adapter.track = ({ eventType, args }) => {
+            if (eventType === EVENTS.AUCTION_INIT && args.auctionId === 'auction-1') {
+              tracked.push({ args, ortb2: analyticsAuctionOrtb2(args, 'testAnalytics') });
+            }
+          };
+        });
+        afterEach(() => {
+          adapter.disableAnalytics();
+          config.resetConfig();
+          setDebounceDelay(previousDelay);
+        });
+
+        it('returns the FPD captured when AUCTION_INIT was emitted for the labelled copy', () => {
+          adapter.enableAnalytics();
+          expect(tracked.length).to.equal(1);
+          expect(tracked[0].args).to.not.equal(args);
+          expect(tracked[0].args.analyticsLabels).to.eql({ label: 'value' });
+          expect(tracked[0].ortb2).to.equal(GLOBAL_FPD);
+        });
       });
 
       it('still returns undefined when transmitEids is denied', () => {

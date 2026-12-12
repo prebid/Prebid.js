@@ -3,7 +3,7 @@ import { isActivityAllowed } from '../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_EIDS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
-import { on } from '../../src/events.js';
+import { getEvents, on } from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import type { BidRequest } from '../../src/adapterManager.ts';
 
@@ -31,8 +31,8 @@ export function eidValue(ortb2: ORTB2, source: string): string | undefined {
 
 /**
  * Auction-time snapshot of each auction's global FPD, keyed by its AUCTION_INIT event payload.
- * Analytics adapters enabled late receive replayed AUCTION_INIT events (with that same payload object)
- * for auctions that may already have been evicted from the auction manager.
+ * Analytics adapters enabled late receive replayed AUCTION_INIT events for auctions that may already
+ * have been evicted from the auction manager. The snapshot lives as long as the event history keeps that payload.
  */
 const auctionInitFPD = new WeakMap<object, ORTB2>();
 
@@ -44,11 +44,28 @@ on(EVENTS.AUCTION_INIT, (args) => {
 });
 
 /**
+ * The FPD snapshot for an auction's AUCTION_INIT payload in the event history.
+ * Analytics adapters may receive a copy of the payload (for example, with `analyticsLabels` added),
+ * so the payload is matched by auction ID.
+ */
+function historyAuctionInitFPD(auctionId: string): ORTB2 | undefined {
+  const history = getEvents();
+  for (let i = history.length - 1; i >= 0; i--) {
+    const { eventType } = history[i];
+    const args = history[i].args as any;
+    if (eventType === EVENTS.AUCTION_INIT && args?.auctionId === auctionId && auctionInitFPD.has(args)) {
+      return auctionInitFPD.get(args);
+    }
+  }
+}
+
+/**
  * The global first party data of an auction (where the User ID module puts EIDs that are not restricted to specific bidders),
  * for an analytics adapter to read EIDs from.
  *
- * For an AUCTION_INIT event payload, this is the FPD captured when the event was emitted, so it is still available
- * when the event is replayed after the auction has been evicted; otherwise it is looked up from the live auction.
+ * For an AUCTION_INIT event payload (or a copy of it), this is the FPD captured when the event was emitted, so it is
+ * still available when the event is replayed after the auction has been evicted. Otherwise it is looked up from
+ * the live auction, then from the auction's AUCTION_INIT snapshot in the event history.
  *
  * Returns undefined if the auction is not found, or if the `transmitEids` activity is denied to the analytics adapter.
  *
@@ -60,5 +77,7 @@ export function analyticsAuctionOrtb2(auction: { auctionId: string }, analyticsC
   if (auction == null || !isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_ANALYTICS, analyticsCode))) {
     return undefined;
   }
-  return auctionInitFPD.get(auction) ?? auctionManager.index.getAuction({ auctionId: auction.auctionId })?.getFPD()?.global as ORTB2;
+  return auctionInitFPD.get(auction) ??
+    (auctionManager.index.getAuction({ auctionId: auction.auctionId })?.getFPD()?.global as ORTB2) ??
+    historyAuctionInitFPD(auction.auctionId);
 }
