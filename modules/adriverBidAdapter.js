@@ -1,5 +1,5 @@
 // ADRIVER BID ADAPTER for Prebid 1.13
-import { logInfo, getWindowLocation, _each, getBidIdParameter, isPlainObject } from '../src/utils.js';
+import { logInfo, _each, getBidIdParameter, isPlainObject } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 
@@ -7,6 +7,22 @@ const BIDDER_CODE = 'adriver';
 const ACP_ID = 46; // Google Additional Consent provider ID
 const ADRIVER_BID_URL = 'https://pb.adriver.ru/cgi-bin/bid.cgi';
 const TIME_TO_LIVE = 3000;
+
+function getOrigin(url) {
+  try {
+    return new URL(url).origin;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function getHostname(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return undefined;
+  }
+}
 
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 export const spec = {
@@ -24,7 +40,9 @@ export const spec = {
   },
 
   buildRequests: function (validBidRequests, bidderRequest) {
-    const win = getWindowLocation();
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page and
+    // refererInfo.page and refererInfo.domain (the page)
+    const pageUrl = bidderRequest?.refererInfo?.frameLocation;
     const customID = Math.round(Math.random() * 999999999) + '-' + Math.round(new Date() / 1000) + '-1-46-';
     const siteId = getBidIdParameter('siteid', validBidRequests[0].params) + '';
     let currency = getBidIdParameter('currency', validBidRequests[0].params);
@@ -40,10 +58,10 @@ export const spec = {
       'cur': [currency],
       'tmax': timeout,
       'site': {
-        'name': win.origin,
-        'domain': win.hostname,
+        'name': getOrigin(pageUrl),
+        'domain': getHostname(pageUrl),
         'id': siteId,
-        'page': win.href
+        'page': pageUrl
       },
       'id': customID,
       'user': {

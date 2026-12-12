@@ -141,6 +141,20 @@ describe('AudienceRun bid adapter tests', function () {
       expect(bid.sizes[0].h).to.be.a('number');
     });
 
+    it('sends the referrer from refererInfo.ref', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://page.example/', topmostLocation: 'https://page.example/', ref: 'https://referrer.example/' }
+      });
+      expect(JSON.parse(request.data).pageReferer).to.equal('https://referrer.example/');
+    });
+
+    it('does not fall back to document.referrer when refererInfo.ref is null', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://page.example/', topmostLocation: 'https://page.example/', ref: null }
+      });
+      expect(JSON.parse(request.data).pageReferer).to.equal('');
+    });
+
     it('sends the timeout of this auction', function () {
       const request = spec.buildRequests(bidRequests, { timeout: 1500, refererInfo: { page: 'https://example.com' } });
       expect(JSON.parse(request.data).timeout).to.equal(1500);

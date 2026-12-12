@@ -3,6 +3,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getMeta, getPageDocument, getTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'pubx';
 const BID_ENDPOINT = 'https://api.primecaster.net/adlogue/api/slot/bid';
@@ -72,9 +73,11 @@ export const spec = {
     let titleEnc = '';
     let descContent = pageDoc ? getMeta(pageDoc, { name: 'description' }) : '';
     let descEnc = '';
-    const pageUrl = location.href.replace(/\?.*$/, '');
+    const refererInfo = getRefererInfo(pageDetailParams);
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+    const pageUrl = (refererInfo.frameLocation || '').replace(/\?.*$/, '');
     const pageEnc = encodeURIComponent(pageUrl);
-    const refUrl = document.referrer.replace(/\?.*$/, '');
+    const refUrl = (refererInfo.ref || '').replace(/\?.*$/, '');
     const refEnc = encodeURIComponent(refUrl);
     if (kwContents) {
       if (kwContents.length > 20) {

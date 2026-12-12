@@ -255,8 +255,8 @@ export const spec = {
     };
 
     // ADD REF URL IF FOUND
-    if (!inIframe() && document.referrer) {
-      site.ref = document.referrer;
+    if (!inIframe() && bidderRequest.refererInfo.ref) {
+      site.ref = bidderRequest.refererInfo.ref;
     }
 
     // ADD META KEYWORDS IF FOUND

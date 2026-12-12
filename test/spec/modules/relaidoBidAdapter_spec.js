@@ -8,6 +8,7 @@ import { getGlobal } from '../../../src/prebidGlobal.js';
 import * as mockGpt from '../integration/faker/googletag.js';
 import { getWindowTop } from '../../../src/utils.js';
 import { config } from '../../../src/config.js';
+import * as refererDetection from '../../../src/refererDetection.js';
 
 let ogUrlTags = [];
 function addOgUrl(doc, content) {
@@ -677,9 +678,14 @@ describe('RelaidoAdapter', function () {
         requestId: bidRequest.bidId,
         adId: '3b286a4db7031f',
         adUnitCode: bidRequest.adUnitCode,
-        ref: window.location.href,
       };
-      spec.onBidWon(bid);
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://page.example/won' });
+      try {
+        spec.onBidWon(bid);
+      } finally {
+        refStub.restore();
+      }
+      expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'relaido' });
       const parser = utils.parseUrl(triggerPixelStub.getCall(0).args[0]);
       const query = parser.search;
       expect(parser.hostname).to.equal('api.relaido.jp');
@@ -691,7 +697,18 @@ describe('RelaidoAdapter', function () {
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_id).to.equal('3b286a4db7031f');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.include(window.location.href);
+      expect(query.ref).to.equal('https://page.example/won');
+    });
+
+    it('Should not fall back to the browser location when refererInfo has no page', function () {
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null });
+      try {
+        spec.onBidWon({ bidder: bidRequest.bidder, params: [bidRequest.params] });
+      } finally {
+        refStub.restore();
+      }
+      const query = utils.parseUrl(triggerPixelStub.getCall(0).args[0]).search;
+      expect(query.ref).to.equal('');
     });
   });
 
@@ -705,7 +722,13 @@ describe('RelaidoAdapter', function () {
         params: [bidRequest.params],
         timeout: bidderRequest.timeout,
       }];
-      spec.onTimeout(data);
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://frame.example/timeout' });
+      try {
+        spec.onTimeout(data);
+      } finally {
+        refStub.restore();
+      }
+      expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'relaido' });
       const parser = utils.parseUrl(triggerPixelStub.getCall(0).args[0]);
       const query = parser.search;
       expect(parser.hostname).to.equal('api.relaido.jp');
@@ -715,7 +738,7 @@ describe('RelaidoAdapter', function () {
       expect(query.auction_id).to.equal('413ed000-8c7a-4ba1-a1fa-9732e006f8c3');
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.include(window.location.href);
+      expect(query.ref).to.equal('https://frame.example/timeout');
     });
   });
 
