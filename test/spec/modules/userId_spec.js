@@ -2699,6 +2699,34 @@ describe('User ID', function () {
         });
       });
 
+      it('bounds auctionDelay at user-blocking priority by default', async function () {
+        const scheduler = window.scheduler;
+        const postTask = sinon.stub().returns(new Promise(() => {}));
+        window.scheduler = { postTask };
+        try {
+          config.setConfig({
+            userSync: {
+              auctionDelay: 33,
+              userIds: [{
+                name: 'mockId', storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+
+          startAuctionHook(auctionSpy, { adUnits }, { getIds: () => new Promise(() => {}) });
+          await clearStack();
+
+          sinon.assert.calledWith(postTask, sinon.match.func, sinon.match({ priority: 'user-blocking', delay: 33 }));
+          sinon.assert.notCalled(auctionSpy);
+        } finally {
+          if (scheduler == null) {
+            delete window.scheduler;
+          } else {
+            window.scheduler = scheduler;
+          }
+        }
+      });
+
       it('delays auction if auctionDelay is set, continuing auction if ids are fetched before timing out', function () {
         config.setConfig({
           userSync: {
