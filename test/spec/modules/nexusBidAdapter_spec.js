@@ -17,6 +17,19 @@ describe('Nexus Bid Adapter', function () {
   const call = () => spec.buildRequests([publishedSlot()], auction())[0];
   const body = bid => ({ id: 'imp-1', cur: 'USD', seatbid: [{ bid: [bid] }] });
 
+  it('passes SupplyChain 1.1 with technical participants without changing their order', function () {
+    const nodes = [{ asi: 'supply.example', sid: '42', hp: 1 }, { asi: 'tech.example', sid: '12', hp: 0 }];
+    const build = schain => spec.buildRequests([publishedSlot()], { ...auction(), ortb2: { source: { schain } } });
+    for (const complete of [0, 1, 2]) {
+      const schain = { ver: '1.1', complete, nodes };
+      const [req] = build(schain);
+      expect(JSON.parse(req.data).schain).to.deep.equal(schain);
+    }
+    expect(build({ ver: '1.0', complete: 2, nodes })).to.deep.equal([]);
+    expect(build({ ver: '1.1', complete: 3, nodes })).to.deep.equal([]);
+    expect(build({ ver: '1.2', complete: 1, nodes })).to.deep.equal([]);
+  });
+
   it('accepts a configured HTTPS host and rejects unapproved destinations', function () {
     expect(call().url).to.equal(reviewEndpoint);
     for (const endpoint of [undefined, 'http://bid.example/prebid/bid', 'https://bid.example/prebid/bid',
@@ -142,7 +155,7 @@ describe('Nexus Bid Adapter', function () {
   });
 
   it('requires an eligible web auction and routes explicit tests to the test-only URL', function () {
-    for (const fields of [{ badv: ['buyer.example'] }, { bcat: ['IAB1'] }, { bapp: ['app.id'] },
+    for (const fields of [{ badv: ['buyer.example'] }, { bcat: ['IAB1'] }, { acat: ['IAB1'] }, { bapp: ['app.id'] },
       { wseat: ['22'] }, { bseat: ['23'] }, { wlang: ['bg'] }, { wlangb: ['bg-BG'] }, { cur: ['EUR'] }, { at: 2 },
       { source: { schain: {} } }, { source: { ext: { schain: {} } } }, { test: '1' }, { app: {} }, { dooh: {} }, { regs: { ext: { dsa: { dsarequired: 2 } } } },
       { regs: { ext: { dsa: { datatopub: 2 } } } }]) {

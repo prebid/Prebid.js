@@ -59,7 +59,8 @@ export function privacySignals(request, { coppa, gvlId }) {
 }
 
 function wireChain(chain) {
-  if (chain?.ver !== '1.0' || ![0, 1].includes(chain.complete) ||
+  const levels = chain?.ver === '1.1' ? [0, 1, 2] : [0, 1];
+  if (!['1.0', '1.1'].includes(chain?.ver) || !levels.includes(chain.complete) ||
       !Array.isArray(chain.nodes) || !chain.nodes.length || chain.nodes.length > MAX_CHAIN_NODES) return null;
   const nodes = [];
   for (const node of chain.nodes) {

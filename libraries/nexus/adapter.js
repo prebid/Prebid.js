@@ -14,7 +14,7 @@ const NO_BID_REASONS = new Set([
 
 function eligibleAuction(ortb = {}) {
   // The gateway currently reconstructs an open, USD, first-price web auction.
-  const restrictions = [ortb.badv, ortb.bcat, ortb.bapp, ortb.wseat, ortb.bseat, ortb.wlang, ortb.wlangb];
+  const restrictions = [ortb.badv, ortb.acat, ortb.bcat, ortb.bapp, ortb.wseat, ortb.bseat, ortb.wlang, ortb.wlangb];
   return !ortb.app && !ortb.dooh && !restrictions.some(list => list?.length) &&
     (ortb.at == null || ortb.at === 1) && (ortb.cur == null || (Array.isArray(ortb.cur) && ortb.cur.includes('USD'))) &&
     (ortb.test == null || ortb.test === 0 || ortb.test === 1);
