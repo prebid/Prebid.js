@@ -461,25 +461,25 @@ describe(`UID2 module`, function () {
         {
           name: 'email provided in config',
           identity: { email: 'test@example.com' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, ...this.identity }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, ...this.identity }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test . test@gmail.com' }, extraConfig))
         },
         {
           name: 'phone provided in config',
           identity: { phone: '+12345678910' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, ...this.identity }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, ...this.identity }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, phone: 'test123' }, extraConfig))
         },
         {
           name: 'email hash provided in config',
           identity: { email_hash: 'lz3+Rj7IV4X1+Vr1ujkG7tstkxwk5pgkqJ6mXbpOgTs=' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, emailHash: this.identity.email_hash }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, emailHash: this.identity.email_hash }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, emailHash: 'test@example.com' }, extraConfig))
         },
         {
           name: 'phone hash provided in config',
           identity: { phone_hash: 'kVJ+4ilhrqm3HZDDnCQy4niZknvCoM4MkoVzZrQSdJw=' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, phoneHash: this.identity.phone_hash }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, phoneHash: this.identity.phone_hash }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, phoneHash: '614332222111' }, extraConfig))
         },
       ];
@@ -497,7 +497,7 @@ describe(`UID2 module`, function () {
 
           describe('When valid identity is provided, and the auction is set to run immediately', function() {
             it('it should ignores token provided in config, and the auction should have no uid2', async function() {
-              scenario.setConfig({ uid2Token: apiHelpers.makeTokenResponse(initialToken), auctionDelay: 0, syncDelay: 1 });
+              scenario.setConfig({ auctionDelay: 0, syncDelay: 1 }, { uid2Token: apiHelpers.makeTokenResponse(initialToken) });
               const bid = await runAuction();
               expectNoIdentity(bid);
               expectGlobalToHaveNoUid2();
@@ -506,7 +506,7 @@ describe(`UID2 module`, function () {
 
             it('it should ignores token provided in server-set cookie', async function() {
               cookieHelpers.setPublisherCookie(publisherCookieName, initialToken);
-              scenario.setConfig({ ...newServerCookieConfigParams, auctionDelay: 0, syncDelay: 1 });
+              scenario.setConfig({ auctionDelay: 0, syncDelay: 1 }, newServerCookieConfigParams);
               const bid = await runAuction();
               expectNoIdentity(bid);
               expectGlobalToHaveNoUid2();
@@ -544,12 +544,13 @@ describe(`UID2 module`, function () {
         const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com' }, 'test-client', () => {}, () => {});
         configureUid2Response(refreshApiUrl, 200, responseBody);
         const response = respondWhenRequested(refreshApiUrl);
-        const promise = client.callRefreshApi(apiHelpers.makeTokenResponse(initialToken, true, true));
-        await response;
-        await promise.then(
+        // The rejection handler is attached before waiting, so the promise is never rejected without one.
+        const assertion = client.callRefreshApi(apiHelpers.makeTokenResponse(initialToken, true, true)).then(
           () => { throw new Error('refresh promise should reject'); },
           (error) => expect(error).to.equal('UID2 shared library - Call to UID2 API failed')
         );
+        await response;
+        await assertion;
       };
 
       it('should reject the refresh promise when Web Crypto key import fails', async function() {
@@ -569,7 +570,7 @@ describe(`UID2 module`, function () {
         testSandbox.stub(utils, 'logError');
         const response = JSON.stringify({ status: 'invalid_http_origin', message: 'origin is not allowed' });
         configureUid2CstgResponse(403, response);
-        config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com', auctionDelay: 100 }));
+        config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }, { auctionDelay: 100 }));
         const responseHandled = respondWhenRequested(cstgApiUrl);
         const bid = await runAuction();
         await responseHandled;
@@ -664,12 +665,8 @@ describe(`UID2 module`, function () {
     describe('When invalid CSTG configuration is provided', function () {
       const invalidConfigs = [
         {
-          name: 'CSTG option is not a object',
-          cstgOptions: ''
-        },
-        {
-          name: 'CSTG option is null',
-          cstgOptions: ''
+          name: 'serverPublicKey and subscriptionId are not set',
+          cstgOptions: {}
         },
         {
           name: 'serverPublicKey is not a string',
@@ -902,6 +899,14 @@ describe(`UID2 module`, function () {
         const result = getId({ cstg: { ...cstgConfigParams, email: 'not an email' } });
         expect(result).to.eql({ id: null });
         expect(getStored()).to.eql(otherUser);
+      });
+
+      [['null', null], ['not an object', '']].forEach(([name, cstg]) => {
+        it(`does not use CSTG when the CSTG options are ${name}`, function () {
+          const result = getId({ cstg, paramToken: makeToken('supplied-token') });
+          sinon.assert.calledWithMatch(logWarn, /CSTG is not being used/);
+          expect(result.id.latestToken.advertising_token).to.equal('supplied-token');
+        });
       });
 
       it('uses a stored CSTG token when no identity is supplied', function () {
