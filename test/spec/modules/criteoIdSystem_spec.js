@@ -156,6 +156,21 @@ describe('CriteoId module', function () {
     }
   });
 
+  it('should send no domain when refererInfo.frameLocation is null', function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
+      ...getRefererInfo(params),
+      frameLocation: null
+    }));
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      expect(parseUrlStub.calledWith(null)).to.be.false;
+      expect(new URL(server.requests[0].url).searchParams.has('domain')).to.be.false;
+    } finally {
+      refererStub.restore();
+    }
+  });
+
   it('should read only the origin of the frame location when transmitPageDetail is denied', function () {
     config.setConfig({ pageDetail: { reduce: true } });
     try {

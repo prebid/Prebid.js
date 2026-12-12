@@ -195,7 +195,8 @@ function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode));
   const topUrl = extractProtocolHost(refererInfo.page);
   // TODO: should domain really be extracted from the current frame?
-  const domain = extractProtocolHost(refererInfo.frameLocation, true);
+  // empty when the frame has no URL to read a hostname from (e.g. a redacted about:blank or srcdoc frame)
+  const domain = refererInfo.frameLocation ? extractProtocolHost(refererInfo.frameLocation, true) : '';
   const isPublishertagPresent = typeof criteo_pubtag !== 'undefined'; // eslint-disable-line camelcase
 
   const url = buildCriteoUsersyncUrl(
