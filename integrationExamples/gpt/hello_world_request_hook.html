@@ -15,7 +15,7 @@
     <script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js"></script>
     <script>
         const PREBID_TIMEOUT = 1000;
-        const REQUEST_HOOK_TIMEOUT = 1500;
+        const TIMEOUT_BUFFER_MS = 100;
 
         const adUnits = [{
             code: 'div-gpt-ad-1460505748561-0',
@@ -47,22 +47,24 @@
             googletag.defineSlot('/19968336/header-bid-tag-0', [[300, 250], [300, 600]], 'div-gpt-ad-1460505748561-0')
                 .addService(googletag.pubads());
 
-            // Enable single-request mode with a failsafe hook timeout slightly above PREBID_TIMEOUT.
+            // Enable single-request mode; requestHookTimeoutMs defaults to 'auto'.
             googletag.setConfig({
-                singleRequest: true,
-                requestHookTimeoutMs: REQUEST_HOOK_TIMEOUT
+                singleRequest: true
             });
 
             // Run a Prebid auction and apply targeting before every outgoing GPT ad request
             // (initial display, lazy load, or refresh).
-            googletag.pubads().registerRequestHook(async ({ slots }) => {
+            googletag.pubads().registerRequestHook(async ({ slots, timeoutMs }) => {
                 await new Promise(resolve => pbjs.que.push(resolve));
                 // Map requested GPT slots to Prebid adUnit.code values (div IDs here; use
                 // slot.getAdUnitPath() or a custom matcher if keyed by GPT ad unit path).
                 const adUnitCodes = slots.map(slot => slot.getSlotElementId());
+                const timeout = typeof timeoutMs === 'number'
+                    ? Math.max(1, Math.min(PREBID_TIMEOUT, timeoutMs - TIMEOUT_BUFFER_MS))
+                    : PREBID_TIMEOUT;
                 await pbjs.requestBids({
                     adUnitCodes,
-                    timeout: PREBID_TIMEOUT
+                    timeout
                 });
                 pbjs.setTargetingForGPTAsync(adUnitCodes);
             }, 'prebid-docs-request-hook');

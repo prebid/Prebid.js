@@ -249,6 +249,68 @@ describe('jixie Adapter', function () {
       expect(payload).to.have.property('bids').that.deep.equals(refBids_);
     });// it
 
+    it('should fall back to the topmost location from bidderRequest.refererInfo for pageurl', function () {
+      const request = spec.buildRequests(bidRequests_, {
+        ...bidderRequest_,
+        refererInfo: {
+          page: null,
+          domain: null,
+          topmostLocation: 'https://video-publisher.example/watch/123',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        }
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload).to.have.property('pageurl', 'https://video-publisher.example/watch/123');
+      expect(payload).to.have.property('domain', 'video-publisher.example');
+    });
+
+    it('should send pageurl and domain from bidderRequest.refererInfo', function () {
+      const request = spec.buildRequests(bidRequests_, {
+        ...bidderRequest_,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          domain: 'video-publisher.example'
+        }
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload).to.have.property('pageurl', 'https://video-publisher.example/watch/123?ep=4');
+      expect(payload).to.have.property('domain', 'video-publisher.example');
+    });
+
+    describe('page keywords', function () {
+      let meta;
+      beforeEach(function () {
+        meta = document.createElement('meta');
+        meta.name = 'keywords';
+        meta.content = 'episode-4,secret-topic';
+        document.head.appendChild(meta);
+      });
+      afterEach(function () {
+        meta.remove();
+      });
+
+      it('should send the page keywords as mkeywords', function () {
+        const request = spec.buildRequests(bidRequests_, {
+          ...bidderRequest_,
+          refererInfo: { page: 'https://video-publisher.example/watch/123', domain: 'video-publisher.example' }
+        });
+        expect(JSON.parse(request.data)).to.have.property('mkeywords', 'episode-4,secret-topic');
+      });
+
+      it('should send empty mkeywords when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const request = spec.buildRequests(bidRequests_, {
+            ...bidderRequest_,
+            refererInfo: { page: 'https://video-publisher.example/watch/123', domain: 'video-publisher.example' }
+          });
+          expect(JSON.parse(request.data)).to.have.property('mkeywords', '');
+        } finally {
+          config.resetConfig();
+        }
+      });
+    });
+
     it('should attach valid params to the adserver endpoint (2)', function () {
       // similar to above test case but here we force some clientid sessionid values
       // and domain, pageurl

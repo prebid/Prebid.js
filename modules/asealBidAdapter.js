@@ -3,6 +3,9 @@ import { BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
 import { generateUUID, getWindowTop, getWindowSelf } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const BIDDER_CODE = 'aseal';
 export const SUPPORTED_AD_TYPES = [BANNER];
@@ -69,7 +72,7 @@ export const spec = {
           dr: w.document.referrer,
           drs: windowSelf.document.referrer,
           drt: (canAccessTopWindow() && windowTop.document.referrer) || '',
-          dt: w.document.title,
+          dt: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), w),
           dl: w.location.href,
         },
       },

@@ -1,5 +1,6 @@
 import { deepAccess, getBidIdParameter, isFn, logError, isArray, parseSizesInput, isPlainObject } from '../../src/utils.js';
 import { getAdUnitSizes } from '../sizeUtils/sizeUtils.js';
+import { getFrameLocationPart } from '../urlUtils/urlUtils.js';
 
 export function getBidFloor(bid, currency = 'USD') {
   if (!isFn(bid.getFloor)) {
@@ -55,7 +56,7 @@ export function buildRequests(validBidRequests, bidderRequest, endpoint) {
       page: refererInfo.page,
       location: refererInfo.location,
       domain: refererInfo.domain,
-      whost: window.location.host,
+      whost: getFrameLocationPart(refererInfo, 'host'),
       ref: refererInfo.ref,
       isAmp: refererInfo.isAmp
     };

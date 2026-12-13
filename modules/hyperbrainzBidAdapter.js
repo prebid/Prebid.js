@@ -17,8 +17,8 @@ import {
 } from "../src/utils.js";
 import { registerBidder } from "../src/adapters/bidderFactory.js";
 import { BANNER, VIDEO, NATIVE } from "../src/mediaTypes.js";
-import { config } from "../src/config.js";
 import { getStorageManager } from "../src/storageManager.js";
+import { parseDomain } from "../src/refererDetection.js";
 
 /**
  * @typedef {import('../src/adapterManager.js').BidRequest} BidRequest
@@ -116,7 +116,6 @@ function buildRequests(validBidRequests, bidderRequest) {
 function buildOpenRtbRequest(bids, bidderRequest) {
   const timeout =
     bidderRequest?.timeout ||
-    config.getConfig("bidderTimeout") ||
     DEFAULT_TIMEOUT;
 
   const ortb = {
@@ -357,9 +356,9 @@ function buildSite(bidderRequest) {
   const firstBid = bidderRequest.bids && bidderRequest.bids[0];
 
   return {
-    page: bidderRequest.refererInfo?.page || window.location.href,
-    domain: bidderRequest.refererInfo?.domain || window.location.hostname,
-    ref: bidderRequest.refererInfo?.ref || document.referrer,
+    page: bidderRequest.refererInfo?.page || bidderRequest.refererInfo?.topmostLocation || '',
+    domain: bidderRequest.refererInfo?.domain || parseDomain(bidderRequest.refererInfo?.topmostLocation) || '',
+    ref: bidderRequest.refererInfo?.ref || '',
     publisher: {
       id: firstBid?.params?.publisherId || undefined,
     },
@@ -499,7 +498,7 @@ function buildRegs(bidderRequest) {
   const regs = {};
 
   // COPPA
-  if (config.getConfig("coppa") === true) {
+  if (bidderRequest?.ortb2?.regs?.coppa === 1) {
     regs.coppa = 1;
   }
 
