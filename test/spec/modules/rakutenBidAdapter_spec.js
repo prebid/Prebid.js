@@ -88,6 +88,28 @@ describe('rakutenBidAdapter', function() {
       const request = spec.buildRequests(bidRequests, bidderRequest)[0];
       expect(request.url).to.equal('//test.rakuten.com');
     });
+
+    it('takes tp from refererInfo.stack[0]', () => {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { stack: ['https://publisher.example/article.html'], topmostLocation: 'https://topmost.example/' }
+      })[0];
+      expect(request.data.tp).to.equal('https://publisher.example/article.html');
+    });
+
+    it('falls back to refererInfo.frameLocation for tp, not the browser', () => {
+      let request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { stack: [null], topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
+      })[0];
+      expect(request.data.tp).to.equal('https://frame.example/ad.html');
+
+      request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { stack: [], topmostLocation: null, frameLocation: null }
+      })[0];
+      expect(request.data.tp).to.equal(null);
+    });
   });
 
   describe('interpretResponse', () => {

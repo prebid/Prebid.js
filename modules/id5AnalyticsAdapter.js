@@ -5,6 +5,10 @@ import { ajax } from '../src/ajax.js';
 import { compressDataWithGZip, isGzipCompressionSupported, logError, logInfo } from '../src/utils.js';
 import * as events from '../src/events.js';
 
+/**
+ * @typedef {import('./id5AnalyticsAdapter.d.ts').Id5AnalyticsAdapterOptions} Id5AnalyticsAdapterOptions
+ */
+
 const {
   AUCTION_END,
   TCF2_ENFORCEMENT,
@@ -20,7 +24,7 @@ const STANDARD_EVENTS_TO_TRACK = [
   BID_WON,
 ];
 
-const CONFIG_URL_PREFIX = 'https://api.id5-sync.com/analytics';
+const CONFIG_URL_PREFIX = 'https://analytics.id5-tech.io/v1/config';
 const TZ = new Date().getTimezoneOffset();
 const PBJS_VERSION = 'v' + '$prebid.version$';
 const ID5_REDACTED = '__ID5_REDACTED__';
@@ -100,6 +104,9 @@ const id5Analytics = Object.assign(buildAdapter({ analyticsType: 'endpoint' }), 
   random: () => Math.random(),
 });
 
+/**
+ * @param {{options?: Id5AnalyticsAdapterOptions}} config
+ */
 const ENABLE_FUNCTION = (config) => {
   const _this = id5Analytics;
   _this.options = (config && config.options) || {};
@@ -110,7 +117,9 @@ const ENABLE_FUNCTION = (config) => {
     return;
   }
 
-  ajax(`${CONFIG_URL_PREFIX}/${partnerId}/pbjs`, (result) => {
+  const configUrl = _this.options.configUrl || `${CONFIG_URL_PREFIX}/pbjs/${partnerId}`;
+
+  ajax(configUrl, (result) => {
     logInfo('id5Analytics: Received from configuration endpoint', result);
 
     const configFromServer = JSON.parse(result);

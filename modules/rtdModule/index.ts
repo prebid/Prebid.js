@@ -3,14 +3,14 @@ import { getHook, module } from '../../src/hook.js';
 import { logError, logInfo, logWarn, mergeDeep } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { EVENTS, JSON_MAPPING } from '../../src/constants.js';
-import adapterManager, { gdprDataHandler, gppDataHandler, uspDataHandler } from '../../src/adapterManager.js';
+import adapterManager, { gcmDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../../src/adapterManager.js';
 import { timedAuctionHook } from '../../src/utils/perfMetrics.js';
 import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../src/activities/modules.js';
 import { guardOrtb2Fragments } from '../../libraries/objectGuard/ortbGuard.js';
 import { activityParamsBuilder } from '../../src/activities/params.js';
 import type { StartAuctionOptions } from "../../src/prebid.ts";
-import type { ProviderConfig, RTDProvider, RTDProviderConfig } from "./spec.ts";
+import type { ProviderConfig, RTDProviderConfig } from "./spec.ts";
 
 // export so that consumers can `import {type RTDProviderConfig} from 'prebid.js/modules/rtdModule'`
 export { type RTDProviderConfig } from './spec.ts';
@@ -100,8 +100,11 @@ const setEventsListeners = (function () {
   };
 })();
 
-type RealTimeDataConfig = {
-  dataProviders: (RTDProviderConfig<keyof ProviderConfig> | RTDProviderConfig<RTDProvider>)[];
+type RealTimeDataConfig<P extends string = string> = {
+  dataProviders: (
+    { [K in keyof ProviderConfig]: RTDProviderConfig<K> }[keyof ProviderConfig]
+    | { [K in P]: RTDProviderConfig<K> }[P]
+  )[];
   /**
    * Maximum amount of time (in milliseconds) to delay auctions while waiting for RTD providers.
    */
@@ -109,8 +112,8 @@ type RealTimeDataConfig = {
 };
 
 declare module '../../src/config' {
-  interface Config {
-    [MODULE_NAME]?: RealTimeDataConfig;
+  interface Config<P extends string = string> {
+    [MODULE_NAME]?: RealTimeDataConfig<P>;
   }
 }
 
@@ -138,7 +141,8 @@ function getConsentData() {
     gdpr: gdprDataHandler.getConsentData(),
     usp: uspDataHandler.getConsentData(),
     gpp: gppDataHandler.getConsentData(),
-    coppa: !!(config.getConfig('coppa'))
+    coppa: !!(config.getConfig('coppa')),
+    gcm: gcmDataHandler.getConsentData()
   };
 }
 
@@ -251,7 +255,7 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
       }
     });
     try {
-      sm.getBidRequestData(request, onGetBidRequestDataCallback.bind(sm), sm.config, _userConsent, timeout);
+      sm.getBidRequestData(request, onGetBidRequestDataCallback.bind(sm), sm.config, _userConsent, timeout, () => !isDone);
     } catch (e) {
       // Without this, one throwing provider would take the whole loop down with it and every
       // provider behind it would lose its chance to enrich the auction. A provider that threw

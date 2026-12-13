@@ -20,9 +20,9 @@ describe('config API', function () {
 
   beforeEach(function () {
     config = newConfig();
-    getConfig = config.getAnyConfig;
+    getConfig = config.getConfig;
     setConfig = config.setConfig;
-    readConfig = config.readAnyConfig;
+    readConfig = config.readConfig;
     mergeConfig = config.mergeConfig;
     getBidderConfig = config.getBidderConfig;
     setBidderConfig = config.setBidderConfig;
@@ -302,6 +302,27 @@ describe('config API', function () {
     expect(config.getCurrentBidder()).to.be.null;
   });
 
+  it('reads nested settings merged with the current bidder config', () => {
+    config.setConfig({ custom: { shared: 'global', overridden: 'global' } });
+    config.setBidderConfig({ bidders: ['mockBidder'], config: { custom: { overridden: 'bidder' }, bidderOnly: 'bidder' } });
+    config.runWithBidder('mockBidder', () => {
+      expect(config.getConfig('custom.shared')).to.eql('global');
+      expect(config.getConfig('custom.overridden')).to.eql('bidder');
+      expect(config.getConfig('bidderOnly')).to.eql('bidder');
+    });
+    expect(config.getConfig('custom.overridden')).to.eql('global');
+    expect(config.getConfig('bidderOnly')).to.be.undefined;
+  });
+
+  it('returns undefined for a nested path under a missing setting', () => {
+    expect(config.getConfig('missing.nested.setting')).to.be.undefined;
+  });
+
+  it('accepts an array path', () => {
+    config.setConfig({ custom: { nested: 'value' } });
+    expect(config.getConfig(['custom', 'nested'])).to.eql('value');
+  });
+
   it('sets deviceAccess', function () {
     // When the deviceAccess flag config option is not set, cookies may be read and set
     expect(getConfig('deviceAccess')).to.be.equal(true);
@@ -382,6 +403,25 @@ describe('config API', function () {
     });
     expect(logWarnSpy.calledOnce).to.equal(true);
     const warning = 'Auction Options viewabilityMeasurement must be one of: observer, boundingBox';
+    assert.ok(logWarnSpy.calledWith(warning), 'expected warning was logged');
+  });
+
+  it('sets auctionOptions replaceExpiredBid', function () {
+    const auctionOptionsConfig = {
+      replaceExpiredBid: () => null
+    };
+    setConfig({ auctionOptions: auctionOptionsConfig });
+    expect(getConfig('auctionOptions')).to.eql(auctionOptionsConfig);
+  });
+
+  it('should log warning for invalid auctionOptions replaceExpiredBid', function () {
+    setConfig({
+      auctionOptions: {
+        replaceExpiredBid: true,
+      }
+    });
+    expect(logWarnSpy.calledOnce).to.equal(true);
+    const warning = 'Auction Options replaceExpiredBid must be a function';
     assert.ok(logWarnSpy.calledWith(warning), 'expected warning was logged');
   });
 

@@ -333,6 +333,27 @@ describe('sirdataRtdProvider', function () {
     });
   });
 
+  describe('actualUrl', function () {
+    function requestUrl(actualUrl) {
+      sirdataSubmodule.init({ params: { partnerId: 1, key: 1, actualUrl } });
+      const before = server.requests.length;
+      getSegmentsAndCategories({ adUnits: [], ortb2Fragments: { global: {} } }, () => {}, {}, {});
+      return server.requests[before].url;
+    }
+
+    it('sends no page URL when actualUrl is an empty string', function () {
+      expect(requestUrl('')).to.not.include('&url=');
+    });
+
+    it('sends the configured actualUrl', function () {
+      expect(requestUrl('https://www.sirdata.com/page')).to.include('&url=' + encodeURIComponent('https://www.sirdata.com/page'));
+    });
+
+    it('falls back to the page URL when actualUrl is not set', function () {
+      expect(requestUrl(undefined)).to.include('&url=');
+    });
+  });
+
   describe('Set ortb2 for bidder', function () {
     it('set ortb2 for a givent bidder', function () {
       const reqBidsConfigObj = {

@@ -2,11 +2,12 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
   createTrackPixelHtml,
-  deepAccess,
   deepSetValue, getBidIdParameter,
-  getWindowTop,
   isEmpty,
   logError
 } from '../src/utils.js';
@@ -48,7 +49,7 @@ export const spec = {
   buildRequests: function (validBidRequests, bidderRequest) {
     const bidRequests = [];
 
-    const urlInfo = getUrlInfo(bidderRequest.refererInfo);
+    const urlInfo = getUrlInfo(bidderRequest);
     const cur = getCurrencyType(bidderRequest);
 
     for (let i = 0; i < validBidRequests.length; i++) {
@@ -57,9 +58,6 @@ export const spec = {
       const request = validBidRequests[i];
       const tid = request.ortb2Imp?.ext?.tid;
       const bid = request.bidId;
-      const imuid = deepAccess(request, 'userId.imuid');
-      const sharedId = deepAccess(request, 'userId.pubcid');
-      const idlEnv = deepAccess(request, 'userId.idl_env');
       const ver = '$prebid.version$';
       const sid = getBidIdParameter('sid', request.params);
 
@@ -67,9 +65,6 @@ export const spec = {
       queryString = tryAppendQueryString(queryString, 'bid', bid);
       queryString = tryAppendQueryString(queryString, 'ver', ver);
       queryString = tryAppendQueryString(queryString, 'sid', sid);
-      queryString = tryAppendQueryString(queryString, 'im_uid', imuid);
-      queryString = tryAppendQueryString(queryString, 'shared_id', sharedId);
-      queryString = tryAppendQueryString(queryString, 'idl_env', idlEnv);
       queryString = tryAppendQueryString(queryString, 'url', urlInfo.url);
       queryString = tryAppendQueryString(queryString, 'meta_url', urlInfo.canonicalLink);
       queryString = tryAppendQueryString(queryString, 'ref', urlInfo.ref);
@@ -158,17 +153,9 @@ function getCurrencyType(bidderRequest) {
   return getCurrencyFromBidderRequest(bidderRequest) || 'JPY';
 }
 
-function getUrlInfo(refererInfo) {
-  let canonicalLink = refererInfo.canonicalUrl;
-
-  if (!canonicalLink) {
-    const metaElements = getMetaElements();
-    for (let i = 0; i < metaElements.length && !canonicalLink; i++) {
-      if (metaElements[i].getAttribute('property') === 'og:url') {
-        canonicalLink = metaElements[i].content;
-      }
-    }
-  }
+function getUrlInfo(bidderRequest) {
+  const refererInfo = bidderRequest.refererInfo;
+  const canonicalLink = refererInfo.canonicalUrl || getOgUrl(bidderRequest);
 
   return {
     canonicalLink: canonicalLink,
@@ -178,12 +165,10 @@ function getUrlInfo(refererInfo) {
   };
 }
 
-function getMetaElements() {
-  try {
-    return getWindowTop.document.getElementsByTagName('meta');
-  } catch (e) {
-    return document.getElementsByTagName('meta');
-  }
+function getOgUrl(bidderRequest) {
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || BIDDER_CODE));
+  // the first non-empty og:url anywhere in the document, not getMeta's first <head> match
+  return Array.from(doc?.querySelectorAll('meta[property="og:url"]') ?? [], (meta) => meta.content).find(Boolean) || '';
 }
 
 registerBidder(spec);

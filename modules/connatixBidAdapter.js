@@ -6,7 +6,6 @@ import {
 import { getViewability, isViewabilityMeasurable } from '../libraries/percentInView/percentInView.js';
 
 import { ajax } from '../src/ajax.js';
-import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 import {
   deepSetValue,
@@ -16,7 +15,7 @@ import {
   isFn,
   isNumber,
   isStr,
-  logError
+  logError,
 } from '../src/utils.js';
 
 import {
@@ -122,7 +121,7 @@ function getDomElement(elementId) {
     return viewabilityContainer;
   }
 
-  const topDocument = window.top.document;
+  const topDocument = getWindowTop().document;
   if (document !== topDocument) {
     return getElementFromDoc(topDocument);
   }
@@ -447,7 +446,7 @@ export const spec = {
       return;
     }
     const requestTimeout = connatixBidRequestTimeout.timeout;
-    const timeout = isNumber(requestTimeout) ? requestTimeout : config.getConfig('bidderTimeout');
+    const timeout = isNumber(requestTimeout) ? requestTimeout : undefined;
     spec.triggerEvent({ type: 'Timeout', timeout, context });
   },
 
