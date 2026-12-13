@@ -67,7 +67,7 @@ function impFor(bid) {
   imp.ext.railu = { ...(imp.ext.railu || {}), formats: order }; // the publisher's order (Railu answers in the first it can fill)
   if (str(p.source, 128)) imp.ext.source = str(p.source, 128);
   if (str(p.tid, 32)) imp.ext.tid = str(p.tid, 32); // the seller's public tag ID: requests count as the seller's on its own domains
-  // Epic 92: where on the page the slot is (topscroll, midscroll, interscroller, skin, outstream, instream, infeed, display):
+  // where on the page the slot is (topscroll, midscroll, interscroller, skin, outstream, instream, infeed, display):
   // priced by the seller's offer for it, filled by deals for it. Prebid's own ortb2Imp.ext.data.placement works too.
   if (typeof p.placement === 'string' && /^[a-z_]{3,20}$/i.test(p.placement)) imp.ext.railu.placement = p.placement.toLowerCase();
   if (Array.isArray(p.segments)) imp.ext.segments = p.segments.map((s) => str(s, 64)).filter(Boolean);
