@@ -11,13 +11,15 @@ const adUnits = [
   { code: 'video-1', mediaTypes: { video: { playerSize: [[640, 360]] } }, bids: [{ bidder: 'railu' }] },
 ];
 
+const bidderRequests = [{ bidderCode: 'railu', refererInfo: { page: 'https://www.news.example.com/story', domain: 'www.news.example.com' } }];
+
 function runAuction() {
-  events.emit(EVENTS.AUCTION_INIT, { auctionId: AUCTION, adUnits });
+  events.emit(EVENTS.AUCTION_INIT, { auctionId: AUCTION, adUnits, bidderRequests });
   events.emit(EVENTS.BID_RESPONSE, { auctionId: AUCTION, adUnitCode: 'banner-1', bidderCode: 'railu', cpm: 2.5 });
   events.emit(EVENTS.BID_RESPONSE, { auctionId: AUCTION, adUnitCode: 'banner-1', bidderCode: 'other', cpm: 1.2 });
   events.emit(EVENTS.NO_BID, { auctionId: AUCTION, adUnitCode: 'video-1', bidder: 'railu' });
   events.emit(EVENTS.BID_WON, { auctionId: AUCTION, adUnitCode: 'banner-1', bidderCode: 'railu', cpm: 2.5, dealId: 'deal-1' });
-  events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION });
+  events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION, bidderRequests });
 }
 
 describe('railuAnalyticsAdapter', function () {
@@ -55,12 +57,21 @@ describe('railuAnalyticsAdapter', function () {
     const [url, blob] = beacon.firstCall.args;
     expect(url).to.equal('https://api.railu.ai/v1/observe?tid=t_k3m9p2x7q4w8z6');
     const body = JSON.parse(await blob.text());
-    expect(body).to.include({ v: 1, tid: 't_k3m9p2x7q4w8z6', sample: 1 });
+    expect(body).to.include({ v: 1, tid: 't_k3m9p2x7q4w8z6', sample: 1, domain: 'news.example.com' });
     expect(body.slots).to.have.lengthOf(2);
     expect(body.slots[0]).to.deep.include({ code: 'banner-1', format: 'banner', sizes: ['300x250'], asked: 2, bids: 2, top_cpm: 2.5 });
     expect(body.slots[0].winner).to.deep.equal({ bidder: 'railu', cpm: 2.5, deal: 'deal-1' });
     expect(body.slots[1]).to.deep.include({ code: 'video-1', format: 'video', asked: 1, bids: 0, winner: null });
     expect(Object.keys(body).sort()).to.deep.equal(['domain', 'sample', 'slots', 'tid', 'v']);
+  });
+
+  it('takes the page domain from the request, not window.location', async function () {
+    railuAnalytics.enableAnalytics({ provider: 'railu', options: { tid: 't_x' } });
+    runAuction();
+    clock.tick(4000);
+    const body = JSON.parse(await beacon.firstCall.args[1].text());
+    expect(body.domain).to.equal('news.example.com');
+    expect(body.domain).to.not.equal(window.location.hostname);
   });
 
   it('reports nothing at sample 0', function () {

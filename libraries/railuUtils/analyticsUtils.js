@@ -24,18 +24,20 @@ export function makeCollector() {
   const get = (id, create = true) => {
     let a = auctions.get(id);
     if (!a && create && !done.has(id)) {
-      a = { id, slots: new Map(), ended: false, t: 0 }; auctions.set(id, a);
+      a = { id, slots: new Map(), ended: false, t: 0, domain: '' }; auctions.set(id, a);
       while (auctions.size > MAX_AUCTIONS) auctions.delete(auctions.keys().next().value);
     }
     return a || null;
   };
+  // the page as the auction's bid requests saw it: refererInfo honours the publisher's pageUrl and page-detail settings
+  const domainOf = (args) => { const br = Array.isArray(args.bidderRequests) ? args.bidderRequests.find((r) => r && r.refererInfo && r.refererInfo.domain) : null; return br ? String(br.refererInfo.domain) : ''; };
   const slot = (a, code) => { let s = a.slots.get(code); if (!s) { s = { code: String(code).slice(0, 80), format: 'banner', formats: [], sizes: [], asked: new Set(), bids: [], nobid: 0, winner: null, rendered: null, empty: null }; a.slots.set(code, s); } return s; };
   return {
     // Prebid event names as in src/constants.js EVENTS
     on(type, args, now = Date.now()) {
       if (!args) return;
       if (type === 'auctionInit') {
-        const a = get(args.auctionId); if (!a) return; a.t = now;
+        const a = get(args.auctionId); if (!a) return; a.t = now; a.domain = a.domain || domainOf(args);
         for (const u of args.adUnits || []) { const s = slot(a, u.code); s.format = fmtOf(u.mediaTypes); s.formats = declaredOf(u.mediaTypes); s.sizes = sizesOf(u.mediaTypes); for (const b of u.bids || []) if (b && b.bidder) s.asked.add(String(b.bidder)); }
       } else if (type === 'noBid') {
         const a = get(args.auctionId, false); if (a) slot(a, args.adUnitCode).nobid += 1;
@@ -44,7 +46,7 @@ export function makeCollector() {
         const s = slot(a, args.adUnitCode);
         s.bids.push({ bidder: String(args.bidderCode || args.bidder || ''), cpm: cpm(args.cpm), deal: args.dealId ? String(args.dealId).slice(0, 64) : null, format: bidFmt(args) });
       } else if (type === 'auctionEnd') {
-        const a = get(args.auctionId, false); if (a) { a.ended = true; a.endT = now; }
+        const a = get(args.auctionId, false); if (a) { a.ended = true; a.endT = now; a.domain = a.domain || domainOf(args); }
       } else if (type === 'bidWon') {
         const a = get(args.auctionId, false); if (!a) return;
         const s = slot(a, args.adUnitCode);

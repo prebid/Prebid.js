@@ -15,12 +15,16 @@ import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import { runBackgroundTask } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { makeCollector, observation } from '../libraries/railuUtils/analyticsUtils.js';
 
 /**
  * @typedef {import('./railuAnalyticsAdapter.d.ts').RailuAnalyticsOptions} RailuAnalyticsOptions
  */
 
+const ANALYTICS_CODE = 'railu';
 const DEFAULT_ENDPOINT = 'https://api.railu.ai/v1/observe';
 const SEND_AFTER_MS = 3000; // time after auctionEnd for bidWon and the render to arrive
 
@@ -33,12 +37,18 @@ let gptListener = null;
 // A sample rate is kept as the publisher set it: 0 reports nothing; only an absent or invalid value defaults to 1.
 export function sampleRate(v) { const n = Number(v); return v === undefined || v === null || v === '' || !Number.isFinite(n) ? 1 : Math.max(0, Math.min(1, n)); }
 
-function pageDomain() { try { return window.location.hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+// The page's domain as the auction's bid requests carry it (so the publisher's pageUrl and page-detail settings apply);
+// the shared referer detection, under this module's activity params, when the auction has none.
+function pageDomain(a) {
+  let d = a.domain;
+  if (!d) { try { d = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE)).domain; } catch (e) { d = ''; } }
+  return String(d || '').replace(/^www\./, '');
+}
 
 function send(auctionId) {
   const a = collector.auction(auctionId); collector.drop(auctionId);
   if (!a || !active || !sampled || !opts.tid) return;
-  const body = JSON.stringify(observation(a, { tid: opts.tid, domain: pageDomain(), sample: opts.sample }));
+  const body = JSON.stringify(observation(a, { tid: opts.tid, domain: pageDomain(a), sample: opts.sample }));
   const url = opts.endpoint + '?tid=' + encodeURIComponent(opts.tid);
   runBackgroundTask(() => {
     if (!active) return;
@@ -85,5 +95,5 @@ railuAnalytics.disableAnalytics = function () {
   railuAnalytics.originDisableAnalytics.apply(this, arguments);
 };
 
-adapterManager.registerAnalyticsAdapter({ adapter: railuAnalytics, code: 'railu' });
+adapterManager.registerAnalyticsAdapter({ adapter: railuAnalytics, code: ANALYTICS_CODE });
 export default railuAnalytics;
