@@ -499,6 +499,7 @@ function getNoFloorSignalBidersArray(floorData) {
 
 /**
  * @summary For each media type the ad unit declares, the rule matched by a `getFloor({mediaType, size: '*'})` query.
+ * Computed from the ad unit as passed to requestBids, before sizeConfig filtering and other ad unit preprocessing.
  */
 function getMatchedRulesForAdUnit(adUnit, floorData): MatchedFloorRules | undefined {
   if (floorData.skipped || !floorData.data?.values) return;
