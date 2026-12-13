@@ -111,8 +111,7 @@ describe('ssp_genieeBidAdapter', function () {
       });
 
       it('should return true if currency is valid, ignoring adServerCurrency', function() {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-        const bid = { ...BANNER_BID, params: { ...BANNER_BID.params, currency: 'USD' } };
+        const bid = { ...BANNER_BID, params: { ...BANNER_BID.params, currency: 'USD' }, ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } };
         expect(spec.isBidRequestValid(bid)).to.be.true;
       });
     });
@@ -123,18 +122,15 @@ describe('ssp_genieeBidAdapter', function () {
       });
 
       it('should return true if adServerCurrency is JPY', function() {
-        config.setConfig({ currency: { adServerCurrency: 'JPY' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.true;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'JPY' } } } })).to.be.true;
       });
 
       it('should return true if adServerCurrency is USD', function() {
-        config.setConfig({ currency: { adServerCurrency: 'USD' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.true;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'USD' } } } })).to.be.true;
       });
 
       it('should return false if adServerCurrency is not supported (e.g., EUR)', function() {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.false;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } })).to.be.false;
       });
     });
   });
