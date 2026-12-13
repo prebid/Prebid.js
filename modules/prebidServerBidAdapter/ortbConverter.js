@@ -206,7 +206,8 @@ const PBS_CONVERTER = ortbConverter({
         }).map(([bidder, ortb2]) => ({
           // ... but for bidder specific FPD we can use the actual bidder
           bidders: [bidder],
-          config: { ortb2: context.getRedactor(bidder).ortb2(ortb2) }
+          // the bidder's FPD goes through PBS too, so apply both the PBS and the bidder's decisions
+          config: { ortb2: context.getRedactor(bidder).ortb2(context.getRedactor().ortb2(ortb2)) }
         }));
         if (fpdConfigs.length) {
           deepSetValue(ortbRequest, 'ext.prebid.bidderconfig', fpdConfigs);
@@ -288,7 +289,8 @@ export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requeste
 
   adUnits.forEach(adUnit => {
     const actualBidRequests = new Map();
-    adUnits.bids = adUnit.bids.map(br => getRedactor(br.bidder).bidRequest(br));
+    // the bids go through PBS to their bidder, so apply both the PBS and the bidder's decisions
+    adUnit.bids = adUnit.bids.map(br => getRedactor(br.bidder).bidRequest(getRedactor().bidRequest(br)));
     adUnit.bids.forEach((bid) => {
       if (bid.mediaTypes != null) {
         // TODO: support labels / conditional bids

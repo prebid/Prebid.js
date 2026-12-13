@@ -10,11 +10,12 @@ import { enrichFPD } from '../src/fpd/enrichment.js';
 import { getHook } from '../src/hook.js';
 import { PbPromise } from '../src/utils/promise.js';
 import { type BaseCMConfig, configParser, type StaticCMConfig } from '../libraries/consentManagement/cmUtils.js';
+import { GCM_SIGNALS } from '../libraries/consentManagement/consentUtils.js';
 import type { GCMConsentData, GCMSignalValue } from '../src/types/consent/gcm.d.ts';
 
 export type { GCMConsentData, GCMSignalValue } from '../src/types/consent/gcm.d.ts';
 
-export const GCM_SIGNALS = ['ad_storage', 'analytics_storage', 'ad_user_data', 'ad_personalization'] as const;
+export { GCM_SIGNALS };
 const DATALAYER_API = 'dataLayer';
 const DEFAULT_TIMEOUT = 500;
 const TAG_POLL_INTERVAL = 50;

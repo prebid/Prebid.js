@@ -55,6 +55,8 @@ export const uid2IdSubmodule = {
    */
   name: MODULE_NAME,
 
+  disclosureURL: 'local://modules/uid2IdSystemDisclosure.json',
+
   /**
    * decode the stored id value for passing to bid requests
    * @function

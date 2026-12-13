@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { lockrAIMCodeVersion, lockrAIMSubmodule, storage } from 'modules/lockrAIMIdSystem.js';
+import { lockrAIMCodeVersion, lockrAIMSubmodule, resetRefresher, storage } from 'modules/lockrAIMIdSystem.js';
 import { hook } from 'src/hook.js';
 import { server } from 'test/mocks/xhr.js';
 
@@ -29,7 +29,10 @@ describe('lockr AIM ID System', function () {
     sandbox.stub(storage, 'setCookie');
   });
 
-  afterEach(() => sandbox.restore());
+  afterEach(() => {
+    resetRefresher();
+    sandbox.restore();
+  });
 
   function respond(data = [], lockrMappingToken = 'mapping-token') {
     server.requests[server.requests.length - 1].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ lockrMappingToken, data }));
@@ -68,7 +71,7 @@ describe('lockr AIM ID System', function () {
 
   it('posts the publisher credentials and GPP consent to the identity endpoint', function () {
     const result = lockrAIMSubmodule.getId(config, { gdpr: { gdprApplies: false }, gpp: { gppString: 'gpp-consent' } });
-    expect(result).to.be.instanceOf(Promise);
+    expect(result).to.be.undefined;
     expect(server.requests).to.have.lengthOf(1);
     expect(server.requests[0].url).to.equal(tokenEndpoint);
     expect(JSON.parse(server.requests[0].requestBody)).to.deep.equal({
@@ -93,7 +96,7 @@ describe('lockr AIM ID System', function () {
     entries.forEach(entry => {
       expect(localStorage[entry.key_name]).to.equal(entry.advertising_token);
       expect(localStorage[`${entry.key_name}_expiry`]).to.equal(entry.identity_expires);
-      expect(storage.setCookie.calledWithExactly(entry.key_name, entry.advertising_token)).to.be.true;
+      expect(storage.setCookie.calledWithExactly(entry.key_name, entry.advertising_token, new Date(entry.identity_expires).toUTCString())).to.be.true;
     });
     expect(JSON.parse(localStorage.lockr_expiry_keys)).to.deep.equal(entries.map(entry => `${entry.key_name}_expiry`));
     expect(storage.setCookie.callCount).to.equal(3);
@@ -109,7 +112,7 @@ describe('lockr AIM ID System', function () {
     expect(localStorage.local).to.equal('local-token');
     expect(localStorage).not.to.have.property('cookie');
     expect(localStorage).not.to.have.property('neither');
-    expect(storage.setCookie.calledOnceWithExactly('cookie', 'cookie-token')).to.be.true;
+    expect(storage.setCookie.calledOnceWithExactly('cookie', 'cookie-token', new Date(cookieOnly.identity_expires).toUTCString())).to.be.true;
     expect(JSON.parse(localStorage.lockr_expiry_keys)).to.deep.equal(['local_expiry', 'cookie_expiry', 'neither_expiry']);
   });
 
@@ -152,30 +155,77 @@ describe('lockr AIM ID System', function () {
     expect(server.requests).to.have.lengthOf(1);
   });
 
-  it('rejects malformed token responses without writing identity storage', async function () {
-    const result = lockrAIMSubmodule.getId(config);
-    const rejection = result.then(
-      () => { throw new Error('Expected token request rejection'); },
-      reason => reason
-    );
-    server.requests[0].respond(200, { 'Content-Type': 'application/json' }, 'invalid-json');
+  async function unhandledRejections(fn) {
+    const reasons = [];
+    const listener = event => reasons.push(event.reason);
+    window.addEventListener('unhandledrejection', listener);
+    try {
+      fn();
+      clock.restore();
+      for (let i = 0; i < 3; i++) {
+        await new Promise(resolve => setTimeout(resolve));
+      }
+    } finally {
+      window.removeEventListener('unhandledrejection', listener);
+    }
+    return reasons;
+  }
 
-    expect(await rejection).to.equal('invalid-json');
+  it('returns no id or callback, so auctions do not wait for the token request', function () {
+    expect(lockrAIMSubmodule.getId(config)).to.be.undefined;
+    expect(server.requests).to.have.lengthOf(1);
+    respond([token('uid')]);
+    expect(localStorage.uid).to.equal('uid-token');
+  });
+
+  it('writes a session cookie when the expiry is missing, invalid or in the past', function () {
+    lockrAIMSubmodule.getId(config);
+    respond([token('missing', undefined, null), token('invalid', undefined, 'soon'), token('past', undefined, Date.now() - 1)]);
+    ['missing', 'invalid', 'past'].forEach(key => {
+      expect(storage.setCookie.calledWithExactly(key, `${key}-token`)).to.be.true;
+    });
+  });
+
+  it('does not reject on a malformed token response', async function () {
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      server.requests[0].respond(200, { 'Content-Type': 'application/json' }, 'invalid-json');
+    });
+    expect(reasons).to.be.empty;
     expect(storage.setDataInLocalStorage.called).to.be.false;
   });
 
-  it('rejects a response whose token cannot be stored without writing partner cookies', async function () {
-    const error = new Error('Storage quota exceeded');
-    storage.setDataInLocalStorage.throws(error);
-    const result = lockrAIMSubmodule.getId(config);
-    const rejection = result.then(
-      () => { throw new Error('Expected token request rejection'); },
-      reason => reason
-    );
-    const response = JSON.stringify({ lockrMappingToken: 'mapping-token', data: [] });
-    server.requests[0].respond(200, { 'Content-Type': 'application/json' }, response);
-
-    expect(await rejection).to.equal(response);
+  it('does not reject when the token request fails', async function () {
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      server.requests[0].respond(500, {}, 'server error');
+    });
+    expect(reasons).to.be.empty;
+    expect(storage.setDataInLocalStorage.called).to.be.false;
     expect(storage.setCookie.called).to.be.false;
+  });
+
+  it('does not reject or write partner cookies when the token cannot be stored', async function () {
+    storage.setDataInLocalStorage.throws(new Error('Storage quota exceeded'));
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      respond([token('uid')]);
+    });
+    expect(reasons).to.be.empty;
+    expect(storage.setCookie.called).to.be.false;
+  });
+
+  it('runs a single refresher no matter how many times getId is called', function () {
+    lockrAIMSubmodule.getId(config);
+    respond([token('uid', undefined, Date.now() - 1)]);
+    expect(clock.countTimers()).to.equal(1);
+    lockrAIMSubmodule.getId(config, { gpp: { gppString: 'later-consent' } });
+    expect(clock.countTimers()).to.equal(1);
+    respond([token('uid', undefined, Date.now() - 1)]);
+    expect(server.requests).to.have.lengthOf(2);
+
+    clock.tick(1000);
+    expect(server.requests).to.have.lengthOf(3);
+    expect(JSON.parse(server.requests[2].requestBody).data).to.deep.equal({ type: 'refresh', value: 'mapping-token', gppString: 'later-consent' });
   });
 });

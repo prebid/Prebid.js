@@ -2,10 +2,12 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
   createTrackPixelHtml,
   deepSetValue, getBidIdParameter,
-  getWindowTop,
   isEmpty,
   logError
 } from '../src/utils.js';
@@ -47,7 +49,7 @@ export const spec = {
   buildRequests: function (validBidRequests, bidderRequest) {
     const bidRequests = [];
 
-    const urlInfo = getUrlInfo(bidderRequest.refererInfo);
+    const urlInfo = getUrlInfo(bidderRequest);
     const cur = getCurrencyType(bidderRequest);
 
     for (let i = 0; i < validBidRequests.length; i++) {
@@ -151,17 +153,9 @@ function getCurrencyType(bidderRequest) {
   return getCurrencyFromBidderRequest(bidderRequest) || 'JPY';
 }
 
-function getUrlInfo(refererInfo) {
-  let canonicalLink = refererInfo.canonicalUrl;
-
-  if (!canonicalLink) {
-    const metaElements = getMetaElements();
-    for (let i = 0; i < metaElements.length && !canonicalLink; i++) {
-      if (metaElements[i].getAttribute('property') === 'og:url') {
-        canonicalLink = metaElements[i].content;
-      }
-    }
-  }
+function getUrlInfo(bidderRequest) {
+  const refererInfo = bidderRequest.refererInfo;
+  const canonicalLink = refererInfo.canonicalUrl || getOgUrl(bidderRequest);
 
   return {
     canonicalLink: canonicalLink,
@@ -171,12 +165,10 @@ function getUrlInfo(refererInfo) {
   };
 }
 
-function getMetaElements() {
-  try {
-    return getWindowTop.document.getElementsByTagName('meta');
-  } catch (e) {
-    return document.getElementsByTagName('meta');
-  }
+function getOgUrl(bidderRequest) {
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || BIDDER_CODE));
+  // the first non-empty og:url anywhere in the document, not getMeta's first <head> match
+  return Array.from(doc?.querySelectorAll('meta[property="og:url"]') ?? [], (meta) => meta.content).find(Boolean) || '';
 }
 
 registerBidder(spec);

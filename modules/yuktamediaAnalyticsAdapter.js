@@ -5,6 +5,7 @@ import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
@@ -20,8 +21,6 @@ const events = {
 const localStoragePrefix = 'yuktamediaAnalytics_';
 const utmTags = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 const location = getWindowLocation();
-// TODO: is 'page' the right value here?
-const referer = getRefererInfo().page;
 const _pageInfo = {
   userAgent: window.navigator.userAgent,
   timezoneOffset: new Date().getTimezoneOffset(),
@@ -33,8 +32,6 @@ const _pageInfo = {
   path: location.pathname,
   search: location.search,
   hash: location.hash,
-  referer: referer,
-  refererDomain: parseUrl(referer).host,
   yuktamediaAnalyticsVersion: yuktamediaAnalyticsVersion,
   prebidVersion: 'v' + 'prebid.version$'
 };
@@ -78,7 +75,9 @@ function isUtmTimeoutExpired() {
 }
 
 function send(data, status) {
-  data.initOptions = Object.assign(_pageInfo, initOptions);
+  // TODO: is 'page' the right value here?
+  const referer = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).page;
+  data.initOptions = Object.assign(_pageInfo, { referer, refererDomain: parseUrl(referer).host }, initOptions);
   const yuktamediaAnalyticsRequestUrl = buildUrl({
     protocol: 'https',
     hostname: 'analytics-prebid.yuktamedia.com',

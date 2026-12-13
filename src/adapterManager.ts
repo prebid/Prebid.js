@@ -40,7 +40,7 @@ import {
   incrementBidderWinsCounter,
   incrementRequestsCounter
 } from './adUnits.js';
-import { getRefererInfo, type RefererInfo } from './refererDetection.js';
+import { getUnredactedRefererInfo, type RefererInfo } from './refererDetection.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS, gdprDataHandler, gppDataHandler, uspDataHandler, type GVLIDs } from './consentHandler.js';
 import * as events from './events.js';
 import { EVENTS, S2S } from './constants.js';
@@ -637,13 +637,15 @@ const adapterManager = {
     if (config.getConfig('bidderSequence') === RANDOM) {
       clientBidders = shuffle(clientBidders);
     }
-    const refererInfo = getRefererInfo();
+    const refererInfo = getUnredactedRefererInfo();
 
     const bidRequests: BidderRequest<any>[] = [];
 
     function addOrtb2<T extends BidderRequest<any>>(bidderRequest: Partial<T>, s2sActivityParams?): T {
       const [fpd, redact] = mergeBidderFpd(bidderRequest.auctionId, bidderRequest.bidderCode, s2sActivityParams);
       bidderRequest.ortb2 = fpd;
+      // redaction is in place, and `refererInfo` is shared with the other requests
+      bidderRequest.refererInfo = redact.refererInfo(deepClone(bidderRequest.refererInfo));
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
@@ -733,7 +735,11 @@ const adapterManager = {
           bidderCode,
           auctionId,
           bidderRequestId,
-          'adUnits': deepClone(adUnitsClientCopy),
+          'adUnits': adUnitsClientCopy
+            .filter(adUnit => adUnit.bids.some(bid => bid.bidder === bidderCode))
+            .map(({ bids, ...adUnit }) => Object.assign(deepClone(adUnit), {
+              bids: deepClone(bids.filter(bid => bid.bidder === bidderCode))
+            })),
           src: 'client',
           metrics,
           getTid,

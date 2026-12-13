@@ -110,12 +110,15 @@ auction tested, not a compliance certification.
   `requestHookTimeoutMs`, so infer hook coordination from runtime sequencing
   (`disableInitialLoad` is `false` while initial `display()` and GPT-initiated
   requests wait for Prebid without a page `refresh()` call). When page source
-  is inspected, verify `registerRequestHook` (awaiting `pbjs.que`, mapping
-  `slots` via `getSlotElementId()`, `getAdUnitPath()`, or
-  `config.customGptSlotMatching`, running `await pbjs.requestBids`, and calling
-  `pbjs.setTargetingForGPTAsync`) and `googletag.setConfig({
-  requestHookTimeoutMs })` set to `"auto"` or a positive millisecond value
-  slightly above `bidderTimeout` / the `requestBids({ timeout })` override.
+  is inspected, verify `registerRequestHook` awaits `pbjs.que`, maps `slots`
+  via `getSlotElementId()`, `getAdUnitPath()`, or
+  `config.customGptSlotMatching`, reads `timeoutMs` from the hook context,
+  calls `await pbjs.requestBids` with `timeout` capped to
+  `Math.min(bidderTimeout, timeoutMs - buffer)` (clamped to at least `1` ms),
+  and calls `pbjs.setTargetingForGPTAsync`, while leaving
+  `requestHookTimeoutMs` on `"auto"` (the default). Flag a hook that ignores
+  `timeoutMs` and passes its own fixed timeout, or a fixed
+  `requestHookTimeoutMs` shorter than the Prebid auction timeout.
 - Compare Prebid `events` (`auctionInit`, `auctionEnd`, `setTargeting`) against
   outbound GPT ad requests (`gampad/ads` and their `prev_scp` / `scp` targeting
   parameters) across initial load and any lazy loads or refreshes (`refresh()`,
@@ -123,7 +126,9 @@ auction tested, not a compliance certification.
   - Every `gampad/ads` request for Prebid-configured slots, including
     GPT-initiated lazy loads and refreshes, must fire **after** an
     `auctionInit` -> `auctionEnd` -> `setTargeting` sequence covering those
-    slots (unless the auction exceeded the hook or failsafe timeout).
+    slots. A request that leaves while the auction is still running because
+    GPT's hook deadline or a failsafe timeout cut the auction off is not
+    coordinated; report it as racing rather than coordinated.
   - Whenever `setTargeting` emitted `hb_*` keys for a slot, the outbound
     `gampad/ads` `prev_scp` / `scp` parameter must match that payload (with
     `config.useBidCache`, `setTargeting` may legitimately pick an eligible
@@ -135,11 +140,11 @@ auction tested, not a compliance certification.
   every sampled request follows `setTargeting` with matching `hb_*` keys, and
   no unhooked GPT-initiated requests occur (recommending `registerRequestHook`,
   currently experimental, as the preferred modern option for GPT + Prebid.js
-  integration). Report **racing or unhooked refresh**
-  when a `gampad/ads` request fires before `setTargeting` completes (within
-  timeout), a GPT-initiated request fires without an auction, or `prev_scp` /
-  `scp` carries stale `hb_*` keys that do not match the preceding
-  `setTargeting` payload.
+  integration). Report **racing or unhooked refresh** when a `gampad/ads`
+  request fires before `setTargeting` completes (including when GPT's hook
+  deadline or a failsafe timeout cuts the auction off), a GPT-initiated request
+  fires without an auction, or `prev_scp` / `scp` carries stale `hb_*` keys
+  that do not match the preceding `setTargeting` payload.
 
 When a check fails, recommend the smallest relevant change: populate
 `ortb2Imp.ext.gpid` directly or configure `gptPreAuction` for missing GPID;
@@ -147,11 +152,14 @@ include and configure the applicable consent module and CMP for a missing
 consent integration; add a positive floor rule through `priceFloors` or an
 ad unit's floor data; or coordinate GPT ad requests (for example, via
 `googletag.pubads().registerRequestHook` as shown in
-`integrationExamples/gpt/hello_world_request_hook.html`, with
-`requestHookTimeoutMs` set to `"auto"` or slightly above `bidderTimeout` / the
-`requestBids` `timeout`) so initial `display()`, lazy loading, and refreshes
-await a fresh Prebid auction and `setTargetingForGPTAsync`. Suggest a follow-up
-auction to verify the change.
+`integrationExamples/gpt/hello_world_request_hook.html`, leaving
+`requestHookTimeoutMs` on `"auto"` and capping `pbjs.requestBids({ timeout })`
+to `Math.min(bidderTimeout, timeoutMs - buffer)` from the hook context) so
+initial `display()`, lazy loading, and refreshes await a fresh Prebid auction
+and `setTargetingForGPTAsync`. When a hook ignores `timeoutMs` or a fixed
+`requestHookTimeoutMs` cuts auctions short, recommend leaving
+`requestHookTimeoutMs` on `"auto"` and capping `requestBids` with `timeoutMs`
+from the hook context. Suggest a follow-up auction to verify the change.
 
 ## Report
 

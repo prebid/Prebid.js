@@ -35,7 +35,7 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
-import { ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../../../src/activities/modules.js';
 import { ACTIVITY_PARAM_S2S_NAME } from '../../../src/activities/params.js';
 import {
@@ -4132,7 +4132,7 @@ describe('S2S Adapter', function () {
 
     let bidderRequests, unregisterRules;
 
-    function runAuction() {
+    function runAuction(globalSite = { domain: 'global.example' }) {
       const adUnits = [{
         code: 'au',
         mediaTypes: { banner: { sizes: [[300, 250]] } },
@@ -4142,7 +4142,7 @@ describe('S2S Adapter', function () {
         ]
       }];
       const ortb2Fragments = {
-        global: { site: { domain: 'global.example' }, user: { keywords: 'global-kw' } },
+        global: { site: globalSite, user: { keywords: 'global-kw' } },
         bidder: {
           [ALIAS]: {
             source: { ext: { schain: SCHAIN } },
@@ -4199,6 +4199,35 @@ describe('S2S Adapter', function () {
         expect(bodyA.user.keywords).to.equal('global-kw');
         expect(bodyB.site.domain).to.equal('global.example');
         expect(bodyB.user?.keywords).to.not.exist;
+      });
+
+      it('limits the page URL in the requests of the servers and bidders transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' || params.component === `bidder.${ALIAS}` ? { allow: false } : undefined));
+        const site = {
+          domain: 'global.example',
+          page: 'https://global.example/story?id=1',
+          ref: 'https://ref.example/search?q=story',
+          content: { title: 'Story', url: 'https://global.example/video/1', language: 'en' }
+        };
+        runAuction(site);
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        const [, bodyB] = requestTo(ENDPOINT_B);
+        expect(bodyA.site).to.include({ page: site.page, ref: site.ref });
+        expect(bodyA.site.content).to.eql(site.content);
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(bodyB.site).to.eql({ domain: 'global.example', page: 'https://global.example/', publisher: { id: 'b' }, content: { language: 'en' } });
+      });
+
+      it('applies a PBS-only transmitPageDetail denial to bidder-specific FPD too', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'a' ? { allow: false } : undefined));
+        runAuction({ domain: 'global.example', page: 'https://global.example/story?id=1' });
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        expect(bodyA.site.page).to.equal('https://global.example/');
+        // the alias's own FPD has `site.keywords`
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(requestTo(ENDPOINT_B)[1].site.page).to.equal('https://global.example/story?id=1');
       });
     });
 
