@@ -324,7 +324,6 @@ export function watchForVideo(doc: Document, duration: number, onVideo: () => vo
     // `documentElement`, which would orphan an observer attached to the old element and miss any
     // later-injected <video>. Observing the Document with subtree:true keeps the replacement
     // covered, while still catching nodes added under the current documentElement.
-    // (This change was authored by an AI agent (Claude Code).)
     observer.observe(target, { childList: true, subtree: true });
     cleanups.push(() => observer.disconnect());
     watchFrames(target, depth + 1);
