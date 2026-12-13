@@ -409,7 +409,9 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     work.deferred.resolve();
   }
 
-  function trackBatch(names: string[]) {
+  // `scope`: every submodule the batch may register work for, or null when that can grow
+  // (an unfiltered refresh also covers submodules configured before its chain runs)
+  function trackBatch(names: string[], scope: string[] | null = names) {
     const work = new Map<string, PendingWork>();
     // submodules whose work in this batch a later refresh has superseded (`true`: all of them);
     // they must not be registered again when the batch's chain gets to run
@@ -445,6 +447,11 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
         }
         if (superseded !== true) {
           names.forEach((name) => (superseded as Set<string>).add(name));
+        }
+        if (scope != null && scope.every(isSuperseded)) {
+          // every submodule it covers has been replaced: drop it from the registry, as above
+          batch.settleAll();
+          return;
         }
         work.forEach((item, name) => {
           if (isSuperseded(name)) settleWork(item);
@@ -533,7 +540,7 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       const priorCallbacks = submoduleNames == null ? null : pendingCallbacks(submoduleNames);
       // Registered now, not when the chain gets there: a second refresh issued
       // before this one has run must still see this batch as outstanding.
-      const refreshBatch = trackBatch(submoduleNames ?? allModules.map((sm) => sm.submodule.name));
+      const refreshBatch = trackBatch(submoduleNames ?? allModules.map((sm) => sm.submodule.name), submoduleNames);
       const settleRefresh = () => refreshBatch.settleAll();
       const chain = done
         .catch(() => null)
