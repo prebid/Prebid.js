@@ -933,7 +933,8 @@ function initSubmodules(priorityMaps, submodules, forceRefresh = false, forceNew
      */
     submodules = submodules.filter((submod) => {
       if (submod.config.storage && !canUseStorage(submod)) {
-        // an ID read before storage access was lost must not outlive it
+        // an ID read before storage access was lost must not outlive it, nor may a callback still pending set it
+        if (submod.handle) submod.handle.superseded = true;
         submod.idObj = submod.callback = submod.handle = undefined;
         return false;
       }
