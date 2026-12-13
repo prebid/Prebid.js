@@ -2,6 +2,9 @@ import { timestamp, deepAccess, isStr, deepClone, isPlainObject } from '../src/u
 import { getOrigin } from '../libraries/getOrigin/index.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('./resetdigitalBidAdapter.d.ts').ResetdigitalBidParams} ResetdigitalBidParams
@@ -112,7 +115,7 @@ export const spec = {
 
     const ortb2 = deepClone(bidderRequest && bidderRequest.ortb2);
     const ortb2KeywordsList = getOrtb2Keywords(ortb2);
-    let metaKeywords = document.getElementsByTagName('meta')['keywords'];
+    let metaKeywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.getElementsByTagName('meta')['keywords'];
     if (metaKeywords && metaKeywords.content) {
       metaKeywords = metaKeywords.content.split(',');
     }

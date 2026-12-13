@@ -63,7 +63,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.setup.outputs.os) }}
     runs-on: ${{ matrix.os.image }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       linux: ${{ steps.out.outputs.linux }}
       windows: ${{ steps.out.outputs.windows }}

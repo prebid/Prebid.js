@@ -729,12 +729,14 @@ describe('Advergic adapter', () => {
       expect(syncs).to.deep.equal([]);
     });
 
-    it('should suppress fallback user syncs when the COPPA config is enabled', () => {
-      config.setConfig({ coppa: true });
-
+    it('should suppress fallback user syncs when core reports COPPA', () => {
       const syncs = spec.getUserSyncs(
         { iframeEnabled: true, pixelEnabled: true },
-        []
+        [],
+        undefined,
+        undefined,
+        undefined,
+        true
       );
 
       expect(syncs).to.deep.equal([]);
@@ -825,12 +827,11 @@ describe('Advergic adapter', () => {
       });
     });
 
-    it('should fall back to the coppa config when ortb2.regs.coppa is absent', () => {
-      config.setConfig({ coppa: true });
+    it('should send coppa 0 when ortb2.regs.coppa is absent', () => {
       const bidderRequest = clone(BASE_BIDDER_REQUEST);
       delete bidderRequest.ortb2.regs.coppa;
       const request = buildRequest(BASE_BID, bidderRequest);
-      expect(request.data.regs.coppa).to.equal(1);
+      expect(request.data.regs.coppa).to.equal(0);
     });
 
     it('should send burl with original OpenRTB macro values using keepalive AJAX', () => {

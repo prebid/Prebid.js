@@ -1998,6 +1998,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "lina",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "lucead",
       "aliasOf": null,
       "gvlid": null,
@@ -2027,6 +2034,13 @@
     {
       "componentType": "bidder",
       "componentName": "magicbid",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "melvad",
       "aliasOf": null,
       "gvlid": null,
       "disclosureURL": null
@@ -2400,6 +2414,13 @@
       "componentName": "vuukle",
       "aliasOf": null,
       "gvlid": 1004,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "wb",
+      "aliasOf": null,
+      "gvlid": null,
       "disclosureURL": null
     },
     {
@@ -2995,6 +3016,13 @@
       "componentName": "smoot",
       "aliasOf": null,
       "gvlid": 1481,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "stmads",
+      "aliasOf": null,
+      "gvlid": null,
       "disclosureURL": null
     },
     {
@@ -5627,6 +5655,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "truvid",
+      "aliasOf": null,
+      "gvlid": 862,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "resetdigital",
       "aliasOf": null,
       "gvlid": null,
@@ -5949,7 +5984,7 @@
     {
       "componentType": "rtd",
       "componentName": "panxo",
-      "gvlid": null,
+      "gvlid": 1527,
       "disclosureURL": null
     },
     {
@@ -6166,7 +6201,7 @@
     {
       "componentType": "userId",
       "componentName": "anonymisedId",
-      "gvlid": 1116,
+      "gvlid": null,
       "disclosureURL": null,
       "aliasOf": null
     },
@@ -6525,6 +6560,13 @@
     },
     {
       "componentType": "userId",
+      "componentName": "startioId",
+      "gvlid": 1216,
+      "disclosureURL": null,
+      "aliasOf": null
+    },
+    {
+      "componentType": "userId",
       "componentName": "sharedId",
       "gvlid": null,
       "disclosureURL": "local://prebid/sharedId-optout.json",
@@ -6536,13 +6578,6 @@
       "gvlid": null,
       "disclosureURL": "local://prebid/sharedId-optout.json",
       "aliasOf": "sharedId"
-    },
-    {
-      "componentType": "userId",
-      "componentName": "startioId",
-      "gvlid": 1216,
-      "disclosureURL": null,
-      "aliasOf": null
     },
     {
       "componentType": "userId",
@@ -6569,7 +6604,7 @@
       "componentType": "userId",
       "componentName": "uid2",
       "gvlid": null,
-      "disclosureURL": null,
+      "disclosureURL": "local://modules/uid2IdSystemDisclosure.json",
       "aliasOf": null
     },
     {
@@ -6929,7 +6964,7 @@
     {
       "componentType": "analytics",
       "componentName": "iiqAnalytics",
-      "gvlid": null
+      "gvlid": 1323
     },
     {
       "componentType": "analytics",

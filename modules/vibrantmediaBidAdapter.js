@@ -50,17 +50,6 @@ const areValidSupportedMediaTypesPresent = function(bidRequest) {
   });
 };
 
-/**
- * Returns whether the given URL contains just a domain, and not (for example) a subdirectory or query parameters.
- * @param {string} url the URL to check.
- * @returns {boolean} whether the URL contains just a domain.
- */
-const isBaseUrl = function(url) {
-  const urlMinusScheme = url.substring(url.indexOf('://') + 3);
-  const endOfDomain = urlMinusScheme.indexOf('/');
-  return (endOfDomain === -1) || (endOfDomain === (urlMinusScheme.length - 1));
-};
-
 const isValidPixelUrl = function (candidateUrl) {
   return VALID_PIXEL_URL_REGEX.test(candidateUrl);
 };
@@ -126,13 +115,7 @@ export const spec = {
 
     const transformedBidRequests = transformBidRequests(validBidRequests);
 
-    var url = window.parent.location.href;
-
-    if ((window.self === window.top) && (!url || (url.substr(0, 4) !== 'http') || isBaseUrl(url))) {
-      url = document.URL;
-    }
-
-    url = encodeURIComponent(url);
+    const url = encodeURIComponent(bidderRequest?.refererInfo?.page || '');
 
     const prebidData = {
       url,

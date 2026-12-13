@@ -81,6 +81,23 @@ describe('snigelBidAdapter', function () {
       expect(data.placements[1].name).to.equal('bottom_leaderboard');
     });
 
+    it('should take the page from refererInfo, then frameLocation, never the browser', function () {
+      const bidRequests = [makeBidRequest({ adUnitCode: 'page_source_test', params: { placement: 'top_leaderboard' } })];
+
+      let request = spec.buildRequests(bidRequests, makeBidderRequest({
+        refererInfo: { page: 'https://publisher.example/article.html' },
+      }));
+      expect(JSON.parse(request.data).page).to.equal('https://publisher.example/article.html');
+
+      request = spec.buildRequests(bidRequests, makeBidderRequest({
+        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' },
+      }));
+      expect(JSON.parse(request.data).page).to.equal('https://frame.example/ad.html');
+
+      request = spec.buildRequests(bidRequests, makeBidderRequest({ refererInfo: { page: null } }));
+      expect(JSON.parse(request.data).page).to.equal(undefined);
+    });
+
     it('should forward GDPR flag and GDPR consent string if enabled', function () {
       const bidderRequest = makeBidderRequest({
         gdprConsent: {

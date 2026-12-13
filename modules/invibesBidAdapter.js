@@ -1,6 +1,9 @@
-import { getWinDimensions, logInfo } from '../src/utils.js';
+import { getWinDimensions, logInfo, getParentWindow, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -166,7 +169,7 @@ function buildRequest(bidRequests, bidderRequest) {
 
     oi: invibes.optIn,
 
-    kw: keywords,
+    kw: getKeywords(getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || CONSTANTS.BIDDER_CODE))),
     purposes: invibes.purposes.toString(),
     li: invibes.legitimateInterests.toString(),
 
@@ -458,9 +461,9 @@ function getTopMostWindow() {
   let res = window;
 
   try {
-    while (top !== res) {
-      if (res.parent.location.href.length) {
-        res = res.parent;
+    while (getWindowTop() !== res) {
+      if (getParentWindow(res).location.href.length) {
+        res = getParentWindow(res);
       }
     }
   } catch (e) {
@@ -752,9 +755,10 @@ invibes.getCookie = function (name) {
   return storage.getCookie(name);
 };
 
-const keywords = (function () {
+function getKeywords(doc) {
+  if (!doc) return '';
   const cap = 300;
-  const headTag = document.getElementsByTagName('head')[0];
+  const headTag = doc.getElementsByTagName('head')[0];
   const metaTag = headTag ? headTag.getElementsByTagName('meta') : [];
 
   function parse(str, cap) {
@@ -779,7 +783,7 @@ const keywords = (function () {
   function gt(cap, prefix) {
     cap = cap || 300;
     prefix = prefix || '';
-    const title = document.title || headTag
+    const title = doc.title || headTag
       ? headTag.getElementsByTagName('title')[0]
         ? headTag.getElementsByTagName('title')[0].innerHTML
         : ''
@@ -814,7 +818,7 @@ const keywords = (function () {
     }
   }
   return kw;
-}());
+}
 
 // ======================
 

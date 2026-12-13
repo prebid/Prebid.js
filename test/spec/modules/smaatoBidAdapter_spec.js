@@ -31,6 +31,8 @@ const defaultBidderRequest = {
   uspConsent: 'uspConsentString',
   refererInfo: {
     ref: REFERRER,
+    topmostLocation: 'https://publisher.example/article',
+    frameLocation: 'https://frame.example/ad?slot=1',
   },
   timeout: 1200,
   auctionId: AUCTION_ID
@@ -110,7 +112,7 @@ describe('smaatoBidAdapterTest', () => {
           w: 300
         }
       ],
-      topframe: 0,
+      topframe: 1,
     };
 
     describe('common', () => {
@@ -301,6 +303,15 @@ describe('smaatoBidAdapterTest', () => {
         expect(req.site.page).to.exist.and.to.be.a('string');
         expect(req.site.ref).to.equal(REFERRER);
         expect(req.site.publisher.id).to.equal('publisherId');
+      });
+
+      it('reads the site id from the frame location, and the page and domain fallbacks from the topmost location, in refererInfo', () => {
+        const reqs = spec.buildRequests([singleBannerBidRequest], defaultBidderRequest);
+
+        const req = extractPayloadOfFirstAndOnlyRequest(reqs);
+        expect(req.site.id).to.equal('frame.example');
+        expect(req.site.domain).to.equal('publisher.example');
+        expect(req.site.page).to.equal('https://publisher.example/article');
       });
 
       it('sends correct site from ortb2', () => {
