@@ -276,6 +276,14 @@ describe('adRenderBlock RTD provider', () => {
       expect(reqBids.ortb2Fragments.global.device.ext.adblocked).to.equal(1);
     });
 
+    it('flags but does not cancel with action=cancel when only a partial restriction is registered', () => {
+      registerAdRestrictions({ type: 'browser', scope: 'partial', blocked: ['example.com'] });
+      const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }, { code: 'b' }] };
+      alterBidRequests(reqBids, () => {}, { params: { methods: [], action: 'cancel' } });
+      expect(reqBids.adUnits).to.have.length(2);
+      expect(reqBids.ortb2Fragments.global.device.ext.adrender.scope).to.equal('partial');
+    });
+
     it('does nothing and still calls back when nothing is blocked', () => {
       const reqBids = { ortb2Fragments: { global: {} }, adUnits: [{ code: 'a' }] };
       let called = false;

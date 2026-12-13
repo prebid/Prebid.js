@@ -310,7 +310,8 @@ export function alterBidRequests(
         device: { ext: { adblocked: 1, adrender: { blocked: true, scope, signals } } }
       });
 
-      if ((params.action ?? 'flag') === 'cancel' && Array.isArray(reqBidsConfigObj.adUnits)) {
+      // Only a full restriction cancels the auction; a partial one leaves renderable inventory, so it is only flagged.
+      if ((params.action ?? 'flag') === 'cancel' && scope === 'full' && Array.isArray(reqBidsConfigObj.adUnits)) {
         logWarn(`${MODULE_NAME}: ad render appears blocked; cancelling auction (action=cancel)`);
         reqBidsConfigObj.adUnits.length = 0;
       } else {

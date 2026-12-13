@@ -78,7 +78,7 @@ This module is configured as part of the `realTimeData.dataProviders` object.
 |---|---|---|---|---|
 | `name` | required | Real time data module name | `'adRenderBlock'` | `string` |
 | `waitForIt` | optional | Delay the auction (up to `auctionDelay`) until detection resolves | `true` | `boolean` |
-| `params.action` | optional | `'flag'` (default) appends the ORTB signal; `'cancel'` also empties the auction's ad units | `'flag'` | `string` |
+| `params.action` | optional | `'flag'` (default) appends the ORTB signal; `'cancel'` also empties the auction's ad units when a full restriction applies (a partial one is only flagged) | `'flag'` | `string` |
 | `params.methods` | optional | Which probes to run. Defaults to `['dom','iframe']` | `['dom','iframe']` | `string[]` |
 
 ### Example
