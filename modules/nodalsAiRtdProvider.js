@@ -3,6 +3,7 @@ import { loadExternalScript } from '../src/adloader.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { mergeDeep, prefixLog } from '../src/utils.js';
 
@@ -222,7 +223,7 @@ class NodalsAiRtdProvider {
 
   #getRuntimeFacts() {
     return {
-      'page.url': getRefererInfo().page,
+      'page.url': getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).page,
       'prebid.version': '$prebid.version$',
     };
   }

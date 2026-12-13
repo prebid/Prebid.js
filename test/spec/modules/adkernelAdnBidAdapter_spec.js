@@ -205,8 +205,10 @@ describe('AdkernelAdn adapter', function () {
   }
 
   describe('banner request building', function () {
-    const [, tagRequests] = buildRequest([bid1_pub1], { ortb2: { source: { tid: 'mock-tid' } } });
-    const tagRequest = tagRequests[0];
+    let tagRequest;
+    before(function () {
+      tagRequest = buildRequest([bid1_pub1], { ortb2: { source: { tid: 'mock-tid' } } })[1][0];
+    });
 
     it('should have request id', function () {
       expect(tagRequest).to.have.property('id');
@@ -281,8 +283,10 @@ describe('AdkernelAdn adapter', function () {
   });
 
   describe('video request building', () => {
-    const [, tagRequests] = buildRequest([bid_video1, bid_video2]);
-    const tagRequest = tagRequests[0];
+    let tagRequest;
+    before(function () {
+      tagRequest = buildRequest([bid_video1, bid_video2])[1][0];
+    });
 
     it('should have video object', () => {
       expect(tagRequest.imp[0]).to.have.property('video');
@@ -312,7 +316,10 @@ describe('AdkernelAdn adapter', function () {
   });
 
   describe('multiformat request building', function () {
-    const [, tagRequests] = buildRequest([bid_multiformat]);
+    let tagRequests;
+    before(function () {
+      [, tagRequests] = buildRequest([bid_multiformat]);
+    });
 
     it('should contain single request', function () {
       expect(tagRequests).to.have.length(1);
@@ -412,6 +419,34 @@ describe('AdkernelAdn adapter', function () {
   describe('adapter configuration', () => {
     it('should have aliases', () => {
       expect(spec.aliases).to.be.an('array');
+    });
+  });
+
+  describe('page meta tags', function () {
+    let metas;
+    beforeEach(function () {
+      metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+        const meta = document.createElement('meta');
+        meta.name = name;
+        meta.content = content;
+        document.head.appendChild(meta);
+        return meta;
+      });
+    });
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      config.resetConfig();
+    });
+
+    it('should send the keywords meta tag as site.keywords', function () {
+      const [, tagRequests] = buildRequest([bid1_pub1]);
+      expect(tagRequests[0].site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should not send site.keywords when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const [, tagRequests] = buildRequest([bid1_pub1]);
+      expect(tagRequests[0].site).to.not.have.property('keywords');
     });
   });
 });

@@ -73,7 +73,6 @@ export const spec = {
           url: endpoint,
           data: payload,
           options: {
-            contentType: 'application/json',
             withCredentials: false,
           },
         };

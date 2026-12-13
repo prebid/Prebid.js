@@ -167,6 +167,20 @@ describe('datawrkzAdapterTests', function () {
       'auctionId': 'auctionId',
     }];
 
+    it('reads site.page from bidderRequest.refererInfo', function () {
+      const requests = spec.buildRequests(outstreamVideoBidRequestsSingleArraySlotAndDeals, {
+        ...bidderRequest,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          domain: 'video-publisher.example',
+          ref: 'https://referrer.example/search'
+        }
+      });
+      const payload = JSON.parse(requests[0].data);
+      expect(payload.site.page).to.equal('video-publisher.example/watch/123?ep=4');
+      expect(payload.site.domain).to.equal('video-publisher.example');
+    });
+
     it('empty bid requests', function () {
       const requests = spec.buildRequests([], bidderRequest);
       assert.lengthOf(requests, 0);

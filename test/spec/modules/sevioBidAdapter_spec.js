@@ -70,7 +70,11 @@ describe('sevioBidAdapter', function () {
       }
     };
 
-    const request = spec.buildRequests(bidRequests, bidderRequests);
+    let request;
+    before(function () {
+      request = spec.buildRequests(bidRequests, bidderRequests);
+    });
+
     it('sends bid request to our endpoint via POST', function () {
       expect(request[0].method).to.equal('POST');
       expect(request[1].method).to.equal('POST');
@@ -373,20 +377,39 @@ describe('sevioBidAdapter', function () {
     });
 
     it('getPageTitle prefers top.title; falls back to og:title (top document)', () => {
-      window.top.document.title = 'Doc Title';
+      utils.getWindowTop().document.title = 'Doc Title';
       let out = spec.buildRequests([mkBid()], baseBidderRequest);
       expect(out[0].data.context[0].text).to.equal('Doc Title');
 
-      window.top.document.title = '';
-      const meta = window.top.document.createElement('meta');
+      utils.getWindowTop().document.title = '';
+      const meta = utils.getWindowTop().document.createElement('meta');
       meta.setAttribute('property', 'og:title');
       meta.setAttribute('content', 'OG Title');
-      window.top.document.head.appendChild(meta);
+      utils.getWindowTop().document.head.appendChild(meta);
 
       out = spec.buildRequests([mkBid()], baseBidderRequest);
       expect(out[0].data.context[0].text).to.equal('OG Title');
 
       meta.remove();
+    });
+
+    it('sends an empty title and description when transmitPageDetail is denied', () => {
+      const topDoc = utils.getWindowTop().document;
+      topDoc.title = 'Doc Title';
+      const meta = topDoc.createElement('meta');
+      meta.setAttribute('name', 'description');
+      meta.setAttribute('content', 'Doc Description');
+      topDoc.head.appendChild(meta);
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const out = spec.buildRequests([mkBid()], baseBidderRequest);
+        expect(out[0].data.context[0].text).to.equal('');
+        expect(out[0].data.context[1].text).to.equal('');
+      } finally {
+        config.resetConfig();
+        meta.remove();
+        topDoc.title = '';
+      }
     });
 
     it('getPageTitle cross-origin fallback (window.top throws) uses local document.*', function () {
@@ -414,9 +437,9 @@ describe('sevioBidAdapter', function () {
       }
     });
 
-    // window.top.performance is shared with every other spec on the page. `timing` and `getEntriesByType` are
-    // inherited from Performance.prototype, so an override is undone by deleting the own property it added:
-    // defining one with the saved value (or `undefined`) would leave it shadowing the real getter or method.
+    // `timing` and `getEntriesByType` are inherited from Performance.prototype, so an override is undone by deleting
+    // the own property it added: defining one with the saved value (or `undefined`) would leave it shadowing the
+    // real getter or method.
     function overridePerformance(perf, props) {
       const saved = Object.fromEntries(Object.keys(props).map(k => [k, Object.getOwnPropertyDescriptor(perf, k)]));
       Object.entries(props).forEach(([k, value]) => Object.defineProperty(perf, k, { configurable: true, writable: true, value }));
@@ -426,7 +449,7 @@ describe('sevioBidAdapter', function () {
     }
 
     it('computeTTFB via navigation entries (top.performance) and cached within call', () => {
-      const restore = overridePerformance(window.top.performance, {
+      const restore = overridePerformance(utils.getWindowTop().performance, {
         getEntriesByType: (type) => (type === 'navigation' ? [{ responseStart: 152, requestStart: 100 }] : [])
       });
       try {
@@ -440,7 +463,7 @@ describe('sevioBidAdapter', function () {
     });
 
     it('computeTTFB falls back to top.performance.timing when no navigation entries', () => {
-      const restore = overridePerformance(window.top.performance, {
+      const restore = overridePerformance(utils.getWindowTop().performance, {
         getEntriesByType: () => [],
         timing: { responseStart: 250, requestStart: 200 }
       });
@@ -453,7 +476,7 @@ describe('sevioBidAdapter', function () {
     });
 
     it('leaves top.performance as it found it', () => {
-      const perfTop = window.top.performance;
+      const perfTop = utils.getWindowTop().performance;
       expect(Object.getOwnPropertyDescriptor(perfTop, 'timing')).to.equal(undefined);
       expect(Object.getOwnPropertyDescriptor(perfTop, 'getEntriesByType')).to.equal(undefined);
       expect(perfTop.timing.navigationStart).to.be.a('number');
@@ -897,19 +920,14 @@ describe('sevioBidAdapter', function () {
     });
 
     it('derives the domain from the resolved page URL when referer detection reports none', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://host.example.com/page' } });
-
       const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc', domain: null }
+        refererInfo: { page: 'about:srcdoc', domain: null, reachedTop: true, topmostLocation: 'https://host.example.com/page' }
       });
       expect(out[0].data.pageUrl).to.equal('https://host.example.com/page');
       expect(out[0].data.pageDomain).to.equal('host.example.com');
     });
 
     it('sends an empty string when there is no page to take a domain from', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(false);
-
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc', domain: null }
       });
@@ -1032,23 +1050,26 @@ describe('sevioBidAdapter', function () {
       expect(canAccessWindowTop.called).to.equal(false);
     });
 
-    it('reads the top window when page is an about: URL (srcdoc/blank iframe)', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
-
+    it('uses the top window location from refererInfo when page is an about: URL (srcdoc/blank iframe)', function () {
       const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc' }
+        refererInfo: { page: 'about:srcdoc', reachedTop: true, topmostLocation: 'https://example.com/host-page' }
       });
       expect(out[0].data.pageUrl).to.equal('https://example.com/host-page');
       expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
     });
 
-    it('reads the top window when referer detection reports no page', function () {
+    it('uses the top window location from refererInfo when referer detection reports no page', function () {
+      const out = spec.buildRequests([bid()], { refererInfo: { page: null, reachedTop: true, topmostLocation: 'https://example.com/host-page' } });
+      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+    });
+
+    it('does not fall back to the browser top window for the page URL', function () {
       sandbox.stub(utils, 'canAccessWindowTop').returns(true);
       sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
 
-      const out = spec.buildRequests([bid()], { refererInfo: { page: null } });
-      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+      const out = spec.buildRequests([bid()], { refererInfo: { page: 'about:srcdoc' } });
+      expect(out[0].data.pageUrl).to.equal('');
+      expect(out[0].data.xPageUrl).to.equal('');
     });
 
     it('ignores topmostLocation, which may be an intermediate frame rather than the page', function () {
@@ -1072,17 +1093,6 @@ describe('sevioBidAdapter', function () {
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc' }
       });
-      expect(out[0].data.xPageUrl).to.equal('');
-    });
-
-    it('tolerates a throwing top window', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').throws(new Error('cross-origin'));
-
-      const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc' }
-      });
-      expect(utils.getWindowTop.threw()).to.equal(true);
       expect(out[0].data.xPageUrl).to.equal('');
     });
 

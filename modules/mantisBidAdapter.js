@@ -2,13 +2,18 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { ajax } from '../src/ajax.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
-import { getWinDimensions } from '../src/utils.js';
+import { getWinDimensions, getWindowTop } from '../src/utils.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
-export const storage = getStorageManager({ bidderCode: 'mantis' });
+const BIDDER_CODE = 'mantis';
+
+export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 
 function inIframe() {
   try {
-    return window.self !== window.top && !window.mantis_link;
+    return window.self !== getWindowTop() && !window.mantis_link;
   } catch (e) {
     return true;
   }
@@ -151,7 +156,7 @@ function jsonToQuery(data, chain, form) {
   return parts.join('&');
 }
 
-function buildMantisUrl(path, data, domain) {
+function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE) {
   var params = {
     referrer: document.referrer,
     tz: new Date().getTimezoneOffset(),
@@ -170,9 +175,10 @@ function buildMantisUrl(path, data, domain) {
   }
   if (!inIframe()) {
     try {
-      params.title = window.top.document.title;
-      params.referrer = window.top.document.referrer;
-      params.url = window.top.document.location.href;
+      const topWindow = getWindowTop();
+      params.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode), topWindow);
+      params.referrer = topWindow.document.referrer;
+      params.url = topWindow.document.location.href;
     } catch (ex) {
     }
   } else {
@@ -198,7 +204,7 @@ function buildMantisUrl(path, data, domain) {
 }
 
 export const spec = {
-  code: 'mantis',
+  code: BIDDER_CODE,
   supportedMediaTypes: ['banner'],
   isBidRequestValid: function (bid) {
     return !!(bid.params.property && (bid.params.code || bid.params.zoneId || bid.params.zone));
@@ -234,7 +240,7 @@ export const spec = {
 
     return {
       method: 'GET',
-      url: buildMantisUrl('/prebid/display', query) + '&foo',
+      url: buildMantisUrl('/prebid/display', query, undefined, bidderRequest?.bidderCode) + '&foo',
       data: ''
     };
   },
@@ -261,13 +267,13 @@ export const spec = {
     if (syncOptions.iframeEnabled) {
       return [{
         type: 'iframe',
-        url: buildMantisUrl('/prebid/iframe', { gdpr: gdprConsent, uspConsent: uspConsent })
+        url: buildMantisUrl('/prebid/iframe', { gdpr: gdprConsent, uspConsent: uspConsent }, undefined, this?.code)
       }];
     }
     if (syncOptions.pixelEnabled) {
       return [{
         type: 'image',
-        url: buildMantisUrl('/prebid/pixel', { gdpr: gdprConsent, uspConsent: uspConsent })
+        url: buildMantisUrl('/prebid/pixel', { gdpr: gdprConsent, uspConsent: uspConsent }, undefined, this?.code)
       }];
     }
   }

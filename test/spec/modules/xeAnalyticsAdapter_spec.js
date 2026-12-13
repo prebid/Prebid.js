@@ -352,6 +352,13 @@ describe('xe analytics adapter', function () {
     expect(ajax.firstCall.args[0]).to.equal('https://prebid.adipolo.live/analytics');
   });
 
+  it('accepts the XE EU host', function () {
+    enable({ host: 'pbjs-eu.xe.works' });
+    fullAuction();
+    clock.tick(3000);
+    expect(ajax.firstCall.args[0]).to.equal('https://pbjs-eu.xe.works/analytics');
+  });
+
   ['prebid.example.live', 'https://prebid.adipolo.live', 'prebid.adipolo.live/x', 'evil.prebid.adipolo.live', 42].forEach(host => {
     it(`ignores the host ${JSON.stringify(host)}`, function () {
       enable({ host });
