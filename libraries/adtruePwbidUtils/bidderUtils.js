@@ -2,6 +2,8 @@
 import { isArray, isBoolean, isNumber, isStr, inIframe } from '../../src/utils.js';
 import { BANNER, NATIVE } from '../../src/mediaTypes.js';
 
+export { parseNativeAdm } from '../parseNativeAdm/parseNativeAdm.js';
+
 export const DATA_TYPES = {
   'NUMBER': 'number',
   'STRING': 'string',
@@ -55,12 +57,15 @@ export const NATIVE_ASSETS = {
 
 /**
  * @param {string} url
- * @returns {string} hostname, resolved relative to the current document
+ * @returns {string} hostname of `url`, or '' if it is empty or not an absolute URL
  */
 export function getDomainFromURL(url) {
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  return anchor.hostname;
+  if (!url) return '';
+  try {
+    return new URL(url).hostname;
+  } catch (e) {
+    return '';
+  }
 }
 
 /**

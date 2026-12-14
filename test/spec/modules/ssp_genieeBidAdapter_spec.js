@@ -9,6 +9,8 @@ import {
   EID_SOURCE_ID5,
 } from 'modules/ssp_genieeBidAdapter.js';
 import { config } from 'src/config.js';
+import * as utils from 'src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 describe('ssp_genieeBidAdapter', function () {
   const ZONE_ID = 1234567;
@@ -111,8 +113,7 @@ describe('ssp_genieeBidAdapter', function () {
       });
 
       it('should return true if currency is valid, ignoring adServerCurrency', function() {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-        const bid = { ...BANNER_BID, params: { ...BANNER_BID.params, currency: 'USD' } };
+        const bid = { ...BANNER_BID, params: { ...BANNER_BID.params, currency: 'USD' }, ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } };
         expect(spec.isBidRequestValid(bid)).to.be.true;
       });
     });
@@ -123,18 +124,15 @@ describe('ssp_genieeBidAdapter', function () {
       });
 
       it('should return true if adServerCurrency is JPY', function() {
-        config.setConfig({ currency: { adServerCurrency: 'JPY' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.true;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'JPY' } } } })).to.be.true;
       });
 
       it('should return true if adServerCurrency is USD', function() {
-        config.setConfig({ currency: { adServerCurrency: 'USD' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.true;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'USD' } } } })).to.be.true;
       });
 
       it('should return false if adServerCurrency is not supported (e.g., EUR)', function() {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.false;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } })).to.be.false;
       });
     });
   });
@@ -162,6 +160,17 @@ describe('ssp_genieeBidAdapter', function () {
         const request = spec.buildRequests([BANNER_BID]);
         const expectedEncodedTitle = encodeURIComponent(testTitle).replace(/'/g, '%27');
         expect(request[0].data.title).to.deep.equal(expectedEncodedTitle);
+      });
+
+      it('should not set the title query when transmitPageDetail is denied', function () {
+        sandbox.stub(document, 'title').value('Test Page Title');
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const request = spec.buildRequests([BANNER_BID]);
+          expect(request[0].data).to.not.have.property('title');
+        } finally {
+          config.resetConfig();
+        }
       });
 
       it('should not set the title query when the page title is empty', function () {
@@ -419,20 +428,20 @@ describe('ssp_genieeBidAdapter', function () {
 
       it('should include only imuid in extuid query when only imuid exists', function () {
         const imuid = 'b.a4ad1d3eeb51e600';
-        const request = spec.buildRequests([{ ...BANNER_BID, userId: { imuid } }]);
+        const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [{ source: 'intimatemerger.com', uids: [{ id: imuid, atype: 1 }] }] }]);
         expect(request[0].data.extuid).to.deep.equal(`im:${imuid}`);
       });
 
       it('should include only id5id in extuid query when only id5id exists', function () {
         const id5id = 'id5id';
-        const request = spec.buildRequests([{ ...BANNER_BID, userId: { id5id: { uid: id5id } } }]);
+        const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: id5id, atype: 1 }] }] }]);
         expect(request[0].data.extuid).to.deep.equal(`id5:${id5id}`);
       });
 
       it('should include id5id and imuid in extuid query when id5id and imuid exists', function () {
         const imuid = 'b.a4ad1d3eeb51e600';
         const id5id = 'id5id';
-        const request = spec.buildRequests([{ ...BANNER_BID, userId: { id5id: { uid: id5id }, imuid: imuid } }]);
+        const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: id5id, atype: 1 }] }, { source: 'intimatemerger.com', uids: [{ id: imuid, atype: 1 }] }] }]);
         expect(request[0].data.extuid).to.deep.equal(`id5:${id5id}\tim:${imuid}`);
       });
 
@@ -469,9 +478,9 @@ describe('ssp_genieeBidAdapter', function () {
           expect(request[0].data.extuid).to.equal(`im:${IMUID}`);
         });
 
-        it('should fall back to legacy bid.userId when userIdAsEids has no usable source', function () {
+        it('should ignore a raw bid.userId when userIdAsEids has no usable source', function () {
           const request = spec.buildRequests([{ ...BANNER_BID, userId: { imuid: 'legacy-imuid' }, userIdAsEids: [EID_PUBCID] }]);
-          expect(request[0].data.extuid).to.equal('im:legacy-imuid');
+          expect(request[0].data).to.not.have.property('extuid');
         });
 
         it('should not include extuid when userIdAsEids has no id5/imuid source or is malformed', function () {
@@ -489,9 +498,9 @@ describe('ssp_genieeBidAdapter', function () {
           expect(getUidFromEids([{ source: EID_SOURCE_IMUID, uids: [{ id: 123 }] }], EID_SOURCE_IMUID)).to.be.undefined;
         });
 
-        it('should read eids first and fall back to bid.userId per id', function () {
+        it('should read eids only and ignore a raw bid.userId', function () {
           const bid = { userId: { imuid: 'legacy-imu', id5id: { uid: 'legacy-id5' } }, userIdAsEids: [{ source: EID_SOURCE_IMUID, uids: [{ id: 'eid-imu' }] }] };
-          expect(getExtuidIds(bid)).to.deep.equal({ id5: 'legacy-id5', imuId: 'eid-imu' });
+          expect(getExtuidIds(bid)).to.deep.equal({ id5: undefined, imuId: 'eid-imu' });
           expect(getExtuidIds({})).to.deep.equal({ id5: undefined, imuId: undefined });
         });
 
@@ -661,6 +670,49 @@ describe('ssp_genieeBidAdapter', function () {
       const request = spec.buildRequests([BANNER_BID])[0];
       const result = spec.interpretResponse({ body: response }, request);
       expect(result[0]).to.deep.equal(expectedBanner);
+    });
+
+    describe('impression beacon loc', function () {
+      const ibResponse = { [ZONE_ID]: { ...response[ZONE_ID], ib: { uri: 'https://beacon.example/ib?x=1' } } };
+      let sandbox;
+      beforeEach(function () {
+        sandbox = sinon.createSandbox();
+      });
+      afterEach(function () {
+        sandbox.restore();
+      });
+
+      function beaconLoc() {
+        const request = spec.buildRequests([BANNER_BID])[0];
+        const ad = spec.interpretResponse({ body: ibResponse }, request)[0].ad;
+        return ad.match(/&loc=([^"]*)"/)[1];
+      }
+
+      it('uses the frame location from refererInfo in the top window', function () {
+        sandbox.stub(utils, 'getWindowTop').returns(window.self);
+        const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://frame.example/a', ref: 'https://referrer.example/' });
+        expect(beaconLoc()).to.equal(encodeURIComponent('https://frame.example/a'));
+        expect(refStub.lastCall.args[0]).to.include({ componentType: 'bidder', componentName: spec.code });
+        refStub.returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null, ref: null });
+        expect(beaconLoc()).to.equal('');
+      });
+
+      it('uses the refererInfo of the bid request it answers', function () {
+        sandbox.stub(utils, 'getWindowTop').returns(window.self);
+        const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://global.example/' });
+        const request = spec.buildRequests([BANNER_BID], { refererInfo: { page: 'https://page.example/', frameLocation: 'https://frame.example/req', ref: null } })[0];
+        const ad = spec.interpretResponse({ body: ibResponse }, request)[0].ad;
+        expect(ad.match(/&loc=([^"]*)"/)[1]).to.equal(encodeURIComponent('https://frame.example/req'));
+        expect(refStub.called).to.equal(false);
+      });
+
+      it('uses the referrer from refererInfo in an iframe', function () {
+        sandbox.stub(utils, 'getWindowTop').returns({});
+        const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/a', ref: 'https://referrer.example/' });
+        expect(beaconLoc()).to.equal(encodeURIComponent('https://referrer.example/'));
+        refStub.returns({ page: 'https://page.example/a', ref: null });
+        expect(beaconLoc()).to.equal('');
+      });
     });
   });
 

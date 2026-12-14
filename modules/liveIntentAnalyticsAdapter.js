@@ -4,6 +4,8 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { config as prebidConfig } from '../src/config.js';
 import { auctionManager } from '../src/auctionManager.js';
 
@@ -51,7 +53,7 @@ function handleAuctionInitEvent(auctionInitEvent) {
   const data = {
     id: generateUUID(),
     aid: auctionInitEvent.auctionId,
-    u: getRefererInfo().page,
+    u: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).page,
     ats: auctionInitEvent.timestamp,
     pid: partnerIdFromUserIdConfig || partnerIdFromAnalyticsLabels,
     iid: INTEGRATION_ID,
@@ -76,7 +78,7 @@ function handleBidWonEvent(bidWonEvent) {
   const data = {
     id: generateUUID(),
     aid: bidWonEvent.auctionId,
-    u: getRefererInfo().page,
+    u: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).page,
     ats: auction?.getAuctionStart(),
     auc: bidWonEvent.adUnitCode,
     auid: bidWonEvent.adUnitId,

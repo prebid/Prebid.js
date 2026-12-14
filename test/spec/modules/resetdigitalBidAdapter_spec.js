@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/resetdigitalBidAdapter.js';
+import { config } from 'src/config.js';
 
 const br = {
   body: {
@@ -74,12 +75,19 @@ describe('resetdigitalBidAdapter', function () {
     });
 
     it('should return false if zone id and pub id missing', function () {
-      expect(spec.isBidRequestValid(Object.assign(bannerRequest, { params: { pubId: null, zoneId: null } }))).to.be.false;
+      expect(spec.isBidRequestValid({ ...bannerRequest, params: { pubId: null, zoneId: null } })).to.be.false;
     });
   });
 
+  it('should declare the Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(3163);
+  });
+
   describe('buildRequests', function () {
-    const req = spec.buildRequests([bannerRequest], { refererInfo: { } });
+    let req;
+    before(function () {
+      req = spec.buildRequests([bannerRequest], { refererInfo: { } });
+    });
     let rdata;
 
     it('should return request object', function () {
@@ -88,6 +96,16 @@ describe('resetdigitalBidAdapter', function () {
 
     it('should build request data', function () {
       expect(req.data).to.not.be.null;
+    });
+
+    it('should post to the default endpoint', function () {
+      expect(req.method).to.equal('POST');
+      expect(req.url).to.equal('https://adsreq.resetdigital.co/HB');
+    });
+
+    it('should post to params.endpoint when provided', function () {
+      const customReq = spec.buildRequests([{ ...bannerRequest, params: { ...bannerRequest.params, endpoint: 'https://example.com/custom' } }], { refererInfo: { } });
+      expect(customReq.url).to.equal('https://example.com/custom');
     });
 
     it('should include one request', function () {
@@ -303,6 +321,34 @@ describe('resetdigitalBidAdapter', function () {
     });
     const build = (bids, bidderRequest = {}) =>
       JSON.parse(spec.buildRequests(bids, { refererInfo: {}, ...bidderRequest }).data);
+
+    describe('page meta tags', function () {
+      let metas;
+      beforeEach(function () {
+        metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+          const meta = document.createElement('meta');
+          meta.name = name;
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+      });
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        config.resetConfig();
+      });
+
+      it('should add the keywords meta tag to each imp\'s keywords', function () {
+        const payload = build([makeBid({ keywords: 'a' })]);
+        expect(payload.imps[0].keywords.split(',')).to.deep.equal(['a', 'kw-one', 'kw-two']);
+      });
+
+      it('should not add the keywords meta tag when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const payload = build([makeBid({ keywords: 'a' })]);
+        expect(payload.imps[0].keywords.split(',').filter(Boolean)).to.deep.equal(['a']);
+      });
+    });
 
     it('should include gdpr and ccpa consent in the payload', function () {
       const payload = build([makeBid()], {

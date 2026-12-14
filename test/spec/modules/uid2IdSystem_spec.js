@@ -417,6 +417,44 @@ describe(`UID2 module`, function () {
     });
   });
 
+  // With auctionDelay 0, the userId module runs the callback only after AUCTION_END + syncDelay.
+  describe('when the token request fails before the userId module runs the callback', function () {
+    let unhandledReasons;
+    const onUnhandledRejection = (event) => unhandledReasons.push(event.reason);
+
+    beforeEach(function () {
+      unhandledReasons = [];
+      window.addEventListener('unhandledrejection', onUnhandledRejection);
+    });
+
+    afterEach(function () {
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    });
+
+    const expectNoUnhandledRejection = async (params, url) => {
+      configureUid2Response(url, 500, 'Error');
+      uid2IdSubmodule.getId(makePrebidConfig(params).userSync.userIds[0], {});
+      await respondWhenRequested(url);
+      // Give the rejection time to pass the mocked response and crypto steps, and the browser time to report it.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandledReasons).to.be.empty;
+    };
+
+    it('does not leave an unhandled rejection for an expired token refresh', async function () {
+      await expectNoUnhandledRejection({ uid2Token: apiHelpers.makeTokenResponse(initialToken, true, true) }, refreshApiUrl);
+    });
+
+    it('does not leave an unhandled rejection for a background refresh', async function () {
+      await expectNoUnhandledRejection({ uid2Token: apiHelpers.makeTokenResponse(initialToken, true) }, refreshApiUrl);
+    });
+
+    if (FEATURES.UID2_CSTG) {
+      it('does not leave an unhandled rejection for CSTG token generation', async function () {
+        await expectNoUnhandledRejection({ ...cstgConfigParams, email: 'test@test.com' }, cstgApiUrl);
+      });
+    }
+  });
+
   if (FEATURES.UID2_CSTG) {
     describe('When CSTG is enabled provided', function () {
       const scenarios = [
