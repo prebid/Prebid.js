@@ -551,6 +551,22 @@ describe('takeover module', () => {
         expect(result[b.adUnitCode][TAKEOVER_TARGETING_KEY]).to.equal('1');
       });
     });
+
+    it('keeps the takeover keys when allowTargetingKeys restricts the standard keys', () => {
+      config.setConfig({ targetingControls: { allowTargetingKeys: ['BIDDER', 'AD_ID', 'PRICE_BUCKET'] } });
+      try {
+        const tko = ['a', 'b'].map(code => received(code, 3, {
+          bidderCode: 'ssp',
+          dealId: 'TKO-1',
+          meta: { deal: { type: 3, takeover: { mode: 'max' } } }
+        }));
+        onAuctionEnd(auction(tko, ['a', 'b']));
+        const result = targeting.getAllTargeting(['a', 'b'], 0, tko);
+        tko.forEach(b => expect(result[b.adUnitCode][TAKEOVER_TARGETING_KEY]).to.equal('1'));
+      } finally {
+        config.resetConfig();
+      }
+    });
   });
 
   describe('blockRefreshHook', () => {

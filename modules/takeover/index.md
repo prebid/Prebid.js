@@ -83,7 +83,7 @@ pbjs.setConfig({
 
 - Use GPT single-request mode, so the ad server sees every ad unit at once.
 - Target dedicated line items to `hb_tko=1` at a priority above price priority and AdX, so the ad server does not split the takeover.
-- If you restrict targeting keys with `targetingControls.allowTargetingKeys`, add `hb_tko` (and `hb_excl` if you use exclusivity labels).
+- `hb_tko` and `hb_excl` are custom targeting keys, so `targetingControls.allowTargetingKeys` does not remove them; there is nothing to add to that list.
 
 # Analytics
 
