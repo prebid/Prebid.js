@@ -62,7 +62,8 @@ export function buildEndpointUrl(protocol, hostname, pathname, searchParams) {
 
 export function createBuildRequests(protocol, domain, path) {
   return function(validBidRequests, bidderRequest) {
-    const referer = bidderRequest?.refererInfo?.page || window.location.href;
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+    const referer = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation || '';
     const { bidRequests, beaconParams } = buildBidRequestsAndParams(validBidRequests, referer);
     const url = buildEndpointUrl(protocol, domain, path, beaconParams);
     return {
