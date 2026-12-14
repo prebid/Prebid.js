@@ -9,10 +9,18 @@ import {
 
 describe('cross-domain creative', () => {
   const ORIGIN = 'https://example.com';
-  let win, top, renderAd, messages, channelMessages, mkIframe, consoleErrorStub;
+  let win, top, renderAd, messages, channelMessages, mkIframe, consoleErrorStub, appendedFrames;
+
+  function appendToBody(el) {
+    if (el.tagName === 'IFRAME') {
+      appendedFrames.push(el);
+    }
+    return document.body.appendChild(el);
+  }
 
   beforeEach(() => {
     consoleErrorStub = sinon.stub(console, 'error');
+    appendedFrames = [];
     messages = [];
     channelMessages = [];
     mkIframe = sinon.stub();
@@ -55,24 +63,38 @@ describe('cross-domain creative', () => {
 
   afterEach(() => {
     consoleErrorStub.restore();
+    appendedFrames.forEach(frame => frame.remove());
   });
 
   function waitFor(predicate, timeout = 1000) {
-    let timedOut = false;
     return new Promise((resolve, reject) => {
+      let settled = false;
       const to = setTimeout(() => {
-        timedOut = true;
-        reject(new Error('timeout'));
-      }, timeout);
-      resolve = (orig => () => { clearTimeout(to); orig(); })(resolve);
-      function check() {
-        if (!timedOut) {
-          setTimeout(() => {
-            if (predicate()) {
-              resolve();
-            } else check();
-          }, 50);
+        if (!settled) {
+          settle(reject, new Error('timeout'));
         }
+      }, timeout);
+      function settle(fn, arg) {
+        settled = true;
+        clearTimeout(to);
+        fn(arg);
+      }
+      function check() {
+        setTimeout(() => {
+          if (settled) return;
+          let done;
+          try {
+            done = predicate();
+          } catch (e) {
+            settle(reject, e);
+            return;
+          }
+          if (done) {
+            settle(resolve);
+          } else {
+            check();
+          }
+        }, 50);
       }
       check();
     });
@@ -228,6 +250,7 @@ describe('cross-domain creative', () => {
 
   it('runs scripts inserted through iframe srcdoc', (done) => {
     const iframe = document.createElement('iframe');
+    appendedFrames.push(iframe);
     iframe.setAttribute('srcdoc', '<script>window.ran = true;</script>');
     iframe.onload = function () {
       expect(iframe.contentWindow.ran).to.be.true;
@@ -319,7 +342,7 @@ describe('cross-domain creative', () => {
         describe('renderer', () => {
           beforeEach(() => {
             win.document.createElement.callsFake(document.createElement.bind(document));
-            win.document.body.appendChild.callsFake(document.body.appendChild.bind(document.body));
+            win.document.body.appendChild.callsFake(appendToBody);
           });
 
           it('sets up and runs renderer', () => {
@@ -475,7 +498,7 @@ describe('cross-domain creative', () => {
   describe('message routing', () => {
     beforeEach(() => {
       win.document.createElement.callsFake(document.createElement.bind(document));
-      win.document.body.appendChild.callsFake(document.body.appendChild.bind(document.body));
+      win.document.body.appendChild.callsFake(appendToBody);
     });
 
     function renderAndSend(token) {
