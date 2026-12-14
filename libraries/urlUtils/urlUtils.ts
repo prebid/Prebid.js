@@ -11,6 +11,22 @@ export function getFrameLocationPart(refererInfo: { frameLocation?: string | nul
   }
 }
 
+/**
+ * Reduces a URL to its origin (scheme + host + port), dropping path, query and fragment.
+ * Returns null when the URL is empty, unparseable or has an opaque origin (e.g. about:blank).
+ */
+export function toOrigin(url: string | null | undefined): string | null {
+  if (!url || typeof url !== 'string') {
+    return null;
+  }
+  try {
+    const origin = new URL(url).origin;
+    return origin && origin !== 'null' ? origin : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 export function tryAppendQueryString(existingUrl: string, key: string, value: string): string {
   if (value) {
     return `${existingUrl}${key}=${encodeURIComponent(value)}&`;

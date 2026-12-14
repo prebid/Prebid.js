@@ -58,7 +58,8 @@ export const spec = {
         'pub_id': location.host,
         'pl_id': '' + params.placementId,
         'secure': (location.protocol === 'https:') ? 1 : 0,
-        'href': encodeURI(location.href),
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+        'href': encodeURI(bidderRequest?.refererInfo?.frameLocation || ''),
         'bid_id': bid.bidId,
         'params': params,
         'sizes': sizes,

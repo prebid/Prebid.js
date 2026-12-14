@@ -50,7 +50,7 @@ const converter = ortbConverter({
       imp: imps,
       site: {
         page: ortb2.site?.page || bidderRequest.refererInfo?.page,
-        // the frame's hostname, as before; you may prefer refererInfo.domain (the page's domain) here
+        // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
         domain: ortb2.site?.domain || getFrameLocationPart(bidderRequest.refererInfo, 'hostname'),
       },
       device: ortb2.device || {},

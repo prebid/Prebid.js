@@ -144,6 +144,8 @@ const getAiApi = (name) => (typeof self[name] === 'function' ? self[name] : null
 
 const isUserActive = () => navigator.userActivation?.isActive === true;
 
+const isModelDownloadAllowed = () => moduleConfig.allowModelDownload !== false;
+
 const withDownloadMonitor = (apiName, options) => ({
   ...options,
   monitor(m) {
@@ -158,7 +160,7 @@ const withDownloadMonitor = (apiName, options) => ({
  */
 const createApiInstance = (apiName, options) => getAiApi(apiName).create(withDownloadMonitor(apiName, options));
 
-// LanguageDetector keeps its original flow: no user activation check, unavailable APIs are errors.
+// LanguageDetector doesn't wait for user activation, and treats unavailable APIs as errors.
 const _createAiApiInstance = async (apiName, options) => {
   try {
     const Api = getAiApi(apiName);
@@ -169,6 +171,10 @@ const _createAiApiInstance = async (apiName, options) => {
     const availability = await Api.availability(options);
     if (availability === 'unavailable') {
       logError(`${CONSTANTS.LOG_PRE_FIX} ${apiName} is unavailable.`);
+      return null;
+    }
+    if (availability !== 'available' && !isModelDownloadAllowed()) {
+      logMessage(`${CONSTANTS.LOG_PRE_FIX} ${apiName} model isn't on the device (${availability}) and allowModelDownload is false; skipping.`);
       return null;
     }
     const instance = await createApiInstance(apiName, options);
@@ -214,16 +220,19 @@ const AVAILABILITY_RANK = ['available', 'downloading', 'downloadable'];
  * `available`, then `downloading`, then `downloadable`; ties go to the earlier candidate.
  * Model downloads need user activation, so when the chosen API isn't downloaded yet and the user is inactive,
  * `retry` runs on the next user activation and DEFERRED is returned.
+ * With `allowModelDownload: false`, only `available` APIs count, so no download is started or waited for.
  */
 export const selectApi = async (feature, candidates, retry) => {
   const availabilities = await Promise.all(candidates.map(c => getApiAvailability(c.name, c.options)));
+  const usable = isModelDownloadAllowed() ? AVAILABILITY_RANK : ['available'];
   let best = -1;
   availabilities.forEach((availability, i) => {
-    const rank = AVAILABILITY_RANK.indexOf(availability);
-    if (rank !== -1 && (best === -1 || rank < AVAILABILITY_RANK.indexOf(availabilities[best]))) best = i;
+    const rank = usable.indexOf(availability);
+    if (rank !== -1 && (best === -1 || rank < usable.indexOf(availabilities[best]))) best = i;
   });
   if (best === -1) {
-    logMessage(`${CONSTANTS.LOG_PRE_FIX} ${feature}: none of ${candidates.map(c => c.name).join(', ')} is available.`);
+    logMessage(`${CONSTANTS.LOG_PRE_FIX} ${feature}: none of ${candidates.map(c => c.name).join(', ')} is ` +
+      (isModelDownloadAllowed() ? 'available.' : 'on the device, and allowModelDownload is false.'));
     return null;
   }
   if (availabilities[best] !== 'available' && !isUserActive()) {
@@ -380,6 +389,7 @@ const getPath = (url) => {
  * by commas or semicolons are split, and repeats and the page title are left out.
  */
 const getSectionAndTags = (nodes) => {
+  // eslint-disable-next-line prebid/no-direct-page-detail-read -- input to on-device classification; only derived categories and keywords leave the page
   const seen = new Set([document.title, ...getMetaContents('meta[property="og:title"]'), ...nodes.map(node => node.headline)]
     .filter(isStr).map(normalizeName));
   const breadcrumbs = nodes.filter(node => hasType(node, ['BreadcrumbList']))
@@ -424,6 +434,7 @@ export const getPageText = () => {
   const nodes = getJsonLdNodes();
   const field = (value) => normalizeSpace(decodeHtml(value)).substring(0, CONSTANTS.MAX_FIELD_LENGTH);
   const lines = [
+    // eslint-disable-next-line prebid/no-direct-page-detail-read -- prompt for the on-device model; only derived categories and keywords leave the page
     ['Title', field(document.title || getMetaContents('meta[property="og:title"]')[0])],
     ['Description', field([...getMetaContents('meta[name="description"]'), ...getMetaContents('meta[property="og:description"]')][0])],
     ['Section and tags', field(getSectionAndTags(nodes))],
@@ -834,6 +845,10 @@ const init = async (config) => {
       delete moduleConfig[feature].prompt;
     }
   });
+  const { allowModelDownload } = moduleConfig;
+  if (allowModelDownload !== undefined && typeof allowModelDownload !== 'boolean') {
+    logWarn(`${CONSTANTS.LOG_PRE_FIX} allowModelDownload must be true or false, not ${JSON.stringify(allowModelDownload)}; model downloads stay allowed.`);
+  }
   logMessage(`${CONSTANTS.LOG_PRE_FIX} Initializing with config:`, moduleConfig);
 
   const activeInitializations = [];

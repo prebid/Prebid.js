@@ -3,6 +3,7 @@ import { spec, BotClientTests } from '../../../modules/datablocksBidAdapter.js';
 
 import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
+import * as utils from '../../../src/utils.js';
 
 const bid = {
   bidId: '2dd581a2b6281d',
@@ -563,7 +564,7 @@ describe('datablocksBidAdapter consent IDs', function () {
       expect(request.data.site.keywords).to.equal('kw-one,kw-two');
     });
 
-    it('should also read a keywords meta tag identified by id, as before', function () {
+    it('should also read a keywords meta tag identified by id', function () {
       metas[0].removeAttribute('name');
       metas[0].id = 'keywords';
       const request = spec.buildRequests([bid], bidderRequest);
@@ -574,6 +575,32 @@ describe('datablocksBidAdapter consent IDs', function () {
       config.setConfig({ pageDetail: { reduce: true } });
       const request = spec.buildRequests([bid], bidderRequest);
       expect(request.data.site).to.not.have.property('keywords');
+    });
+  });
+  describe('site.ref', function () {
+    let sandbox;
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(utils, 'inIframe').returns(false);
+    });
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('should take site.ref from refererInfo.ref', function () {
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: 'https://referrer.example/from' } });
+      expect(request.data.site.ref).to.equal('https://referrer.example/from');
+    });
+
+    it('should not send site.ref from document.referrer when refererInfo.ref is null', function () {
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: null } });
+      expect(request.data.site).to.not.have.property('ref');
+    });
+
+    it('should not send site.ref from an iframe', function () {
+      utils.inIframe.returns(true);
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: 'https://referrer.example/from' } });
+      expect(request.data.site).to.not.have.property('ref');
     });
   });
 });

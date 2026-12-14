@@ -191,7 +191,7 @@ function getCoppa(bidderRequest: any): number {
   if (typeof ortbCoppa === 'number') {
     return ortbCoppa;
   }
-  return config.getConfig('coppa') === true ? 1 : 0;
+  return 0;
 }
 /**
  * Read normalized ORTB2 data provided by Prebid core.
@@ -583,7 +583,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       url: string;
     }> = [];
     // Do not establish or refresh identifiers for child-directed traffic.
-    if (coppa || config.getConfig('coppa') === true) {
+    if (coppa) {
       return syncs;
     }
     // Build query parameters for consent
