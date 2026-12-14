@@ -25,6 +25,7 @@ import * as events from '../../src/events.js';
 import { ajax } from '../../src/ajax.js';
 import { hook } from '../../src/hook.js';
 import { insertUserSyncIframe } from '../../src/userSync.js';
+import { coppaDataHandler } from '../../src/consentHandler.js';
 import { hasPurpose1Consent } from '../../src/utils/gdpr.js';
 import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { hasVendorPurposeConsent } from '../../libraries/consentManagement/consentUtils.js';
@@ -413,11 +414,14 @@ function doBidderSync(type, url, bidder, done, timeout) {
  * Do client-side syncs for bidders.
  *
  * @param {Array} bidders a list of bidder names
+ * @param {Array} bidRequests the bidder requests sent to PBS; a bidder-level `coppa` reaches only its request's `regs.coppa`
  */
-function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
+function doClientSideSyncs(bidders, bidRequests, gdprConsent, uspConsent, gppConsent) {
   bidders.forEach(bidder => {
     const clientAdapter = adapterManager.getBidAdapter(bidder);
     if (clientAdapter && clientAdapter.registerSyncs) {
+      const coppa = coppaDataHandler.getCoppa() ||
+        (bidRequests ?? []).some(bidderRequest => bidderRequest.bidderCode === bidder && bidderRequest.ortb2?.regs?.coppa === 1);
       config.runWithBidder(
         bidder,
         clientAdapter.registerSyncs.bind(
@@ -425,7 +429,8 @@ function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
           [],
           gdprConsent,
           uspConsent,
-          gppConsent
+          gppConsent,
+          coppa
         )
       );
     }
@@ -433,6 +438,11 @@ function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
 }
 
 function getMatchingConsentUrl(urlProp, gdprConsent, hostGvlid?: string) {
+  // A string endpoint is rewritten to {p1Consent, noP1Consent} by formatUrlParams.
+  // A missing endpoint is left null and must not throw: the caller skips the request.
+  if (urlProp == null || typeof urlProp !== 'object') {
+    return;
+  }
   const hasPurpose = hostGvlid
     ? hasVendorPurposeConsent(gdprConsent, 1, hostGvlid)
     : hasPurpose1Consent(gdprConsent);
@@ -532,14 +542,14 @@ export function PrebidServer() {
             events.emit(EVENTS.PBS_ANALYTICS, data);
           }
           done(false);
-          doClientSideSyncs(requestedBidders, gdprConsent, uspConsent, gppConsent);
+          doClientSideSyncs(requestedBidders, bidRequests, gdprConsent, uspConsent, gppConsent);
         },
         onError(msg, error) {
           const { p1Consent = '', noP1Consent = '' } = s2sBidRequest?.s2sConfig?.endpoint || {};
           if (p1Consent === noP1Consent) {
-            logError(`Prebid server call failed: '${msg}'. Endpoint: "${p1Consent}"}`, error);
+            logError(`Prebid server call failed: '${msg}'. Endpoint: "${p1Consent}"`, error);
           } else {
-            logError(`Prebid server call failed: '${msg}'. Endpoints: p1Consent "${p1Consent}", noP1Consent "${noP1Consent}"}`, error);
+            logError(`Prebid server call failed: '${msg}'. Endpoints: p1Consent "${p1Consent}", noP1Consent "${noP1Consent}"`, error);
           }
           bidRequests.forEach(bidderRequest => events.emit(EVENTS.BIDDER_ERROR, { error, bidderRequest }));
           done(error.timedOut);
@@ -666,7 +676,8 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
       sendUncompressed();
     }
   } else {
-    logError('PBS request not made.  Check endpoints.');
+    // Without this, the s2s bidder never calls done() and the auction waits out its timeout.
+    onError('PBS request not made.  Check endpoints.', { timedOut: false });
   }
 }, 'processPBSRequest');
 

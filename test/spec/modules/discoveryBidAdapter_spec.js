@@ -9,8 +9,13 @@ import {
   buildUTMTagData,
 } from 'modules/discoveryBidAdapter.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink } from '../../../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
+import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
 import { getHLen } from '../../../libraries/navigatorData/navigatorData.js';
+
+const pageDetailParams = () => activityParams(MODULE_TYPE_BIDDER, 'discovery');
 
 describe('discovery:BidAdapterTests', function () {
   let sandbox;
@@ -161,6 +166,40 @@ describe('discovery:BidAdapterTests', function () {
     });
   });
 
+  describe('page title and meta tags', function () {
+    let topDoc, originalTitle, metas;
+
+    beforeEach(function () {
+      topDoc = utils.getWindowTop().document;
+      originalTitle = topDoc.title;
+      topDoc.title = 'Page Title';
+      metas = [['description', 'Page Description'], ['keywords', 'k1, k2']].map(([name, content]) => {
+        const meta = topDoc.createElement('meta');
+        meta.setAttribute('name', name);
+        meta.setAttribute('content', content);
+        topDoc.head.appendChild(meta);
+        return meta;
+      });
+    });
+
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      topDoc.title = originalTitle;
+      config.resetConfig();
+    });
+
+    it('should send the page title, description and keywords', function () {
+      const payload = JSON.parse(spec.buildRequests(bidRequestData.bids, bidRequestData).data);
+      expect(payload.ext.page).to.include({ title: 'Page Title', desc: 'Page Description', keywords: 'k1, k2' });
+    });
+
+    it('should not send them when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const payload = JSON.parse(spec.buildRequests(bidRequestData.bids, bidRequestData).data);
+      expect(payload.ext.page).to.not.have.any.keys('title', 'desc', 'keywords');
+    });
+  });
+
   describe('discovery: buildRequests', function() {
     describe('getPmgUID function', function() {
       it('should generate new UUID and set cookie if not exists', () => {
@@ -300,12 +339,12 @@ describe('discovery Bid Adapter Tests', function () {
       it('should return the top document title if available', function() {
         const fakeTopDocument = {
           title: 'Top Document Title',
-          querySelector: () => ({ content: 'Top Document Title test' })
+          head: { querySelector: () => ({ content: 'Top Document Title test' }) }
         };
         const fakeTopWindow = {
           document: fakeTopDocument
         };
-        const result = getPageTitle({ top: fakeTopWindow });
+        const result = getPageTitle(pageDetailParams(), { top: fakeTopWindow });
         expect(result).to.equal('Top Document Title');
       });
 
@@ -314,47 +353,49 @@ describe('discovery Bid Adapter Tests', function () {
         const fakeTopWindow = {
           document: {
             title: '',
-            querySelector: sandbox.stub().withArgs('meta[property="og:title"]').returns({ content: ogTitleContent })
+            head: { querySelector: sandbox.stub().withArgs('meta[property="og:title"]').returns({ content: ogTitleContent }) }
           }
         };
 
-        const result = getPageTitle({ top: fakeTopWindow });
+        const result = getPageTitle(pageDetailParams(), { top: fakeTopWindow });
         expect(result).to.equal(ogTitleContent);
       });
 
       it('should return the document title if no og:title meta tag is present', function() {
         document.title = 'Test Page Title';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
 
-        const result = getPageTitle({ top: undefined });
+        const result = getPageTitle(pageDetailParams(), { top: undefined });
         expect(result).to.equal('Test Page Title');
       });
 
       it('should return the content of og:title meta tag if present', function() {
         document.title = '';
         const ogTitleContent = 'Top OG Title Content';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: ogTitleContent });
-        const result = getPageTitle({ top: undefined });
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: ogTitleContent });
+        const result = getPageTitle(pageDetailParams(), { top: undefined });
         expect(result).to.equal(ogTitleContent);
       });
 
       it('should return an empty string if no title or og:title meta tag is found', function() {
         document.title = '';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        const result = getPageTitle({ top: undefined });
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        const result = getPageTitle(pageDetailParams(), { top: undefined });
         expect(result).to.equal('');
       });
 
       it('should handle exceptions when accessing top.document and fallback to current document', function() {
         const fakeWindow = {
-          get top() {
-            throw new Error('Access denied');
+          top: {
+            get document() {
+              throw new Error('Access denied');
+            }
           }
         };
         const ogTitleContent = 'Current OG Title Content';
         document.title = 'Current Document Title';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: ogTitleContent });
-        const result = getPageTitle(fakeWindow);
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: ogTitleContent });
+        const result = getPageTitle(pageDetailParams(), fakeWindow);
         expect(result).to.equal('Current Document Title');
       });
     });
@@ -373,47 +414,51 @@ describe('discovery Bid Adapter Tests', function () {
       it('should return the top document description if available', function() {
         const descriptionContent = 'Top Document Description';
         const fakeTopDocument = {
-          querySelector: sandbox.stub().withArgs('meta[name="description"]').returns({ content: descriptionContent })
+          head: { querySelector: sandbox.stub().withArgs('meta[name="description"]').returns({ content: descriptionContent }) }
         };
         const fakeTopWindow = { document: fakeTopDocument };
-        const result = getPageDescription({ top: fakeTopWindow });
+        const result = getPageDescription(pageDetailParams(), { top: fakeTopWindow });
         expect(result).to.equal(descriptionContent);
       });
 
       it('should return the top document og:description if description is not present', function() {
         const ogDescriptionContent = 'Top OG Description';
         const fakeTopDocument = {
-          querySelector: sandbox.stub().withArgs('meta[property="og:description"]').returns({ content: ogDescriptionContent })
+          head: { querySelector: sandbox.stub().withArgs('meta[property="og:description"]').returns({ content: ogDescriptionContent }) }
         };
         const fakeTopWindow = { document: fakeTopDocument };
-        const result = getPageDescription({ top: fakeTopWindow });
+        const result = getPageDescription(pageDetailParams(), { top: fakeTopWindow });
         expect(result).to.equal(ogDescriptionContent);
       });
 
       it('should return the current document description if top document is not accessible', function() {
         const descriptionContent = 'Current Document Description';
-        sandbox.stub(document, 'querySelector')
+        sandbox.stub(document.head, 'querySelector')
           .withArgs('meta[name="description"]').returns({ content: descriptionContent });
         const fakeWindow = {
-          get top() {
-            throw new Error('Access denied');
+          top: {
+            get document() {
+              throw new Error('Access denied');
+            }
           }
         };
-        const result = getPageDescription(fakeWindow);
+        const result = getPageDescription(pageDetailParams(), fakeWindow);
         expect(result).to.equal(descriptionContent);
       });
 
       it('should return the current document og:description if description is not present and top document is not accessible', function() {
         const ogDescriptionContent = 'Current OG Description';
-        sandbox.stub(document, 'querySelector')
+        sandbox.stub(document.head, 'querySelector')
           .withArgs('meta[property="og:description"]').returns({ content: ogDescriptionContent });
 
         const fakeWindow = {
-          get top() {
-            throw new Error('Access denied');
+          top: {
+            get document() {
+              throw new Error('Access denied');
+            }
           }
         };
-        const result = getPageDescription(fakeWindow);
+        const result = getPageDescription(pageDetailParams(), fakeWindow);
         expect(result).to.equal(ogDescriptionContent);
       });
     });
@@ -432,35 +477,36 @@ describe('discovery Bid Adapter Tests', function () {
       it('should return the top document keywords if available', function() {
         const keywordsContent = 'keyword1, keyword2, keyword3';
         const fakeTopDocument = {
-          querySelector: sandbox.stub()
-            .withArgs('meta[name="keywords"]').returns({ content: keywordsContent })
+          head: { querySelector: sandbox.stub().withArgs('meta[name="keywords"]').returns({ content: keywordsContent }) }
         };
         const fakeTopWindow = { document: fakeTopDocument };
 
-        const result = getPageKeywords({ top: fakeTopWindow });
+        const result = getPageKeywords(pageDetailParams(), { top: fakeTopWindow });
         expect(result).to.equal(keywordsContent);
       });
 
       it('should return the current document keywords if top document is not accessible', function() {
         const keywordsContent = 'keyword1, keyword2, keyword3';
-        sandbox.stub(document, 'querySelector')
+        sandbox.stub(document.head, 'querySelector')
           .withArgs('meta[name="keywords"]').returns({ content: keywordsContent });
 
         // 模拟顶层窗口访问异常
         const fakeWindow = {
-          get top() {
-            throw new Error('Access denied');
+          top: {
+            get document() {
+              throw new Error('Access denied');
+            }
           }
         };
 
-        const result = getPageKeywords(fakeWindow);
+        const result = getPageKeywords(pageDetailParams(), fakeWindow);
         expect(result).to.equal(keywordsContent);
       });
 
       it('should return an empty string if no keywords meta tag is found', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
 
-        const result = getPageKeywords();
+        const result = getPageKeywords(pageDetailParams());
         expect(result).to.equal('');
       });
     });
@@ -578,8 +624,10 @@ describe('discovery Bid Adapter Tests', function () {
 
       it('should return undefined when accessing win.top.history.length throws an error', () => {
         const mockWindow = {
-          get top() {
-            throw new Error('Access denied');
+          top: {
+            get document() {
+              throw new Error('Access denied');
+            }
           }
         };
         const result = getHLen(mockWindow);

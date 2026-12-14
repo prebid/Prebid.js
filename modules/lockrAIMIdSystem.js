@@ -53,7 +53,7 @@ export const lockrAIMSubmodule = {
    * @function
    * @param {SubmoduleConfig} [config]
    * @param {ConsentData|undefined} consentData
-   * @returns {lockrAIMId}
+   * @returns {undefined} the token request runs in the background; there is no ID to return
    */
   getId(config, consentData) {
     if (consentData?.gdpr?.gdprApplies === true) {
@@ -77,11 +77,28 @@ export const lockrAIMSubmodule = {
       return undefined;
     }
     const tokenGenerator = new LockrAIMApiClient(mappedConfig, _logInfo, _logWarn, storage, gppString);
-    const result = tokenGenerator.generateToken();
-    _logInfo('lockr AIM results generated');
-    return result;
+    // lockr AIM has no ID of its own, so there is nothing for an auction to wait for
+    tokenGenerator.generateToken().then(() => _logInfo('lockr AIM results generated'));
+    return undefined;
   }
 };
+
+let refresher = null;
+let refreshTimer = null;
+
+export function resetRefresher() {
+  clearInterval(refreshTimer);
+  refreshTimer = null;
+  refresher = null;
+}
+
+function cookieExpiry(identityExpires) {
+  const expiresMillis = Number(identityExpires);
+  if (identityExpires == null || !Number.isFinite(expiresMillis) || expiresMillis <= Date.now()) {
+    return undefined;
+  }
+  return new Date(expiresMillis).toUTCString();
+}
 
 class LockrAIMApiClient {
   static expiryDateKeys = [];
@@ -99,11 +116,14 @@ class LockrAIMApiClient {
     this.initializeRefresher();
   }
 
-  async generateToken(type = 'email', value) {
+  /**
+   * @returns {Promise<void>} settles once the response has been handled; never rejects
+   */
+  generateToken(type = 'email', value) {
     const url = this._baseUrl + '/publisher/app/v1/identityLockr/generate-tokens';
-    let rejectPromise;
-    const promise = new Promise((resolve, reject) => {
-      rejectPromise = reject;
+    let resolvePromise;
+    const promise = new Promise((resolve) => {
+      resolvePromise = resolve;
     });
     const requestBody = {
       appID: this._appID,
@@ -132,27 +152,42 @@ class LockrAIMApiClient {
               this.prebidStorageManager.setDataInLocalStorage(cookieitem.key_name, cookieitem.advertising_token);
             }
             if (!settings?.dropCookie) {
-              this.prebidStorageManager.setCookie(cookieitem.key_name, cookieitem.advertising_token);
+              const expires = cookieExpiry(cookieitem.identity_expires);
+              if (expires) {
+                this.prebidStorageManager.setCookie(cookieitem.key_name, cookieitem.advertising_token, expires);
+              } else {
+                this.prebidStorageManager.setCookie(cookieitem.key_name, cookieitem.advertising_token);
+              }
             }
           });
           LockrAIMApiClient.canRefreshToken = true;
         } catch (_err) {
-          this._logWarn(_err);
-          rejectPromise(responseText);
+          this._logWarn('Could not process the token response', _err);
           LockrAIMApiClient.canRefreshToken = true;
         }
+        resolvePromise();
+      },
+      error: (error) => {
+        this._logWarn('Token request failed', error);
+        resolvePromise();
       }
     }, JSON.stringify(requestBody), { method: 'POST', contentType: 'application/json;charset=UTF-8' });
     return promise;
   }
 
-  async initializeRefresher() {
-    setInterval(() => {
+  initializeRefresher() {
+    // one interval per page; it refreshes through the most recently created client
+    refresher = this;
+    if (refreshTimer != null) {
+      return;
+    }
+    refreshTimer = setInterval(() => {
+      const client = refresher;
       LockrAIMApiClient.expiryDateKeys.forEach(expiryItem => {
         const currentMillis = new Date().getTime();
-        const dateMillis = this.prebidStorageManager.getDataFromLocalStorage(expiryItem);
-        if (currentMillis > dateMillis && dateMillis !== null && this.prebidStorageManager.getDataFromLocalStorage('ilui') && LockrAIMApiClient.canRefreshToken) {
-          this.generateToken('refresh', this.prebidStorageManager.getDataFromLocalStorage('ilui'));
+        const dateMillis = client.prebidStorageManager.getDataFromLocalStorage(expiryItem);
+        if (currentMillis > dateMillis && dateMillis !== null && client.prebidStorageManager.getDataFromLocalStorage('ilui') && LockrAIMApiClient.canRefreshToken) {
+          client.generateToken('refresh', client.prebidStorageManager.getDataFromLocalStorage('ilui'));
         }
       });
     }, 1000);
