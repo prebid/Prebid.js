@@ -266,13 +266,21 @@ describe('HyperBrainz Bid Adapter', function () {
       expect(data.regs.ext.us_privacy).to.equal('1YNN');
     });
 
-    it('sets COPPA when configured', function () {
+    it('sets COPPA from the request', function () {
+      const bids = [bannerBid()];
+      const data = JSON.parse(
+        spec.buildRequests(bids, bidderRequestFor(bids, { ortb2: { regs: { coppa: 1 } } }))[0].data
+      );
+      expect(data.regs.coppa).to.equal(1);
+    });
+
+    it('does not read COPPA from the global config', function () {
       config.setConfig({ coppa: true });
       const bids = [bannerBid()];
       const data = JSON.parse(
         spec.buildRequests(bids, bidderRequestFor(bids))[0].data
       );
-      expect(data.regs.coppa).to.equal(1);
+      expect(data.regs.coppa).to.be.undefined;
     });
 
     it('forwards the supply chain from ortb2', function () {

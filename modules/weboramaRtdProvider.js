@@ -119,6 +119,8 @@ import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 import adapterManager from '../src/adapterManager.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 
@@ -685,7 +687,8 @@ class WeboramaRtdProvider {
       queryString = tryAppendQueryString(queryString, 'assetId', assetID);
     }
 
-    const targetURL = weboCtxConf.targetURL || document.URL;
+    // unless targetURL is set, the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+    const targetURL = weboCtxConf.targetURL || getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
     queryString = tryAppendQueryString(queryString, 'url', targetURL);
 
     const urlProfileAPI = `https://${baseURLProfileAPI}/api${path}?${queryString}`;

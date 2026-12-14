@@ -92,7 +92,7 @@ export const fabrickIdSubmodule = {
           _setReferrer(refs, referer.stack[0]);
         }
         _setReferrer(refs, referer.canonicalUrl);
-        _setReferrer(refs, window.location.href);
+        _setReferrer(refs, getRefererInfo(activityParams(MODULE_TYPE_UID, 'fabrickId')).frameLocation);
 
         refs.forEach(v => {
           url = appendUrl(url, 'r', v, configParams);

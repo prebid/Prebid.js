@@ -3549,6 +3549,40 @@ describe('S2S Adapter', function () {
       adapterManager.getBidAdapter.restore();
     });
 
+    it('passes coppa = false to client user syncs when neither COPPA flag is set', function () {
+      const clientAdapter = {
+        registerSyncs: sinon.spy()
+      };
+      sinon.stub(adapterManager, 'getBidAdapter').returns(clientAdapter);
+
+      config.setConfig({ s2sConfig: CONFIG });
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_NO_PBS_COOKIE));
+
+      sinon.assert.calledOnce(clientAdapter.registerSyncs);
+      expect(clientAdapter.registerSyncs.firstCall.args[4]).to.equal(false);
+
+      adapterManager.getBidAdapter.restore();
+    });
+
+    it('passes a bidder-level COPPA flag from the bidder request to client user syncs', function () {
+      const clientAdapter = {
+        registerSyncs: sinon.spy()
+      };
+      sinon.stub(adapterManager, 'getBidAdapter').returns(clientAdapter);
+      const bidRequests = utils.deepClone(BID_REQUESTS);
+      utils.deepSetValue(bidRequests[0], 'ortb2.regs.coppa', 1);
+
+      config.setConfig({ s2sConfig: CONFIG, coppa: false });
+      adapter.callBids(REQUEST, bidRequests, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_NO_PBS_COOKIE));
+
+      sinon.assert.calledOnce(clientAdapter.registerSyncs);
+      expect(clientAdapter.registerSyncs.firstCall.args[4]).to.equal(true);
+
+      adapterManager.getBidAdapter.restore();
+    });
+
     it('registers client user syncs when using OpenRTB endpoint', function () {
       const rubiconAdapter = {
         registerSyncs: sinon.spy()
