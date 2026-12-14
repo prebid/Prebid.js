@@ -107,6 +107,43 @@ function isS2SConfigUsable(s2sConfig): boolean {
   return s2sAdapter != null && (s2sAdapter.isConfigValid?.(s2sConfig) ?? true);
 }
 
+/**
+ * Several s2sConfigs may list the same bidder, so that `s2sConfigName` can choose between them.
+ * A bid that does not set `s2sConfigName` goes only to its bidder's owning config: the first enabled config
+ * listing the bidder whose adapter is registered and accepts the config, or, if there is none,
+ * the first enabled config listing the bidder.
+ *
+ * @returns a map from bidder code to its owning s2sConfig
+ */
+export function getS2SBidderOwners(s2sConfigs, { getS2SBidders = getS2SBidderSet } = {}): Map<BidderCode, any> {
+  const firstListed = new Map<BidderCode, any>();
+  const owners = new Map<BidderCode, any>();
+  (isArray(s2sConfigs) ? s2sConfigs : [s2sConfigs])
+    .filter(s2sConfig => s2sConfig?.enabled)
+    .forEach(s2sConfig => {
+      const usable = isS2SConfigUsable(s2sConfig);
+      getS2SBidders(s2sConfig).forEach(bidder => {
+        if (bidder == null) return;
+        if (!firstListed.has(bidder)) firstListed.set(bidder, s2sConfig);
+        if (usable && !owners.has(bidder)) owners.set(bidder, s2sConfig);
+      });
+    });
+  firstListed.forEach((s2sConfig, bidder) => {
+    if (!owners.has(bidder)) owners.set(bidder, s2sConfig);
+  });
+  return owners;
+}
+
+// bidder owners for the current `s2sConfig` setting; makeBidRequests clears it so each call computes it once
+let s2sBidderOwnersCache: { s2sConfigs: any; getS2SBidders: any; owners: Map<BidderCode, any> } | null = null;
+
+function getCachedS2SBidderOwners(s2sConfigs, getS2SBidders) {
+  if (s2sBidderOwnersCache?.s2sConfigs !== s2sConfigs || s2sBidderOwnersCache.getS2SBidders !== getS2SBidders) {
+    s2sBidderOwnersCache = { s2sConfigs, getS2SBidders, owners: getS2SBidderOwners(s2sConfigs, { getS2SBidders }) };
+  }
+  return s2sBidderOwnersCache.owners;
+}
+
 export const activityParams = activityParamsBuilder((alias) => adapterManager.resolveAlias(alias));
 
 function getConfigName(s2sConfig) {
@@ -379,15 +416,14 @@ export const filterBidsForAdUnit = hook('sync', function(bids, s2sConfig, { getS
   } else {
     const serverBidders = getS2SBidders(s2sConfig);
     const s2sConfigs = isArray(_s2sConfigs) ? _s2sConfigs : [_s2sConfigs];
+    const isConfigured = s2sConfigs.includes(s2sConfig);
     return bids.filter((bid: BidRequest<any>) => {
       if (!serverBidders.has(bid.bidder)) return false;
       if (bid.s2sConfigName == null) {
-        // several configs may list a bidder so that `s2sConfigName` can choose between them;
-        // a bid that does not choose goes only to the first one whose adapter can serve it
+        // a bid that does not choose a config goes only to its bidder's owner (see getS2SBidderOwners)
         // stored impressions (`bidder: null`) are not deduplicated: every server gets them
-        if (bid.bidder == null || !s2sConfigs.includes(s2sConfig)) return true;
-        const candidates = s2sConfigs.filter(cfg => cfg?.enabled && getS2SBidders(cfg).has(bid.bidder));
-        return (candidates.find(isS2SConfigUsable) ?? candidates[0]) === s2sConfig;
+        if (bid.bidder == null || !isConfigured) return true;
+        return getCachedS2SBidderOwners(_s2sConfigs, getS2SBidders).get(bid.bidder) === s2sConfig;
       }
       const configName = getConfigName(s2sConfig);
       const allowedS2SConfigs = Array.isArray(bid.s2sConfigName) ? bid.s2sConfigName : [bid.s2sConfigName];
@@ -565,6 +601,8 @@ const adapterManager = {
     auctionMetrics: Metrics
   ): BidderRequest<BidderCode>[] {
     auctionMetrics = useMetrics(auctionMetrics);
+    // configs, their bidders and the adapter registry may have changed since the last auction
+    s2sBidderOwnersCache = null;
     /**
      * emit and pass adunits for external modification
      * @see {@link https://github.com/prebid/Prebid.js/issues/4149|Issue}

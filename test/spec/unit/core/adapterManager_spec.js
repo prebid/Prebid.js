@@ -5,6 +5,7 @@ import adapterManager, {
   dep,
   filterBidsForAdUnit,
   gdprDataHandler,
+  getS2SBidderOwners,
   getS2SBidderSet,
   partitionBidders,
   PARTITIONS
@@ -3440,6 +3441,55 @@ describe('adapterManager tests', function () {
     });
   });
 
+  describe('getS2SBidderOwners', () => {
+    beforeEach(() => {
+      adapterManager.bidderRegistry.ownerTestAdapter = { isConfigValid: (s2sConfig) => s2sConfig.valid !== false };
+      adapterManager.bidderRegistry.ownerTestAdapterNoCheck = {};
+    });
+    afterEach(() => {
+      delete adapterManager.bidderRegistry.ownerTestAdapter;
+      delete adapterManager.bidderRegistry.ownerTestAdapterNoCheck;
+    });
+
+    function cfg(name, bidders, props = {}) {
+      return { name, enabled: true, adapter: 'ownerTestAdapter', bidders, ...props };
+    }
+
+    it('gives each bidder to the first enabled config that lists it', () => {
+      const configs = [cfg('one', ['A']), cfg('two', ['A', 'B']), cfg('three', ['B', 'C'])];
+      const owners = getS2SBidderOwners(configs);
+      expect(owners.get('A')).to.equal(configs[0]);
+      expect(owners.get('B')).to.equal(configs[1]);
+      expect(owners.get('C')).to.equal(configs[2]);
+      expect(owners.has(null)).to.be.false;
+    });
+
+    it('skips disabled configs', () => {
+      const configs = [cfg('one', ['A'], { enabled: false }), cfg('two', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[1]);
+    });
+
+    it('skips configs whose adapter is missing or rejects them', () => {
+      const configs = [cfg('one', ['A'], { adapter: 'notRegistered' }), cfg('two', ['A'], { valid: false }), cfg('three', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[2]);
+    });
+
+    it('treats adapters without isConfigValid as accepting every config', () => {
+      const configs = [cfg('one', ['A'], { adapter: 'ownerTestAdapterNoCheck' }), cfg('two', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[0]);
+    });
+
+    it('falls back to the first enabled config when none is usable', () => {
+      const configs = [cfg('one', ['A'], { valid: false }), cfg('two', ['A'], { adapter: 'notRegistered' })];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[0]);
+    });
+
+    it('accepts a single config', () => {
+      const conf = cfg('one', ['A']);
+      expect(getS2SBidderOwners(conf).get('A')).to.equal(conf);
+    });
+  });
+
   describe('separation of client and server bidders', () => {
     let s2sBidders, getS2SBidders;
     beforeEach(() => {
@@ -3548,6 +3598,38 @@ describe('adapterManager tests', function () {
           it(`should remove bidders that specify a different s2sConfig name (${configName} => ${expectedBidders.join(',')})`, () => {
             expect(filterBids(bids, { name: configName }).map(bid => bid.bidder)).to.eql(expectedBidders);
           });
+        });
+      });
+
+      describe('when several configs list the same bidder', () => {
+        let configs;
+        beforeEach(() => {
+          s2sBidders = new Set(['A', 'B']);
+          configs = [{ name: 'one', enabled: true, adapter: 'notRegistered' }, { name: 'two', enabled: true, adapter: 'notRegistered' }];
+          config.setConfig({ s2sConfig: configs });
+        });
+
+        it('sends a bid without s2sConfigName only to the owning config', () => {
+          const bids = [{ bidder: 'A' }, { bidder: 'B' }, { bidder: 'A', s2sConfigName: 'two' }];
+          expect(filterBids(bids, configs[0]).map(bid => bid.bidder)).to.eql(['A', 'B']);
+          expect(filterBids(bids, configs[1]).map(bid => bid.bidder)).to.eql(['A']);
+        });
+
+        it('computes the owners once rather than for every ad unit and bid', () => {
+          const bids = [{ bidder: 'A' }, { bidder: 'B' }];
+          for (let i = 0; i < 5; i++) {
+            configs.forEach(s2sConfig => filterBids(bids, s2sConfig));
+          }
+          // one call per filterBids for its own config, plus one per config to compute the owners
+          expect(getS2SBidders.callCount).to.equal(10 + configs.length);
+        });
+
+        it('recomputes the owners when s2sConfig changes', () => {
+          filterBids([{ bidder: 'A' }], configs[0]);
+          const reordered = [configs[1], configs[0]];
+          config.setConfig({ s2sConfig: reordered });
+          expect(filterBids([{ bidder: 'A' }], configs[0])).to.eql([]);
+          expect(filterBids([{ bidder: 'A' }], configs[1])).to.eql([{ bidder: 'A' }]);
         });
       });
     });
