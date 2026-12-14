@@ -5,6 +5,12 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+
+/**
+ * @typedef {import('./richaudienceBidAdapter.d.ts').RichaudienceBidParams} RichaudienceBidParams
+ */
 
 const BIDDER_CODE = 'richaudience';
 
@@ -193,7 +199,7 @@ export const spec = {
       });
     }
 
-    const referer = raiGetReferer(getRefererInfo());
+    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
 
     if (syncOptions.pixelEnabled && referer != null && syncs.length === 0 && raiSync.raiImage !== 'exclude') {
       let syncUrl = `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=${referer}`;

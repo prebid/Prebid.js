@@ -5,9 +5,14 @@
  * @requires module:modules/userId
  */
 
-import { isNumber, isPlainObject, isStr, logError } from '../src/utils.js';
+import { isNumber, isPlainObject, isStr, logError, logWarn, politeTriggerPixel } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
+import { getGlobal } from '../src/prebidGlobal.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_EIDS } from '../src/activities/activities.js';
+import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { detectBrowser } from '../libraries/intentIqUtils/detectBrowserUtils.ts';
 import { appendSPData } from '../libraries/intentIqUtils/urlUtils.ts';
 import { getHighEntropyValues } from '../src/fpd/sua.js';
@@ -26,7 +31,7 @@ import {
   FIRST_PARTY_KEY,
   GVLID,
   VERSION, INVALID_ID, SYNC_REFRESH_MILL, META_DATA_CONSTANT, PREBID,
-  HOURS_72, CH_KEYS, DEFAULT_PERCENTAGE, WITH_IIQ
+  HOURS_72, CH_KEYS, DEFAULT_PERCENTAGE, WITH_IIQ, PARTNER_CLIENT_ID_TYPE
 } from '../libraries/intentIqConstants/intentIqConstants.ts';
 import { SYNC_KEY } from '../libraries/intentIqUtils/getSyncKey.ts';
 import { getIiqServerAddress, iiqPixelServerAddress } from '../libraries/intentIqUtils/intentIqConfig.ts';
@@ -39,6 +44,15 @@ import { setKeyValueOn } from '../libraries/gptUtils/gptUtils.js';
 import type { UserIdConfig } from './userId/spec.ts';
 
 export type IntentIqIdSystemModuleName = 'intentIqId';
+
+export type IntentIqPartnerClientIdType = typeof PARTNER_CLIENT_ID_TYPE[keyof typeof PARTNER_CLIENT_ID_TYPE];
+
+export type IntentIqThirdPartyId = {
+  /** IntentIQ dummy ID of the third-party partner: a number or a string of digits. */
+  '3rddpi': number | string;
+  /** User ID on that partner. */
+  '3rdpcid': string;
+};
 
 export type IntentIqIdSystemParams = {
   /**
@@ -84,7 +98,7 @@ export type IntentIqIdSystemParams = {
   groupChanged?: (group: 'A' | 'B', terminationCause?: number) => void;
 
   /**
-   * Reference to the GAM `googletag.pubads()` object for automatic targeting
+   * Reference to the GAM `googletag` object for automatic targeting
    * key injection.
    */
   gamObjectReference?: Record<string, unknown>;
@@ -138,15 +152,36 @@ export type IntentIqIdSystemParams = {
   chTimeout?: number;
 
   /**
-   * Partner-supplied first-party client identifier.
+   * Partner-supplied user identifier. Its meaning is set by `partnerClientIdType`.
    */
   partnerClientId?: string;
 
   /**
-   * Type code for `partnerClientId`. Must be a positive integer recognised
-   * by the IntentIQ server.
+   * Type of `partnerClientId`:
+   * - `0` – partner's own first-party user ID (default when omitted)
+   * - `1` – IDFV (iOS Identifier for Vendor)
+   * - `3` – IDFV sent together with a MAID (`partnerClientMaid`); without one it is sent as type `1`
+   * - `4` – MAID / AAID
    */
-  partnerClientIdType?: number;
+  partnerClientIdType?: IntentIqPartnerClientIdType;
+
+  /**
+   * EID `source` of another User ID module (e.g. `'pubcid.org'` for SharedID) whose ID
+   * is sent as `partnerClientId`. Ignored when `partnerClientId` is set. The ID is read
+   * when the request to IntentIQ is built; if no EID for that source is available then,
+   * or EIDs may not be transmitted to IntentIQ, no partner client ID is sent.
+   */
+  partnerClientIdSource?: string;
+
+  /**
+   * MAID / AAID. Used only with `partnerClientIdType: 3`.
+   */
+  partnerClientMaid?: string;
+
+  /**
+   * User IDs from third-party platforms. Contact IntentIQ for the platform IDs.
+   */
+  thirdPartyIds?: IntentIqThirdPartyId[];
 
   /**
    * Partner-supplied Advertiser ID
@@ -230,21 +265,65 @@ function appendFirstPartyData(url: string, firstPartyData: any, partnerData: any
   return url;
 }
 
-function verifyIdType(value: number): number {
-  if (value === 0 || value === 1 || value === 3 || value === 4) return value;
-  return -1;
+const SUPPORTED_ID_TYPES = new Set<unknown>(Object.values(PARTNER_CLIENT_ID_TYPE));
+
+function toIdString(value: unknown): string {
+  const str = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+  if (typeof str !== 'string' || str === '' || str === '0') return '';
+  return str;
+}
+
+function toDummyId(value: unknown): number | string | null {
+  const str = typeof value === 'number' ? String(value) : value;
+  if (typeof str !== 'string' || !/^\d+$/.test(str) || /^0+$/.test(str)) return null;
+  const num = Number(str);
+  // longer digit strings would lose precision as a JSON number; PE accepts them as text
+  return Number.isSafeInteger(num) ? num : str;
+}
+
+function partnerClientIdFromSource(source: unknown): string {
+  if (source == null) return '';
+  if (!isStr(source) || source === '') {
+    logWarn(`${MODULE_NAME}: partnerClientIdSource must be an EID source string such as 'pubcid.org'; ignoring`, source);
+    return '';
+  }
+  if (!isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_UID, MODULE_NAME))) return '';
+  // getUserIdsAsEids leaves out IDs from modules that may not enrich EIDs (consent / activity controls)
+  const eids: any[] = (getGlobal() as any).getUserIdsAsEids?.() ?? [];
+  return toIdString(eids.find((eid) => eid?.source === source)?.uids?.[0]?.id);
 }
 
 function appendPartnersFirstParty(url: string, configParams: any): string {
-  const partnerClientId = typeof configParams.partnerClientId === 'string' ? encodeURIComponent(configParams.partnerClientId) : '';
-  const partnerClientIdType = typeof configParams.partnerClientIdType === 'number' ? verifyIdType(configParams.partnerClientIdType) : -1;
+  const partnerClientId = toIdString(configParams.partnerClientId) || partnerClientIdFromSource(configParams.partnerClientIdSource);
+  let idType = configParams.partnerClientIdType ?? PARTNER_CLIENT_ID_TYPE.FIRST_PARTY;
+  if (!partnerClientId || !SUPPORTED_ID_TYPES.has(idType)) return url;
 
-  if (partnerClientIdType === -1) return url;
-  if (partnerClientId !== '') {
-    url = url + '&pcid=' + partnerClientId;
-    url = url + '&idtype=' + partnerClientIdType;
+  if (idType === PARTNER_CLIENT_ID_TYPE.IDFV_WITH_MAID) {
+    const maid = toIdString(configParams.partnerClientMaid);
+    if (maid) {
+      url += '&did=' + encodeURIComponent(maid);
+    } else {
+      idType = PARTNER_CLIENT_ID_TYPE.IDFV;
+    }
   }
-  return url;
+  return url + '&pcid=' + encodeURIComponent(partnerClientId) + '&idtype=' + idType;
+}
+
+function appendThirdPartyIds(url: string, thirdPartyIds: unknown): string {
+  if (!Array.isArray(thirdPartyIds)) return url;
+  const pairs: IntentIqThirdPartyId[] = [];
+  const seen = new Set<string>();
+
+  for (const item of thirdPartyIds) {
+    const dpi = toDummyId(item?.['3rddpi']);
+    const pcid = toIdString(item?.['3rdpcid']);
+    if (dpi === null || !pcid) continue;
+    const key = dpi + '|' + pcid;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pairs.push({ '3rddpi': dpi, '3rdpcid': pcid });
+  }
+  return pairs.length ? url + '&3rdpartyPairs=' + encodeURIComponent(JSON.stringify(pairs)) : url;
 }
 
 function appendCMPData(url: string, cmpData: any): string {
@@ -309,8 +388,8 @@ export function createPixelUrl(firstPartyData: any, clientHints: string, configP
   url += '&dpi=' + configParams.partner;
   url = appendFirstPartyData(url, firstPartyData, partnerData);
   url = appendPartnersFirstParty(url, configParams);
+  url = appendThirdPartyIds(url, configParams.thirdPartyIds);
   url = addUniquenessToUrl(url);
-  url += partnerData?.clientType ? '&idtype=' + partnerData.clientType : '';
   url += VERSION ? '&jsver=' + VERSION : '';
   if (clientHints) url += '&uh=' + encodeURIComponent(clientHints);
   url = appendVrrefAndFui(url, configParams.domainName);
@@ -336,8 +415,7 @@ function sendSyncRequest(allowedStorage: any, url: string, partner: number, firs
   if (firstPartyData.isOptedOut) {
     const needToDoSync = (Date.now() - (firstPartyData?.date || firstPartyData?.sCal || Date.now())) > SYNC_REFRESH_MILL;
     if (newUser || needToDoSync) {
-      ajax(url, () => {
-      }, undefined, { method: 'GET', withCredentials: true });
+      politeTriggerPixel(url);
       if (firstPartyData?.date) {
         firstPartyData.date = Date.now();
         storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
@@ -345,15 +423,14 @@ function sendSyncRequest(allowedStorage: any, url: string, partner: number, firs
     }
   } else if (lastSyncDate === null || (lastSyncElapsedTime !== null && lastSyncElapsedTime > SYNC_REFRESH_MILL)) {
     storeData(SYNC_KEY(partner), Date.now() + '', allowedStorage);
-    ajax(url, () => {
-    }, undefined, { method: 'GET', withCredentials: true });
+    politeTriggerPixel(url);
   }
 }
 
 /**
  * Configures and updates A/B testing group in Google Ad Manager (GAM).
  *
- * @param {object} gamObjectReference - Reference to the GAM object, expected to have a `cmd` queue and `pubads()` API.
+ * @param {object} gamObjectReference - Reference to the GAM object (`googletag`), expected to have a `cmd` queue and `setConfig()`.
  * @param {string} gamParameterName - The name of the GAM targeting parameter where the group value will be stored.
  * @param {string} userGroup - The A/B testing group assigned to the user (e.g., 'A', 'B', or a custom value).
  */
@@ -394,6 +471,12 @@ export function isCMPStringTheSame(fpData: any, cmpData: any): boolean {
   return ['gdprString', 'gppString', 'uspString'].every((field: string) =>
     areCmpValuesEqual(fpData[field], cmpData[field])
   );
+}
+
+// eidt is the first time eids became available on the page - later calls are ignored
+function setEidsReadTimeOnce(): void {
+  const globalObj = (window as any)[globalName];
+  if (globalObj && typeof globalObj.eidt !== 'number') globalObj.eidt = Date.now();
 }
 
 function updateCountersAndStore(runtimeEids: any, allowedStorage: any, partnerData: any): void {
@@ -474,6 +557,9 @@ export const intentIqIdSubmodule = {
 
     const allowedStorage: AllowedStorageType[] = defineStorageType((config as any).enabledStorageTypes);
     partnerData = tryParse(readData(PARTNER_DATA_KEY, allowedStorage) as string) || {};
+    // runtime-only (global object); drop stale values written by older versions
+    delete partnerData.eidl;
+    delete partnerData.wsrvcll;
 
     let rrttStrtTime = 0;
     let shouldCallServer = false;
@@ -573,10 +659,6 @@ export const intentIqIdSubmodule = {
     if (typeof partnerData.callCount === 'number') callCount = partnerData.callCount;
     if (typeof partnerData.failCount === 'number') failCount = partnerData.failCount;
     if (typeof partnerData.noDataCounter === 'number') noDataCount = partnerData.noDataCounter;
-    if (partnerData.wsrvcll) {
-      partnerData.wsrvcll = false;
-      storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
-    }
 
     if (partnerData.data) {
       if (partnerData.data.length) { // encrypted data
@@ -620,7 +702,9 @@ export const intentIqIdSubmodule = {
       firePartnerCallback();
     }
 
+    (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
     if (runtimeEids?.eids?.length) {
+      setEidsReadTimeOnce();
       firePartnerCallback();
     }
 
@@ -634,7 +718,11 @@ export const intentIqIdSubmodule = {
       logError('User ID - intentIqId submodule: browser is in blacklist! Data will be not provided.');
       if (configParams.callback) configParams.callback('');
 
-      if (clientHints) {
+      if (clientHints && configParams.partnerClientIdSource != null) {
+        // other modules' IDs only become visible once every submodule has initialised
+        const storedCH = clientHints;
+        Promise.resolve().then(() => buildAndSendPixel(storedCH));
+      } else if (clientHints) {
         buildAndSendPixel(clientHints);
       } else {
         waitOnCH(chTimeout)
@@ -655,7 +743,7 @@ export const intentIqIdSubmodule = {
     let url = `${getIiqServerAddress(configParams as any)}/profiles_engine/ProfilesEngineServlet?at=39&mi=10&dpi=${configParams.partner}&pt=17&dpn=1`;
     url += configParams.pai ? '&pai=' + encodeURIComponent(configParams.pai) : '';
     url = appendFirstPartyData(url, firstPartyData, partnerData);
-    url = appendPartnersFirstParty(url, configParams);
+    url = appendThirdPartyIds(url, configParams.thirdPartyIds);
     url += (partnerData.cttl) ? '&cttl=' + encodeURIComponent(partnerData.cttl) : '';
     url += (partnerData.rrtt) ? '&rrtt=' + encodeURIComponent(partnerData.rrtt) : '';
     url = appendCMPData(url, cmpData);
@@ -677,7 +765,7 @@ export const intentIqIdSubmodule = {
     url = appendVrrefAndFui(url, configParams.domainName);
 
     const storeFirstPartyData = (): void => {
-      partnerData.eidl = runtimeEids?.eids?.length || -1;
+      (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
       storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
       storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
     };
@@ -686,7 +774,7 @@ export const intentIqIdSubmodule = {
       const callbacks = {
         success: (response: any) => {
           if (rrttStrtTime && rrttStrtTime > 0) {
-            partnerData.rrtt = Date.now() - rrttStrtTime;
+            (window as any)[globalName].rrtt = partnerData.rrtt = Date.now() - rrttStrtTime;
           }
           const respJson = tryParse(response) as any;
           // If response is a valid json and should save is true
@@ -780,6 +868,7 @@ export const intentIqIdSubmodule = {
 
             if (respJson.data?.eids) {
               runtimeEids = respJson.data;
+              if (runtimeEids.eids.length) setEidsReadTimeOnce();
               callback(respJson.data.eids);
               firePartnerCallback();
               const encryptedData = encryptData(JSON.stringify(respJson.data));
@@ -795,7 +884,12 @@ export const intentIqIdSubmodule = {
             firePartnerCallback();
           }
         },
-        error: (error: any) => {
+        error: (error: any, xhr?: any) => {
+          if (xhr?.timedOut) {
+            (window as any)[globalName].rrtt = -1;
+          } else if (rrttStrtTime && rrttStrtTime > 0) {
+            (window as any)[globalName].rrtt = Date.now() - rrttStrtTime;
+          }
           logError(MODULE_NAME + ': ID fetch encountered an error', error);
           failCount++;
           updateCountersAndStore(runtimeEids, allowedStorage, partnerData);
@@ -803,11 +897,13 @@ export const intentIqIdSubmodule = {
         }
       };
 
-      partnerData.wsrvcll = true;
-      storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+      (window as any)[globalName].wsrvcll = true;
       clearCountersAndStore(allowedStorage, partnerData);
 
       rrttStrtTime = Date.now();
+
+      // not in getId: other modules' IDs only become visible once every submodule has initialised
+      url = appendPartnersFirstParty(url, configParams);
 
       const sendAjax = (uh: string) => {
         if (uh) url += '&uh=' + encodeURIComponent(uh);

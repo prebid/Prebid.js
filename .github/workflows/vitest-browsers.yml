@@ -23,6 +23,9 @@ on:
 permissions:
   contents: read
 
+env:
+  VITEST_COVERAGE: '0'
+
 jobs:
 
   define:
@@ -161,13 +164,13 @@ jobs:
       - name: Precompile
         run: npx gulp precompile
       - name: BrowserStack env setup
-        uses: browserstack/github-actions/setup-env@1fad39ae4755588f7fc6854da6c3efba2bf5d08f # v1.0.6
+        uses: browserstack/github-actions/setup-env@e1ceb209003b8bf050dac07c9038347259fed39c # v1.1.0
         with:
           username: ${{ secrets.BROWSERSTACK_USER_NAME }}
           access-key: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
           build-name: Vitest run ${{ github.run_id }}, attempt ${{ github.run_attempt }}, ${{ matrix.name }}, ${{ matrix.label }}, ${{ github.ref }}
       - name: BrowserStack Local setup
-        uses: browserstack/github-actions/setup-local@1fad39ae4755588f7fc6854da6c3efba2bf5d08f # v1.0.6
+        uses: browserstack/github-actions/setup-local@e1ceb209003b8bf050dac07c9038347259fed39c # v1.1.0
         with:
           local-testing: start
           local-identifier: random
@@ -194,6 +197,6 @@ jobs:
           bash .github/workflows/scripts/retry-vitest.sh npm run test:vitest -- "$@"
       - name: BrowserStack Local stop
         if: ${{ always() }}
-        uses: browserstack/github-actions/setup-local@1fad39ae4755588f7fc6854da6c3efba2bf5d08f # v1.0.6
+        uses: browserstack/github-actions/setup-local@e1ceb209003b8bf050dac07c9038347259fed39c # v1.1.0
         with:
           local-testing: stop

@@ -11,6 +11,7 @@ import {
   parseGPTSingleSizeArrayToRtbSize,
   parseUrl,
   triggerPixel,
+  getParentWindow,
 } from '../src/utils.js';
 
 import { getAd } from '../libraries/targetVideoUtils/bidderUtils.js';
@@ -20,7 +21,6 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
 
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { getRefererInfo } from '../src/refererDetection.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 
@@ -152,7 +152,7 @@ export const spec = {
     const bidIds = new Map();
     const requests = [];
     window.nmmRefreshCounts = window.nmmRefreshCounts || {};
-    const site = getSiteObj();
+    const site = getSiteObj(bidderRequest);
     const device = getDeviceObj();
     const source = getSourceObj(validBidRequests, bidderRequest);
     const tmax = deepAccess(bidderRequest, 'timeout') || DEFAULT_TMAX;
@@ -542,16 +542,16 @@ function getTopWindow(curWindow, nesting = 0) {
   };
 
   try {
-    if (curWindow.parent.document) {
-      return getTopWindow(curWindow.parent.window, ++nesting);
+    if (getParentWindow(curWindow).document) {
+      return getTopWindow(getParentWindow(curWindow).window, ++nesting);
     };
   } catch (err) {
     return curWindow;
   };
 }
 
-function getSiteObj() {
-  const refInfo = (getRefererInfo && getRefererInfo()) || {};
+function getSiteObj(bidderRequest) {
+  const refInfo = bidderRequest?.refererInfo || {};
 
   let language = navigator.language;
   let content;
