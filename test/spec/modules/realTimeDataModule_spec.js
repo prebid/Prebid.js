@@ -783,13 +783,11 @@ describe('Real time module', function () {
           ['auctionDelay is unset', { auctionDelay: undefined }],
           ['no submodule waits', { dataProviders: [{ name: 'validSMWait', waitForIt: false }, { name: 'validSM', waitForIt: false }] }]
         ].forEach(([condition, override]) => {
-          it(`has no wait when ${condition}, and releases only after every submodule was called`, async () => {
+          it(`releases on a plain timer when ${condition}, only after every submodule was called`, async () => {
             configure({ ...conf.realTimeData, ...override });
             rtdModule.setBidRequestsData(released, { bidRequest: {} });
-            sinon.assert.calledWith(postTask, sinon.match.func, sinon.match({ priority: 'user-blocking', delay: 0 }));
-            sinon.assert.notCalled(released);
+            sinon.assert.notCalled(postTask);
 
-            reachLimit();
             await flush();
             sinon.assert.callOrder(validSMWait.getBidRequestData, validSM.getBidRequestData, released);
           });
