@@ -33,7 +33,7 @@ import { targeting } from './targeting.js';
 import { hook, wrapHook } from './hook.js';
 import { loadSession } from './debugging.js';
 import { initDevtoolsMcp } from './devtoolsMcp.js';
-import { storageCallbacks } from './storageManager.js';
+import { enableStorage, storageCallbacks } from './storageManager.js';
 import adapterManager, { type AliasBidderOptions, type BidRequest, getS2SBidderSet } from './adapterManager.js';
 import { BID_STATUS, EVENTS, NATIVE_KEYS } from './constants.js';
 import type { Event, EventHandler, EventIDs } from "./events.js";
@@ -1337,6 +1337,8 @@ function _processQueue(queue, cb?) {
  */
 const processQueue = delayIfPrerendering(() => pbjsInstance.delayPrerendering, async function () {
   pbjsInstance.que.push = pbjsInstance.cmd.push = quePush;
+  // not when the queue is done: it typically contains the first requestBids, which needs storage
+  enableStorage();
   insertLocatorFrame();
   hook.ready();
   _processQueue(pbjsInstance.que, () => {
