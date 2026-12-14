@@ -169,6 +169,23 @@ function getSyncOptions(bidderCode: BidderCode): SyncOptions {
   };
 }
 
+/**
+ * A view on `bidderRequest` that adds `syncOptions`. Every other property is read from and written to
+ * `bidderRequest` itself, so data an adapter stores on its bidder request reaches the request emitted
+ * on `bidderDone`, while `syncOptions` stays off the request shared with events and other modules.
+ */
+function withSyncOptions<T extends object>(bidderRequest: T, syncOptions: SyncOptions): T & { syncOptions: SyncOptions } {
+  return new Proxy(bidderRequest, {
+    get: (target, prop, receiver) => prop === 'syncOptions' ? syncOptions : Reflect.get(target, prop, receiver),
+    set: (target, prop, value, receiver) => prop === 'syncOptions' || Reflect.set(target, prop, value, receiver),
+    has: (target, prop) => prop === 'syncOptions' || Reflect.has(target, prop),
+    ownKeys: (target) => [...Reflect.ownKeys(target).filter(key => key !== 'syncOptions'), 'syncOptions'],
+    getOwnPropertyDescriptor: (target, prop) => prop === 'syncOptions'
+      ? { value: syncOptions, writable: false, enumerable: true, configurable: true }
+      : Reflect.getOwnPropertyDescriptor(target, prop),
+  }) as T & { syncOptions: SyncOptions };
+}
+
 export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure {
   code: BIDDER;
   supportedMediaTypes?: readonly MediaType[];
@@ -381,9 +398,8 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         bidRequestMap[bid.bidId] = bid;
       });
 
-      // a copy, so the bidder request shared with events and other modules isn't changed
-      const bidderRequestWithSyncs: typeof bidderRequest = { ...bidderRequest, syncOptions: getSyncOptions(spec.code) };
-      // the copy shares the original's guard, so validation and buildRequests see one transmitTid decision
+      const bidderRequestWithSyncs: typeof bidderRequest = withSyncOptions(bidderRequest, getSyncOptions(spec.code));
+      // the view shares the bidder request's guard, so validation and buildRequests see one transmitTid decision
       tidGuards.set(bidderRequestWithSyncs, tidGuard);
 
       processBidderRequests(spec, validBidRequests as any, bidderRequestWithSyncs, ajax, configEnabledCallback, {

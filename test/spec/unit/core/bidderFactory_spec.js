@@ -221,11 +221,31 @@ describe('bidderFactory', () => {
                   const bidderRequest = { ...MOCK_BIDS_REQUEST };
                   newBidder(spec).callBids(bidderRequest, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
                   expect(spec.buildRequests.firstCall.args[1].syncOptions).to.include(syncOptions);
-                  // buildRequests gets a copy; the caller's bidder request is left as it was
+                  // syncOptions is visible only through the bidder request buildRequests receives
                   expect(bidderRequest).to.not.have.property('syncOptions');
                 });
               });
             });
+          });
+
+          it('writes properties an adapter sets on bidderRequest through to the bidder request emitted on bidderDone', () => {
+            spec.isBidRequestValid.returns(true);
+            spec.buildRequests.callsFake((bidReqs, bidderReq) => {
+              bidderReq.adapterData = 'stored';
+              expect({ ...bidderReq }.syncOptions).to.exist;
+              expect('syncOptions' in bidderReq).to.be.true;
+              return [];
+            });
+            const bidderRequest = { ...MOCK_BIDS_REQUEST };
+            const emitSpy = sinon.spy(events, 'emit');
+            try {
+              newBidder(spec).callBids(bidderRequest, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+              expect(bidderRequest.adapterData).to.equal('stored');
+              expect(bidderRequest).to.not.have.property('syncOptions');
+              sinon.assert.calledWith(emitSpy, EVENTS.BIDDER_DONE, sinon.match.same(bidderRequest));
+            } finally {
+              emitSpy.restore();
+            }
           });
 
           describe('with bidder-specific userSync config', () => {
