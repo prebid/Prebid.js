@@ -1,7 +1,7 @@
 import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { isArray, isStr, triggerPixel, logWarn } from '../src/utils.js';
+import { isArray, isStr, logWarn, politeTriggerPixel, replaceAuctionPrice, runBackgroundTask } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 
 export interface PubPremierBidParams {
@@ -41,8 +41,20 @@ function bannerSizes(bidRequest: any): number[][] {
   return (isArray(sizes[0]) ? sizes : [sizes]).filter((s: any) => isArray(s) && s.length === 2);
 }
 
+/** Replaces the OpenRTB ${AUCTION_PRICE} macro with the bid's original (pre-adjustment) CPM. */
+function withPrice(url: string, bid: any): string {
+  return replaceAuctionPrice(url, bid?.originalCpm ?? bid?.cpm);
+}
+
+/** Win and billing notices are reporting only: send them off the critical path, without cookies. */
+function sendNotice(url: string, bid: any) {
+  politeTriggerPixel(withPrice(url, bid), 'omit');
+}
+
 function sendWinToken(token: string) {
-  ajax(ENDPOINT_URL + '?win=1', null, JSON.stringify({ t: [token] }), { method: 'POST', contentType: 'text/plain', withCredentials: false, keepalive: true });
+  runBackgroundTask(() => {
+    ajax(ENDPOINT_URL + '?win=1', null, JSON.stringify({ t: [token] }), { method: 'POST', contentType: 'text/plain', withCredentials: false, keepalive: true });
+  });
 }
 
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
@@ -62,6 +74,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     const page = bidderRequest?.refererInfo?.page || '';
     const ref = bidderRequest?.refererInfo?.ref || '';
     const uid = readVisitorId();
+    // Language and screen size come from ortb2.device, which Prebid core fills in and publishers can override.
+    const device: any = bidderRequest?.ortb2?.device || {};
     return Object.keys(bySite).map((siteId) => ({
       method: 'POST' as const,
       url: ENDPOINT_URL,
@@ -69,8 +83,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         s: siteId,
         p: page,
         r: ref || '',
-        l: (typeof navigator !== 'undefined' && navigator.language) || '',
-        sw: typeof screen !== 'undefined' ? [screen.width || 0, screen.height || 0] : [0, 0],
+        l: isStr(device.language) ? device.language : '',
+        sw: [Number(device.w) || 0, Number(device.h) || 0],
         ...(uid ? { u: uid } : {}),
         ...(bySite[siteId].some((b: any) => b.params.test === true) ? { test: 1 } : {}),
         x: bySite[siteId].map((b: any) => ({ i: b.bidId, n: b.adUnitCode, z: bannerSizes(b) })),
@@ -103,9 +117,15 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   onBidWon(bid: any) {
-    if (bid?.nurl) triggerPixel(bid.nurl);
+    if (bid?.nurl) sendNotice(bid.nurl, bid);
     if (bid?.ppWinToken) sendWinToken(bid.ppWinToken);
   },
+
+  onBidBillable(bid: any) {
+    if (bid?.burl) sendNotice(bid.burl, bid);
+  },
+
+  disclosureURL: 'local://modules/pubpremierBidAdapterDisclosure.json',
 };
 
 registerBidder(spec);

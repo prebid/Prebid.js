@@ -65,6 +65,16 @@ describe('pubpremierBidAdapter', function () {
       const data = JSON.parse(spec.buildRequests([bid()], bidderRequest)[0].data);
       expect(data.u).to.equal('0123456789abcdef0123456789abcdef');
     });
+    it('takes language and screen size from ortb2.device', function () {
+      const data = JSON.parse(spec.buildRequests([bid()], { ...bidderRequest, ortb2: { device: { language: 'fr', w: 1280, h: 720 } } })[0].data);
+      expect(data.l).to.equal('fr');
+      expect(data.sw).to.deep.equal([1280, 720]);
+    });
+    it('sends empty device values when ortb2.device is missing', function () {
+      const data = JSON.parse(spec.buildRequests([bid()], bidderRequest)[0].data);
+      expect(data.l).to.equal('');
+      expect(data.sw).to.deep.equal([0, 0]);
+    });
     it('flags test mode only when params.test is true', function () {
       expect(JSON.parse(spec.buildRequests([bid()], bidderRequest)[0].data).test).to.equal(undefined);
       const data = JSON.parse(spec.buildRequests([bid({ params: { siteId: SITE, test: true } })], bidderRequest)[0].data);
@@ -93,13 +103,40 @@ describe('pubpremierBidAdapter', function () {
   });
 
   describe('onBidWon', function () {
-    it('fires the win URL and reports the win token', function () {
-      const pixel = sandbox.stub(utils, 'triggerPixel');
-      spec.onBidWon({ nurl: 'https://n.example/win', ppWinToken: 'tok.abc' });
-      expect(pixel.calledWith('https://n.example/win')).to.equal(true);
+    it('sends the win URL with the price filled in and reports the win token in the background', function () {
+      const pixel = sandbox.stub(utils, 'politeTriggerPixel');
+      const tasks = [];
+      sandbox.stub(utils, 'runBackgroundTask').callsFake(task => tasks.push(task));
+      spec.onBidWon({ cpm: 1.1, originalCpm: 1.25, nurl: 'https://n.example/win?p=${AUCTION_PRICE}', ppWinToken: 'tok.abc' });
+      expect(pixel.calledOnceWith('https://n.example/win?p=1.25', 'omit')).to.equal(true);
+      expect(server.requests.find(r => r.url === ENDPOINT_URL + '?win=1')).to.equal(undefined);
+      expect(tasks).to.have.length(1);
+      tasks[0]();
       const req = server.requests.find(r => r.url === ENDPOINT_URL + '?win=1');
       expect(req).to.exist;
       expect(JSON.parse(req.requestBody)).to.deep.equal({ t: ['tok.abc'] });
     });
+    it('falls back to cpm when there is no originalCpm', function () {
+      const pixel = sandbox.stub(utils, 'politeTriggerPixel');
+      spec.onBidWon({ cpm: 0.8, nurl: 'https://n.example/win?p=${AUCTION_PRICE}' });
+      expect(pixel.calledOnceWith('https://n.example/win?p=0.8', 'omit')).to.equal(true);
+    });
+  });
+
+  describe('onBidBillable', function () {
+    it('sends the billing URL with the price filled in', function () {
+      const pixel = sandbox.stub(utils, 'politeTriggerPixel');
+      spec.onBidBillable({ cpm: 2, burl: 'https://b.example/bill?p=${AUCTION_PRICE}' });
+      expect(pixel.calledOnceWith('https://b.example/bill?p=2', 'omit')).to.equal(true);
+    });
+    it('does nothing without a billing URL', function () {
+      const pixel = sandbox.stub(utils, 'politeTriggerPixel');
+      spec.onBidBillable({ cpm: 2 });
+      expect(pixel.called).to.equal(false);
+    });
+  });
+
+  it('declares its storage disclosure', function () {
+    expect(spec.disclosureURL).to.equal('local://modules/pubpremierBidAdapterDisclosure.json');
   });
 });

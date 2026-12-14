@@ -1,0 +1,24 @@
+{
+  "disclosures": [
+    {
+      "identifier": "pp_uid",
+      "type": "cookie",
+      "maxAgeSeconds": 31536000,
+      "cookieRefresh": false,
+      "domains": ["*"],
+      "purposes": [1, 2, 7, 10]
+    },
+    {
+      "identifier": "pp_uid",
+      "type": "web",
+      "domains": ["*"],
+      "purposes": [1, 2, 7, 10]
+    }
+  ],
+  "domains": [
+    {
+      "domain": "*",
+      "use": "pp_uid is a random, anonymous first-party visitor ID (32 hex characters) set by the Pub Premier publisher tag, not by this adapter. When it is present and storage access is allowed, the adapter reads it from the cookie or localStorage and sends it in the bid request as `u`, so the exchange can cap frequency and measure reach and invalid traffic. The adapter never creates, writes or refreshes it."
+    }
+  ]
+}
