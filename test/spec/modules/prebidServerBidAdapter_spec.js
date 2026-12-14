@@ -4160,6 +4160,7 @@ describe('S2S Adapter', function () {
       sinon.stub(events, 'emit');
       adapterManager.aliasBidAdapter('rubicon', ALIAS);
       config.setConfig({
+        auctionOptions: { yield: false },
         s2sConfig: [
           s2sConfig('a', ENDPOINT_A, [ALIAS]),
           s2sConfig('b', ENDPOINT_B, ['appnexus'])

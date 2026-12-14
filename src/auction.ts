@@ -208,9 +208,9 @@ export interface AuctionOptionsConfig {
   rejectInvalidMediaTypes?: boolean;
 
   /**
-   * If true, and the browser supports [`scheduler.yield`](https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield),
-   * auctions yield the main thread after calling each bid adapter.
-   * Default is false.
+   * By default, auctions yield the main thread before each bid adapter call in browsers that support
+   * [`scheduler.yield`](https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield).
+   * Set to false to call adapters back to back.
    */
   yield?: boolean
 }

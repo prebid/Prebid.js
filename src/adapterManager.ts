@@ -901,7 +901,7 @@ const adapterManager = {
     });
 
     yieldAll(
-      () => browserSupportsYield() && config.getConfig('auctionOptions.yield'),
+      () => browserSupportsYield() && config.getConfig('auctionOptions.yield') !== false,
       s2sAdapterCalls.concat(clientAdapterCalls)
     );
   },

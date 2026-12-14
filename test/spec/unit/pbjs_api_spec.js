@@ -25,6 +25,7 @@ import { createBid } from '../../../src/bidfactory.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
+import { defer } from '../../../src/utils/promise.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
 import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
@@ -3250,7 +3251,7 @@ describe('Unit: Prebid Module', function () {
       let bidRequestedHandler;
       let beforeRequestBidsHandler;
       const bidsBackHandler = function bidsBackHandler() {};
-      let auctionStarted;
+      let bidRequested;
 
       let bidsBackSpy;
       let bidRequestedSpy;
@@ -3260,13 +3261,12 @@ describe('Unit: Prebid Module', function () {
         resetAuction();
         bidsBackSpy = sinon.spy(bidsBackHandler);
         googletag.pubads().setSlots(createSlotArrayScenario2());
-        auctionStarted = new Promise((resolve) => sandbox.stub(adapterManager, 'callBids').callsFake(function() {
-          resolve();
-          return adapterManager.callBids.wrappedMethod.apply(this, arguments);
-        }));
+        bidRequested = defer();
+        pbjs.onEvent('bidRequested', bidRequested.resolve);
       });
 
       afterEach(function () {
+        pbjs.offEvent('bidRequested', bidRequested.resolve);
         bidsBackSpy.resetHistory();
 
         if (bidRequestedSpy) {
@@ -3334,7 +3334,7 @@ describe('Unit: Prebid Module', function () {
           bidsBackHandler: bidsBackSpy
         });
 
-        await auctionStarted;
+        await bidRequested.promise;
 
         sinon.assert.calledOnce(beforeRequestBidsSpy);
         sinon.assert.calledOnce(bidRequestedSpy);
@@ -3422,7 +3422,7 @@ describe('Unit: Prebid Module', function () {
           }],
           bidsBackHandler: bidsBackSpy
         });
-        await auctionStarted;
+        await bidRequested.promise;
 
         sinon.assert.calledOnce(beforeRequestBidsSpy);
         sinon.assert.calledOnce(bidRequestedSpy);
@@ -3470,7 +3470,7 @@ describe('Unit: Prebid Module', function () {
           }],
           bidsBackHandler: bidsBackSpy
         });
-        await auctionStarted;
+        await bidRequested.promise;
 
         sinon.assert.calledOnce(beforeRequestBidsSpy);
         sinon.assert.calledOnce(bidRequestedSpy);
