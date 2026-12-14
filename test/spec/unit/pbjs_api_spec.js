@@ -1348,21 +1348,23 @@ describe('Unit: Prebid Module', function () {
       });
     });
 
-    it('should not render videos', function () {
-      sandbox.stub(events, 'emit');
-      pushBidResponseToAuction({
-        mediaType: VIDEO,
-        ad: "<script type='text/javascript' src='http://server.example.com/ad/ad.js'></script>"
+    if (FEATURES.VIDEO) {
+      it('should not render videos', function () {
+        sandbox.stub(events, 'emit');
+        pushBidResponseToAuction({
+          mediaType: VIDEO,
+          ad: "<script type='text/javascript' src='http://server.example.com/ad/ad.js'></script>"
+        });
+        return renderAd(doc, bidId).then(() => {
+          sinon.assert.notCalled(doc.createElement);
+          sinon.assert.calledWith(events.emit, EVENTS.AD_RENDER_FAILED, sinon.match({
+            adId: bidId,
+            reason: AD_RENDER_FAILED_REASON.PREVENT_WRITING_ON_MAIN_DOCUMENT,
+            message: 'Cannot render video ad without a renderer'
+          }));
+        });
       });
-      return renderAd(doc, bidId).then(() => {
-        sinon.assert.notCalled(doc.createElement);
-        sinon.assert.calledWith(events.emit, EVENTS.AD_RENDER_FAILED, sinon.match({
-          adId: bidId,
-          reason: AD_RENDER_FAILED_REASON.PREVENT_WRITING_ON_MAIN_DOCUMENT,
-          message: 'Cannot render video ad without a renderer'
-        }));
-      });
-    });
+    }
 
     it('should catch errors thrown when trying to write ads to the page', function () {
       pushBidResponseToAuction({
