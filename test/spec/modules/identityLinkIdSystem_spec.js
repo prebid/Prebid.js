@@ -214,7 +214,7 @@ describe('IdentityLinkId tests', function () {
     logInfoStub.restore();
   });
 
-  it('should resolve with no id for an empty envelopes array or a v1 envelope field', function () {
+  it('should resolve with no id for an empty envelopes array', function () {
     const callBackSpy = sinon.spy();
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
@@ -224,16 +224,18 @@ describe('IdentityLinkId tests', function () {
       JSON.stringify({ envelopes: [] })
     );
     expect(callBackSpy.calledWithExactly('')).to.be.true;
+  });
 
-    storage.setCookie('_lr_retry_request', 'true', 'Thu, 01 Jan 1970 00:00:01 GMT');
-    const callBackSpyV1 = sinon.spy();
-    identityLinkSubmodule.getId(defaultConfigParams).callback(callBackSpyV1);
-    server.requests[1].respond(
+  it('should resolve with no id for a v1 envelope field', function () {
+    const callBackSpy = sinon.spy();
+    const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
+    submoduleCallback(callBackSpy);
+    server.requests[0].respond(
       200,
       responseHeader,
       JSON.stringify({ envelope: 'v1-should-be-ignored' })
     );
-    expect(callBackSpyV1.calledWithExactly('')).to.be.true;
+    expect(callBackSpy.calledWithExactly('')).to.be.true;
   });
 
   it('should not call the LiveRamp envelope endpoint if cookie _lr_retry_request exist', function () {
