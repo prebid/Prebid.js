@@ -18,7 +18,7 @@ Gamma bid adapter supports Banner, Video.
 | :------------ | :------- | :------------------------ | :------------------- |
 | `zoneId`      | required                     | Zone ID | "1398219417" |
 | `siteId`      | required                     | Website ID | "1398219351" |
-| `region`      | optional (for prebid.js)     | Prefix of the region to which prebid must send requests. Possible values: "SGP", "JPN", "US_WEST", "EU" | "SGP" |
+| `region`      | optional (for prebid.js)     | Prefix of the region to which prebid must send requests. Possible values: "SGP", "JPN", "US_WEST", "US_EAST", "EU". If omitted, the region is chosen automatically from the browser timezone (US Eastern timezones use "US_EAST", other American timezones use "US_WEST"). | "SGP" |
 
 # Test Parameters: For Banner
 ```

@@ -20,9 +20,9 @@ describe('config API', function () {
 
   beforeEach(function () {
     config = newConfig();
-    getConfig = config.getAnyConfig;
+    getConfig = config.getConfig;
     setConfig = config.setConfig;
-    readConfig = config.readAnyConfig;
+    readConfig = config.readConfig;
     mergeConfig = config.mergeConfig;
     getBidderConfig = config.getBidderConfig;
     setBidderConfig = config.setBidderConfig;
@@ -300,6 +300,27 @@ describe('config API', function () {
     });
     expect(seen).to.eql('outer');
     expect(config.getCurrentBidder()).to.be.null;
+  });
+
+  it('reads nested settings merged with the current bidder config', () => {
+    config.setConfig({ custom: { shared: 'global', overridden: 'global' } });
+    config.setBidderConfig({ bidders: ['mockBidder'], config: { custom: { overridden: 'bidder' }, bidderOnly: 'bidder' } });
+    config.runWithBidder('mockBidder', () => {
+      expect(config.getConfig('custom.shared')).to.eql('global');
+      expect(config.getConfig('custom.overridden')).to.eql('bidder');
+      expect(config.getConfig('bidderOnly')).to.eql('bidder');
+    });
+    expect(config.getConfig('custom.overridden')).to.eql('global');
+    expect(config.getConfig('bidderOnly')).to.be.undefined;
+  });
+
+  it('returns undefined for a nested path under a missing setting', () => {
+    expect(config.getConfig('missing.nested.setting')).to.be.undefined;
+  });
+
+  it('accepts an array path', () => {
+    config.setConfig({ custom: { nested: 'value' } });
+    expect(config.getConfig(['custom', 'nested'])).to.eql('value');
   });
 
   it('sets deviceAccess', function () {

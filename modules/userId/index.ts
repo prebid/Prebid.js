@@ -203,11 +203,19 @@ function getIds(priorityMap): Partial<UserId> {
   );
 }
 
+const warnedNoPrimaryIds = new WeakSet();
+
 function getPrimaryIds(submodule) {
   if (submodule.primaryIds) return submodule.primaryIds;
   const ids = Object.keys(submodule.eids ?? {});
   if (ids.length > 1) {
-    throw new Error(`ID submodule ${submodule.name} can provide multiple IDs, but does not specify 'primaryIds'`);
+    // This runs whenever the priority maps are rebuilt (init, setConfig, every new ID), outside any per-module
+    // error handling: a throw here would break every ID module, not just this one. Treat none of its IDs as primary.
+    if (!warnedNoPrimaryIds.has(submodule)) {
+      warnedNoPrimaryIds.add(submodule);
+      logError(`${MODULE_NAME}: ID submodule ${submodule.name} can provide multiple IDs, but does not specify 'primaryIds'; none of its IDs will be treated as primary`);
+    }
+    return [];
   }
   return ids;
 }
@@ -861,12 +869,17 @@ function initSubmodules(priorityMaps, submodules, forceRefresh = false, forceNew
      *  - are not allowed to perform the `enrichEids` activity
      */
     submodules = submodules.filter((submod) => {
-      return (!submod.config.storage || canUseStorage(submod)) &&
-        dep.isAllowed(ACTIVITY_ENRICH_EIDS, activityParams(MODULE_TYPE_UID, submod.config.name));
+      if (submod.config.storage && !canUseStorage(submod)) {
+        // an ID read before storage access was lost must not outlive it
+        submod.idObj = submod.callback = submod.handle = undefined;
+        return false;
+      }
+      return dep.isAllowed(ACTIVITY_ENRICH_EIDS, activityParams(MODULE_TYPE_UID, submod.config.name));
     });
 
     if (!submodules.length) {
       logWarn(`${MODULE_NAME} - no ID module configured`);
+      priorityMaps.refresh();
       return [];
     }
 

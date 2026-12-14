@@ -1,6 +1,7 @@
-import { isGptPubadsDefined, logError } from '../../src/utils.js';
+import { isGptPubadsDefined, logError, getWindowTop } from '../../src/utils.js';
 import { setKeyValue as setGptKeyValue } from '../../libraries/gptUtils/gptUtils.js';
 import { getSlotTargeting } from '../../src/utils/gptTargeting.js';
+import { getDocumentTitle } from '../../src/activities/pageDetail.js';
 
 /** @type {string} */
 const VIEWABILITY_KEYNAME = 'browsiViewability';
@@ -187,8 +188,16 @@ export function getRahbByTs(rahb, timestamp) {
   }
 }
 
-export function getPredictorData(storage, _moduleParams, timestamp, pvid) {
-  const win = window.top;
+/**
+ * @param {Object} storage
+ * @param {Object} _moduleParams
+ * @param {number} timestamp
+ * @param {string} pvid
+ * @param {Object} activityParams params of the module that will send the data (gates the page title)
+ */
+export function getPredictorData(storage, _moduleParams, timestamp, pvid, activityParams) {
+  const title = getDocumentTitle(activityParams);
+  const win = getWindowTop();
   const doc = win.document;
   const { brtd, bus } = getLocalStorageData(storage);
   const convertedBus = convertBusData(bus);
@@ -206,7 +215,7 @@ export function getPredictorData(storage, _moduleParams, timestamp, pvid) {
     },
     ...(brtd ? { us: brtd } : { us: '{}' }),
     ...(document.referrer ? { r: document.referrer } : {}),
-    ...(document.title ? { at: document.title } : {}),
+    ...(title ? { at: title } : {}),
     ...(uahb ? { uahb } : {}),
     ...(rahb ? { rahb } : {}),
     ...(lahb ? { lahb } : {}),
