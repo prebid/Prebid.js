@@ -116,7 +116,6 @@ function buildRequests(validBidRequests, bidderRequest) {
 function buildOpenRtbRequest(bids, bidderRequest) {
   const timeout =
     bidderRequest?.timeout ||
-    config.getConfig("bidderTimeout") ||
     DEFAULT_TIMEOUT;
 
   const ortb = {
