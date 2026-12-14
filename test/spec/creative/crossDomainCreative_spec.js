@@ -736,7 +736,18 @@ describe('cross-domain creative', () => {
 
         beforeEach(() => {
           render = sinon.stub();
-          const frame = { setAttribute: sinon.stub(), contentWindow: { Promise, render } };
+          const frame = {
+            setAttribute: sinon.stub(),
+            contentWindow: {
+              // the renderer source is injected as a script element into the frame's document
+              document: {
+                createElement: sinon.stub().returns({}),
+                body: { appendChild: sinon.stub() }
+              },
+              Promise,
+              render
+            }
+          };
           win.document.createElement.callsFake(() => frame);
           win.document.body.appendChild.callsFake(() => frame.onload());
         });
