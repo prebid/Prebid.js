@@ -1,5 +1,4 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { VIDEO } from '../src/mediaTypes.js';
 import { logError, logInfo, isArray, isStr } from '../src/utils.js';
 
@@ -169,7 +168,7 @@ const getData = function () {
   return window[DATA]?.[ADAPTER];
 };
 const getTimeout = function (bidderRequest) {
-  return bidderRequest.timeout || config.getConfig('bidderTimeout');
+  return bidderRequest.timeout;
 };
 const getVideoMediaType = function (bidRequest) {
   return bidRequest.mediaTypes?.[VIDEO];

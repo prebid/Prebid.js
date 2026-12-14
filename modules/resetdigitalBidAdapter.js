@@ -3,6 +3,9 @@ import { getOrigin } from '../libraries/getOrigin/index.js';
 import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('./resetdigitalBidAdapter.d.ts').ResetdigitalBidParams} ResetdigitalBidParams
@@ -10,6 +13,7 @@ import { BANNER } from '../src/mediaTypes.js';
 
 const BIDDER_CODE = 'resetdigital';
 const CURRENCY = 'USD';
+const ENDPOINT_URL = 'https://adsreq.resetdigital.co/HB';
 const ACP_ID = 3163; // Google Additional Consent provider ID (Reset Digital Europe Ltd)
 
 export const spec = {
@@ -116,7 +120,7 @@ export const spec = {
 
     const ortb2 = deepClone(bidderRequest && bidderRequest.ortb2);
     const ortb2KeywordsList = getOrtb2Keywords(ortb2);
-    let metaKeywords = document.getElementsByTagName('meta')['keywords'];
+    let metaKeywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.getElementsByTagName('meta')['keywords'];
     if (metaKeywords && metaKeywords.content) {
       metaKeywords = metaKeywords.content.split(',');
     }
@@ -182,7 +186,7 @@ export const spec = {
     }
 
     const params = validBidRequests[0].params;
-    const url = params.endpoint ? params.endpoint : '//ads.resetsrv.com';
+    const url = params.endpoint ? params.endpoint : ENDPOINT_URL;
     return {
       method: 'POST',
       url: url,

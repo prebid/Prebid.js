@@ -4,6 +4,8 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * advRedAnalyticsAdapter.js - analytics adapter for AdvRed
@@ -28,7 +30,7 @@ function sendEvents() {
       pwId: pwId,
       publisherId: initOptions.publisherId,
       events: queue,
-      pageUrl: getRefererInfo().page
+      pageUrl: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'advRed')).page
     };
     queue = [];
 

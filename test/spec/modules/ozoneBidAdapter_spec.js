@@ -2491,6 +2491,13 @@ describe('ozone Adapter', function () {
       const request = spec.buildRequests(validBidRequests, validBidderRequest);
       expect(request.data).to.be.a('string');
     });
+    it('reads site.page from bidderRequest.refererInfo', function () {
+      const bidderRequest = JSON.parse(JSON.stringify(validBidderRequest));
+      bidderRequest.refererInfo = { page: 'https://video-publisher.example/watch/123' };
+      const request = spec.buildRequests(validBidRequests, bidderRequest);
+      const payload = JSON.parse(request.data);
+      expect(payload.site.page).to.equal('https://video-publisher.example/watch/123');
+    });
     it('sends all bid parameters', function () {
       const request = spec.buildRequests(validBidRequests, validBidderRequest);
       expect(request).to.have.all.keys(['bidderRequest', 'data', 'method', 'url']);

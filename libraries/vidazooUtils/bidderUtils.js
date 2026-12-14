@@ -6,7 +6,7 @@ import {
   parseSizesInput,
   parseUrl,
   uniques,
-  getWinDimensions, deepClone
+  getWinDimensions, deepClone,
 } from '../../src/utils.js';
 import { noCredsAjax as ajax } from '../../src/ajax.js';
 import { chunk } from '../chunk/chunk.js';
@@ -30,9 +30,10 @@ export function createSessionId() {
   return 'wsid_' + parseInt(Date.now() * Math.random());
 }
 
-export function getTopWindowQueryParams() {
+export function getTopWindowQueryParams(pageUrl) {
+  if (!pageUrl) return '';
   try {
-    const parsedUrl = parseUrl(window.top.document.URL, { decodeSearchAsString: true });
+    const parsedUrl = parseUrl(pageUrl, { decodeSearchAsString: true });
     return parsedUrl.search;
   } catch (e) {
     return '';
@@ -373,7 +374,7 @@ export function buildRequestData(bid, topWindowUrl, sizes, bidderRequest, bidder
 
   const data = {
     url: encodeURIComponent(topWindowUrl),
-    uqs: getTopWindowQueryParams(),
+    uqs: getTopWindowQueryParams(bidderRequest.refererInfo?.topmostLocation),
     cb: Date.now(),
     bidId: bidId,
     referrer: bidderRequest.refererInfo.ref,
