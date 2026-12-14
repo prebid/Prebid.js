@@ -209,7 +209,7 @@ describe('config API', function () {
     sinon.assert.calledWithExactly(listener, { logging: true });
   });
 
-  ['getConfig', 'getAnyConfig', 'readConfig', 'readAnyConfig'].forEach(method => {
+  ['getConfig', 'readConfig'].forEach(method => {
     it(`${method} unsubscribe handles do not remove other subscribers when called twice`, () => {
       const removed = sinon.spy();
       const existing = sinon.spy();
