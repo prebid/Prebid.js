@@ -860,18 +860,9 @@ const adapterManager = {
       }
     });
 
-    // requests not built by makeBidRequests have no recorded config; match those by position and bidder
-    // TODO: only hand-built test requests take this path; remove it once those tests build their requests through makeBidRequests
-    const unattributed = uniqueServerBidRequests.filter(request => !s2sConfigForRequest.has(request));
-    let counter = 0;
     const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
       .filter(request => s2sConfigForRequest.has(request))
       .map((request): [any, S2SBidderRequest<any>] => [s2sConfigForRequest.get(request), request]);
-    _s2sConfigs.forEach(s2sConfig => {
-      if (s2sConfig && unattributed[counter] && getS2SBidderSet(s2sConfig).has(unattributed[counter].bidderCode)) {
-        dispatches.push([s2sConfig, unattributed[counter++]]);
-      }
-    });
     const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => () => {
       // s2s should get the same client side timeout as other client side requests.
       const s2sAjax = qualifiedAjaxBuilder(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, requestBidsTimeout, requestCallbacks ? {
