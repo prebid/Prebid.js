@@ -1,4 +1,4 @@
-/** @module adaptermanger */
+/** @module adapterManager */
 
 import {
   deepClone,
@@ -9,7 +9,6 @@ import {
   getUniqueIdentifierStr,
   getUserConfiguredParams,
   groupBy,
-  internal,
   isArray,
   isPlainObject,
   isValidMediaTypes,
@@ -18,6 +17,7 @@ import {
   logMessage,
   logWarn,
   mergeDeep,
+  politeTriggerPixel,
   shuffle,
   timestamp,
   uniques,
@@ -40,12 +40,13 @@ import {
   incrementBidderWinsCounter,
   incrementRequestsCounter
 } from './adUnits.js';
-import { getRefererInfo, type RefererInfo } from './refererDetection.js';
-import { allConsent, GDPR_GVLIDS, gdprDataHandler, gppDataHandler, uspDataHandler, } from './consentHandler.js';
+import { getUnredactedRefererInfo, type RefererInfo } from './refererDetection.js';
+import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS, gdprDataHandler, gppDataHandler, uspDataHandler, type GVLIDs } from './consentHandler.js';
 import * as events from './events.js';
 import { EVENTS, S2S } from './constants.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
 import { auctionManager } from './auctionManager.js';
+import { bidderSettings } from './bidderSettings.js';
 import { MODULE_TYPE_ANALYTICS, MODULE_TYPE_BIDDER, MODULE_TYPE_PREBID } from './activities/modules.js';
 import { isActivityAllowed } from './activities/rules.js';
 import { ACTIVITY_FETCH_BIDS, ACTIVITY_REPORT_ANALYTICS } from './activities/activities.js';
@@ -62,14 +63,20 @@ import type {
   Size, StorageDisclosure
 } from "./types/common.d.ts";
 import type { DeepPartial } from "./types/objects.d.ts";
+import type { AnyFunction } from "./types/functions.d.ts";
 import type { ORTBRequest } from "./types/ortb/request.d.ts";
+import { mergeBidderOrtb2 } from './fpd/merge.js';
 import type {
   AnalyticsConfig,
-  AnalyticsProvider, AnalyticsProviderConfig,
+  AnalyticsProvider,
+  SomeAnalyticsConfig,
 } from "../libraries/analyticsAdapter/AnalyticsAdapter.ts";
 import { getGlobal } from "./prebidGlobal.ts";
+import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
+import { type MediaType } from "./mediaTypes.ts";
+import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
 
-export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler } from './consentHandler.js';
+export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
 export const PBS_ADAPTER_NAME = 'pbsBidAdapter';
 export const PARTITIONS = {
@@ -84,7 +91,7 @@ export const dep = {
 
 const _bidderRegistry = {};
 const _aliasRegistry: { [aliasCode: BidderCode]: BidderCode } = {};
-const _analyticsRegistry: { [P in AnalyticsProvider]?: { adapter: AnalyticsAdapter<P>, gvlid?: number, enabled?: boolean, config?: AnalyticsConfig<P> } } = {};
+const _analyticsRegistry: { [P in AnalyticsProvider]?: { adapter: AnalyticsAdapter<P>, gvlid?: GVLIDs, enabled?: boolean, config?: SomeAnalyticsConfig } } = {};
 
 let _s2sConfigs : any[] | any = [];
 config.getConfig('s2sConfig', config => {
@@ -109,7 +116,7 @@ export function s2sActivityParams(s2sConfig) {
   });
 }
 
-export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | 'mediaTypes' | 'ortb2Imp'> {
+export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | typeof RENDERER_TYPES[number] | 'mediaTypes' | 'ortb2Imp'> {
   /**
    * Unique ID for this request.
    */
@@ -153,6 +160,22 @@ export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof 
    * FPD is in `ortb2Imp`.
    */
   ortb2: DeepPartial<ORTBRequest>;
+  /**
+   * Flags indicating whether a bidder-provided renderer will be used for this request.
+   *
+   * A bid response may set `.renderer` and/or `.safeRenderer`, but whether they will
+   * be used to render the bid depends on publisher configuration.
+   *
+   * For any `mediaType` in this request, `rendererSupport[mediaType].renderer` is true
+   * when core will use a matching response's `.renderer`, false otherwise; likewise for `.safeRenderer`
+   * (but note that when both are provided, `.safeRenderer` is preferred).
+   */
+  rendererSupport: {
+    [K in MediaType]?: {
+      renderer: boolean,
+      safeRenderer: boolean,
+    }
+  }
 }
 
 export interface StoredBidRequest extends BaseBidRequest, Omit<{ [K in keyof AdUnitBidderBid<BidderCode>]?: undefined | null }, keyof BaseBidRequest> {
@@ -196,6 +219,12 @@ export interface BaseBidderRequest<BIDDER extends BidderCode | null> {
   uspConsent?: ReturnType<typeof uspDataHandler['getConsentData']>;
   gppConsent?: ReturnType<typeof gppDataHandler['getConsentData']>;
   alwaysHasCapacity?: boolean;
+  /**
+   * Whether the publisher trusts the deal metadata (`bid.meta.deal`) of bids answering this request:
+   * from `s2sConfig.allowPriorityBids` for Prebid Server requests, `bidderSettings[bidderCode].allowPriorityBids` otherwise.
+   * Absent or false means the deal metadata is not trusted.
+   */
+  allowPriorityBids?: boolean;
 }
 
 export interface S2SBidderRequest<BIDDER extends BidderCode | null> extends BaseBidderRequest<BIDDER> {
@@ -213,7 +242,6 @@ export type BidderRequest<BIDDER extends BidderCode | null> = ClientBidderReques
 const ADUNIT_BID_PROPERTIES = [
   'nativeParams',
   'nativeOrtbRequest',
-  'renderer',
   'element',
 ] as const;
 
@@ -229,11 +257,15 @@ type GetBidsOptions<SRC extends BidSource, BIDDER extends BidderCode | null> = {
 
 export type AliasBidderOptions = {
   /**
-   * IAB Global Vendor List ID for this alias for use with the TCF control module.
+   * IAB Global Vendor List ID (or IDs) for this alias for use with the TCF control module.
    */
-  gvlid?: number;
+  gvlid?: GVLIDs;
   /**
-   * Flag determining if the GVL ID of the original adapter should be re-used.
+   * Google Additional Consent provider ID for this alias for use with the TCF control module.
+   */
+  acpId?: number;
+  /**
+   * Flag determining if the GVL ID (and Additional Consent provider ID) of the original adapter should be re-used.
    */
   useBaseGvlid?: boolean;
   /**
@@ -246,7 +278,7 @@ export type AnalyticsAdapter<P extends AnalyticsProvider> = StorageDisclosure & 
   code?: P;
   enableAnalytics(config: AnalyticsConfig<P>): void;
   disableAnalytics?: () => void;
-  gvlid?: number | ((config: AnalyticsConfig<P>) => number);
+  gvlid?: GVLIDs | ((config: AnalyticsConfig<P>) => GVLIDs);
 };
 
 function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidderCode, auctionId, bidderRequestId, adUnits, src, metrics, getTid }: GetBidsOptions<SRC, BIDDER>): BidRequest<BIDDER>[] {
@@ -258,7 +290,9 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
     result.push(
       bids.reduce((bids: BidRequest<BIDDER>[], bid: BidRequest<BIDDER>) => {
         const [tid, tidSource] = getTid(bid.bidder, adUnit.transactionId, bid.ortb2Imp?.ext?.tid ?? adUnit.ortb2Imp?.ext?.tid);
-        bid = Object.assign({}, bid,
+        bid = Object.assign({},
+          getDefinedParams(adUnit, RENDERER_TYPES),
+          bid,
           {
             ortb2Imp: mergeDeep(
               {},
@@ -299,7 +333,24 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           bidRequestsCount: getRequestsCounter(adUnit.code),
           bidderRequestsCount: getBidderRequestsCounter(adUnit.code, bid.bidder),
           bidderWinsCount: getBidderWinsCounter(adUnit.code, bid.bidder),
-          deferBilling: !!adUnit.deferBilling
+          deferBilling: !!adUnit.deferBilling,
+          rendererSupport: Object.fromEntries(
+            Object.entries(mediaTypes).map(([mediaType, mediaTypeDef]) => {
+              const rendererAllowed = isRendererAllowed('renderer', bid.bidder, mediaType as MediaType, adUnit);
+              const safeRendererAllowed = isRendererAllowed('safeRenderer', bid.bidder, mediaType as MediaType, adUnit);
+              return [
+                mediaType,
+                {
+                  renderer: rendererAllowed &&
+                    getRendererDef('renderer', false, bid, mediaTypeDef, adUnit) == null &&
+                    // any safeRenderer will be used over a bidder-provided renderer
+                    !(safeRendererAllowed && getRendererDef('safeRenderer', true, bid, mediaTypeDef, adUnit) != null),
+                  safeRenderer: safeRendererAllowed &&
+                    getRendererDef('safeRenderer', false, bid, mediaTypeDef, adUnit) == null,
+                }
+              ];
+            })
+          )
         }));
         return bids;
       }, [])
@@ -536,9 +587,7 @@ const adapterManager = {
         }
         const [tid, tidSource] = getTid(bidderCode, auctionId, bidderOrtb2[bidderCode]?.source?.tid ?? ortb2.source?.tid);
         const fpd = Object.freeze(redact.ortb2(mergeDeep(
-          {},
-          ortb2,
-          bidderOrtb2[bidderCode],
+          mergeBidderOrtb2(ortb2, bidderOrtb2[bidderCode]),
           {
             source: {
               tid,
@@ -588,13 +637,15 @@ const adapterManager = {
     if (config.getConfig('bidderSequence') === RANDOM) {
       clientBidders = shuffle(clientBidders);
     }
-    const refererInfo = getRefererInfo();
+    const refererInfo = getUnredactedRefererInfo();
 
     const bidRequests: BidderRequest<any>[] = [];
 
     function addOrtb2<T extends BidderRequest<any>>(bidderRequest: Partial<T>, s2sActivityParams?): T {
       const [fpd, redact] = mergeBidderFpd(bidderRequest.auctionId, bidderRequest.bidderCode, s2sActivityParams);
       bidderRequest.ortb2 = fpd;
+      // redaction is in place, and `refererInfo` is shared with the other requests
+      bidderRequest.refererInfo = redact.refererInfo(deepClone(bidderRequest.refererInfo));
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
@@ -644,6 +695,7 @@ const adapterManager = {
             refererInfo,
             metrics,
             alwaysHasCapacity: s2sConfig.alwaysHasCapacity,
+            allowPriorityBids: bidderCode != null && Array.isArray(s2sConfig.allowPriorityBids) && s2sConfig.allowPriorityBids.includes(bidderCode),
           }, s2sParams);
           if (bidderRequest.bids.length !== 0) {
             bidRequests.push(bidderRequest);
@@ -683,7 +735,11 @@ const adapterManager = {
           bidderCode,
           auctionId,
           bidderRequestId,
-          'adUnits': deepClone(adUnitsClientCopy),
+          'adUnits': adUnitsClientCopy
+            .filter(adUnit => adUnit.bids.some(bid => bid.bidder === bidderCode))
+            .map(({ bids, ...adUnit }) => Object.assign(deepClone(adUnit), {
+              bids: deepClone(bids.filter(bid => bid.bidder === bidderCode))
+            })),
           src: 'client',
           metrics,
           getTid,
@@ -694,6 +750,8 @@ const adapterManager = {
         metrics,
         src: 'client',
         alwaysHasCapacity: adapter?.getSpec?.().alwaysHasCapacity,
+        // adapter-specific settings only: `standard` must not opt every adapter in
+        allowPriorityBids: bidderSettings.getOwn(bidderCode, 'allowPriorityBids') === true,
       });
       if (!adapter) {
         logError(`Trying to make a request for bidder that does not exist: ${bidderCode}`);
@@ -743,8 +801,7 @@ const adapterManager = {
     });
 
     let counter = 0;
-
-    _s2sConfigs.forEach((s2sConfig) => {
+    const s2sAdapterCalls = _s2sConfigs.map((s2sConfig) => () => {
       if (s2sConfig && uniqueServerBidRequests[counter] && getS2SBidderSet(s2sConfig).has(uniqueServerBidRequests[counter].bidderCode)) {
         // s2s should get the same client side timeout as other client side requests.
         const s2sAjax = qualifiedAjaxBuilder(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, requestBidsTimeout, requestCallbacks ? {
@@ -781,13 +838,21 @@ const adapterManager = {
             });
 
             // make bid requests
-            s2sAdapter.callBids(
-              s2sBidRequest,
-              serverBidderRequests,
-              addBidResponse,
-              (timedOut) => doneCbs.forEach(done => done(timedOut)),
-              s2sAjax
-            );
+            try {
+              s2sAdapter.callBids(
+                s2sBidRequest,
+                uniqueServerRequests,
+                addBidResponse,
+                (timedOut) => doneCbs.forEach(done => done(timedOut)),
+                s2sAjax
+              );
+            } catch (e) {
+              // Client adapters already isolate a throw so the next bidder still runs.
+              // yieldAll stops the queue when this call throws, which drops every later bidder.
+              logError(`${s2sConfig.adapter} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: s2sBidRequest });
+              // A synchronous throw means no request went out: an error, not a timeout.
+              doneCbs.forEach(done => done(false));
+            }
           }
         } else {
           logError('missing ' + s2sConfig.adapter);
@@ -796,8 +861,7 @@ const adapterManager = {
       }
     });
 
-    // handle client adapter requests
-    clientBidderRequests.forEach(bidderRequest => {
+    const clientAdapterCalls = clientBidderRequests.map(bidderRequest => () => {
       bidderRequest.start = timestamp();
       const adapter = _bidderRegistry[bidderRequest.bidderCode];
       config.runWithBidder(bidderRequest.bidderCode, () => {
@@ -824,16 +888,25 @@ const adapterManager = {
         );
       } catch (e) {
         logError(`${bidderRequest.bidderCode} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: bidderRequest });
+        // A synchronous throw means no request went out: an error, not a timeout.
+        onTimelyResponse(bidderRequest.bidderRequestId);
         adapterDone();
       }
     });
+
+    yieldAll(
+      () => browserSupportsYield() && config.getConfig('auctionOptions.yield'),
+      s2sAdapterCalls.concat(clientAdapterCalls)
+    );
   },
   videoAdapters: [],
   registerBidAdapter(bidAdapter, bidderCode, { supportedMediaTypes = [] } = {}) {
     if (bidAdapter && bidderCode) {
       if (typeof bidAdapter.callBids === 'function') {
         _bidderRegistry[bidderCode] = bidAdapter;
-        GDPR_GVLIDS.register(MODULE_TYPE_BIDDER, bidderCode, bidAdapter.getSpec?.().gvlid);
+        const spec = bidAdapter.getSpec?.();
+        GDPR_GVLIDS.register(MODULE_TYPE_BIDDER, bidderCode, spec?.gvlid);
+        GDPR_ACPIDS.register(MODULE_TYPE_BIDDER, bidderCode, spec?.acpId);
 
         if (FEATURES.VIDEO && supportedMediaTypes.includes('video')) {
           adapterManager.videoAdapters.push(bidderCode);
@@ -882,12 +955,13 @@ const adapterManager = {
             const { useBaseGvlid = false } = options || {};
             const spec = bidAdapter.getSpec();
             const gvlid = useBaseGvlid ? spec.gvlid : options?.gvlid;
+            const acpId = useBaseGvlid ? spec.acpId : options?.acpId;
             if (gvlid == null && spec.gvlid != null) {
               logWarn(`Alias '${alias}' will NOT re-use the GVL ID of the original adapter ('${spec.code}', gvlid: ${spec.gvlid}). Functionality that requires TCF consent may not work as expected.`);
             }
 
             const skipPbsAliasing = options && options.skipPbsAliasing;
-            newAdapter = newBidder(Object.assign({}, spec, { code: alias, gvlid, skipPbsAliasing }));
+            newAdapter = newBidder(Object.assign({}, spec, { code: alias, gvlid, acpId, skipPbsAliasing }));
             _aliasRegistry[alias] = bidderCode;
           }
           adapterManager.registerBidAdapter(newAdapter, alias, {
@@ -902,24 +976,23 @@ const adapterManager = {
     }
   },
   resolveAlias(alias) {
-    let code = alias;
-    let visited;
-    while (_aliasRegistry[code] && (!visited || !visited.has(code))) {
-      code = _aliasRegistry[code];
-      (visited = visited || new Set()).add(code);
-    }
-    return code;
+    return resolveAlias(alias);
   },
-  registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid }: {
+  registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid, acpId }: {
     adapter: AnalyticsAdapter<P>,
     code: P,
-    gvlid?: number
+    gvlid?: GVLIDs,
+    /**
+     * Google Additional Consent provider ID, for vendors that are not on the GVL.
+     */
+    acpId?: number
   }) {
     if (adapter && code) {
       if (typeof adapter.enableAnalytics === 'function') {
         adapter.code = code;
         _analyticsRegistry[code] = { adapter, gvlid };
         GDPR_GVLIDS.register(MODULE_TYPE_ANALYTICS, code, gvlid);
+        GDPR_ACPIDS.register(MODULE_TYPE_ANALYTICS, code, acpId);
       } else {
         logError(`Prebid Error: Analytics adaptor error for analytics "${code}"
         analytics adapter must implement an enableAnalytics() function`);
@@ -928,23 +1001,16 @@ const adapterManager = {
       logError('Prebid Error: analyticsAdapter or analyticsCode not specified');
     }
   },
-  enableAnalytics(
-    config: AnalyticsConfig<keyof AnalyticsProviderConfig>
-            | AnalyticsConfig<AnalyticsProvider>
-            | AnalyticsConfig<AnalyticsProvider>[]
-            | any
-  ) {
-    if (!isArray(config)) {
-      config = [config];
-    }
-
-    config.forEach(adapterConfig => {
+  enableAnalytics(config: SomeAnalyticsConfig | SomeAnalyticsConfig[]) {
+    (Array.isArray(config) ? config : [config]).forEach(adapterConfig => {
       const entry = _analyticsRegistry[adapterConfig.provider];
       if (entry && entry.adapter) {
         entry.config = adapterConfig;
         if (isAnalyticsAllowed(adapterConfig)) {
           try {
-            entry.adapter.enableAnalytics(adapterConfig);
+            // the registry is keyed by provider name, which loses the tie between an adapter and
+            // the configuration type it declared; the two do match, having been registered together
+            entry.adapter.enableAnalytics(adapterConfig as AnalyticsConfig<AnalyticsProvider>);
             entry.enabled = true;
           } catch (e) {
             logError(`Could not enable '${adapterConfig.provider}' analytics`, e);
@@ -1011,7 +1077,7 @@ const adapterManager = {
       if (!BILLED.has(bid)) {
         BILLED.add(bid);
         (parseEventTrackers(bid.eventtrackers)[EVENT_TYPE_IMPRESSION]?.[TRACKER_METHOD_IMG] || [])
-          .forEach((url) => internal.triggerPixel(url));
+          .forEach((url) => politeTriggerPixel(url));
         tryCallBidderMethod(bid.bidder, 'onBidBillable', bid);
       }
     };
@@ -1071,7 +1137,7 @@ function getSupportedMediaTypes(bidderCode) {
   return supportedMediaTypes;
 }
 
-function getBidderMethod(bidder, method): [string, string] {
+function getBidderMethod(bidder, method): [Record<string, any>, AnyFunction] | undefined {
   const adapter = _bidderRegistry[bidder];
   const spec = adapter?.getSpec && adapter.getSpec();
   if (spec && spec[method] && typeof spec[method] === 'function') {

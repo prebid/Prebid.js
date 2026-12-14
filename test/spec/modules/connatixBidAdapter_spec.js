@@ -93,7 +93,12 @@ describe('connatixBidAdapter', function () {
 
     beforeEach(() => {
       sandbox = sinon.createSandbox();
+      // The spec frame is the page here: test/helpers/windowTop.js stops getWindowTop() and frame walks at it.
       element = document.createElement('div');
+      // Attached, as percentInView treats detached elements as out of view. Fixed, so that no ancestor clips it
+      // against the stubbed viewport.
+      element.style.position = 'fixed';
+      document.body.appendChild(element);
       getBoundingClientRectStub = sandbox.stub(element, 'getBoundingClientRect');
 
       topWinMock = {
@@ -104,7 +109,7 @@ describe('connatixBidAdapter', function () {
         innerHeight: 600
       };
 
-      querySelectorStub = sandbox.stub(window.top.document, 'querySelector');
+      querySelectorStub = sandbox.stub(document, 'querySelector');
       getElementStub = sandbox.stub(adUnits, 'getAdUnitElement');
       sandbox.stub(winDimensions, 'getWinDimensions').callsFake(() => (
         {
@@ -120,6 +125,7 @@ describe('connatixBidAdapter', function () {
 
     afterEach(() => {
       sandbox.restore();
+      element.remove();
     });
 
     it('should return 100% viewability when the element is fully within view and has a valid viewabilityContainerIdentifier', () => {
@@ -151,6 +157,34 @@ describe('connatixBidAdapter', function () {
       expect(result).to.equal(100);
     });
 
+    it('should find the viewabilityContainerIdentifier element in the top document when the current one lacks it', () => {
+      const topQuerySelector = sinon.stub();
+      topQuerySelector.withArgs('#validElement').returns(element);
+      topWinMock.document.querySelector = topQuerySelector;
+      sandbox.stub(utils, 'inIframe').returns(false);
+      sandbox.stub(utils, 'getWindowTop').returns(topWinMock);
+
+      const bid = {
+        params: { viewabilityContainerIdentifier: '#validElement' },
+        adUnitCode: 'adUnitCode123',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        sizes: [[300, 250]]
+      };
+
+      getBoundingClientRectStub.returns({
+        left: 100,
+        top: 100,
+        right: 400,
+        bottom: 350,
+        width: 300,
+        height: 250
+      });
+      getElementStub.returns(null);
+
+      expect(connatixDetectViewability(bid)).to.equal(100);
+      sinon.assert.calledWith(topQuerySelector, '#validElement');
+    });
+
     it('should use getElementById and return 100% viewability when viewabilityContainerIdentifier is an ID without # prefix', () => {
       sandbox.stub(utils, 'inIframe').returns(false);
       sandbox.stub(utils, 'getWindowTop').returns(topWinMock);
@@ -178,7 +212,6 @@ describe('connatixBidAdapter', function () {
 
       expect(result).to.equal(100);
       expect(getElementByIdStub.calledWith('validElement')).to.be.true;
-      expect(querySelectorStub.calledWith('validElement')).to.be.false;
     });
 
     it('should fall back to using bid sizes and adUnitCode when the viewabilityContainerIdentifier is invalid or was not provided', () => {
@@ -248,6 +281,7 @@ describe('connatixBidAdapter', function () {
 
       // Simulate an error when querying the element
       querySelectorStub.withArgs('#invalidElement').throws(new Error('Query failed'));
+      getElementStub.returns(null);
 
       getBoundingClientRectStub.returns({
         left: 100,
@@ -333,6 +367,53 @@ describe('connatixBidAdapter', function () {
       const result = _getBidRequests([bid]);
 
       expect(result[0]).to.have.property('floor', 0);
+    });
+
+    it('should include gpid when present in ortb2Imp.ext.gpid', function () {
+      bid = mockBidRequest();
+      bid.ortb2Imp = { ext: { gpid: '/1234/homepage/top' } };
+
+      const result = _getBidRequests([bid]);
+
+      expect(result[0]).to.have.property('gpid', '/1234/homepage/top');
+    });
+
+    it('should not include gpid when ortb2Imp is absent', function () {
+      bid = mockBidRequest();
+
+      const result = _getBidRequests([bid]);
+
+      expect(result[0]).to.not.have.property('gpid');
+    });
+
+    it('should not include gpid when ortb2Imp.ext.gpid is empty or not a string', function () {
+      bid = mockBidRequest();
+      bid.ortb2Imp = { ext: { gpid: '' } };
+      expect(_getBidRequests([bid])[0]).to.not.have.property('gpid');
+
+      bid.ortb2Imp = { ext: { gpid: 123 } };
+      expect(_getBidRequests([bid])[0]).to.not.have.property('gpid');
+
+      bid.ortb2Imp = { ext: {} };
+      expect(_getBidRequests([bid])[0]).to.not.have.property('gpid');
+    });
+
+    it('should not include gpid when ortb2Imp.ext.gpid is null', function () {
+      bid = mockBidRequest();
+      bid.ortb2Imp = { ext: { gpid: null } };
+
+      const result = _getBidRequests([bid]);
+
+      expect(result[0]).to.not.have.property('gpid');
+    });
+
+    it('should not include gpid when ortb2Imp has no ext', function () {
+      bid = mockBidRequest();
+      bid.ortb2Imp = {};
+
+      const result = _getBidRequests([bid]);
+
+      expect(result[0]).to.not.have.property('gpid');
     });
   });
 
@@ -648,11 +729,14 @@ describe('connatixBidAdapter', function () {
     const PlayerId = 'e4984e88-9ff4-45a3-8b9d-33aabcad634f';
     const UserSyncEndpoint = 'https://connatix.com/sync';
     const UserSyncEndpointWithParams = 'https://connatix.com/sync?param1=value1';
+    const PixelSyncEndpoint = 'https://connatix.com/pixel';
+    const PixelSyncEndpointWithParams = 'https://connatix.com/pixel?param1=value1';
     const Bid = { Cpm: 0.1, RequestId: '2f897340c4eaa3', Ttl: 86400, CustomerId, PlayerId };
 
     const serverResponse = {
       body: {
         UserSyncEndpoint,
+        PixelSyncEndpoint,
         Bids: [Bid]
       },
       headers: function() { }
@@ -660,6 +744,22 @@ describe('connatixBidAdapter', function () {
     const serverResponse2 = {
       body: {
         UserSyncEndpoint: UserSyncEndpointWithParams,
+        PixelSyncEndpoint: PixelSyncEndpointWithParams,
+        Bids: [Bid]
+      },
+      headers: function() { }
+    };
+    const serverResponseNullPixel = {
+      body: {
+        UserSyncEndpoint,
+        PixelSyncEndpoint: null,
+        Bids: [Bid]
+      },
+      headers: function() { }
+    };
+    const serverResponseNoPixel = {
+      body: {
+        UserSyncEndpoint,
         Bids: [Bid]
       },
       headers: function() { }
@@ -669,21 +769,113 @@ describe('connatixBidAdapter', function () {
       config.resetConfig();
     });
 
-    it('Should return an empty array when iframeEnabled: false', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {}, {}, {})).to.be.an('array').that.is.empty;
+    it('Should return an empty array when both iframeEnabled and pixelEnabled are false', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: false }, [serverResponse], {}, {}, {})).to.be.an('array').that.is.empty;
     });
-    it('Should return an empty array when serverResponses is emprt array', function () {
+    it('Should return an empty array when serverResponses is an empty array', function () {
       expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [], {}, {}, {})).to.be.an('array').that.is.empty;
     });
-    it('Should return an empty array when iframeEnabled: true but serverResponses in an empty array', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [serverResponse], {}, {}, {})).to.be.an('array').that.is.empty;
+    it('Should return an empty array when serverResponses is not defined or null', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, undefined, {}, {}, {})).to.be.an('array').that.is.empty;
+      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, null, {}, {}, {})).to.be.an('array').that.is.empty;
     });
-    it('Should return an empty array when iframeEnabled: true but serverResponses in an not defined or null', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, undefined, {}, {}, {})).to.be.an('array').that.is.empty;
-      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, null, {}, {}, {})).to.be.an('array').that.is.empty;
+    it('Should return an empty array when the response body is missing', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [{ headers: function() { } }], {}, {}, {})).to.be.an('array').that.is.empty;
     });
-    it('Should return one user sync object when iframeEnabled is true and serverResponses is not an empry array', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [serverResponse], {}, {}, {})).to.be.an('array').that.is.not.empty;
+    it('Should return one user sync object when iframeEnabled is true and serverResponses is not an empty array', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [serverResponse], {}, {}, {})).to.be.an('array').that.has.lengthOf(1);
+    });
+    it('Should prefer the iframe sync when both iframeEnabled and pixelEnabled are true', function () {
+      const userSyncList = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [serverResponse], undefined, undefined, undefined);
+      expect(userSyncList).to.have.lengthOf(1);
+      expect(userSyncList[0]).to.deep.equal({ type: 'iframe', url: UserSyncEndpoint });
+    });
+    it('Should return an image sync with PixelSyncEndpoint when only pixelEnabled is true', function () {
+      const userSyncList = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [serverResponse], undefined, undefined, undefined);
+      expect(userSyncList).to.have.lengthOf(1);
+      expect(userSyncList[0]).to.deep.equal({ type: 'image', url: PixelSyncEndpoint });
+    });
+    it('Should append consent params to the image sync url', function () {
+      const userSyncList = spec.getUserSyncs(
+        { iframeEnabled: false, pixelEnabled: true },
+        [serverResponse],
+        { gdprApplies: true, consentString: 'test&2' },
+        '1YYYN',
+        { gppString: 'GPP', applicableSections: [2, 4] },
+        true
+      );
+      expect(userSyncList[0].type).to.equal('image');
+      expect(userSyncList[0].url).to.equal(`${PixelSyncEndpoint}?gdpr=1&gdpr_consent=test%262&us_privacy=1YYYN&gpp=GPP&gpp_sid=2,4&coppa=1`);
+    });
+    it('Should append consent params to the image sync url with & when it already has query params', function () {
+      const userSyncList = spec.getUserSyncs(
+        { iframeEnabled: false, pixelEnabled: true },
+        [serverResponse2],
+        { gdprApplies: false },
+        undefined,
+        undefined
+      );
+      expect(userSyncList[0].url).to.equal(`${PixelSyncEndpointWithParams}&gdpr=0`);
+    });
+    it('Should return an empty array when only pixelEnabled is true and PixelSyncEndpoint is null', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [serverResponseNullPixel], {}, {}, {})).to.be.an('array').that.is.empty;
+    });
+    it('Should return an empty array when only pixelEnabled is true and PixelSyncEndpoint is missing', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [serverResponseNoPixel], {}, {}, {})).to.be.an('array').that.is.empty;
+    });
+    it('Should fall back to the image sync when iframeEnabled is true but UserSyncEndpoint is missing', function () {
+      const response = { body: { PixelSyncEndpoint, Bids: [Bid] }, headers: function() { } };
+      const userSyncList = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response], undefined, undefined, undefined);
+      expect(userSyncList).to.deep.equal([{ type: 'image', url: PixelSyncEndpoint }]);
+    });
+    it('Should return an empty array when iframeEnabled is true, pixelEnabled is false and UserSyncEndpoint is missing', function () {
+      const response = { body: { PixelSyncEndpoint, Bids: [Bid] }, headers: function() { } };
+      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, [response], {}, {}, {})).to.be.an('array').that.is.empty;
+    });
+    it('Should register the message listener only for the iframe sync', function () {
+      const addListener = sinon.stub(window, 'addEventListener');
+      try {
+        spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [serverResponse], undefined, undefined, undefined);
+        expect(addListener.calledWith('message')).to.be.false;
+
+        spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [serverResponse], undefined, undefined, undefined);
+        expect(addListener.calledWith('message')).to.be.true;
+      } finally {
+        addListener.restore();
+      }
+    });
+    it('Should store identity data and remove the listener when the iframe posts the resolved message', function () {
+      const sandbox = sinon.createSandbox();
+      const addListener = sandbox.stub(window, 'addEventListener');
+      sandbox.stub(storage, 'setDataInLocalStorage');
+      try {
+        spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [serverResponse], undefined, undefined, undefined);
+        const handler = addListener.firstCall.args[1];
+        const target = { removeEventListener: sinon.spy() };
+        const payload = { supplementalEids: [{ provider: 2, group: 1, eidsList: ['123'] }] };
+
+        // ignored: wrong origin
+        handler.call(target, { data: { cnx: { message: 'cnx_all_identity_providers_resolved', data: payload } }, origin: 'https://evil.com', stopImmediatePropagation: sinon.spy() });
+        expect(storage.setDataInLocalStorage.notCalled).to.be.true;
+
+        // collection updated: stored, listener kept
+        handler.call(target, { data: { cnx: { message: 'cnx_identity_provider_collection_updated', data: payload } }, origin: 'https://cds.connatix.com', stopImmediatePropagation: sinon.spy() });
+        expect(storage.setDataInLocalStorage.calledOnceWith('cnx_user_ids', JSON.stringify(payload))).to.be.true;
+        expect(target.removeEventListener.notCalled).to.be.true;
+
+        // all providers resolved: stored, listener removed, propagation stopped
+        const resolved = { data: { cnx: { message: 'cnx_all_identity_providers_resolved', data: payload } }, origin: 'https://cds.connatix.com', stopImmediatePropagation: sinon.spy() };
+        handler.call(target, resolved);
+        expect(storage.setDataInLocalStorage.calledTwice).to.be.true;
+        expect(target.removeEventListener.calledOnceWith('message', handler)).to.be.true;
+        expect(resolved.stopImmediatePropagation.calledOnce).to.be.true;
+
+        // resolved without data: nothing stored
+        handler.call(target, { data: { cnx: { message: 'cnx_all_identity_providers_resolved' } }, origin: 'https://cds.connatix.com', stopImmediatePropagation: sinon.spy() });
+        expect(storage.setDataInLocalStorage.calledTwice).to.be.true;
+      } finally {
+        sandbox.restore();
+      }
     });
     it('Should return a list containing a single object having type: iframe and url: syncUrl', function () {
       const userSyncList = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [serverResponse], undefined, undefined, undefined);
@@ -769,15 +961,13 @@ describe('connatixBidAdapter', function () {
       expect(url).to.equal(`${UserSyncEndpointWithParams}&gdpr=1&gdpr_consent=test%262&us_privacy=1YYYN&gpp=GPP&gpp_sid=2,4`);
     });
     it('Should append coppa to the url if coppa is true', function () {
-      config.setConfig({
-        coppa: true
-      });
       const userSyncList = spec.getUserSyncs(
         { iframeEnabled: true, pixelEnabled: true },
         [serverResponse],
         { gdprApplies: true, consentString: 'test&2' },
         '1YYYN',
-        { gppString: 'GPP', applicableSections: [2, 4] }
+        { gppString: 'GPP', applicableSections: [2, 4] },
+        true
       );
       const { url } = userSyncList[0];
       expect(url).to.equal(`${UserSyncEndpoint}?gdpr=1&gdpr_consent=test%262&us_privacy=1YYYN&gpp=GPP&gpp_sid=2,4&coppa=1`);

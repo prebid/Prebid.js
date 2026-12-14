@@ -3,6 +3,10 @@ import {
   spec,
   BANNER_ENDPOINT,
   buildExtuidQuery,
+  getUidFromEids,
+  getExtuidIds,
+  EID_SOURCE_IMUID,
+  EID_SOURCE_ID5,
 } from 'modules/ssp_genieeBidAdapter.js';
 import { config } from 'src/config.js';
 
@@ -107,8 +111,7 @@ describe('ssp_genieeBidAdapter', function () {
       });
 
       it('should return true if currency is valid, ignoring adServerCurrency', function() {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-        const bid = { ...BANNER_BID, params: { ...BANNER_BID.params, currency: 'USD' } };
+        const bid = { ...BANNER_BID, params: { ...BANNER_BID.params, currency: 'USD' }, ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } };
         expect(spec.isBidRequestValid(bid)).to.be.true;
       });
     });
@@ -119,18 +122,15 @@ describe('ssp_genieeBidAdapter', function () {
       });
 
       it('should return true if adServerCurrency is JPY', function() {
-        config.setConfig({ currency: { adServerCurrency: 'JPY' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.true;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'JPY' } } } })).to.be.true;
       });
 
       it('should return true if adServerCurrency is USD', function() {
-        config.setConfig({ currency: { adServerCurrency: 'USD' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.true;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'USD' } } } })).to.be.true;
       });
 
       it('should return false if adServerCurrency is not supported (e.g., EUR)', function() {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-        expect(spec.isBidRequestValid(BANNER_BID)).to.be.false;
+        expect(spec.isBidRequestValid({ ...BANNER_BID, ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } })).to.be.false;
       });
     });
   });
@@ -158,6 +158,17 @@ describe('ssp_genieeBidAdapter', function () {
         const request = spec.buildRequests([BANNER_BID]);
         const expectedEncodedTitle = encodeURIComponent(testTitle).replace(/'/g, '%27');
         expect(request[0].data.title).to.deep.equal(expectedEncodedTitle);
+      });
+
+      it('should not set the title query when transmitPageDetail is denied', function () {
+        sandbox.stub(document, 'title').value('Test Page Title');
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const request = spec.buildRequests([BANNER_BID]);
+          expect(request[0].data).to.not.have.property('title');
+        } finally {
+          config.resetConfig();
+        }
       });
 
       it('should not set the title query when the page title is empty', function () {
@@ -415,26 +426,89 @@ describe('ssp_genieeBidAdapter', function () {
 
       it('should include only imuid in extuid query when only imuid exists', function () {
         const imuid = 'b.a4ad1d3eeb51e600';
-        const request = spec.buildRequests([{ ...BANNER_BID, userId: { imuid } }]);
+        const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [{ source: 'intimatemerger.com', uids: [{ id: imuid, atype: 1 }] }] }]);
         expect(request[0].data.extuid).to.deep.equal(`im:${imuid}`);
       });
 
       it('should include only id5id in extuid query when only id5id exists', function () {
         const id5id = 'id5id';
-        const request = spec.buildRequests([{ ...BANNER_BID, userId: { id5id: { uid: id5id } } }]);
+        const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: id5id, atype: 1 }] }] }]);
         expect(request[0].data.extuid).to.deep.equal(`id5:${id5id}`);
       });
 
       it('should include id5id and imuid in extuid query when id5id and imuid exists', function () {
         const imuid = 'b.a4ad1d3eeb51e600';
         const id5id = 'id5id';
-        const request = spec.buildRequests([{ ...BANNER_BID, userId: { id5id: { uid: id5id }, imuid: imuid } }]);
+        const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: id5id, atype: 1 }] }, { source: 'intimatemerger.com', uids: [{ id: imuid, atype: 1 }] }] }]);
         expect(request[0].data.extuid).to.deep.equal(`id5:${id5id}\tim:${imuid}`);
       });
 
       it('should not include the extuid query when both id5 and imuid are missing', function () {
         const request = spec.buildRequests([BANNER_BID]);
         expect(request[0].data).to.not.have.property('extuid');
+      });
+
+      describe('extuid from userIdAsEids (Prebid 10)', function () {
+        const IMUID = 'b.a4ad1d3eeb51e600';
+        const ID5 = 'ID5*abc';
+        const EID_IMUID = { source: 'intimatemerger.com', uids: [{ id: IMUID, atype: 1 }] };
+        const EID_IMPPID = { source: 'ppid.intimatemerger.com', uids: [{ id: 'ppid-xyz', atype: 1 }] };
+        const EID_ID5 = { source: 'id5-sync.com', uids: [{ id: ID5, atype: 1, ext: { linkType: 2 } }] };
+        const EID_PUBCID = { source: 'pubcid.org', uids: [{ id: 'pubcid-1', atype: 1 }] };
+
+        it('should build extuid from userIdAsEids when bid.userId is absent', function () {
+          const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [EID_PUBCID, EID_ID5, EID_IMUID, EID_IMPPID] }]);
+          expect(request[0].data.extuid).to.equal(`id5:${ID5}\tim:${IMUID}`);
+        });
+
+        it('should build extuid from bid.ortb2.user.ext.eids when userIdAsEids is absent', function () {
+          const request = spec.buildRequests([{ ...BANNER_BID, ortb2: { user: { ext: { eids: [EID_ID5, EID_IMUID] } } } }]);
+          expect(request[0].data.extuid).to.equal(`id5:${ID5}\tim:${IMUID}`);
+        });
+
+        it('should include only imuid when eids has imuid but no id5 (ppid source must be ignored)', function () {
+          const request = spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [EID_IMPPID, EID_IMUID] }]);
+          expect(request[0].data.extuid).to.equal(`im:${IMUID}`);
+        });
+
+        it('should prefer userIdAsEids over legacy bid.userId when both exist', function () {
+          const request = spec.buildRequests([{ ...BANNER_BID, userId: { imuid: 'legacy-imuid' }, userIdAsEids: [EID_IMUID] }]);
+          expect(request[0].data.extuid).to.equal(`im:${IMUID}`);
+        });
+
+        it('should ignore a raw bid.userId when userIdAsEids has no usable source', function () {
+          const request = spec.buildRequests([{ ...BANNER_BID, userId: { imuid: 'legacy-imuid' }, userIdAsEids: [EID_PUBCID] }]);
+          expect(request[0].data).to.not.have.property('extuid');
+        });
+
+        it('should not include extuid when userIdAsEids has no id5/imuid source or is malformed', function () {
+          expect(spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [EID_PUBCID, EID_IMPPID] }])[0].data).to.not.have.property('extuid');
+          expect(spec.buildRequests([{ ...BANNER_BID, userIdAsEids: [null, { source: 'intimatemerger.com', uids: [] }, { source: 'intimatemerger.com', uids: [{ id: '' }] }] }])[0].data).to.not.have.property('extuid');
+        });
+      });
+
+      describe('getUidFromEids / getExtuidIds', function () {
+        it('should match source exactly and ignore malformed input', function () {
+          const eids = [{ source: 'ppid.intimatemerger.com', uids: [{ id: 'ppid' }] }, { source: EID_SOURCE_IMUID, uids: [{ id: '' }, { id: 'imu-1' }] }];
+          expect(getUidFromEids(eids, EID_SOURCE_IMUID)).to.equal('imu-1');
+          expect(getUidFromEids(eids, EID_SOURCE_ID5)).to.be.undefined;
+          expect(getUidFromEids(undefined, EID_SOURCE_IMUID)).to.be.undefined;
+          expect(getUidFromEids([{ source: EID_SOURCE_IMUID, uids: [{ id: 123 }] }], EID_SOURCE_IMUID)).to.be.undefined;
+        });
+
+        it('should read eids only and ignore a raw bid.userId', function () {
+          const bid = { userId: { imuid: 'legacy-imu', id5id: { uid: 'legacy-id5' } }, userIdAsEids: [{ source: EID_SOURCE_IMUID, uids: [{ id: 'eid-imu' }] }] };
+          expect(getExtuidIds(bid)).to.deep.equal({ id5: undefined, imuId: 'eid-imu' });
+          expect(getExtuidIds({})).to.deep.equal({ id5: undefined, imuId: undefined });
+        });
+
+        it('should read eids from bid.ortb2.user.ext.eids before the userIdAsEids alias', function () {
+          const bid = {
+            ortb2: { user: { ext: { eids: [{ source: EID_SOURCE_IMUID, uids: [{ id: 'ortb2-imu' }] }] } } },
+            userIdAsEids: [{ source: EID_SOURCE_IMUID, uids: [{ id: 'alias-imu' }] }],
+          };
+          expect(getExtuidIds(bid)).to.deep.equal({ id5: undefined, imuId: 'ortb2-imu' });
+        });
       });
 
       it('should include schain in data when schain exists', function () {

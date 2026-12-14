@@ -1,7 +1,11 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { _each, canAccessWindowTop, deepAccess, deepSetValue, getDomLoadingDuration, getWindowSelf, getWindowTop } from '../src/utils.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { getDocumentTitle, getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 export const BIDDER_CODE = 'bliink';
+const GVLID = 658;
 export const BLIINK_ENDPOINT_ENGINE = 'https://engine.bliink.io/prebid';
 
 export const BLIINK_ENDPOINT_COOKIE_SYNC_IFRAME = 'https://tag.bliink.io/usersync.html';
@@ -12,15 +16,8 @@ const VIDEO = 'video';
 const BANNER = 'banner';
 window.bliinkBid = window.bliinkBid || {};
 const supportedMediaTypes = [BANNER, VIDEO];
-const aliasBidderCode = ['bk'];
+const aliasBidderCode = [{ code: 'bk', gvlid: GVLID }];
 const CURRENCY = 'EUR';
-
-/**
- * @description get coppa value from config
- */
-function getCoppa() {
-  return config.getConfig('coppa') === true ? 1 : 0;
-}
 
 /**
  * Retrieves the effective connection type from the browser's Navigator API.
@@ -83,8 +80,8 @@ export function getMetaList(name) {
   ];
 }
 
-export function getOneMetaValue(query) {
-  const metaEl = document.querySelector(query);
+export function getOneMetaValue(query, doc = document) {
+  const metaEl = doc.querySelector(query);
 
   if (metaEl && metaEl.content) {
     return metaEl.content;
@@ -93,11 +90,17 @@ export function getOneMetaValue(query) {
   return null;
 }
 
-export function getMetaValue(name) {
+/**
+ * @param {string} name
+ * @param {Document|null} doc the document from getPageDocument; '' when null
+ * @returns {string}
+ */
+export function getMetaValue(name, doc) {
+  if (!doc) return '';
   const metaList = getMetaList(name);
   for (let i = 0; i < metaList.length; i++) {
     const meta = metaList[i];
-    const metaValue = getOneMetaValue(`meta[${meta.key}=${meta.value}]`);
+    const metaValue = getOneMetaValue(`meta[${meta.key}=${meta.value}]`, doc);
     if (metaValue) {
       return metaValue;
     }
@@ -105,8 +108,8 @@ export function getMetaValue(name) {
   return '';
 }
 
-export function getKeywords() {
-  const metaKeywords = getMetaValue(META_KEYWORDS);
+export function getKeywords(doc) {
+  const metaKeywords = getMetaValue(META_KEYWORDS, doc);
   if (metaKeywords) {
     const keywords = [
       ...metaKeywords.split(','),
@@ -208,12 +211,14 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
     return request;
   });
 
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  const pageDoc = getPageDocument(pageDetailParams);
   const request = {
     tags,
-    pageTitle: document.title,
+    pageTitle: getDocumentTitle(pageDetailParams, getWindowSelf()),
     pageUrl: deepAccess(bidderRequest, 'refererInfo.page').replace(/\?.*$/, ''),
-    pageDescription: getMetaValue(META_DESCRIPTION),
-    keywords: getKeywords().join(','),
+    pageDescription: getMetaValue(META_DESCRIPTION, pageDoc),
+    keywords: getKeywords(pageDoc).join(','),
     ect: getEffectiveConnectionType(),
   };
 
@@ -237,7 +242,7 @@ export const buildRequests = (validBidRequests, bidderRequest) => {
     request.gdpr = true;
     deepSetValue(request, 'gdprConsent', gdprConsent.consentString);
   }
-  if (config.getConfig('coppa')) {
+  if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
     request.coppa = 1;
   }
   if (bidderRequest.uspConsent) {
@@ -273,7 +278,7 @@ const interpretResponse = (serverResponse) => {
  * @param gdprConsent
  * @return {[{type: string, url: string}]|*[]}
  */
-const getUserSyncs = (syncOptions, serverResponses, gdprConsent, uspConsent) => {
+const getUserSyncs = (syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) => {
   const syncs = [];
   if (syncOptions.pixelEnabled && serverResponses.length > 0) {
     let gdprParams = '';
@@ -294,7 +299,7 @@ const getUserSyncs = (syncOptions, serverResponses, gdprConsent, uspConsent) => 
       sync = [
         {
           type: 'iframe',
-          url: `${BLIINK_ENDPOINT_COOKIE_SYNC_IFRAME}?gdpr=${gdpr}&coppa=${getCoppa()}${uspConsentStr}${gdprParams}${apiVersion}`,
+          url: `${BLIINK_ENDPOINT_COOKIE_SYNC_IFRAME}?gdpr=${gdpr}&coppa=${coppa ? 1 : 0}${uspConsentStr}${gdprParams}${apiVersion}`,
         },
       ];
     } else {
@@ -308,10 +313,11 @@ const getUserSyncs = (syncOptions, serverResponses, gdprConsent, uspConsent) => 
 };
 
 /**
- * @type {{interpretResponse: typeof interpretResponse, code: string, aliases: string[], getUserSyncs: typeof getUserSyncs, buildRequests: typeof buildRequests, isBidRequestValid: typeof isBidRequestValid}}
+ * @type {{interpretResponse: typeof interpretResponse, code: string, gvlid: number, aliases: {code: string, gvlid: number}[], getUserSyncs: typeof getUserSyncs, buildRequests: typeof buildRequests, isBidRequestValid: typeof isBidRequestValid}}
  */
 export const spec = {
   code: BIDDER_CODE,
+  gvlid: GVLID,
   aliases: aliasBidderCode,
   supportedMediaTypes: supportedMediaTypes,
   isBidRequestValid,

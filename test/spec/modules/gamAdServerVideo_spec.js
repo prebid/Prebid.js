@@ -16,6 +16,31 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
+
+/**
+ * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
+ * the GAM wrapper, then to fetch the blob that wrapper points at. The mock server responds to one
+ * request per `respond()` call, and the second request is only issued once the first has resolved,
+ * so the second response has to wait for it to arrive.
+ */
+function respondToAdServerThenBlob() {
+  server.respond();
+
+  let timeout;
+
+  const respondWhenBlobRequested = () => {
+    if (server.requests.length >= 2) {
+      server.respond();
+      clearTimeout(timeout);
+    } else {
+      timeout = setTimeout(respondWhenBlobRequested, 50);
+    }
+  };
+
+  respondWhenBlobRequested();
+}
 
 describe('The DFP video support module', function () {
   before(() => {
@@ -78,6 +103,85 @@ describe('The DFP video support module', function () {
         sandbox.stub(dep, 'ri').callsFake(() => ({ page: 'https://example.com?iu=/99999999/news&cust_params=current_hour%3D12%26newscat%3Dtravel&pbjs_debug=true' }));
         const prm = getQueryParams(options);
         expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%3Fiu%3D%2F99999999%2Fnews%26cust_params%3Dcurrent_hour%253D12%2526newscat%253Dtravel%26pbjs_debug%3Dtrue');
+      });
+    });
+  });
+
+  describe('pageDetail.gamVideo', () => {
+    const PAGE = 'https://example.com/news/story?id=1';
+    const HOME = encodeURIComponent('https://example.com/');
+
+    function expectFull(prm) {
+      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    }
+
+    function expectHome(prm) {
+      expect(prm.description_url).to.eql(HOME);
+      expect(prm.url).to.eql(HOME);
+    }
+
+    beforeEach(() => {
+      sandbox.stub(dep, 'ri').callsFake(() => ({ page: PAGE }));
+    });
+
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    it('does not change url or description_url without gamVideo', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      expectFull(getQueryParams());
+    });
+
+    it('does not change url or description_url when transmitPageDetail is allowed', () => {
+      config.setConfig({ pageDetail: { gamVideo: true } });
+      expectFull(getQueryParams());
+    });
+
+    it('uses the home page for url and description_url when reduce is set', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      expectHome(getQueryParams());
+    });
+
+    it('uses the home page for ad units that are not video-only too', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
+      expectHome(getQueryParams());
+    });
+
+    it('uses the home page for description_url when given an ad server url', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      const prm = getQueryParams({ params: undefined, url: 'https://some-example-url.com' });
+      expect(prm.description_url).to.eql(HOME);
+    });
+
+    it('keeps a publisher-supplied description_url', () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page' } });
+      expect(prm.description_url).to.eql('https://example.com/video-page');
+    });
+
+    describe('with activity rules for the GAM video module', () => {
+      let unreg;
+      afterEach(() => {
+        unreg();
+      });
+
+      it('uses the home page when a rule denies transmitPageDetail to prebid.gamAdServerVideo', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        config.setConfig({ pageDetail: { gamVideo: true } });
+        expectHome(getQueryParams());
+      });
+
+      it('keeps the page when a higher-priority rule allows it', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: true };
+        }, 1);
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+        expectFull(getQueryParams());
       });
     });
   });
@@ -149,6 +253,14 @@ describe('The DFP video support module', function () {
     expect(customParams).to.have.property('hb_adid', 'ad_id');
     expect(customParams).to.have.property('hb_uuid', bid.videoCacheKey);
     expect(customParams).to.have.property('hb_cache_id', bid.videoCacheKey);
+  });
+
+  it('cust_params should use comma separation for arrays', () => {
+    bid.adserverTargeting = Object.assign(bid.adserverTargeting, {
+      arr: ['a', 'b']
+    });
+    const customPrams = getCustomParams();
+    expect(customPrams.arr).to.equal('a,b');
   });
 
   it('should include the GDPR keys when GDPR Consent is available', function () {
@@ -773,20 +885,7 @@ describe('The DFP video support module', function () {
       })
       .finally(config.resetConfig);
 
-    server.respond();
-
-    let timeout;
-
-    const waitForSecondRequest = () => {
-      if (server.requests.length >= 2) {
-        server.respond();
-        clearTimeout(timeout);
-      } else {
-        timeout = setTimeout(waitForSecondRequest, 50);
-      }
-    };
-
-    waitForSecondRequest();
+    respondToAdServerThenBlob();
   });
 
   it('should return unmodified gam vast wrapper if it doesn\'nt contain locally cached uuid', (done) => {
@@ -848,6 +947,46 @@ describe('The DFP video support module', function () {
     server.respond();
   });
 
+  // The cached bid's own vastXml reaches this path as a blob (see vastLocalCache in videoCache) and
+  // is placed in a CDATA section, so it must not be able to close that section and add structure.
+  it('should not let locally cached blob content alter the wrapper structure', (done) => {
+    config.setConfig({ cache: { useLocal: true } });
+    const url = 'https://pubads.g.doubleclick.net/gampad/ads';
+    // ']]>' ends a CDATA section; what follows would otherwise be parsed as markup.
+    const blobContent = '<VAST version="3.0"></VAST>]]></VASTAdTagURI><Impression><![CDATA[https://evil.example/pwn';
+    const blobUrl = URL.createObjectURL(new Blob([blobContent], { type: 'text/xml' }));
+    const uuid = generateUUID();
+    const localMap = new Map([[uuid, blobUrl]]);
+
+    const bidCacheUrl = 'https://prebid-test-cache-server.org/cache?uuid=' + uuid;
+    const gamWrapper = (
+      `<VAST version="3.0">` +
+        `<Ad>` +
+          `<Wrapper>` +
+           `<AdSystem>prebid.org wrapper</AdSystem>` +
+            `<VASTAdTagURI><![CDATA[${bidCacheUrl}]]></VASTAdTagURI>` +
+          `</Wrapper>` +
+       `</Ad>` +
+      `</VAST>`
+    );
+
+    server.respondWith(/^https:\/\/pubads.*/, gamWrapper);
+    server.respondWith(/^blob:http:*/, blobContent);
+
+    getVastXml({ url, adUnit: {}, bid: {} }, localMap)
+      .then((vastXml) => {
+        const doc = new DOMParser().parseFromString(vastXml, 'application/xml');
+        expect(doc.getElementsByTagName('parsererror')).to.have.lengthOf(0);
+        expect(doc.getElementsByTagName('VASTAdTagURI')).to.have.lengthOf(1);
+        expect(doc.getElementsByTagName('Impression')).to.have.lengthOf(0);
+        done();
+      })
+      .catch(done)
+      .finally(config.resetConfig);
+
+    respondToAdServerThenBlob();
+  });
+
   it('should return returned unmodified gam vast wrapper if exception has been thrown', (done) => {
     config.setConfig({ cache: { useLocal: true } });
     const gamWrapper = (
@@ -870,21 +1009,8 @@ describe('The DFP video support module', function () {
     server.respond();
   });
 
-  describe('Retrieve US Privacy string from GPP when using the IMA player', () => {
-    beforeEach(() => {
-      config.setConfig({ cache: { useLocal: true } });
-      // Install a fake IMA object, because the us_privacy is only set when IMA is available
-      window.google = {
-        ima: {
-          VERSION: '2.3.37'
-        }
-      };
-    });
-    afterEach(() => {
-      config.resetConfig();
-    });
-
-    async function obtainUsPrivacyInVastXmlRequest() {
+  describe('UsPrivacy/GPP', () => {
+    async function getSearchParamInVastXmlRequest(searchParam) {
       const url = 'https://pubads.g.doubleclick.net/gampad/ads';
       const bidCacheUrl = 'https://prebid-test-cache-server.org/cache?uuid=4536229c-eddb-45b3-a919-89d889e925aa';
       const gamWrapper = (
@@ -902,16 +1028,28 @@ describe('The DFP video support module', function () {
       const result = getVastXml({ url, adUnit: {}, bid: {}, params: { iu: '/19968336/prebid_cache_video_adunit' } }, []).then(() => {
         const request = server.requests[0];
         const url = new URL(request.url);
-        return url.searchParams.get('us_privacy');
+        return url.searchParams.get(searchParam);
       });
       server.respond();
 
       return result;
     }
+    async function obtainUsPrivacyInVastXmlRequest() {
+      return getSearchParamInVastXmlRequest('us_privacy');
+    }
+
+    async function obtainGPPInVastXmlRequest() {
+      return getSearchParamInVastXmlRequest('gpp');
+    }
 
     function obtainUsPrivacyInGamVideoUrl() {
       const url = 'https://pubads.g.doubleclick.net/gampad/ads';
       return new URLSearchParams(buildDfpVideoUrl({ url, adUnit: {}, bid: {}, params: { iu: '/19968336/prebid_cache_video_adunit' } })).get('us_privacy');
+    }
+
+    function obtainGppInGamVideoUrl() {
+      const url = 'https://pubads.g.doubleclick.net/gampad/ads';
+      return new URLSearchParams(buildDfpVideoUrl({ url, adUnit: {}, bid: {}, params: { iu: '/19968336/prebid_cache_video_adunit' } })).get('gpp');
     }
 
     function mockGpp(gpp) {
@@ -926,275 +1064,311 @@ describe('The DFP video support module', function () {
       };
     }
 
-    it('should use usp when available, even when gpp is available', async () => {
-      const usPrivacy = '1YYY';
-      sandbox.stub(uspDataHandler, 'getConsentData').returns(usPrivacy);
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "uspv1": {
-          "Version": 1,
-          "Notice": "Y",
-          "OptOutSale": "N",
-          "LspaCovered": "Y"
-        }
-      }));
+    describe('GPP information is included when available', () => {
+      it('gpp string is included in the URL when present', async () => {
+        const gppConsentData = { gppString: 'DBACNYA~CPXxRfAPXxRfAAfKABENB-CgAAAAAAAAAAYgAAAAAAAA', applicableSections: [7, 8] };
+        mockGpp(gppConsentData);
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.equal(usPrivacy);
+        const gppFromRequest = await obtainGPPInVastXmlRequest();
+        expect(gppFromRequest).to.equal(gppConsentData.gppString);
 
-      // In this case, the IMA player will add the us_privacy string
-      // It is not included in the URL returned by Prebid
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.be.null;
+        const gppFromUrl = await obtainGppInGamVideoUrl();
+        expect(gppFromUrl).to.equal(gppConsentData.gppString);
+      });
+
+      it('gpp property is not present when there is no gpp info available', async () => {
+        const gppFromRequest = await obtainGPPInVastXmlRequest();
+        expect(gppFromRequest).to.be.null;
+
+        const gppFromUrl = await obtainGppInGamVideoUrl();
+        expect(gppFromUrl).to.be.null;
+      });
     });
 
-    it('no us_privacy when neither usp nor gpp is present', async () => {
-      const usPrivacyFromRequqest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequqest).to.be.null;
+    describe('Retrieve US Privacy string from GPP when using the IMA player', () => {
+      beforeEach(() => {
+        config.setConfig({ cache: { useLocal: true } });
+        // Install a fake IMA object, because the us_privacy is only set when IMA is available
+        window.google = {
+          ima: {
+            VERSION: '2.3.37'
+          }
+        };
+      });
+      afterEach(() => {
+        config.resetConfig();
+      });
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.be.null;
-    });
+      it('should use usp when available, even when gpp is available', async () => {
+        const usPrivacy = '1YYY';
+        sandbox.stub(uspDataHandler, 'getConsentData').returns(usPrivacy);
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "uspv1": {
+            "Version": 1,
+            "Notice": "Y",
+            "OptOutSale": "N",
+            "LspaCovered": "Y"
+          }
+        }));
 
-    it('can retrieve from usp section in gpp', async () => {
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "uspv1": {
-          "Version": 1,
-          "Notice": "Y",
-          "OptOutSale": "N",
-          "LspaCovered": "Y"
-        }
-      }));
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.equal(usPrivacy);
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.equal('1YNY');
+        // In this case, the IMA player will add the us_privacy string
+        // It is not included in the URL returned by Prebid
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.be.null;
+      });
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.equal('1YNY');
-    });
-    it('can retrieve from usnat section in gpp', async () => {
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "usnat": {
-          "Version": 1,
-          "SharingNotice": 2,
-          "SaleOptOutNotice": 1,
-          "SharingOptOutNotice": 0,
-          "TargetedAdvertisingOptOutNotice": 2,
-          "SensitiveDataProcessingOptOutNotice": 1,
-          "SensitiveDataLimitUseNotice": 1,
-          "SaleOptOut": 1,
-          "SharingOptOut": 2,
-          "TargetedAdvertisingOptOut": 2,
-          "SensitiveDataProcessing": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ],
-          "KnownChildSensitiveDataConsents": [
-            0,
-            0,
-            0
-          ],
-          "PersonalDataConsents": 0,
-          "MspaCoveredTransaction": 1,
-          "MspaOptOutOptionMode": 0,
-          "MspaServiceProviderMode": 0,
-          "GpcSegmentType": 1,
-          "Gpc": false
-        }
-      }));
+      it('no us_privacy when neither usp nor gpp is present', async () => {
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.be.null;
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.equal('1YYY');
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.be.null;
+      });
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.equal('1YYY');
-    });
-    it('can retrieve from usnat section in gpp when usnat is an array', async() => {
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "usnat": [
-          {
+      it('can retrieve from usp section in gpp', async () => {
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "uspv1": {
+            "Version": 1,
+            "Notice": "Y",
+            "OptOutSale": "N",
+            "LspaCovered": "Y"
+          }
+        }));
+
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.equal('1YNY');
+
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.equal('1YNY');
+      });
+      it('can retrieve from usnat section in gpp', async () => {
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "usnat": {
             "Version": 1,
             "SharingNotice": 2,
             "SaleOptOutNotice": 1,
-            "SharingOptOutNotice": 1,
-            "TargetedAdvertisingOptOutNotice": 1,
+            "SharingOptOutNotice": 0,
+            "TargetedAdvertisingOptOutNotice": 2,
             "SensitiveDataProcessingOptOutNotice": 1,
-            "SensitiveDataLimitUseNotice": 0,
-            "SaleOptOut": 2,
+            "SensitiveDataLimitUseNotice": 1,
+            "SaleOptOut": 1,
             "SharingOptOut": 2,
             "TargetedAdvertisingOptOut": 2,
+            "SensitiveDataProcessing": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "KnownChildSensitiveDataConsents": [
+              0,
+              0,
+              0
+            ],
             "PersonalDataConsents": 0,
-            "MspaCoveredTransaction": 0,
+            "MspaCoveredTransaction": 1,
             "MspaOptOutOptionMode": 0,
             "MspaServiceProviderMode": 0,
-          }, {
             "GpcSegmentType": 1,
             "Gpc": false
           }
-        ]
-      }));
+        }));
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.equal('1YNY');
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.equal('1YYY');
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.equal('1YNY');
-    });
-    it('no us_privacy when either SaleOptOutNotice or SaleOptOut is missing', async () => {
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.equal('1YYY');
+      });
+      it('can retrieve from usnat section in gpp when usnat is an array', async() => {
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "usnat": [
+            {
+              "Version": 1,
+              "SharingNotice": 2,
+              "SaleOptOutNotice": 1,
+              "SharingOptOutNotice": 1,
+              "TargetedAdvertisingOptOutNotice": 1,
+              "SensitiveDataProcessingOptOutNotice": 1,
+              "SensitiveDataLimitUseNotice": 0,
+              "SaleOptOut": 2,
+              "SharingOptOut": 2,
+              "TargetedAdvertisingOptOut": 2,
+              "PersonalDataConsents": 0,
+              "MspaCoveredTransaction": 0,
+              "MspaOptOutOptionMode": 0,
+              "MspaServiceProviderMode": 0,
+            }, {
+              "GpcSegmentType": 1,
+              "Gpc": false
+            }
+          ]
+        }));
+
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.equal('1YNY');
+
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.equal('1YNY');
+      });
+      it('no us_privacy when either SaleOptOutNotice or SaleOptOut is missing', async () => {
       // Missing SaleOptOutNotice
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "usnat": {
-          "Version": 1,
-          "SharingNotice": 2,
-          "SharingOptOutNotice": 0,
-          "TargetedAdvertisingOptOutNotice": 2,
-          "SensitiveDataProcessingOptOutNotice": 1,
-          "SensitiveDataLimitUseNotice": 1,
-          "SaleOptOut": 1,
-          "SharingOptOut": 2,
-          "TargetedAdvertisingOptOut": 2,
-          "SensitiveDataProcessing": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ],
-          "KnownChildSensitiveDataConsents": [
-            0,
-            0,
-            0
-          ],
-          "PersonalDataConsents": 0,
-          "MspaCoveredTransaction": 1,
-          "MspaOptOutOptionMode": 0,
-          "MspaServiceProviderMode": 0,
-          "GpcSegmentType": 1,
-          "Gpc": false
-        }
-      }));
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "usnat": {
+            "Version": 1,
+            "SharingNotice": 2,
+            "SharingOptOutNotice": 0,
+            "TargetedAdvertisingOptOutNotice": 2,
+            "SensitiveDataProcessingOptOutNotice": 1,
+            "SensitiveDataLimitUseNotice": 1,
+            "SaleOptOut": 1,
+            "SharingOptOut": 2,
+            "TargetedAdvertisingOptOut": 2,
+            "SensitiveDataProcessing": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "KnownChildSensitiveDataConsents": [
+              0,
+              0,
+              0
+            ],
+            "PersonalDataConsents": 0,
+            "MspaCoveredTransaction": 1,
+            "MspaOptOutOptionMode": 0,
+            "MspaServiceProviderMode": 0,
+            "GpcSegmentType": 1,
+            "Gpc": false
+          }
+        }));
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.be.null;
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.be.null;
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.be.null;
-    });
-    it('no us_privacy when either SaleOptOutNotice or SaleOptOut is null', async () => {
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.be.null;
+      });
+      it('no us_privacy when either SaleOptOutNotice or SaleOptOut is null', async () => {
       // null SaleOptOut
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "usnat": {
-          "Version": 1,
-          "SharingNotice": 2,
-          "SaleOptOutNotice": 1,
-          "SharingOptOutNotice": 0,
-          "TargetedAdvertisingOptOutNotice": 2,
-          "SensitiveDataProcessingOptOutNotice": 1,
-          "SensitiveDataLimitUseNotice": 1,
-          "SaleOptOut": null,
-          "SharingOptOut": 2,
-          "TargetedAdvertisingOptOut": 2,
-          "SensitiveDataProcessing": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ],
-          "KnownChildSensitiveDataConsents": [
-            0,
-            0,
-            0
-          ],
-          "PersonalDataConsents": 0,
-          "MspaCoveredTransaction": 1,
-          "MspaOptOutOptionMode": 0,
-          "MspaServiceProviderMode": 0,
-          "GpcSegmentType": 1,
-          "Gpc": false
-        }
-      }));
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "usnat": {
+            "Version": 1,
+            "SharingNotice": 2,
+            "SaleOptOutNotice": 1,
+            "SharingOptOutNotice": 0,
+            "TargetedAdvertisingOptOutNotice": 2,
+            "SensitiveDataProcessingOptOutNotice": 1,
+            "SensitiveDataLimitUseNotice": 1,
+            "SaleOptOut": null,
+            "SharingOptOut": 2,
+            "TargetedAdvertisingOptOut": 2,
+            "SensitiveDataProcessing": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "KnownChildSensitiveDataConsents": [
+              0,
+              0,
+              0
+            ],
+            "PersonalDataConsents": 0,
+            "MspaCoveredTransaction": 1,
+            "MspaOptOutOptionMode": 0,
+            "MspaServiceProviderMode": 0,
+            "GpcSegmentType": 1,
+            "Gpc": false
+          }
+        }));
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.be.null;
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.be.null;
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.be.null;
-    });
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.be.null;
+      });
 
-    it('can retrieve from usca section in gpp', async () => {
-      mockGpp(wrapParsedSectionsIntoGPPData({
-        "usca": {
-          "Version": 1,
-          "SaleOptOutNotice": 1,
-          "SharingOptOutNotice": 1,
-          "SensitiveDataLimitUseNotice": 1,
-          "SaleOptOut": 2,
-          "SharingOptOut": 2,
-          "SensitiveDataProcessing": [
-            0,
-            0,
-            1,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ],
-          "KnownChildSensitiveDataConsents": [
-            0,
-            0
-          ],
-          "PersonalDataConsents": 0,
-          "MspaCoveredTransaction": 2,
-          "MspaOptOutOptionMode": 0,
-          "MspaServiceProviderMode": 0,
-          "GpcSegmentType": 1,
-          "Gpc": false
-        }
-      }));
+      it('can retrieve from usca section in gpp', async () => {
+        mockGpp(wrapParsedSectionsIntoGPPData({
+          "usca": {
+            "Version": 1,
+            "SaleOptOutNotice": 1,
+            "SharingOptOutNotice": 1,
+            "SensitiveDataLimitUseNotice": 1,
+            "SaleOptOut": 2,
+            "SharingOptOut": 2,
+            "SensitiveDataProcessing": [
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "KnownChildSensitiveDataConsents": [
+              0,
+              0
+            ],
+            "PersonalDataConsents": 0,
+            "MspaCoveredTransaction": 2,
+            "MspaOptOutOptionMode": 0,
+            "MspaServiceProviderMode": 0,
+            "GpcSegmentType": 1,
+            "Gpc": false
+          }
+        }));
 
-      const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
-      expect(usPrivacyFromRequest).to.equal('1YNY');
+        const usPrivacyFromRequest = await obtainUsPrivacyInVastXmlRequest();
+        expect(usPrivacyFromRequest).to.equal('1YNY');
 
-      const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
-      expect(usPrivacyFromUrl).to.equal('1YNY');
+        const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
+        expect(usPrivacyFromUrl).to.equal('1YNY');
+      });
     });
   });
 });

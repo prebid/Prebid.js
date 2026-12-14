@@ -1,5 +1,8 @@
 import { deepSetValue, deepAccess } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { getMeta, getPageDocument, getTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'pubx';
 const BID_ENDPOINT = 'https://api.primecaster.net/adlogue/api/slot/bid';
@@ -59,19 +62,21 @@ export const spec = {
    * @returns {Array} User sync pixels
    */
   getUserSyncs: function (syncOptions, serverResponses) {
-    const kwTag = document.getElementsByName('keywords');
+    // `this` is the (possibly aliased) spec that registers the syncs
+    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE);
+    const pageDoc = getPageDocument(pageDetailParams);
+    const kwContents = pageDoc ? getMeta(pageDoc, { name: 'keywords' }) : '';
     let kwString;
     let kwEnc = '';
-    let titleContent = !!document.title && document.title;
+    let titleContent = pageDoc ? getTitle(pageDoc) : '';
     let titleEnc = '';
-    let descContent = !!document.getElementsByName('description') && !!document.getElementsByName('description')[0] && document.getElementsByName('description')[0].content;
+    let descContent = pageDoc ? getMeta(pageDoc, { name: 'description' }) : '';
     let descEnc = '';
     const pageUrl = location.href.replace(/\?.*$/, '');
     const pageEnc = encodeURIComponent(pageUrl);
     const refUrl = document.referrer.replace(/\?.*$/, '');
     const refEnc = encodeURIComponent(refUrl);
-    if (kwTag.length) {
-      const kwContents = kwTag[0].content;
+    if (kwContents) {
       if (kwContents.length > 20) {
         const kwArray = kwContents.substr(0, 20).split(',');
         kwArray.pop();

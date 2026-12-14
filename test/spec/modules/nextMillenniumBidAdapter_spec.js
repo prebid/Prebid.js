@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import * as winDimensions from 'src/utils/winDimensions.js';
 import {
   getImp,
   setImpPos,
@@ -13,6 +14,11 @@ import {
 } from 'modules/nextMillenniumBidAdapter.js';
 
 describe('nextMillenniumBidAdapterTests', () => {
+  it('declares its Google Additional Consent provider ID instead of the deleted GVL ID', () => {
+    expect(spec.acpId).to.equal(21731);
+    expect(spec.gvlid).to.be.undefined;
+  });
+
   describe('function getImp', () => {
     const dataTests = [
       {
@@ -931,6 +937,24 @@ describe('nextMillenniumBidAdapterTests', () => {
     };
   });
 
+  describe('page data from bidderRequest.refererInfo', function() {
+    it('should use bidderRequest.refererInfo for site', () => {
+      const bidderRequest = {
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          ref: 'https://video-referrer.example/list',
+          domain: 'video-publisher.example',
+        },
+      };
+
+      const request = spec.buildRequests([bidRequestDataGI[2]], bidderRequest);
+      const requestData = JSON.parse(request[0].data);
+      expect(requestData.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(requestData.site.ref).to.equal('https://video-referrer.example/list');
+      expect(requestData.site.domain).to.equal('video-publisher.example');
+    });
+  });
+
   describe('Check ext.next_mil_imps', function() {
     const expectedNextMilImps = [
       {
@@ -1392,5 +1416,14 @@ describe('nextMillenniumBidAdapterTests', () => {
         expect(extNextMilImp.nextMillennium.allowedAds).to.deep.equal(expected.allowedAds);
       });
     };
+
+    it('reports the scroll offset from getWinDimensions', () => {
+      const stub = sinon.stub(winDimensions, 'getWinDimensions').returns({ scrollY: 1234 });
+      try {
+        expect(getExtNextMilImp('1', { params: {} }).nextMillennium.scrollTop).to.equal(1234);
+      } finally {
+        stub.restore();
+      }
+    });
   });
 });

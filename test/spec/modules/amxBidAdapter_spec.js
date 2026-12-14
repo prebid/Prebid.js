@@ -293,17 +293,35 @@ describe('AmxBidAdapter', () => {
       expect(data.ri.c).to.equal(sampleBidderRequest.refererInfo.canonicalUrl);
     });
 
-    it('if prebid is in an iframe, will use the frame url as domain, if the topmost is not avialable', () => {
+    it('if the topmost location is not available, will use the frame location from refererInfo, not the browser', () => {
       const { data } = spec.buildRequests([sampleBidRequestBase], {
         ...sampleBidderRequest,
         refererInfo: {
           location: null,
           topmostLocation: null,
+          frameLocation: 'https://frame.example:8443/ad.html',
           ref: 'http://search-traffic-source.com',
         },
       });
-      expect(data.do).to.equal('localhost');
+      expect(data.do).to.equal('frame.example');
+      expect(data.b).to.equal('frame.example:8443');
+      expect(data.u).to.equal('https://frame.example:8443/ad.html');
       expect(data.re).to.equal('http://search-traffic-source.com');
+    });
+
+    it('sends no domain or page if refererInfo has neither the topmost nor the frame location', () => {
+      const { data } = spec.buildRequests([sampleBidRequestBase], {
+        ...sampleBidderRequest,
+        refererInfo: {
+          location: null,
+          topmostLocation: null,
+          frameLocation: null,
+          ref: null,
+        },
+      });
+      expect(data.do).to.equal('');
+      expect(data.b).to.equal('');
+      expect(data.u).to.equal('');
     });
 
     it('if prebid is in an iframe, will use the topmost url as domain', () => {
@@ -831,6 +849,27 @@ describe('AmxBidAdapter', () => {
       expect(event.cn).to.equal(300);
       expect(event.bid).to.equal('test-bid-id');
       expect(event.a).to.equal('div-gpt-ad');
+    });
+
+    it('will report a timeout under the custom adUnitId, as the bid request does', () => {
+      spec.onTimeout([
+        {
+          bidder: 'example',
+          bidId: 'test-bid-id',
+          adUnitCode: 'div-gpt-ad',
+          params: {
+            tagId: 'tag-id',
+            adUnitId: 'custom-auid',
+          },
+          timeout: 300,
+          auctionId: utils.getUniqueIdentifierStr(),
+        },
+      ]);
+
+      const [request] = server.requests;
+      request.respond(204, { 'Content-Type': 'text/html' }, null);
+      const { e: [event] } = JSON.parse(request.requestBody);
+      expect(event.a).to.equal('custom-auid');
     });
 
     it('will log an event for prebid win', () => {

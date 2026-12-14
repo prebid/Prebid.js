@@ -11,8 +11,8 @@ import { auctionManager } from '../src/auctionManager.js';
 import { AUCTION_COMPLETED } from '../src/auction.js';
 import { EVENTS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import {
-  deepAccess,
   getUniqueIdentifierStr,
   isFn,
   isNumber,
@@ -60,12 +60,12 @@ MACRO['creatype'] = function(b, c) {
   return b.mediaType === 'video' ? ADLOOX_MEDIATYPE.VIDEO : ADLOOX_MEDIATYPE.DISPLAY;
 };
 MACRO['pageurl'] = function(b, c) {
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE));
   return (refererInfo.page || '').substr(0, 300).split(/[?#]/)[0];
 };
 MACRO['gpid'] = function(b, c) {
   const adUnit = ((auctionManager.getAdUnits()) || []).find(a => b.adUnitCode === a.code);
-  return deepAccess(adUnit, 'ortb2Imp.ext.gpid') || getGptSlotInfoForAdUnitCode(b.adUnitCode).gptSlot || b.adUnitCode;
+  return adUnit?.ortb2Imp?.ext?.gpid || getGptSlotInfoForAdUnitCode(b.adUnitCode).gptSlot || b.adUnitCode;
 };
 MACRO['pbAdSlot'] = MACRO['pbadslot'] = MACRO['gpid']; // legacy
 
@@ -237,7 +237,7 @@ analyticsAdapter[`handle_${EVENTS.AUCTION_END}`] = function(auctionDetails) {
 };
 
 analyticsAdapter[`handle_${EVENTS.BID_WON}`] = function(bid) {
-  if (deepAccess(bid, 'ext.adloox.video.adserver')) {
+  if (bid?.ext?.adloox?.video?.adserver) {
     logMessage(MODULE, `measuring '${bid.mediaType}' ad unit code '${bid.adUnitCode}' via Ad Server module`);
     return;
   }

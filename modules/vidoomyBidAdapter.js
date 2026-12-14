@@ -1,9 +1,10 @@
 import { deepAccess, isPlainObject, logError, parseSizesInput } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { Renderer } from '../src/Renderer.js';
 import { INSTREAM, OUTSTREAM } from '../src/video.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { parseDomain } from '../src/refererDetection.js';
 
 const ENDPOINT = `https://d.vidoomy.com/api/rtbserver/prebid/`;
 const BIDDER_CODE = 'vidoomy';
@@ -126,7 +127,7 @@ const buildRequests = (validBidRequests, bidderRequest) => {
     const heights = parsedSizes.length ? parsedSizes.map(size => size[1]).join(',') : '0';
 
     // TODO: is 'domain' the right value here?
-    const hostname = bidderRequest.refererInfo.domain || window.location.hostname;
+    const hostname = bidderRequest.refererInfo.domain || parseDomain(bidderRequest.refererInfo?.topmostLocation, { noPort: true }) || '';
 
     const videoContext = deepAccess(bid, 'mediaTypes.video.context');
     const bidfloor = deepAccess(bid, `params.bidfloor`, 0);
@@ -166,7 +167,7 @@ const buildRequests = (validBidRequests, bidderRequest) => {
       // TODO: does the fallback make sense here?
       sp: encodeURIComponent(bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation),
       usp: bidderRequest.uspConsent || '',
-      coppa: !!config.getConfig('coppa'),
+      coppa: (bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa()),
       videoContext: videoContext || '',
       multiBidsSupport: 1,
       bcat: ortb2.bcat || bid.params.bcat || [],

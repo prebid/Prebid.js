@@ -2,8 +2,17 @@ import { expect } from 'chai';
 import { spec } from 'modules/gmosspBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
 
 const ENDPOINT = 'https://sp.gmossp-sp.jp/hb/prebid/query.ad';
+
+function addOgUrl(content) {
+  const meta = document.createElement('meta');
+  meta.setAttribute('property', 'og:url');
+  meta.setAttribute('content', content);
+  document.head.appendChild(meta);
+  return meta;
+}
 
 describe('GmosspAdapter', function () {
   const adapter = newBidder(spec);
@@ -55,11 +64,6 @@ describe('GmosspAdapter', function () {
             tid: '791e9d84-af92-4903-94da-24c7426d9d0c',
           }
         },
-        userId: {
-          imuid: 'h.0a4749e7ffe09fa6',
-          pubcid: '1111',
-          idl_env: '1111',
-        }
       }
     ];
 
@@ -72,22 +76,60 @@ describe('GmosspAdapter', function () {
       const requests = spec.buildRequests(bidRequests, bidderRequest);
       expect(requests[0].url).to.equal(ENDPOINT);
       expect(requests[0].method).to.equal('GET');
-      expect(requests[0].data).to.equal('tid=791e9d84-af92-4903-94da-24c7426d9d0c&bid=2b84475b5b636e&ver=$prebid.version$&sid=123456&im_uid=h.0a4749e7ffe09fa6&shared_id=1111&idl_env=1111&url=https%3A%2F%2Fhoge.com' + '&ref=' + encodeURIComponent(document.referrer) + '&cur=JPY&');
+      expect(requests[0].data).to.equal('tid=791e9d84-af92-4903-94da-24c7426d9d0c&bid=2b84475b5b636e&ver=$prebid.version$&sid=123456&url=https%3A%2F%2Fhoge.com' + '&ref=' + encodeURIComponent(document.referrer) + '&cur=JPY&');
     });
 
-    it('should use fallback if refererInfo.referer in bid request is empty and im_uid ,shared_id, idl_env cookie is empty', function () {
+    it('should use fallback if refererInfo.referer in bid request is empty', function () {
       const bidderRequest = {
         refererInfo: {
           topmostLocation: ''
         },
       };
-      bidRequests[0].userId.imuid = '';
-      bidRequests[0].userId.pubcid = '';
-      bidRequests[0].userId.idl_env = '';
-
       const requests = spec.buildRequests(bidRequests, bidderRequest);
       const result = 'tid=791e9d84-af92-4903-94da-24c7426d9d0c&bid=2b84475b5b636e&ver=$prebid.version$&sid=123456&ref=' + encodeURIComponent(document.referrer) + '&cur=JPY&';
       expect(requests[0].data).to.equal(result);
+    });
+
+    describe('meta_url', function () {
+      let meta;
+      beforeEach(function () {
+        meta = addOgUrl('https://hoge.com/og');
+      });
+      afterEach(function () {
+        meta.remove();
+        config.resetConfig();
+      });
+
+      it('should send refererInfo.canonicalUrl when present', function () {
+        const requests = spec.buildRequests(bidRequests, { refererInfo: { canonicalUrl: 'https://hoge.com/canonical' } });
+        expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/canonical') + '&');
+      });
+
+      it('should fall back to the og:url meta tag', function () {
+        const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+        expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/og') + '&');
+      });
+
+      it('should skip empty og:url meta tags and read tags outside <head>', function () {
+        meta.remove();
+        const empty = addOgUrl('');
+        meta = document.createElement('meta');
+        meta.setAttribute('property', 'og:url');
+        meta.setAttribute('content', 'https://hoge.com/body');
+        document.body.appendChild(meta);
+        try {
+          const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+          expect(requests[0].data).to.contain('&meta_url=' + encodeURIComponent('https://hoge.com/body') + '&');
+        } finally {
+          empty.remove();
+        }
+      });
+
+      it('should not send the og:url meta tag when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const requests = spec.buildRequests(bidRequests, { refererInfo: {} });
+        expect(requests[0].data).to.not.contain('meta_url=');
+      });
     });
   });
 

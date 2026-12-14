@@ -1,6 +1,5 @@
 import { expect } from 'chai';
 import { spec, internal, BANNER_ENDPOINT_URL, NATIVE_ENDPOINT_URL, userData, EVENT_ENDPOINT, detectBot, getPageVisibility } from 'modules/taboolaBidAdapter.js';
-import { config } from '../../../src/config.js';
 import * as utils from '../../../src/utils.js';
 import { server } from '../../mocks/xhr.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
@@ -121,7 +120,7 @@ describe('Taboola Adapter', function () {
       expect(server.requests[0].url).to.equals('http://win.example.com/3.4');
     });
 
-    it('should not fire nurl when deferBilling is true', function () {
+    it('should fire nurl as a win notice even when deferBilling is true', function () {
       const nurl = 'http://win.example.com/${AUCTION_PRICE}';
       const bid = {
         requestId: 1,
@@ -136,6 +135,25 @@ describe('Taboola Adapter', function () {
         height: 250,
         nurl: nurl,
         deferBilling: true
+      };
+      spec.onBidWon(bid);
+      expect(server.requests[0].url).to.equals('http://win.example.com/3.4');
+    });
+
+    it('should not fire burl on bid won', function () {
+      const burl = 'http://billing.example.com/${AUCTION_PRICE}';
+      const bid = {
+        requestId: 1,
+        cpm: 2,
+        originalCpm: 3.4,
+        creativeId: 1,
+        ttl: 60,
+        netRevenue: true,
+        mediaType: 'banner',
+        ad: '...',
+        width: 300,
+        height: 250,
+        burl: burl
       };
       spec.onBidWon(bid);
       expect(server.requests.length).to.equal(0);
@@ -168,7 +186,7 @@ describe('Taboola Adapter', function () {
       expect(server.requests[0].url).to.equals('http://billing.example.com/3.4');
     });
 
-    it('should fall back to nurl when burl is not available', function () {
+    it('should not fire nurl when burl is not available', function () {
       const nurl = 'http://win.example.com/${AUCTION_PRICE}';
       const bid = {
         requestId: 1,
@@ -184,7 +202,31 @@ describe('Taboola Adapter', function () {
         nurl: nurl
       };
       spec.onBidBillable(bid);
+      expect(server.requests.length).to.equal(0);
+    });
+
+    it('should fire both nurl on bid won and burl on bid billable for the same bid', function () {
+      const nurl = 'http://win.example.com/${AUCTION_PRICE}';
+      const burl = 'http://billing.example.com/${AUCTION_PRICE}';
+      const bid = {
+        requestId: 1,
+        cpm: 2,
+        originalCpm: 3.4,
+        creativeId: 1,
+        ttl: 60,
+        netRevenue: true,
+        mediaType: 'banner',
+        ad: '...',
+        width: 300,
+        height: 250,
+        nurl: nurl,
+        burl: burl
+      };
+      spec.onBidWon(bid);
+      spec.onBidBillable(bid);
+      expect(server.requests.length).to.equal(2);
       expect(server.requests[0].url).to.equals('http://win.example.com/3.4');
+      expect(server.requests[1].url).to.equals('http://billing.example.com/3.4');
     });
 
     it('should not fire anything when neither burl nor nurl is available', function () {
@@ -275,7 +317,7 @@ describe('Taboola Adapter', function () {
         'imp': [{
           'id': res.data.imp[0].id,
           'banner': {
-            topframe: 0,
+            topframe: 1,
             format: [{
               w: displayBidRequestParams.mediaTypes.banner.sizes[0][0],
               h: displayBidRequestParams.mediaTypes.banner.sizes[0][1]
@@ -452,6 +494,18 @@ describe('Taboola Adapter', function () {
     });
 
     describe('first party data', function () {
+      it('should use params.bcat, badv and wlang when the bidder request has no ortb2', function () {
+        const { ortb2, ...bidderRequest } = commonBidderRequest;
+        const bidRequest = {
+          ...defaultBidRequest,
+          params: { ...commonBidRequest.params, bcat: ['IAB1'], badv: ['blocked.com'], wlang: ['fr'] }
+        };
+        const [res] = spec.buildRequests([bidRequest], bidderRequest);
+        expect(res.data.bcat).to.deep.equal(['IAB1']);
+        expect(res.data.badv).to.deep.equal(['blocked.com']);
+        expect(res.data.wlang).to.deep.equal(['fr']);
+      });
+
       it('should parse first party data', function () {
         const bidderRequest = {
           ...commonBidderRequest,
@@ -487,6 +541,27 @@ describe('Taboola Adapter', function () {
         expect(res.data.device.ua).to.equal(bidderRequest.ortb2.device.ua);
         expect(res.data.device.ext.bot).to.exist;
         expect(res.data.device.ext.visibility).to.exist;
+      });
+
+      it('should prioritize site.content.language from ortb2 over navigator.language', function () {
+        const bidderRequest = {
+          ...commonBidderRequest,
+          ortb2: {
+            ...commonBidderRequest.ortb2,
+            site: {
+              content: {
+                language: 'hi'
+              }
+            }
+          }
+        };
+        const [res] = spec.buildRequests([defaultBidRequest], bidderRequest);
+        expect(res.data.site.content.language).to.equal('hi');
+      });
+
+      it('should fall back to navigator.language when site.content.language is not set in ortb2', function () {
+        const [res] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+        expect(res.data.site.content.language).to.equal(navigator.language);
       });
 
       it('should pass user entities', function () {
@@ -589,6 +664,22 @@ describe('Taboola Adapter', function () {
         expect(res.data.regs.ext.gpp_sid).to.deep.equal([1, 2, 3]);
       });
 
+      it('should keep the OpenRTB 2.6 regs fields from ortb2 when it has no regs.ext', function () {
+        const ortb2 = {
+          regs: {
+            gpp: 'testGpp',
+            gpp_sid: [1, 2, 3],
+            us_privacy: '1YNN',
+            gdpr: 1
+          }
+        };
+
+        const [res] = spec.buildRequests([defaultBidRequest], { ...commonBidderRequest, ortb2 });
+        expect(res.data.regs).to.include({ gpp: 'testGpp', us_privacy: '1YNN', gdpr: 1 });
+        expect(res.data.regs.gpp_sid).to.deep.equal([1, 2, 3]);
+        expect(res.data.regs.ext.gpp).to.equal('testGpp');
+      });
+
       it('should pass us privacy consent', function () {
         const bidderRequest = {
           refererInfo: {
@@ -601,12 +692,12 @@ describe('Taboola Adapter', function () {
       });
 
       it('should pass coppa consent', function () {
-        config.setConfig({ coppa: true });
-
-        const [res] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+        const bidderRequest = {
+          ...commonBidderRequest,
+          ortb2: { regs: { coppa: 1 } }
+        };
+        const [res] = spec.buildRequests([defaultBidRequest], bidderRequest);
         expect(res.data.regs.coppa).to.equal(1);
-
-        config.resetConfig();
       });
     });
 
@@ -1355,6 +1446,65 @@ describe('Taboola Adapter', function () {
         expect(res.data.device.ext.scroll.left).to.be.a('number');
       });
 
+      describe('user interaction signals in device.ext.bs', function () {
+        afterEach(function () {
+          delete window.TRC;
+        });
+
+        it('should forward getCtx result verbatim as device.ext.bs', function () {
+          window.TRC = { getCtx: () => ({ lm: 1234, lt: -1 }) };
+          const [res] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+          expect(res.data.device.ext.bs).to.deep.equal({ lm: 1234, lt: -1 });
+        });
+
+        it('should omit bs when window.TRC is not available', function () {
+          const [res] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+          expect(res.data.device.ext).to.not.have.property('bs');
+        });
+
+        it('should omit bs when getCtx returns undefined', function () {
+          window.TRC = { getCtx: () => undefined };
+          const [res] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+          expect(res.data.device.ext).to.not.have.property('bs');
+        });
+
+        it('should omit bs when getCtx throws', function () {
+          window.TRC = { getCtx: () => { throw new Error('boom'); } };
+          const [res] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+          expect(res.data.device.ext).to.not.have.property('bs');
+        });
+
+        it('should strip bs inherited from ortb2 device.ext when no fresh signal is available', function () {
+          const bidderRequest = {
+            ...commonBidderRequest,
+            ortb2: { device: { ext: { bs: { lm: 1, lt: 2 }, other: 'keep' } } }
+          };
+          const [res] = spec.buildRequests([defaultBidRequest], bidderRequest);
+          expect(res.data.device.ext).to.not.have.property('bs');
+          expect(res.data.device.ext.other).to.equal('keep');
+        });
+
+        it('should override bs inherited from ortb2 device.ext with the fresh signal', function () {
+          window.TRC = { getCtx: () => ({ lm: 10, lt: 20 }) };
+          const bidderRequest = {
+            ...commonBidderRequest,
+            ortb2: { device: { ext: { bs: { lm: 1, lt: 2 } } } }
+          };
+          const [res] = spec.buildRequests([defaultBidRequest], bidderRequest);
+          expect(res.data.device.ext.bs).to.deep.equal({ lm: 10, lt: 20 });
+        });
+
+        it('should resolve getCtx at auction time and stop sending bs once it is removed', function () {
+          window.TRC = { getCtx: () => ({ lm: 5, lt: 6 }) };
+          const [first] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+          expect(first.data.device.ext.bs).to.deep.equal({ lm: 5, lt: 6 });
+
+          delete window.TRC.getCtx;
+          const [second] = spec.buildRequests([defaultBidRequest], commonBidderRequest);
+          expect(second.data.device.ext).to.not.have.property('bs');
+        });
+      });
+
       it('should include viewability in imp.ext when element exists', function () {
         const adUnitCode = 'test-viewability-div';
         const testDiv = document.createElement('div');
@@ -1763,8 +1913,8 @@ describe('Taboola Adapter', function () {
       });
     });
 
-    describe('interpretResponse', function () {
-      if (FEATURES.NATIVE) {
+    if (FEATURES.NATIVE) {
+      describe('interpretResponse', function () {
         it('should interpret native response correctly', function () {
           const nativeBidRequest = {
             bidder: 'taboola',
@@ -1825,8 +1975,8 @@ describe('Taboola Adapter', function () {
           expect(res[0].native.ortb).to.deep.equal(nativeAdm);
           expect(res[0]).to.not.have.property('ad');
         });
-      }
-    });
+      });
+    }
 
     if (FEATURES.NATIVE) {
       describe('multiformat support', function () {

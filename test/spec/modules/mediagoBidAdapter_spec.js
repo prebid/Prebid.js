@@ -8,8 +8,13 @@ import {
   getCurrentTimeToUTCString
 } from 'modules/mediagoBidAdapter.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink } from '../../../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
+import { config } from 'src/config.js';
 import { transformSizesOrtb } from '../../../libraries/sizeUtils/tranformSize.js';
 import * as utils from 'src/utils.js';
+
+const pageDetailParams = () => activityParams(MODULE_TYPE_BIDDER, 'mediago');
 
 describe('mediago:BidAdapterTests', function () {
   const bidRequestData = {
@@ -157,6 +162,40 @@ describe('mediago:BidAdapterTests', function () {
     const req_data = JSON.parse(request.data);
     expect(req_data.ext.pbjsversion).to.be.a('string');
     expect(req_data.ext.pbjsversion.length).to.be.above(0);
+  });
+
+  describe('page title and meta tags', function () {
+    let topDoc, originalTitle, metas;
+
+    beforeEach(function () {
+      topDoc = utils.getWindowTop().document;
+      originalTitle = topDoc.title;
+      topDoc.title = 'Page Title';
+      metas = [['description', 'Page Description'], ['keywords', 'k1, k2']].map(([name, content]) => {
+        const meta = topDoc.createElement('meta');
+        meta.setAttribute('name', name);
+        meta.setAttribute('content', content);
+        topDoc.head.appendChild(meta);
+        return meta;
+      });
+    });
+
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      topDoc.title = originalTitle;
+      config.resetConfig();
+    });
+
+    it('should send the page title, description and keywords', function () {
+      const payload = JSON.parse(spec.buildRequests(bidRequestData.bids, bidRequestData).data);
+      expect(payload.ext.page).to.include({ title: 'Page Title', desc: 'Page Description', keywords: 'k1, k2' });
+    });
+
+    it('should not send them when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const payload = JSON.parse(spec.buildRequests(bidRequestData.bids, bidRequestData).data);
+      expect(payload.ext.page).to.not.have.any.keys('title', 'desc', 'keywords');
+    });
   });
 
   describe('mediago: buildRequests', function() {
@@ -523,40 +562,40 @@ describe('mediago Bid Adapter Tests', function () {
       afterEach(() => { sandbox.restore(); });
 
       it('should return the top document title if available', function() {
-        const fakeTopWindow = { document: { title: 'Top Document Title', querySelector: () => ({ content: 'og' }) } };
-        expect(getPageTitle({ top: fakeTopWindow })).to.equal('Top Document Title');
+        const fakeTopWindow = { document: { title: 'Top Document Title', head: { querySelector: () => ({ content: 'og' }) } } };
+        expect(getPageTitle(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top Document Title');
       });
 
       it('should return og:title from top if title is empty', function() {
         const fakeTopWindow = {
-          document: { title: '', querySelector: sandbox.stub().withArgs('meta[property="og:title"]').returns({ content: 'Top OG Title' }) }
+          document: { title: '', head: { querySelector: sandbox.stub().withArgs('meta[property="og:title"]').returns({ content: 'Top OG Title' }) } }
         };
-        expect(getPageTitle({ top: fakeTopWindow })).to.equal('Top OG Title');
+        expect(getPageTitle(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top OG Title');
       });
 
       it('should fallback to current document title', function() {
         document.title = 'Test Page Title';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        expect(getPageTitle({ top: undefined })).to.equal('Test Page Title');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        expect(getPageTitle(pageDetailParams(), { top: undefined })).to.equal('Test Page Title');
       });
 
       it('should fallback to current og:title if document.title is empty', function() {
         document.title = '';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: 'OG Title' });
-        expect(getPageTitle({ top: undefined })).to.equal('OG Title');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: 'OG Title' });
+        expect(getPageTitle(pageDetailParams(), { top: undefined })).to.equal('OG Title');
       });
 
       it('should return empty string if nothing is found', function() {
         document.title = '';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        expect(getPageTitle({ top: undefined })).to.equal('');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        expect(getPageTitle(pageDetailParams(), { top: undefined })).to.equal('');
       });
 
       it('should handle top access exceptions and fallback to current document', function() {
         document.title = 'Current Document Title';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageTitle(fakeWindow)).to.equal('Current Document Title');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageTitle(pageDetailParams(), fakeWindow)).to.equal('Current Document Title');
       });
     });
 
@@ -566,25 +605,32 @@ describe('mediago Bid Adapter Tests', function () {
       afterEach(() => { sandbox.restore(); });
 
       it('should return top document description if available', function() {
-        const fakeTopWindow = { document: { querySelector: sandbox.stub().withArgs('meta[name="description"]').returns({ content: 'Top Desc' }) } };
-        expect(getPageDescription({ top: fakeTopWindow })).to.equal('Top Desc');
+        const fakeTopWindow = { document: { head: { querySelector: sandbox.stub().withArgs('meta[name="description"]').returns({ content: 'Top Desc' }) } } };
+        expect(getPageDescription(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top Desc');
       });
 
       it('should return top og:description if description is not present', function() {
-        const fakeTopWindow = { document: { querySelector: sandbox.stub().withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' }) } };
-        expect(getPageDescription({ top: fakeTopWindow })).to.equal('Top OG Desc');
+        const fakeTopWindow = { document: { head: { querySelector: sandbox.stub().withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' }) } } };
+        expect(getPageDescription(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top OG Desc');
+      });
+
+      it('should return an empty description, not og:description, when the description tag is present but empty', function() {
+        const querySelector = sandbox.stub();
+        querySelector.withArgs('meta[name="description"]').returns({ content: '' });
+        querySelector.withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' });
+        expect(getPageDescription(pageDetailParams(), { top: { document: { head: { querySelector } } } })).to.equal('');
       });
 
       it('should fallback to current document on top access exception', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'Current Desc' });
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageDescription(fakeWindow)).to.equal('Current Desc');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'Current Desc' });
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageDescription(pageDetailParams(), fakeWindow)).to.equal('Current Desc');
       });
 
       it('should fallback to current og:description if description is absent and top is inaccessible', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: 'Current OG Desc' });
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageDescription(fakeWindow)).to.equal('Current OG Desc');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: 'Current OG Desc' });
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageDescription(pageDetailParams(), fakeWindow)).to.equal('Current OG Desc');
       });
     });
 
@@ -594,19 +640,19 @@ describe('mediago Bid Adapter Tests', function () {
       afterEach(() => { sandbox.restore(); });
 
       it('should return top document keywords if available', function() {
-        const fakeTopWindow = { document: { querySelector: sandbox.stub().withArgs('meta[name="keywords"]').returns({ content: 'k1, k2' }) } };
-        expect(getPageKeywords({ top: fakeTopWindow })).to.equal('k1, k2');
+        const fakeTopWindow = { document: { head: { querySelector: sandbox.stub().withArgs('meta[name="keywords"]').returns({ content: 'k1, k2' }) } } };
+        expect(getPageKeywords(pageDetailParams(), { top: fakeTopWindow })).to.equal('k1, k2');
       });
 
       it('should fallback to current document keywords on top access exception', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="keywords"]').returns({ content: 'k3, k4' });
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageKeywords(fakeWindow)).to.equal('k3, k4');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="keywords"]').returns({ content: 'k3, k4' });
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageKeywords(pageDetailParams(), fakeWindow)).to.equal('k3, k4');
       });
 
       it('should return empty string if no keywords meta tag', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
-        expect(getPageKeywords()).to.equal('');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
+        expect(getPageKeywords(pageDetailParams())).to.equal('');
       });
     });
 

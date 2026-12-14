@@ -49,16 +49,13 @@ export const spec = {
     };
 
     const account = getAccount(validBidRequests);
-    const uri = 'https://ads-' + account + '.adhese.com/json';
+    const uri = 'https://' + account + '.ads.adhese.eu/json';
 
     return {
       method: 'POST',
       url: uri,
       data: JSON.stringify(payload),
-      bids: validBidRequests,
-      options: {
-        contentType: 'application/json'
-      }
+      bids: validBidRequests
     };
   },
 

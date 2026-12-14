@@ -1,4 +1,4 @@
-import { logMessage, groupBy, flatten, uniques, isFn, isPlainObject, sizesToSizeTuples } from '../src/utils.js';
+import { logMessage, groupBy, flatten, uniques, isFn, isPlainObject, sizesToSizeTuples, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
@@ -12,6 +12,7 @@ import { ajax } from '../src/ajax.js';
  */
 
 const BIDDER_CODE = 'vdoai';
+const GVLID = 1561;
 
 /**
  * Determines whether or not the given bid response is valid.
@@ -54,6 +55,7 @@ function getBidFloor(bid) {
 
 export const spec = {
   code: BIDDER_CODE,
+  gvlid: GVLID,
   supportedMediaTypes: [BANNER, VIDEO],
 
   /**
@@ -74,7 +76,7 @@ export const spec = {
   buildRequests: (vdoValidBidRequests, bidderRequest) => {
     let winTop;
     try {
-      winTop = window.top;
+      winTop = getWindowTop();
       winTop.location.toString();
     } catch (e) {
       logMessage(e);
