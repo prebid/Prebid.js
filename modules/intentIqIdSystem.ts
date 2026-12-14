@@ -392,7 +392,7 @@ export function createPixelUrl(firstPartyData: any, clientHints: string, configP
   url = addUniquenessToUrl(url);
   url += VERSION ? '&jsver=' + VERSION : '';
   if (clientHints) url += '&uh=' + encodeURIComponent(clientHints);
-  url = appendVrrefAndFui(url, configParams.domainName);
+  url = appendVrrefAndFui(url, configParams.domainName, activityParams(MODULE_TYPE_UID, MODULE_NAME));
   url = appendCMPData(url, cmpData);
   url = addMetaData(url, sourceMetaDataExternal || sourceMetaData);
   url = handleAdditionalParams(browser, url, 0, configParams.additionalParams);
@@ -762,7 +762,7 @@ export const intentIqIdSubmodule = {
     url += '&abtg=' + encodeURIComponent(actualABGroup as string);
 
     // Add vrref and fui to the URL
-    url = appendVrrefAndFui(url, configParams.domainName);
+    url = appendVrrefAndFui(url, configParams.domainName, activityParams(MODULE_TYPE_UID, MODULE_NAME));
 
     const storeFirstPartyData = (): void => {
       (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;

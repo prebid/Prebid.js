@@ -253,6 +253,27 @@ describe('adriverAdapter', function () {
       expect(payload.tmax).to.equal(1000);
     });
 
+    it('should take site name, domain and page from refererInfo.frameLocation', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', domain: 'page.example', frameLocation: 'https://www.frame.example:8443/ad?a=1' }
+      });
+      const { site } = JSON.parse(request.data);
+      expect(site.name).to.equal('https://www.frame.example:8443');
+      expect(site.domain).to.equal('www.frame.example');
+      expect(site.page).to.equal('https://www.frame.example:8443/ad?a=1');
+    });
+
+    it('should never fall back to the browser location', function () {
+      const { site } = JSON.parse(spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', domain: 'page.example', frameLocation: null }
+      }).data);
+      expect(site.name).to.equal(undefined);
+      expect(site.domain).to.equal(undefined);
+      expect(site.page).to.equal(null);
+    });
+
     it('should exist at', function () {
       const request = spec.buildRequests(bidRequests);
       const payload = JSON.parse(request.data);
