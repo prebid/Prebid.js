@@ -22,7 +22,9 @@ const buildRequests = (validBidRequests = [], bidderRequest = {}) => {
     apac: 'ortb-apac'
   };
 
-  request.url = AD_URL.replace('#{REGION}#', regionMap[region]);
+  // A missing or unknown region (wrappers often pass no `region`) uses US East, rather than an
+  // `undefined.` hostname.
+  request.url = AD_URL.replace('#{REGION}#', regionMap[region] ?? regionMap['us-east']);
 
   return request;
 };

@@ -56,13 +56,14 @@ describe('ID5 ID System', function () {
   const TRUE_LINK_SOURCE = 'true-link-id5-sync.com';
   const ID5_TEST_PARTNER_ID = 173;
   const ID5_ENDPOINT = `https://id5-sync.com/g/v2/${ID5_TEST_PARTNER_ID}.json`;
-  const ID5_API_CONFIG_URL = `https://id5-sync.com/api/config/prebid`;
+  const ID5_API_CONFIG_URL = `https://prebid.id5-tech.io/v1/config`;
   const ID5_EXTENSIONS_ENDPOINT = 'https://extensions.id5-sync.com/test';
   const ID5_API_CONFIG = {
     fetchCall: {
       url: ID5_ENDPOINT
     }
   };
+  const ID5_BOUNCE_ENDPOINT = 'https://id5-sync.com/bounce';
   const ID5_STORED_ID = 'storedid5id';
   const ID5_STORED_SIGNATURE = '123456';
   const ID5_STORED_LINK_TYPE = 1;
@@ -276,7 +277,7 @@ describe('ID5 ID System', function () {
       const configRequest = await this.expectFirstRequest();
       expect(configRequest.url).is.eq(ID5_API_CONFIG_URL);
       expect(configRequest.method).is.eq('POST');
-      expect(configRequest.withCredentials).is.eq(true);
+      expect(configRequest.withCredentials).is.eq(false);
       return configRequest;
     }
 
@@ -484,6 +485,47 @@ describe('ID5 ID System', function () {
       gppStub?.restore();
     });
 
+    it('should redact the identifying config fields and keep the rest', async function () {
+      const xhrServerMock = new XhrServerMock(server);
+      const config = getId5FetchConfig();
+      config.params.pd = 'some-partner-data';
+      config.params.provider = 'some-provider';
+      config.value = { id5id: { uid: 'some-id' } };
+
+      const submoduleResponsePromise = callSubmoduleGetId(config, undefined, undefined);
+
+      const configRequest = await xhrServerMock.expectConfigRequest();
+      const requestBody = JSON.parse(configRequest.requestBody);
+
+      expect(requestBody.params.pd).is.eq('__ID5_REDACTED__');
+      expect(requestBody.value).is.eq('__ID5_REDACTED__');
+      expect(requestBody.params.provider).is.eq('some-provider');
+      expect(requestBody.params.partner).is.eq(ID5_TEST_PARTNER_ID);
+      expect(requestBody.storage).is.deep.eq(config.storage);
+
+      expect(config.params.pd).is.eq('some-partner-data');
+      const fetchRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest);
+      expect(JSON.parse(fetchRequest.requestBody).pd).is.eq('some-partner-data');
+
+      fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+      await submoduleResponsePromise;
+    });
+
+    it('should not redact an empty pd', async function () {
+      const xhrServerMock = new XhrServerMock(server);
+      const config = getId5FetchConfig();
+      config.params.pd = '';
+
+      const submoduleResponsePromise = callSubmoduleGetId(config, undefined, undefined);
+
+      const configRequest = await xhrServerMock.expectConfigRequest();
+      expect(JSON.parse(configRequest.requestBody).params.pd).is.eq('');
+
+      const fetchRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest);
+      fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+      await submoduleResponsePromise;
+    });
+
     it('should call the ID5 server and handle a valid response', async function () {
       const xhrServerMock = new XhrServerMock(server);
       const config = getId5FetchConfig();
@@ -540,6 +582,23 @@ describe('ID5 ID System', function () {
         expect(requestBody.tml).to.eq('https://www.publisher.com');
         expect(requestBody.ref).to.eq('https://referer.com');
         expect(requestBody).to.not.have.property('cu');
+
+        fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+        await submoduleResponsePromise;
+      });
+
+      it('should fall back to the origin of the frame location when the stack is empty', async function () {
+        refererDetection.getRefererInfo.returns({
+          ...FULL_URLS_REFERER_INFO,
+          stack: [],
+          frameLocation: 'https://frame.com/secret-frame?q=secret-frame-query'
+        });
+        const xhrServerMock = new XhrServerMock(server);
+        const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+        const fetchRequest = await xhrServerMock.expectFetchRequest();
+        expect(fetchRequest.requestBody).to.not.include('secret');
+        expect(JSON.parse(fetchRequest.requestBody).u).to.eq('https://frame.com');
 
         fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
         await submoduleResponsePromise;
@@ -646,10 +705,7 @@ describe('ID5 ID System', function () {
 
       const configRequest = await xhrServerMock.expectConfigRequest();
       const requestBody = JSON.parse(configRequest.requestBody);
-      expect(requestBody).is.deep.eq({
-        ...id5FetchConfig,
-        bounce: true
-      });
+      expect(requestBody).is.deep.eq({ ...id5FetchConfig, multiExtensions: true });
 
       const fetchRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest);
       fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
@@ -722,6 +778,80 @@ describe('ID5 ID System', function () {
       await submoduleResponsePromise;
     });
 
+    [
+      ['fails', request => request.error()],
+      ['responds with an error status', request => request.respond(500, responseHeader, '')]
+    ].forEach(([description, failExtensionsRequest]) => {
+      it(`should call the ID5 server even when the extensions call ${description}`, async function () {
+        const xhrServerMock = new XhrServerMock(server);
+
+        // Trigger the fetch but we await on it later
+        const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+        const configRequest = await xhrServerMock.expectConfigRequest();
+        const extensionsRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest, {
+          fetchCall: {
+            url: ID5_ENDPOINT
+          },
+          extensionsCalls: [
+            {
+              url: ID5_EXTENSIONS_ENDPOINT,
+              method: 'GET'
+            }
+          ]
+        });
+        expect(extensionsRequest.url).is.eq(ID5_EXTENSIONS_ENDPOINT);
+        failExtensionsRequest(extensionsRequest);
+
+        const fetchRequest = await xhrServerMock.expectNextRequest();
+        expect(fetchRequest.url).is.eq(ID5_ENDPOINT);
+        expect(JSON.parse(fetchRequest.requestBody).extensions).is.undefined;
+
+        fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+        const submoduleResponse = await submoduleResponsePromise;
+        expect(submoduleResponse).is.eql(id5PrebidResponse(ID5_JSON_RESPONSE, getId5FetchConfig()));
+      });
+    });
+
+    [
+      ['fails', request => request.error()],
+      ['responds with an error status', request => request.respond(500, responseHeader, '')]
+    ].forEach(([description, failConfigRequest]) => {
+      it(`should call the default ID5 fetch endpoint when the config call ${description}`, async function () {
+        const xhrServerMock = new XhrServerMock(server);
+
+        // Trigger the fetch but we await on it later
+        const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+        const configRequest = await xhrServerMock.expectConfigRequest();
+        failConfigRequest(configRequest);
+
+        const fetchRequest = await xhrServerMock.expectNextRequest();
+        expect(fetchRequest.url).is.eq(ID5_ENDPOINT);
+        expect(fetchRequest.method).is.eq('POST');
+        expect(JSON.parse(fetchRequest.requestBody).partner).is.eq(ID5_TEST_PARTNER_ID);
+
+        fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+        const submoduleResponse = await submoduleResponsePromise;
+        expect(submoduleResponse).is.eql(id5PrebidResponse(ID5_JSON_RESPONSE, getId5FetchConfig()));
+      });
+    });
+
+    it('should call the default ID5 fetch endpoint when the config carries no fetch call', async function () {
+      const xhrServerMock = new XhrServerMock(server);
+
+      // Trigger the fetch but we await on it later
+      const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+      const configRequest = await xhrServerMock.expectConfigRequest();
+      const fetchRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest, {});
+      expect(fetchRequest.url).is.eq(ID5_ENDPOINT);
+      expect(JSON.parse(fetchRequest.requestBody).partner).is.eq(ID5_TEST_PARTNER_ID);
+
+      fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+      await submoduleResponsePromise;
+    });
+
     it('should call the ID5 server with extensions', async function () {
       const xhrServerMock = new XhrServerMock(server);
 
@@ -733,10 +863,12 @@ describe('ID5 ID System', function () {
         fetchCall: {
           url: ID5_ENDPOINT
         },
-        extensionsCall: {
-          url: ID5_EXTENSIONS_ENDPOINT,
-          method: 'GET'
-        }
+        extensionsCalls: [
+          {
+            url: ID5_EXTENSIONS_ENDPOINT,
+            method: 'GET'
+          }
+        ]
       });
       expect(extensionsRequest.url).is.eq(ID5_EXTENSIONS_ENDPOINT);
       expect(extensionsRequest.method).is.eq('GET');
@@ -749,9 +881,7 @@ describe('ID5 ID System', function () {
       expect(requestBody.partner).is.eq(ID5_TEST_PARTNER_ID);
       expect(requestBody.o).is.eq('pbjs');
       expect(requestBody.v).is.eq('$prebid.version$');
-      expect(requestBody.extensions).is.deep.eq({
-        lb: 'ex'
-      });
+      expect(requestBody.extensions).is.deep.eq({ lb: 'ex' });
 
       fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
       await submoduleResponsePromise;
@@ -768,14 +898,16 @@ describe('ID5 ID System', function () {
         fetchCall: {
           url: ID5_ENDPOINT
         },
-        extensionsCall: {
-          url: ID5_EXTENSIONS_ENDPOINT,
-          method: 'POST',
-          body: {
-            x: '1',
-            y: 2
+        extensionsCalls: [
+          {
+            url: ID5_EXTENSIONS_ENDPOINT,
+            method: 'POST',
+            body: {
+              x: '1',
+              y: 2
+            }
           }
-        }
+        ]
       });
       expect(extensionsRequest.url).is.eq(ID5_EXTENSIONS_ENDPOINT);
       expect(extensionsRequest.method).is.eq('POST');
@@ -793,12 +925,126 @@ describe('ID5 ID System', function () {
       expect(requestBody.partner).is.eq(ID5_TEST_PARTNER_ID);
       expect(requestBody.o).is.eq('pbjs');
       expect(requestBody.v).is.eq('$prebid.version$');
-      expect(requestBody.extensions).is.deep.eq({
-        lb: 'post'
+      expect(requestBody.extensions).is.deep.eq({ lb: 'post' });
+
+      fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+      await submoduleResponsePromise;
+    });
+
+    it('should call every extensions endpoint the config asks for and merge their responses', async function () {
+      const xhrServerMock = new XhrServerMock(server);
+
+      // Trigger the fetch but we await on it later
+      const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+      const configRequest = await xhrServerMock.expectConfigRequest();
+      const extensionsRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest, {
+        fetchCall: {
+          url: ID5_ENDPOINT
+        },
+        extensionsCalls: [
+          {
+            url: ID5_EXTENSIONS_ENDPOINT,
+            method: 'GET'
+          },
+          {
+            url: ID5_BOUNCE_ENDPOINT,
+            method: 'GET',
+            credentials: 'include'
+          }
+        ]
+      });
+      const bounceRequest = await xhrServerMock.expectNextRequest();
+
+      expect(extensionsRequest.url).is.eq(ID5_EXTENSIONS_ENDPOINT);
+      expect(extensionsRequest.withCredentials).is.eq(false);
+      expect(bounceRequest.url).is.eq(ID5_BOUNCE_ENDPOINT);
+      expect(bounceRequest.withCredentials).is.eq(true);
+
+      bounceRequest.respond(200, responseHeader, JSON.stringify({ bounce: { setCookie: true } }));
+      extensionsRequest.respond(200, responseHeader, JSON.stringify({ lb: 'ex' }));
+
+      const fetchRequest = await xhrServerMock.expectNextRequest();
+      expect(fetchRequest.url).is.eq(ID5_ENDPOINT);
+      expect(JSON.parse(fetchRequest.requestBody).extensions).is.deep.eq({
+        lb: 'ex',
+        bounce: { setCookie: true }
       });
 
       fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
       await submoduleResponsePromise;
+    });
+
+    it('should call the ID5 server with the extensions it has when one of the extensions calls fails', async function () {
+      const xhrServerMock = new XhrServerMock(server);
+
+      // Trigger the fetch but we await on it later
+      const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+      const configRequest = await xhrServerMock.expectConfigRequest();
+      const extensionsRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest, {
+        fetchCall: {
+          url: ID5_ENDPOINT
+        },
+        extensionsCalls: [
+          {
+            url: ID5_EXTENSIONS_ENDPOINT,
+            method: 'GET'
+          },
+          {
+            url: ID5_BOUNCE_ENDPOINT,
+            method: 'GET',
+            credentials: 'include'
+          }
+        ]
+      });
+      const bounceRequest = await xhrServerMock.expectNextRequest();
+
+      bounceRequest.error();
+      extensionsRequest.respond(200, responseHeader, JSON.stringify({ lb: 'ex' }));
+
+      const fetchRequest = await xhrServerMock.expectNextRequest();
+      expect(JSON.parse(fetchRequest.requestBody).extensions).is.deep.eq({ lb: 'ex' });
+
+      fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+      await submoduleResponsePromise;
+    });
+
+    it('should call the ID5 server without extensions when every extensions call fails', async function () {
+      const xhrServerMock = new XhrServerMock(server);
+
+      // Trigger the fetch but we await on it later
+      const submoduleResponsePromise = callSubmoduleGetId(getId5FetchConfig(), undefined, undefined);
+
+      const configRequest = await xhrServerMock.expectConfigRequest();
+      const extensionsRequest = await xhrServerMock.respondWithConfigAndExpectNext(configRequest, {
+        fetchCall: {
+          url: ID5_ENDPOINT
+        },
+        extensionsCalls: [
+          {
+            url: ID5_EXTENSIONS_ENDPOINT,
+            method: 'GET'
+          },
+          {
+            url: ID5_BOUNCE_ENDPOINT,
+            method: 'GET',
+            credentials: 'include'
+          }
+        ]
+      });
+      const bounceRequest = await xhrServerMock.expectNextRequest();
+
+      extensionsRequest.error();
+      bounceRequest.respond(500, responseHeader, '');
+
+      const fetchRequest = await xhrServerMock.expectNextRequest();
+      expect(fetchRequest.url).is.eq(ID5_ENDPOINT);
+      expect(JSON.parse(fetchRequest.requestBody).extensions).is.undefined;
+
+      fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+      const submoduleResponse = await submoduleResponsePromise;
+      expect(submoduleResponse).is.eql(id5PrebidResponse(ID5_JSON_RESPONSE, getId5FetchConfig()));
     });
 
     it('should call the ID5 server with signature field from stored object', async function () {
@@ -1021,6 +1267,23 @@ describe('ID5 ID System', function () {
         } finally {
           sandbox.restore();
         }
+      });
+
+      it('should still use the external module when the config call fails', async function () {
+        const xhrServerMock = new XhrServerMock(server);
+        const config = getId5FetchConfig();
+        config.params.externalModuleUrl = 'https://test-me.test';
+
+        // Trigger the fetch but we await on it later
+        const submoduleResponsePromise = callSubmoduleGetId(config, undefined, undefined);
+
+        const configRequest = await xhrServerMock.expectConfigRequest();
+        configRequest.error();
+
+        const submoduleResponse = await submoduleResponsePromise;
+        expect(submoduleResponse).to.eql(id5PrebidResponse(MOCK_RESPONSE, config));
+        expect(mockId5ExternalModule.calledOnce).to.be.true;
+        expect(mockId5ExternalModule.firstCall.args[0]).to.eql({ fetchCall: { url: ID5_ENDPOINT } });
       });
     });
 

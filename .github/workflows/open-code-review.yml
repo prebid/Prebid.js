@@ -161,7 +161,7 @@ jobs:
 
       - name: Review PR and publish comments
         # OpenCodeReview v1.13.5 (the action and installed CLI are both pinned).
-        uses: alibaba/open-code-review@abb7abcd5c5196fa0278dc87db85780fa269562f
+        uses: alibaba/open-code-review@d4f568f71d3a9d5c5ec972791b1509e40cd31ad1
         with:
           llm_url: http://127.0.0.1:11434/v1
           llm_auth_token: ollama

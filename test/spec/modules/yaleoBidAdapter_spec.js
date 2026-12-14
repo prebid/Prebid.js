@@ -129,7 +129,7 @@ describe('Yaleo bid adapter', () => {
       expect(spec.isBidRequestValid(bannerBidRequest)).to.be.false;
     });
 
-    describe('params outside the Prebid Server schema', () => {
+    describe('invalid params', () => {
       const describeValue = (value) => (typeof value === 'string' ? `"${value}"` : String(value));
       let logWarnStub;
 
@@ -144,6 +144,7 @@ describe('Yaleo bid adapter', () => {
       [
         { placementId: PLACEMENT_ID },
         { placementId: PLACEMENT_ID.toUpperCase() },
+        { placementId: ` ${PLACEMENT_ID} ` },
         { placementId: PLACEMENT_ID, memberId: 1, maxCpm: 0, forceDarkTheme: false },
         { placementId: PLACEMENT_ID, memberId: 3927, maxCpm: 5.5, forceDarkTheme: true },
       ].forEach((params) => {
@@ -154,14 +155,21 @@ describe('Yaleo bid adapter', () => {
         });
       });
 
+      ['', ' ', '12345', `${PLACEMENT_ID}0`, PLACEMENT_ID.replace(/-/g, ''), 'zz752583-d856-4b44-a227-c0ce6c7a8cfa'].forEach((placementId) => {
+        it(`rejects the bid and warns when placementId is not a UUID: "${placementId}"`, () => {
+          bannerBidRequest.params = { placementId };
+          expect(spec.isBidRequestValid(bannerBidRequest)).to.be.false;
+          sinon.assert.calledOnceWithExactly(logWarnStub, `yaleo: placementId must be a UUID, got "${placementId}"`);
+        });
+      });
+
       [
-        ['placementId', ['12345', `${PLACEMENT_ID}0`, ` ${PLACEMENT_ID}`, PLACEMENT_ID.replace(/-/g, ''), 'zz752583-d856-4b44-a227-c0ce6c7a8cfa']],
         ['memberId', [0, -1, 1.5, NaN, '3927', null, true]],
         ['maxCpm', [-0.01, NaN, Infinity, '5', null]],
         ['forceDarkTheme', ['true', 1, null]],
       ].forEach(([param, values]) => {
         values.forEach((value) => {
-          it(`still accepts the bid but warns when ${param} is ${describeValue(value)}`, () => {
+          it(`accepts the bid but warns when ${param} is ${describeValue(value)}`, () => {
             bannerBidRequest.params = { placementId: PLACEMENT_ID, [param]: value };
             expect(spec.isBidRequestValid(bannerBidRequest)).to.be.true;
             sinon.assert.calledOnce(logWarnStub);
@@ -170,10 +178,16 @@ describe('Yaleo bid adapter', () => {
         });
       });
 
-      it('warns once per invalid param', () => {
-        bannerBidRequest.params = { placementId: '12345', memberId: 0, maxCpm: -1, forceDarkTheme: 'true' };
+      it('warns only about the invalid value', () => {
+        bannerBidRequest.params = { placementId: PLACEMENT_ID, memberId: 0 };
         expect(spec.isBidRequestValid(bannerBidRequest)).to.be.true;
-        sinon.assert.callCount(logWarnStub, 4);
+        sinon.assert.calledOnceWithExactly(logWarnStub, 'yaleo: memberId must be a positive integer, got "0"');
+      });
+
+      it('warns once per invalid optional param', () => {
+        bannerBidRequest.params = { placementId: PLACEMENT_ID, memberId: 0, maxCpm: -1, forceDarkTheme: 'true' };
+        expect(spec.isBidRequestValid(bannerBidRequest)).to.be.true;
+        sinon.assert.callCount(logWarnStub, 3);
       });
     });
   });
@@ -399,6 +413,141 @@ describe('Yaleo bid adapter', () => {
       expect(response.bids[0].meta.advertiserDomains).to.deep.equal(['audienzz.com', 'yaleo.com']);
       expect(response.bids[0].netRevenue).to.be.true;
       expect(response.bids[0].ttl).to.equal(300);
+    });
+  });
+
+  describe('getUserSyncs', () => {
+    const CONSENT_STRING = 'CPXxRfAPXxRfAAfKABENB-CgAAAAAAAAAAYgAAAAAAAA';
+    const PIXEL_ENABLED = { iframeEnabled: false, pixelEnabled: true };
+    const PROD_SYNC_URL = `https://ib.adnxs.com/getuid?https%3A%2F%2Fbidder.yaleo.com%2Fsetuid%3Fgdpr%3D1%26gdpr_consent%3D${CONSENT_STRING}%26uid%3D%24UID`;
+
+    const getUidUrl = (setUidQuery, host = 'bidder.yaleo.com') =>
+      `https://ib.adnxs.com/getuid?${encodeURIComponent(`https://${host}/setuid?${setUidQuery}&uid=$UID`)}`;
+
+    const gdprConsentWith = ({ purposeOne = true, audienzz = true, xandr = true, restrictions = {}, ...rest } = {}) => ({
+      gdprApplies: true,
+      consentString: CONSENT_STRING,
+      vendorData: {
+        purpose: { consents: { 1: purposeOne } },
+        vendor: { consents: { 32: xandr, 783: audienzz } },
+        publisher: { restrictions },
+      },
+      ...rest,
+    });
+
+    let logWarnStub;
+
+    beforeEach(() => {
+      logWarnStub = sinon.stub(utils, 'logWarn');
+    });
+
+    afterEach(() => {
+      logWarnStub.restore();
+      config.resetConfig();
+    });
+
+    it('returns an image sync to Xandr that redirects to the production /setuid', () => {
+      const syncs = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith());
+
+      expect(syncs).to.deep.equal([{ type: 'image', url: PROD_SYNC_URL }]);
+    });
+
+    it('sends gdpr=0 without checking consent when GDPR does not apply', () => {
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], { gdprApplies: false, consentString: CONSENT_STRING });
+
+      expect(sync.url).to.equal(getUidUrl(`gdpr=0&gdpr_consent=${CONSENT_STRING}`));
+    });
+
+    it('leaves out gdpr_consent when GDPR does not apply and there is no consent string', () => {
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], { gdprApplies: false });
+
+      expect(sync.url).to.equal(getUidUrl('gdpr=0'));
+    });
+
+    it('leaves out gdpr when gdprApplies is unknown but consent is given', () => {
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith({ gdprApplies: undefined }));
+
+      expect(sync.url).to.equal(getUidUrl(`gdpr_consent=${CONSENT_STRING}`));
+    });
+
+    it('URL-encodes the consent string inside the redirect', () => {
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith({ consentString: 'a+b=c' }));
+
+      expect(sync.url).to.equal(getUidUrl('gdpr=1&gdpr_consent=a%2Bb%3Dc'));
+    });
+
+    it('forwards US privacy when it does not opt out', () => {
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith(), '1YN-');
+
+      expect(sync.url).to.equal(getUidUrl(`gdpr=1&gdpr_consent=${CONSENT_STRING}&us_privacy=1YN-`));
+    });
+
+    it('forwards the GPP string and its applicable sections', () => {
+      const gppConsent = { gppString: 'DBABMA~CPXxRfAPXxRfAAfKABENB-CgAAAAAAAAAAYgAAAAAAAA', applicableSections: [2, 7] };
+
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith(), null, gppConsent);
+
+      expect(sync.url).to.equal(getUidUrl(`gdpr=1&gdpr_consent=${CONSENT_STRING}&gpp=${gppConsent.gppString}&gpp_sid=2%2C7`));
+    });
+
+    it('syncs when the publisher only requires consent for purpose 1 or restricts other purposes', () => {
+      const restrictions = { 1: { 32: 1, 783: 1 }, 2: { 32: 0 } };
+
+      const syncs = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith({ restrictions }));
+
+      expect(syncs).to.deep.equal([{ type: 'image', url: PROD_SYNC_URL }]);
+    });
+
+    [
+      ['image syncs are not allowed', { syncOptions: { iframeEnabled: true, pixelEnabled: false } }],
+      ['there is no consent data', { gdpr: null }],
+      ['GDPR applies without a consent string', { gdpr: gdprConsentWith({ consentString: '' }) }],
+      ['gdprApplies is unknown without consent data', { gdpr: { consentString: CONSENT_STRING } }],
+      ['purpose 1 has no consent', { gdpr: gdprConsentWith({ purposeOne: false }) }],
+      ['Audienzz has no vendor consent', { gdpr: gdprConsentWith({ audienzz: false }) }],
+      ['Xandr has no vendor consent', { gdpr: gdprConsentWith({ xandr: false }) }],
+      ['the publisher does not allow purpose 1 for Xandr', { gdpr: gdprConsentWith({ restrictions: { 1: { 32: 0 } } }) }],
+      ['the publisher requires legitimate interest for purpose 1 for Audienzz', { gdpr: gdprConsentWith({ restrictions: { 1: { 783: 2 } } }) }],
+      ['US privacy opts out of sale', { usp: '1YY-' }],
+      ['COPPA applies', { coppa: true }],
+    ].forEach(([description, overrides]) => {
+      it(`returns no syncs when ${description}`, () => {
+        const { syncOptions = PIXEL_ENABLED, gdpr = gdprConsentWith(), usp = null, coppa = false } = overrides;
+
+        expect(spec.getUserSyncs(syncOptions, [], gdpr, usp, null, coppa)).to.deep.equal([]);
+      });
+    });
+
+    it('redirects to the dev /setuid when the dev endpoint is configured', () => {
+      config.setConfig({ yaleo: { endpoint: 'https://dev-bidder.yaleo.com/prebid' } });
+
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith());
+
+      expect(sync.url).to.equal(getUidUrl(`gdpr=1&gdpr_consent=${CONSENT_STRING}`, 'dev-bidder.yaleo.com'));
+    });
+
+    it('redirects to the production /setuid when the endpoint override is not approved', () => {
+      config.setConfig({ yaleo: { endpoint: 'https://unapproved.example.com/prebid' } });
+
+      const [sync] = spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith());
+
+      expect(sync.url).to.equal(PROD_SYNC_URL);
+    });
+
+    it('warns about an unapproved endpoint override only once across requests and syncs', () => {
+      const endpointOverride = 'https://warn-once.example.com/prebid';
+      config.setConfig({ yaleo: { endpoint: endpointOverride } });
+      const bidderRequest = {
+        bids: [bannerBidRequest],
+        auctionId: bannerBidRequest.auctionId,
+        bidderRequestId: bannerBidRequest.bidderRequestId,
+      };
+
+      spec.buildRequests([bannerBidRequest], bidderRequest);
+      spec.getUserSyncs(PIXEL_ENABLED, [], gdprConsentWith());
+      spec.buildRequests([bannerBidRequest], bidderRequest);
+
+      sinon.assert.calledOnceWithExactly(logWarnStub, `yaleo: ignoring unapproved endpoint override "${endpointOverride}"`);
     });
   });
 });

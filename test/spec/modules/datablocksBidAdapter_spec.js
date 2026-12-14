@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec, BotClientTests } from '../../../modules/datablocksBidAdapter.js';
 
+import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
 
 const bid = {
@@ -462,6 +463,10 @@ describe('DatablocksAdapter', function() {
       expect(request.data.imp).to.be.an('array').that.is.not.empty;
     });
 
+    it('Sends the timeout of this auction', function() {
+      expect(request.data.site.ext.timeout).to.equal(bidderRequest.timeout);
+    });
+
     it('Should be a valid openRTB request', function() {
       const data = request.data;
 
@@ -535,5 +540,40 @@ describe('datablocksBidAdapter consent IDs', function () {
   it('declares its Google Additional Consent provider ID', function () {
     expect(spec.acpId).to.equal(3172);
     expect(spec.gvlid).to.be.undefined;
+  });
+
+  describe('page meta tags', function () {
+    let metas;
+    beforeEach(function () {
+      metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+        const meta = document.createElement('meta');
+        meta.name = name;
+        meta.content = content;
+        document.head.appendChild(meta);
+        return meta;
+      });
+    });
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      config.resetConfig();
+    });
+
+    it('should send the keywords meta tag as site.keywords', function () {
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should also read a keywords meta tag identified by id, as before', function () {
+      metas[0].removeAttribute('name');
+      metas[0].id = 'keywords';
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should not send site.keywords when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site).to.not.have.property('keywords');
+    });
   });
 });

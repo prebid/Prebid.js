@@ -680,18 +680,23 @@ describe('UnderdogMedia adapter', function () {
         expect(request.data.ref).to.equal(undefined);
       });
 
-      it('should have pbTimeout to be 3001 if bidder timeout does not exists', function () {
-        config.setConfig({ bidderTimeout: '' });
-        const request = spec.buildRequests(bidRequests, bidderRequest);
+      it('should have pbTimeout to be 3001 if the auction timeout does not exist', function () {
+        const request = spec.buildRequests(bidRequests, { ...bidderRequest, timeout: undefined });
 
         expect(request.data.pbTimeout).to.equal(3001);
       });
 
-      it('should have pbTimeout to be a numerical value if bidder timeout is in a string', function () {
-        config.setConfig({ bidderTimeout: '1000' });
-        const request = spec.buildRequests(bidRequests, bidderRequest);
+      it('should have pbTimeout to be a numerical value if the auction timeout is a string', function () {
+        const request = spec.buildRequests(bidRequests, { ...bidderRequest, timeout: '1000' });
 
         expect(request.data.pbTimeout).to.equal(1000);
+      });
+
+      it('should use the auction timeout rather than the bidderTimeout config', function () {
+        config.setConfig({ bidderTimeout: 6000 });
+        const request = spec.buildRequests(bidRequests, { ...bidderRequest, timeout: 1500 });
+
+        expect(request.data.pbTimeout).to.equal(1500);
       });
 
       it('should have pubcid if it exists', function () {

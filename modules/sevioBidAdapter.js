@@ -5,8 +5,11 @@ import { parseDomain } from "../src/refererDetection.js";
 import { BANNER, NATIVE } from "../src/mediaTypes.js";
 import { config } from "../src/config.js";
 import { getDomComplexity, getPageDescription, getPageTitle } from "../libraries/fpdUtils/pageInfo.js";
+import { activityParams } from "../src/activities/activityParams.js";
+import { MODULE_TYPE_BIDDER } from "../src/activities/modules.js";
 import { getBrowserLanguage } from "../libraries/fpdUtils/deviceInfo.js";
 import * as converter from '../libraries/ortbConverter/converter.js';
+import { getWindowTop } from '../src/utils.js';
 
 const PREBID_VERSION = '$prebid.version$';
 const ADAPTER_VERSION = '1.0.2';
@@ -40,14 +43,6 @@ const getReferrerInfo = (bidderRequest) => {
 
 const isUsablePageUrl = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
 
-const getTopWindowUrl = () => {
-  try {
-    return utils.canAccessWindowTop() ? utils.getWindowTop().location.href : '';
-  } catch {
-    return '';
-  }
-};
-
 const getPageUrl = (bidderRequest) => {
   const page = bidderRequest?.refererInfo?.page;
 
@@ -55,7 +50,8 @@ const getPageUrl = (bidderRequest) => {
     return page;
   }
 
-  const topWindowUrl = getTopWindowUrl();
+  // the top window's location, as before; an unreached top's topmostLocation may be an intermediate frame
+  const topWindowUrl = bidderRequest?.refererInfo?.reachedTop ? bidderRequest.refererInfo.topmostLocation : '';
 
   return isUsablePageUrl(topWindowUrl) ? topWindowUrl : '';
 };
@@ -265,7 +261,7 @@ export const spec = {
     // (!) that avoids top-level side effects (the thing that can stop registerBidder from running)
     const computeTTFB = (w = (typeof window !== 'undefined' ? window : undefined)) => {
       try {
-        const wt = (() => { try { return w?.top ?? w; } catch { return w; } })();
+        const wt = (() => { try { return (w && getWindowTop(w)) ?? w; } catch { return w; } })();
         const p = wt?.performance || wt?.webkitPerformance || wt?.msPerformance || wt?.mozPerformance;
         if (!p) return '';
 
@@ -304,6 +300,7 @@ export const spec = {
     const userLanguage = getUserLanguage(bidderRequest);
     const screenDimensions = getScreenDimensions(bidderRequest);
     const pageReferer = getPageReferrer(bidderRequest);
+    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
 
     if (bidRequests.length === 0) {
       return [];
@@ -378,10 +375,10 @@ export const spec = {
         pageReferer,
         context: [{
           source: "title",
-          text: getPageTitle().slice(0, 300)
+          text: getPageTitle(pageDetailParams).slice(0, 300)
         }, {
           source: "meta:description",
-          text: getPageDescription().slice(0, 300)
+          text: getPageDescription(pageDetailParams).slice(0, 300)
         }],
         domComplexity: getDomComplexity(document),
         device: bidderRequest?.ortb2?.device || {},

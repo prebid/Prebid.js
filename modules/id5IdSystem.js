@@ -20,11 +20,12 @@ import {
 import { fetch } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { PbPromise } from '../src/utils/promise.js';
 import { loadExternalScript } from '../src/adloader.js';
-import { toOrigin } from '../libraries/getOrigin/index.js';
+import { toOrigin } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -39,9 +40,11 @@ const MODULE_NAME = 'id5Id';
 const GVLID = 131;
 export const ID5_STORAGE_NAME = 'id5id';
 const LOG_PREFIX = 'User ID - ID5 submodule: ';
-const ID5_API_CONFIG_URL = 'https://id5-sync.com/api/config/prebid';
+const ID5_API_CONFIG_URL = 'https://prebid.id5-tech.io/v1/config';
+const REDACTED = '__ID5_REDACTED__';
 const ID5_DOMAIN = 'id5-sync.com';
 const TRUE_LINK_SOURCE = 'true-link-id5-sync.com';
+const ID5_DEFAULT_FETCH_URL = 'https://id5-sync.com/g/v2';
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
@@ -77,12 +80,13 @@ export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleNa
  * @property {string} [url] - The URL for the extensions endpoint
  * @property {string} [method] - Overrides the HTTP method to use to make the call
  * @property {Object} [body] - Specifies a body to pass to the extensions endpoint
+ * @property {string} [credentials] - The credentials mode of the call, 'omit' when not given
  */
 
 /**
  * @typedef {Object} DynamicConfig
  * @property {FetchCallConfig} [fetchCall] - The fetch call configuration
- * @property {ExtensionsCallConfig} [extensionsCall] - The extensions call configuration
+ * @property {ExtensionsCallConfig[]} [extensionsCalls] - The extensions calls to make in parallel
  */
 
 /**
@@ -364,7 +368,10 @@ export class IdFetchFlow {
    * @returns {Promise<Id5Response>} The result of calling the server side
    */
   async execute() {
-    const configCallPromise = this.#callForConfig();
+    const configCallPromise = this.#callForConfig().catch(error => {
+      logWarn(LOG_PREFIX + 'Error while calling config endpoint. Continuing with the default configuration.', error);
+      return { fetchCall: { url: `${ID5_DEFAULT_FETCH_URL}/${this.submoduleConfig.params.partner}.json` } };
+    });
     if (this.#isExternalModule()) {
       try {
         return await this.#externalModuleFlow(configCallPromise);
@@ -385,7 +392,7 @@ export class IdFetchFlow {
     await loadExternalModule(this.submoduleConfig.params.externalModuleUrl);
     const fetchFlowConfig = await configCallPromise;
 
-    return this.#getExternalIntegration().fetchId5Id(fetchFlowConfig, this.submoduleConfig.params, externalModuleRefererInfo(getRefererInfo()), this.gdprConsentData, this.usPrivacyData, this.gppData);
+    return this.#getExternalIntegration().fetchId5Id(fetchFlowConfig, this.submoduleConfig.params, externalModuleRefererInfo(getRefererInfo(activityParams(MODULE_TYPE_UID, 'id5Id'))), this.gdprConsentData, this.usPrivacyData, this.gppData);
   }
 
   #getExternalIntegration() {
@@ -394,9 +401,16 @@ export class IdFetchFlow {
 
   async #regularFlow(configCallPromise) {
     const fetchFlowConfig = await configCallPromise;
-    const extensionsData = await this.#callForExtensions(fetchFlowConfig.extensionsCall);
+    const extensionsData = await this.#collectExtensions(fetchFlowConfig);
     const fetchCallResponse = await this.#callId5Fetch(fetchFlowConfig.fetchCall, extensionsData);
     return this.#processFetchCallResponse(fetchCallResponse);
+  }
+
+  async #collectExtensions(fetchFlowConfig) {
+    const extensionsCalls = fetchFlowConfig.extensionsCalls || [];
+    const responses = await Promise.all(extensionsCalls.map(call => this.#callForExtensions(call)));
+    const extensions = Object.assign({}, ...responses);
+    return isEmpty(extensions) ? undefined : extensions;
   }
 
   async #callForConfig() {
@@ -404,33 +418,38 @@ export class IdFetchFlow {
     const response = await fetch(url, {
       method: 'POST',
       body: JSON.stringify({
-        ...this.submoduleConfig,
-        bounce: true
+        ...redactSensitiveFields(this.submoduleConfig),
+        multiExtensions: true
       }),
-      credentials: 'include'
+      credentials: 'omit'
     });
     if (!response.ok) {
-      throw new Error('Error while calling config endpoint: ', response);
+      throw new Error(`Config endpoint responded with status ${response.status}`);
     }
     const dynamicConfig = await response.json();
     logInfo(LOG_PREFIX + 'config response received from the server', dynamicConfig);
+    if (!dynamicConfig?.fetchCall?.url) {
+      throw new Error('Config endpoint responded without a fetch call');
+    }
     return dynamicConfig;
   }
 
   async #callForExtensions(extensionsCallConfig) {
-    if (extensionsCallConfig === undefined) {
+    try {
+      const { url, credentials = 'omit' } = extensionsCallConfig;
+      const method = extensionsCallConfig.method || 'GET';
+      const body = method === 'GET' ? undefined : JSON.stringify(extensionsCallConfig.body || {});
+      const response = await fetch(url, { method, body, credentials });
+      if (!response.ok) {
+        throw new Error(`Extensions endpoint responded with status ${response.status}`);
+      }
+      const extensions = await response.json();
+      logInfo(LOG_PREFIX + 'extensions response received from the server', extensions);
+      return extensions;
+    } catch (error) {
+      logWarn(LOG_PREFIX + 'Error while calling extensions endpoint. Continuing without extensions.', error);
       return undefined;
     }
-    const extensionsUrl = extensionsCallConfig.url;
-    const method = extensionsCallConfig.method || 'GET';
-    const body = method === 'GET' ? undefined : JSON.stringify(extensionsCallConfig.body || {});
-    const response = await fetch(extensionsUrl, { method, body });
-    if (!response.ok) {
-      throw new Error('Error while calling extensions endpoint: ', response);
-    }
-    const extensions = await response.json();
-    logInfo(LOG_PREFIX + 'extensions response received from the server', extensions);
-    return extensions;
   }
 
   async #callId5Fetch(fetchCallConfig, extensionsData) {
@@ -443,7 +462,7 @@ export class IdFetchFlow {
     });
     const response = await fetch(fetchUrl, { method: 'POST', body, credentials: 'include' });
     if (!response.ok) {
-      throw new Error('Error while calling fetch endpoint: ', response);
+      throw new Error(`Fetch endpoint responded with status ${response.status}`);
     }
     const fetchResponse = await response.json();
     logInfo(LOG_PREFIX + 'fetch response received from the server', fetchResponse);
@@ -453,7 +472,7 @@ export class IdFetchFlow {
   #createFetchRequestData() {
     const params = this.submoduleConfig.params;
     const hasGdpr = (this.gdprConsentData && typeof this.gdprConsentData.gdprApplies === 'boolean' && this.gdprConsentData.gdprApplies) ? 1 : 0;
-    const referer = getRefererInfo();
+    const referer = getRefererInfo(activityParams(MODULE_TYPE_UID, 'id5Id'));
     const signature = this.cacheIdObj ? this.cacheIdObj.signature : undefined;
     const nbPage = incrementNb(this.cacheIdObj);
     const trueLinkInfo = window.id5Bootstrap ? window.id5Bootstrap.getTrueLinkInfo() : { booted: false };
@@ -467,7 +486,7 @@ export class IdFetchFlow {
       'tml': toOrigin(referer.topmostLocation),
       'ref': toOrigin(referer.ref),
       'top': referer.reachedTop ? 1 : 0,
-      'u': toOrigin(referer.stack[0]) || toOrigin(window.location.href),
+      'u': toOrigin(referer.stack[0]) || toOrigin(referer.frameLocation),
       'v': '$prebid.version$',
       'storage': this.submoduleConfig.storage,
       'localStorage': storage.localStorageIsEnabled() ? 1 : 0,
@@ -536,6 +555,19 @@ export function externalModuleRefererInfo(refererInfo) {
     numIframes: refererInfo.numIframes,
     stack: Array.isArray(refererInfo.stack) ? refererInfo.stack.map(toOrigin) : []
   };
+}
+
+// Redacts a copy - the fetch call needs the real pd.
+function redactSensitiveFields(submoduleConfig) {
+  const redacted = { ...submoduleConfig };
+  if (submoduleConfig.params?.pd) {
+    redacted.params = { ...submoduleConfig.params, pd: REDACTED };
+  }
+  // Prebid's own field for a ready-made ID, set alongside storage.
+  if (submoduleConfig.value) {
+    redacted.value = REDACTED;
+  }
+  return redacted;
 }
 
 async function loadExternalModule(url) {

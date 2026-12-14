@@ -2,6 +2,7 @@ import { handleCookieSync, PID_STORAGE_NAME, prepareSplitImps } from '../librari
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
+import { parseDomain } from '../src/refererDetection.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { deepAccess, generateUUID, inIframe, isPlainObject, logWarn, mergeDeep } from '../src/utils.js';
@@ -78,8 +79,8 @@ export const sharethroughAdapterSpec = {
       cur: ['USD'],
       tmax: timeout,
       site: {
-        domain: deepAccess(bidderRequest, 'refererInfo.domain', window.location.hostname),
-        page: deepAccess(bidderRequest, 'refererInfo.page', window.location.href),
+        domain: bidderRequest?.refererInfo?.domain || parseDomain(bidderRequest?.refererInfo?.topmostLocation, { noPort: true }),
+        page: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation,
         ref: deepAccess(bidderRequest, 'refererInfo.ref'),
         ...firstPartyData.site,
       },

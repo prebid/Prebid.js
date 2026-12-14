@@ -19,6 +19,10 @@ import { getGlobal } from '../src/prebidGlobal.js';
 import { getGlobalVarName } from '../src/buildOptions.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 
+/**
+ * @typedef {import('./amxBidAdapter.d.ts').AmxBidParams} AmxBidParams
+ */
+
 const BIDDER_CODE = 'amx';
 const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 const SIMPLE_TLD_TEST = /\.com?\.\w{2,4}$/;
@@ -31,7 +35,10 @@ const POST_TRACKING_ENDPOINT = TRACKING_BASE + 'e';
 const AMUID_KEY = '__amuidpb';
 
 function getLocation(request) {
-  return parseUrl(request.refererInfo?.topmostLocation || window.location.href);
+  // frameLocation is the frame's own location, which this used to read from window.location
+  const url = request.refererInfo?.topmostLocation || request.refererInfo?.frameLocation;
+  // never parse an empty URL: parseUrl would resolve it against the browser's location
+  return url ? parseUrl(url) : { href: '', host: '', hostname: '' };
 }
 
 function getTimeoutSize(timeoutData) {
