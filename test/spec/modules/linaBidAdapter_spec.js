@@ -179,7 +179,7 @@ describe('linaBidAdapter', function () {
       expect(request.data.imp[0].ext).to.deep.include(BID_REQUEST.ortb2Imp.ext);
     });
 
-    it('uses text/plain, no custom headers, and no cross-origin credentials', function () {
+    it('uses text/plain, no custom headers, and cross-origin credentials', function () {
       const request = spec.buildRequests([BID_REQUEST], BIDDER_REQUEST);
       const transport = toFetchRequest(request.url, JSON.stringify(request.data), {
         method: request.method,
@@ -188,13 +188,13 @@ describe('linaBidAdapter', function () {
 
       expect(request.options).to.deep.include({
         contentType: 'text/plain',
-        withCredentials: false,
+        withCredentials: true,
       });
       expect(request.options).not.to.have.property('customHeaders');
       expect(transport.method).to.equal('POST');
       expect([...transport.headers.keys()].sort()).to.deep.equal(['content-type']);
       expect(transport.headers.get('Content-Type')).to.equal('text/plain');
-      expect(transport.credentials).not.to.equal('include');
+      expect(transport.credentials).to.equal('include');
     });
 
     it('uses the Prebid bidder timeout as OpenRTB tmax without modifying the input', function () {
