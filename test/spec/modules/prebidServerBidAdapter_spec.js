@@ -4045,6 +4045,48 @@ describe('S2S Adapter', function () {
         });
       });
 
+      describe('referrer policy', () => {
+        let unregisterRule;
+        afterEach(() => {
+          unregisterRule?.();
+          unregisterRule = undefined;
+        });
+
+        function denyPageDetailTo(component) {
+          unregisterRule = activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+            params => params.component === component ? { allow: false } : undefined);
+        }
+
+        Object.entries({
+          iframe: [() => userSyncModule.insertUserSyncIframe, 4],
+          image: [() => utils.triggerPixel, 3],
+          redirect: [() => utils.triggerPixel, 3],
+        }).forEach(([type, [syncer, policyArg]]) => {
+          function runSync() {
+            csRes.bidder_status[0].usersync.type = type;
+            adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+            server.requests[0].respond(200, {}, JSON.stringify(csRes));
+            sinon.assert.calledOnce(syncer());
+            return syncer().args[0][policyArg];
+          }
+
+          it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the synced bidder`, () => {
+            denyPageDetailTo('bidder.pubmatic');
+            expect(runSync()).to.equal('no-referrer');
+          });
+
+          it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the PBS adapter`, () => {
+            denyPageDetailTo(`${MODULE_TYPE_PREBID}.${PBS_ADAPTER_NAME}`);
+            expect(runSync()).to.equal('no-referrer');
+          });
+
+          it(`sets no referrer policy on ${type} syncs when transmitPageDetail is allowed`, () => {
+            denyPageDetailTo('bidder.someOtherBidder');
+            expect(runSync()).to.be.undefined;
+          });
+        });
+      });
+
       Object.entries({
         Safari: 'isSafariBrowser',
         Firefox: 'isFirefoxBrowser',
