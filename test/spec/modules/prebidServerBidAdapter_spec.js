@@ -4432,15 +4432,25 @@ describe('S2S Adapter', function () {
         resetSyncedStatus();
       });
 
-      it('syncs a bidder listed by several configs only on the server its bid was sent to', () => {
+      it('syncs a bidder listed by several configs on the first of them and on the server its bid was sent to', () => {
         setS2SConfigsWithSync({ a: ['appnexus', 'rubicon'], b: ['appnexus', 'openx'] });
         runAuction([adUnit('au', [
           { bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: 'b' },
           { bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } },
           { bidder: 'openx', params: { unit: '1', delDomain: 'test' } }
         ])]);
-        expect(biddersSyncedBy('a')).to.eql([['rubicon']]);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus', 'rubicon']]);
         expect(biddersSyncedBy('b')).to.eql([['appnexus', 'openx']]);
+      });
+
+      it('syncs a bidder listed by several configs only on the first of them when no other server was sent its bid', () => {
+        setS2SConfigsWithSync({ a: ['appnexus', 'rubicon'], b: ['appnexus', 'openx'] });
+        runAuction([adUnit('au', [
+          { bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } },
+          { bidder: 'openx', params: { unit: '1', delDomain: 'test' } }
+        ])]);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus', 'rubicon']]);
+        expect(biddersSyncedBy('b')).to.eql([['openx']]);
       });
 
       it('syncs a bidder listed by several configs on every server that was sent its bid', () => {

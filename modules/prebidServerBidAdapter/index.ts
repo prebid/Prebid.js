@@ -522,10 +522,12 @@ export function PrebidServer() {
     if (Array.isArray(_s2sConfigs)) {
       if (s2sBidRequest.s2sConfig && s2sBidRequest.s2sConfig.syncEndpoint && getMatchingConsentUrl(s2sBidRequest.s2sConfig.syncEndpoint, gdprConsent, s2sBidRequest.s2sConfig.hostGvlid)) {
         const s2sAliases = (s2sBidRequest.s2sConfig.extPrebid && s2sBidRequest.s2sConfig.extPrebid.aliases) ?? {};
-        // a bidder listed by several configs is synced only through the servers it was requested from
+        // a bidder listed by several configs is synced through the first of them, and through any other it was requested from
         const requestedBidders = new Set(bidRequests.map(bidderRequest => bidderRequest.bidderCode));
+        const isListedConfig = _s2sConfigs.includes(s2sBidRequest.s2sConfig);
         const syncBidders = s2sBidRequest.s2sConfig.bidders
-          .filter(bidder => requestedBidders.has(bidder) || _s2sConfigs.filter(cfg => cfg.bidders?.includes(bidder)).length < 2)
+          .filter(bidder => !isListedConfig || requestedBidders.has(bidder) ||
+            _s2sConfigs.find(cfg => cfg.bidders?.includes(bidder)) === s2sBidRequest.s2sConfig)
           .map(bidder => adapterManager.aliasRegistry[bidder] || s2sAliases[bidder] || bidder)
           .filter((bidder, index, array) => (array.indexOf(bidder) === index));
 
