@@ -13,6 +13,8 @@ import { transformSizesOrtb, normalAdSize } from '../libraries/sizeUtils/tranfor
 import { getHLen } from '../libraries/navigatorData/navigatorData.js';
 import { getOsInfo } from '../libraries/nexverseUtils/index.js';
 import { cookieSync } from '../libraries/cookieSync/cookieSync.js';
+import { getWinDimensions } from '../src/utils/winDimensions.js';
+import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -107,17 +109,43 @@ function getProperty(obj, ...keys) {
 }
 
 /**
- * Retrieve device platform/OS, priority order: userAgentData.platform > navigator.platform > UA parsing
+ * Normalize raw OS / platform strings to standard OpenRTB OS names
+ * @param {string} rawOs
  * @returns {string}
  */
-function getDeviceOs() {
+function normalizeOs(rawOs) {
+  if (typeof rawOs !== 'string') return '';
+  const os = rawOs.trim();
+  if (!os) return '';
+  if (/windows\s*phone/i.test(os)) return 'Windows Phone';
+  if (/^(win32|win64|windows|winnt|wince)/i.test(os)) return 'Windows';
+  if (/^(macintel|macppc|mac68k|macintosh|macos|mac\s*os|darwin)/i.test(os)) return 'macOS';
+  if (/^(iphone|ipad|ipod|ios)/i.test(os)) return 'iOS';
+  if (/^android/i.test(os)) return 'Android';
+  if (/^linux/i.test(os)) return 'Linux';
+  if (/^(cros|chrome\s*os)/i.test(os)) return 'Chrome OS';
+  return os;
+}
+
+/**
+ * Retrieve normalized device platform/OS, priority order: ortb2.device.os > userAgentData.platform > navigator.platform > UA parsing
+ * @param {string} [ortb2Os]
+ * @returns {string}
+ */
+function getDeviceOs(ortb2Os) {
+  if (ortb2Os) {
+    return normalizeOs(ortb2Os);
+  }
   if (navigator.userAgentData?.platform) {
-    return navigator.userAgentData.platform;
+    return normalizeOs(navigator.userAgentData.platform);
   }
   if (navigator.platform) {
-    return navigator.platform;
+    if (/android/i.test(navigator.userAgent) && /^linux/i.test(navigator.platform)) {
+      return 'Android';
+    }
+    return normalizeOs(navigator.platform);
   }
-  return getOsInfo().os || '';
+  return normalizeOs(getOsInfo().os || '');
 }
 
 /**
@@ -182,7 +210,8 @@ function getItems(validBidRequests, bidderRequest) {
     };
 
     if (mediaTypes.banner) {
-      let sizes = transformSizesOrtb(getProperty(req, 'sizes'));
+      const rawSizes = utils.deepAccess(req, 'mediaTypes.banner.sizes') || getProperty(req, 'sizes');
+      let sizes = transformSizesOrtb(rawSizes);
       let matchSize;
 
       for (let size of sizes) {
@@ -247,7 +276,9 @@ export function getCurrentTimeToUTCString() {
  */
 function getParam(validBidRequests, bidderRequest) {
   const bidsUserIdAsEids = validBidRequests[0].userIdAsEids;
-  const eids = bidsUserIdAsEids;
+  const ortb2Eids = utils.deepAccess(bidderRequest, 'ortb2.user.ext.eids');
+  const reqEids = bidderRequest && bidderRequest.userIdAsEids;
+  const eids = [bidsUserIdAsEids, ortb2Eids, reqEids].find(arr => Array.isArray(arr) && arr.length) || bidsUserIdAsEids;
 
   const pubcid = utils.deepAccess(validBidRequests[0], 'crumbs.pubcid') ||
     getEidUid(eids, 'pubcid.org') ||
@@ -275,6 +306,28 @@ function getParam(validBidRequests, bidderRequest) {
 
   if (items && items.length) {
     const pmguid = getPmgUID();
+    const winDims = getWinDimensions();
+    const screenW = utils.deepAccess(bidderRequest, 'ortb2.device.w') || winDims.screen?.width;
+    const screenH = utils.deepAccess(bidderRequest, 'ortb2.device.h') || winDims.screen?.height;
+    const deviceType = utils.deepAccess(bidderRequest, 'ortb2.device.devicetype') ?? detectDeviceType();
+    const sua = utils.deepAccess(bidderRequest, 'ortb2.device.sua');
+    const ortb2Os = utils.deepAccess(bidderRequest, 'ortb2.device.os');
+
+    const gdprConsent = bidderRequest && bidderRequest.gdprConsent;
+    const regs = utils.deepAccess(bidderRequest, 'ortb2.regs') ? utils.deepClone(bidderRequest.ortb2.regs) : {};
+    if (gdprConsent) {
+      utils.deepSetValue(regs, 'ext.gdpr', gdprConsent.gdprApplies ? 1 : 0);
+    }
+
+    const userExt = {};
+    const consentString = (gdprConsent && gdprConsent.consentString) || utils.deepAccess(bidderRequest, 'ortb2.user.ext.consent');
+    if (consentString) {
+      userExt.consent = consentString;
+    }
+    if (Array.isArray(eids) && eids.length) {
+      userExt.eids = eids;
+    }
+
     const c = {
       id: 'mgprebidjs_' + bidderRequestId,
       test: +isTest,
@@ -283,9 +336,13 @@ function getParam(validBidRequests, bidderRequest) {
       device: {
         connectiontype: 0,
         js: 1,
-        os: getDeviceOs(),
+        os: getDeviceOs(ortb2Os),
         ua: navigator.userAgent,
-        language: /en/.test(navigator.language) ? 'en' : navigator.language
+        language: /en/.test(navigator.language) ? 'en' : navigator.language,
+        devicetype: deviceType,
+        ...(screenW ? { w: screenW } : {}),
+        ...(screenH ? { h: screenH } : {}),
+        ...(sua ? { sua } : {}),
       },
       ext: {
         pbjsversion: '$prebid.version$',
@@ -309,15 +366,17 @@ function getParam(validBidRequests, bidderRequest) {
       user: {
         buyeruid: storage.getCookie(COOKIE_KEY_MGUID) || undefined,
         id: pubcid,
+        ...(Object.keys(userExt).length ? { ext: userExt } : {}),
       },
       eids,
+      ...(Object.keys(regs).length ? { regs } : {}),
       site: {
         name: domain,
         domain: domain,
         page: page || location,
         ref: referer,
         mobile: isMobile,
-        cat: [], // todo
+        cat: Array.isArray(cat) ? cat : [],
         publisher: {
           id: globals['publisher']
         }
