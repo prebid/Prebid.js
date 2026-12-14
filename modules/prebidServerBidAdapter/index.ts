@@ -351,7 +351,8 @@ function queueSync(bidderCodes, gdprConsent, uspConsent, gppConsent, s2sConfig: 
     jsonPayload,
     {
       contentType: 'text/plain',
-      withCredentials: true
+      withCredentials: true,
+      referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sConfig))
     });
 }
 
@@ -652,6 +653,8 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
           contentType: 'text/plain',
           withCredentials: true,
           browsingTopics: isActivityAllowed(ACTIVITY_TRANSMIT_UFPD, s2sActivityParams(s2sBidRequest.s2sConfig)),
+          // the caller context names the PBS adapter but not the s2sConfig, so config-scoped denials are checked here
+          referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sBidRequest.s2sConfig)),
           customHeaders: requestData.customHeaders
         }
       );

@@ -4057,6 +4057,17 @@ describe('S2S Adapter', function () {
             params => params.component === component ? { allow: false } : undefined);
         }
 
+        [true, false].forEach(denied => {
+          it(`${denied ? 'sends no Referer' : 'leaves the page policy'} on the cookie_sync request when transmitPageDetail is ${denied ? 'denied' : 'allowed'} to the s2sConfig`, () => {
+            cfg.name = 'cs';
+            unregisterRule = activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+              params => denied && params[ACTIVITY_PARAM_S2S_NAME] === 'cs' ? { allow: false } : undefined);
+            adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+            expect(server.requests[0].url).to.equal(cfg.syncEndpoint.p1Consent);
+            expect(server.requests[0].fetch.request.referrerPolicy).to.equal(denied ? 'no-referrer' : '');
+          });
+        });
+
         Object.entries({
           iframe: [() => userSyncModule.insertUserSyncIframe, 4],
           image: [() => utils.triggerPixel, 3],
@@ -4072,6 +4083,13 @@ describe('S2S Adapter', function () {
 
           it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the synced bidder`, () => {
             denyPageDetailTo('bidder.pubmatic');
+            expect(runSync()).to.equal('no-referrer');
+          });
+
+          it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the s2sConfig`, () => {
+            cfg.name = 'denied';
+            unregisterRule = activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+              params => params[ACTIVITY_PARAM_S2S_NAME] === 'denied' ? { allow: false } : undefined);
             expect(runSync()).to.equal('no-referrer');
           });
 
@@ -4293,6 +4311,14 @@ describe('S2S Adapter', function () {
         expect(bodyA.site.content).to.eql(site.content);
         expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
         expect(bodyB.site).to.eql({ domain: 'global.example', page: 'https://global.example/', publisher: { id: 'b' }, content: { language: 'en' } });
+      });
+
+      it('sends no Referer on the auction requests of the servers transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'b' ? { allow: false } : undefined));
+        runAuction();
+        expect(requestTo(ENDPOINT_A)[0].fetch.request.referrerPolicy).to.equal('');
+        expect(requestTo(ENDPOINT_B)[0].fetch.request.referrerPolicy).to.equal('no-referrer');
       });
 
       it('applies a PBS-only transmitPageDetail denial to bidder-specific FPD too', () => {
