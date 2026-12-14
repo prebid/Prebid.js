@@ -176,6 +176,26 @@ describe('novatiqIdSystem', function () {
     });
   });
 
+  describe('getSyncUrl encoding', function() {
+    it('should URL-encode a shared ID with reserved characters as one parameter', function() {
+      const sharedId = 'a&b=c#d e+f';
+      const { url, novatiqId } = novatiqIdSubmodule.getSyncUrl(sharedId, '123', urlParams);
+      const params = new URL(url).searchParams;
+      expect(params.getAll('sharedId')).to.deep.equal([sharedId]);
+      expect(params.has('b')).to.be.false;
+      expect(params.get('snowflake')).to.equal(novatiqId);
+      expect(params.get('sspid')).to.equal('123');
+    });
+
+    it('should URL-encode the sspid', function() {
+      const { url } = novatiqIdSubmodule.getSyncUrl('shared', 'a&b', urlParams);
+      const params = new URL(url).searchParams;
+      expect(params.get('sspid')).to.equal('a&b');
+      expect(params.has('b')).to.be.false;
+      expect(params.get('sharedId')).to.equal('shared');
+    });
+  });
+
   describe('decode', function() {
     it('should return the same novatiqId as passed in if not async', function() {
       const novatiqId = '81b001ec-8914-488c-a96e-8c220d4ee08895ef';

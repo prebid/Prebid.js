@@ -159,7 +159,7 @@ export const novatiqIdSubmodule = {
     let url = 'https://spadsync.com/sync?' + urlParams.novatiqId + '=' + novatiqId;
 
     if (urlParams.useSspId) {
-      url = url + '&sspid=' + sspid;
+      url = url + '&sspid=' + encodeURIComponent(sspid);
     }
 
     if (urlParams.useSspHost) {
@@ -171,7 +171,7 @@ export const novatiqIdSubmodule = {
 
     // append on the shared ID if we have one
     if (sharedId !== null && sharedId !== undefined) {
-      url = url + '&sharedId=' + sharedId;
+      url = url + '&sharedId=' + encodeURIComponent(sharedId);
     }
 
     return {
