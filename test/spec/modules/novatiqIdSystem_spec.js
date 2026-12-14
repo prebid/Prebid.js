@@ -272,6 +272,22 @@ describe('novatiqIdSystem', function () {
       expect(novatiqIdSubmodule.getSharedId({ useSharedId: true })).to.equal('from-cookie');
     });
 
+    it('decodes a shared ID that the User ID module URL-encoded into local storage', function() {
+      window.localStorage.setItem('_pubcid', encodeURIComponent('a&b c'));
+      expect(novatiqIdSubmodule.getSharedId({ useSharedId: true })).to.equal('a&b c');
+    });
+
+    it('keeps a local storage value that is not valid URI encoding', function() {
+      window.localStorage.setItem('_pubcid', '100%');
+      expect(novatiqIdSubmodule.getSharedId({ useSharedId: true })).to.equal('100%');
+    });
+
+    it('sends a shared ID read from local storage encoded once', function() {
+      window.localStorage.setItem('_pubcid', encodeURIComponent('a&b'));
+      const { url } = novatiqIdSubmodule.getSyncUrl(novatiqIdSubmodule.getSharedId({ useSharedId: true }), '123', urlParams);
+      expect(new URL(url).searchParams.get('sharedId')).to.equal('a&b');
+    });
+
     it('reads the shared ID under a configured name', function() {
       window.localStorage.setItem('customShared', 'custom-id');
       expect(novatiqIdSubmodule.getSharedId({ useSharedId: true, sharedIdName: 'customShared' })).to.equal('custom-id');

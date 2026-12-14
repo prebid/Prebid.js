@@ -22,6 +22,18 @@ import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 const MODULE_NAME = 'novatiq';
 
 /** @type {Submodule} */
+// the User ID module URL-encodes values it writes to local storage; cookies are decoded on read
+function decodeStoredValue(value) {
+  if (typeof value !== 'string') {
+    return value;
+  }
+  try {
+    return decodeURIComponent(value);
+  } catch (e) {
+    return value;
+  }
+}
+
 export const novatiqIdSubmodule = {
 
   /**
@@ -234,7 +246,7 @@ export const novatiqIdSubmodule = {
 
       // first check local storage
       if (storage.hasLocalStorage()) {
-        sharedId = storage.getDataFromLocalStorage(cookieOrStorageID);
+        sharedId = decodeStoredValue(storage.getDataFromLocalStorage(cookieOrStorageID));
         logInfo('NOVATIQ sharedID retrieved from local storage:' + sharedId);
       }
 
