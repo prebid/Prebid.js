@@ -27,7 +27,7 @@ import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
-import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
+import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { enableStorage, getCoreStorageManager } from '../../../src/storageManager.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
@@ -1349,11 +1349,18 @@ describe('Unit: Prebid Module', function () {
     });
 
     it('should not render videos', function () {
+      sandbox.stub(events, 'emit');
       pushBidResponseToAuction({
-        mediatype: 'video'
+        mediaType: VIDEO,
+        ad: "<script type='text/javascript' src='http://server.example.com/ad/ad.js'></script>"
       });
       return renderAd(doc, bidId).then(() => {
         sinon.assert.notCalled(doc.createElement);
+        sinon.assert.calledWith(events.emit, EVENTS.AD_RENDER_FAILED, sinon.match({
+          adId: bidId,
+          reason: AD_RENDER_FAILED_REASON.PREVENT_WRITING_ON_MAIN_DOCUMENT,
+          message: 'Cannot render video ad without a renderer'
+        }));
       });
     });
 
