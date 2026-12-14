@@ -700,13 +700,13 @@ export const intentIqIdSubmodule = {
 
     if (firstPartyData.isOptedOut) {
       partnerData.data = runtimeEids = { eids: [] };
-      firePartnerCallback();
+      if (!isBlacklisted) firePartnerCallback();
     }
 
     (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
     if (runtimeEids?.eids?.length) {
       setEidsReadTimeOnce();
-      firePartnerCallback();
+      if (!isBlacklisted) firePartnerCallback();
     }
 
     function buildAndSendPixel(ch: string): void {

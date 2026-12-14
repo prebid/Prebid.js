@@ -619,6 +619,18 @@ describe('IntentIQ tests', function () {
       });
       clock.tick(200);
       expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+
+    it('fires the callback once with an empty result for a blacklisted browser with cached IDs', function () {
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValueWithData));
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
     });
   });
 
