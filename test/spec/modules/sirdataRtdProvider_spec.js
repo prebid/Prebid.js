@@ -16,6 +16,8 @@ import {
 import { expect } from 'chai';
 import { deepSetValue } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
+import * as ajax from 'src/ajax.js';
+import { config } from 'src/config.js';
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -95,6 +97,54 @@ describe('sirdataRtdProvider', function () {
       const resEmpty = postContentForSemanticAnalysis('1223456', '');
       expect(res).to.be.true;
       expect(resEmpty).to.be.false;
+    });
+
+    describe('when transmitPageDetail is allowed', function () {
+      let sendBeaconStub, marker;
+
+      beforeEach(function () {
+        sendBeaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+        marker = document.createElement('div');
+        marker.id = 'sirdata-page-content-marker';
+        marker.textContent = 'Sirdata page content marker '.repeat(30);
+        document.body.appendChild(marker);
+      });
+
+      afterEach(function () {
+        sendBeaconStub.restore();
+        marker.remove();
+      });
+
+      it('posts the page document content without altering the page', function () {
+        expect(postContentForSemanticAnalysis('1223456', 'https://www.sirdata.com/')).to.be.true;
+        sinon.assert.calledOnce(sendBeaconStub);
+        const [url, payload] = sendBeaconStub.firstCall.args;
+        expect(url).to.contain('post_content_token=1223456');
+        expect(payload).to.contain('sirdata-page-content-marker');
+        expect(document.getElementById('sirdata-page-content-marker')).to.equal(marker);
+        expect(marker.textContent).to.contain('Sirdata page content marker');
+      });
+    });
+
+    describe('when transmitPageDetail is denied', function () {
+      let sendBeaconStub;
+
+      beforeEach(function () {
+        sendBeaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+        config.setConfig({ pageDetail: { reduce: true } });
+      });
+
+      afterEach(function () {
+        sendBeaconStub.restore();
+        config.resetConfig();
+      });
+
+      it('does not post the page content', function () {
+        const requests = server.requests.length;
+        expect(postContentForSemanticAnalysis('1223456', 'https://www.sirdata.com/')).to.be.false;
+        expect(sendBeaconStub.called).to.be.false;
+        expect(server.requests.length).to.equal(requests);
+      });
     });
   });
 
@@ -351,6 +401,54 @@ describe('sirdataRtdProvider', function () {
 
     it('falls back to the page URL when actualUrl is not set', function () {
       expect(requestUrl(undefined)).to.include('&url=');
+    });
+  });
+
+  describe('Sirdata response handling', function () {
+    function requestSegments() {
+      sirdataSubmodule.init({ params: { partnerId: 1, key: 1 } });
+      let done = 0;
+      const before = server.requests.length;
+      getSegmentsAndCategories({ adUnits: [], ortb2Fragments: { global: {} } }, () => { done++; }, {}, {});
+      return { request: server.requests[before], doneCalls: () => done };
+    }
+
+    it('finishes without segments when the response has no content (204)', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(204, responseHeader, null);
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the response has no segments', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(200, responseHeader, JSON.stringify({ categories: [] }));
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the response is not valid JSON', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(200, responseHeader, '{not json');
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the request fails', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(500, responseHeader, '');
+      expect(doneCalls()).to.equal(1);
+    });
+  });
+
+  describe('authorizedEids', function () {
+    it('maps user ID module names to their EID sources and drops duplicates', function () {
+      const moduleConfig = { params: { partnerId: 1, key: 1, authorizedEids: ['ID5', 'id5-sync.com', 'SharedId', 'PPID', 'liveramp.com'] } };
+      expect(sirdataSubmodule.init(moduleConfig)).to.equal(true);
+      expect(moduleConfig.params.authorizedEids).to.deep.equal(['id5-sync.com', 'pubcid.org', 'pubProvidedId', 'liveramp.com']);
+    });
+
+    it('ignores authorizedEids that are not an array', function () {
+      const moduleConfig = { params: { partnerId: 1, key: 1, authorizedEids: 'id5' } };
+      sirdataSubmodule.init(moduleConfig);
+      expect(moduleConfig.params).to.not.have.property('authorizedEids');
     });
   });
 

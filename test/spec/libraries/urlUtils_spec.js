@@ -1,4 +1,4 @@
-import { getFrameLocationPart, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, toOrigin, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
 import assert from 'assert';
 
 describe('tryAppendQueryString', function () {
@@ -40,5 +40,23 @@ describe('getFrameLocationPart', function () {
     assert.equal(getFrameLocationPart({ frameLocation: null }, 'hostname'), undefined);
     assert.equal(getFrameLocationPart({}, 'host'), undefined);
     assert.equal(getFrameLocationPart(undefined, 'host'), undefined);
+  });
+});
+
+describe('toOrigin', function () {
+  it('should reduce URLs to origins', function () {
+    assert.equal(toOrigin('https://www.example.com:8443/path?q=1#frag'), 'https://www.example.com:8443');
+    assert.equal(toOrigin('https://www.example.com:443/path'), 'https://www.example.com');
+    assert.equal(toOrigin('http://example.com'), 'http://example.com');
+  });
+
+  it('should return null for opaque, invalid or missing URLs', function () {
+    assert.strictEqual(toOrigin('about:blank'), null);
+    assert.strictEqual(toOrigin('data:text/html,secret'), null);
+    assert.strictEqual(toOrigin('not a url'), null);
+    assert.strictEqual(toOrigin(''), null);
+    assert.strictEqual(toOrigin(null), null);
+    assert.strictEqual(toOrigin(undefined), null);
+    assert.strictEqual(toOrigin(123), null);
   });
 });

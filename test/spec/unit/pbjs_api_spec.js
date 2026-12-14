@@ -29,6 +29,7 @@ import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
 import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { enableStorage, getCoreStorageManager } from '../../../src/storageManager.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 import { nativeAdapters } from '../../../src/native.js';
 import { targetingConfigApi } from '../../mocks/gpt.js';
@@ -244,6 +245,34 @@ describe('Unit: Prebid Module', function () {
     it('should insert a locator frame on the page', () => {
       pbjs.processQueue();
       expect(window.frames[PB_LOCATOR]).to.exist;
+    });
+
+    describe('storage', () => {
+      let storage;
+      beforeEach(() => {
+        storage = getCoreStorageManager('test');
+        pbjs.que = [];
+        resetQueSetup();
+        enableStorage(false);
+      });
+      afterEach(() => {
+        enableStorage();
+      });
+      after(() => {
+        pbjs.processQueue();
+      });
+
+      it('is not available before processQueue', () => {
+        expect(storage.localStorageIsEnabled()).to.be.false;
+      });
+
+      it('is available to the commands already in the queue', async () => {
+        const enabled = new Promise(resolve => {
+          pbjs.que.push(() => resolve(storage.localStorageIsEnabled()));
+        });
+        pbjs.processQueue();
+        expect(await enabled).to.be.true;
+      });
     });
 
     ['cmd', 'que'].forEach(prop => {
@@ -2134,6 +2163,63 @@ describe('Unit: Prebid Module', function () {
                 }
               }
             }));
+          });
+
+          it('mapping bidder-specific coppa and ad server currency into ortb2Fragments.bidder', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { coppa: true, currency: { adServerCurrency: 'JPY' } }
+            });
+            configObj.setBidderConfig({
+              bidders: ['bidderB'],
+              config: { coppa: false, ortb2: { k2: 'v2' } }
+            });
+            await runAuction({});
+            const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(bidder.bidderA).to.eql({ regs: { coppa: 1 }, ext: { prebid: { adServerCurrency: 'JPY' } } });
+            expect(bidder.bidderB).to.eql({ k2: 'v2' });
+          });
+
+          it('not letting a bidder-level coppa: false clear a global regs.coppa', async () => {
+            configObj.setConfig({ ortb2: { regs: { coppa: 1 } } });
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { coppa: false }
+            });
+            await runAuction({});
+            const { global, bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(global.regs.coppa).to.equal(1);
+            expect(bidder).to.not.have.property('bidderA');
+          });
+
+          it('mapping the global ad server currency into ortb2Fragments.global', async () => {
+            configObj.setConfig({ currency: { adServerCurrency: 'JPY' } });
+            await runAuction({});
+            expect(startAuctionStub.firstCall.args[0].ortb2Fragments.global.ext.prebid.adServerCurrency).to.equal('JPY');
+          });
+
+          it('keeping a bidder\'s own ortb2 over its mapped coppa and ad server currency', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: {
+                coppa: true,
+                currency: { adServerCurrency: 'JPY' },
+                ortb2: { regs: { coppa: 0 }, ext: { prebid: { adServerCurrency: 'GBP' } } }
+              }
+            });
+            await runAuction({});
+            const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(bidder.bidderA.regs.coppa).to.equal(0);
+            expect(bidder.bidderA.ext.prebid.adServerCurrency).to.equal('GBP');
+          });
+
+          it('adding no ortb2Fragments.bidder entry for bidder config without ortb2, coppa or currency', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { someSetting: true }
+            });
+            await runAuction({});
+            expect(startAuctionStub.firstCall.args[0].ortb2Fragments.bidder).to.not.have.property('bidderA');
           });
         });
       });
