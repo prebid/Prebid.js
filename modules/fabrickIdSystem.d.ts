@@ -2,7 +2,7 @@
 import type {} from './userId/spec.js';
 
 /**
- * A value URL-encoded and appended to the Fabrick ID request query string. Arrays add one query parameter per entry.
+ * A value appended to the Fabrick ID request query string. Arrays add one query parameter per entry.
  */
 export type FabrickIdParamValue = string | number | (string | number)[];
 
@@ -48,11 +48,11 @@ export interface FabrickIdParams {
    */
   '1pc'?: FabrickIdParamValue;
   /**
-   * Page URL.
+   * URL-encoded page URL.
    */
   u?: FabrickIdParamValue;
   /**
-   * Referrer URL.
+   * URL-encoded referrer URL.
    */
   f?: FabrickIdParamValue;
   /**
@@ -65,19 +65,19 @@ export interface FabrickIdParams {
    */
   lmt?: boolean | 0 | 1 | '0' | '1';
   /**
-   * IAB Tech Lab Content Taxonomy v3.0 tier 1 category.
+   * IAB Tech Lab Content Taxonomy v3.0 tier 1 category (URL-encoded).
    */
   iab1?: FabrickIdParamValue;
   /**
-   * IAB Tech Lab Content Taxonomy v3.0 tier 2 category.
+   * IAB Tech Lab Content Taxonomy v3.0 tier 2 category (URL-encoded).
    */
   iab2?: FabrickIdParamValue;
   /**
-   * IAB Tech Lab Content Taxonomy v3.0 tier 3 category.
+   * IAB Tech Lab Content Taxonomy v3.0 tier 3 category (URL-encoded).
    */
   iab3?: FabrickIdParamValue;
   /**
-   * IAB Tech Lab Content Taxonomy v3.0 tier 4 category.
+   * IAB Tech Lab Content Taxonomy v3.0 tier 4 category (URL-encoded).
    */
   iab4?: FabrickIdParamValue;
   /**

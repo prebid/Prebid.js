@@ -90,30 +90,6 @@ describe('Fabrick ID System', function() {
     });
   });
 
-  it('should URL-encode a config value with reserved characters as one parameter', function() {
-    const value = 'a&b=c#d e+f';
-    fabrickIdSubmodule.getId({
-      name: 'fabrickId',
-      params: Object.assign({}, defaultConfigParams, { '1pd': value })
-    }).callback(sinon.spy());
-    const params = new URL(server.requests[0].url).searchParams;
-    expect(params.getAll('1pd')).to.deep.equal([value]);
-    expect(params.has('b')).to.be.false;
-    expect(params.get('apiKey')).to.equal('123');
-    expect(params.get('e')).to.equal('abc');
-  });
-
-  it('should URL-encode each element of an array config value', function() {
-    fabrickIdSubmodule.getId({
-      name: 'fabrickId',
-      params: Object.assign({}, defaultConfigParams, { p: ['x&y', 'z#1', 7] })
-    }).callback(sinon.spy());
-    const params = new URL(server.requests[0].url).searchParams;
-    expect(params.getAll('p')).to.deep.equal(['x&y', 'z#1', '7']);
-    expect(params.has('y')).to.be.false;
-    expect(params.getAll('r').length).to.be.above(0);
-  });
-
   it('should complete successfully', function() {
     const configParams = Object.assign({}, defaultConfigParams, {
       refererInfo: {
