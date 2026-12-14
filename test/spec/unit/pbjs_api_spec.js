@@ -29,6 +29,7 @@ import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
 import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { enableStorage, getCoreStorageManager } from '../../../src/storageManager.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 import { nativeAdapters } from '../../../src/native.js';
 import { targetingConfigApi } from '../../mocks/gpt.js';
@@ -244,6 +245,34 @@ describe('Unit: Prebid Module', function () {
     it('should insert a locator frame on the page', () => {
       pbjs.processQueue();
       expect(window.frames[PB_LOCATOR]).to.exist;
+    });
+
+    describe('storage', () => {
+      let storage;
+      beforeEach(() => {
+        storage = getCoreStorageManager('test');
+        pbjs.que = [];
+        resetQueSetup();
+        enableStorage(false);
+      });
+      afterEach(() => {
+        enableStorage();
+      });
+      after(() => {
+        pbjs.processQueue();
+      });
+
+      it('is not available before processQueue', () => {
+        expect(storage.localStorageIsEnabled()).to.be.false;
+      });
+
+      it('is available to the commands already in the queue', async () => {
+        const enabled = new Promise(resolve => {
+          pbjs.que.push(() => resolve(storage.localStorageIsEnabled()));
+        });
+        pbjs.processQueue();
+        expect(await enabled).to.be.true;
+      });
     });
 
     ['cmd', 'que'].forEach(prop => {
