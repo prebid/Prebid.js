@@ -16,6 +16,7 @@ import {
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { submodule } from '../src/hook.js';
@@ -211,11 +212,14 @@ export function onDataDeletionRequest(moduleConfig) {
  */
 export function postContentForSemanticAnalysis(postContentToken, actualUrl) {
   if (!postContentToken || !actualUrl) return false;
+  // the page content is page detail: there is no document to read when transmitPageDetail is denied for this module
+  const pageDoc = getPageDocument(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME));
+  if (!pageDoc) return false;
 
   try {
     let content = document.implementation.createHTMLDocument('');
     // Clone the current document content to avoid altering the original page content
-    content.documentElement.innerHTML = document.documentElement.innerHTML;
+    content.documentElement.innerHTML = pageDoc.documentElement.innerHTML;
     // Sanitize the cloned content to remove unnecessary elements and PII
     content = sanitizeContent(content);
     // Serialize the sanitized content to a string
