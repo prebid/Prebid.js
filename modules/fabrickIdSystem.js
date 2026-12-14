@@ -73,14 +73,15 @@ export const fabrickIdSubmodule = {
             // the docs list lmt as a Boolean; send it as the 0/1 the endpoint expects instead of dropping it
             v = v ? 1 : 0;
           }
+          const key = encodeURIComponent(k);
           if (Array.isArray(v)) {
             for (const j in v) {
               if (typeof v[j] === 'string' || typeof v[j] === 'number') {
-                url += `${k}=${v[j]}&`;
+                url += `${key}=${encodeURIComponent(String(v[j]))}&`;
               }
             }
           } else if (typeof v === 'string' || typeof v === 'number') {
-            url += `${k}=${v}&`;
+            url += `${key}=${encodeURIComponent(String(v))}&`;
           }
         }
         // pull off the trailing &
