@@ -495,13 +495,12 @@ describe('yieldlabBidAdapter (ORTB)', () => {
         let started;
         let logWarnStub;
 
+        function maVariableNames() {
+          return Object.keys(window).filter(key => key.startsWith('ma_'));
+        }
+
         function startPlayer() {
-          const vars = {};
-          Object.keys(window).filter(key => key.startsWith('ma_')).forEach(key => {
-            vars[key] = window[key];
-            delete window[key];
-          });
-          started.push(vars);
+          started.push(Object.fromEntries(maVariableNames().map(key => [key, window[key]])));
         }
 
         beforeEach(() => {
@@ -513,6 +512,7 @@ describe('yieldlabBidAdapter (ORTB)', () => {
         afterEach(() => {
           document.removeEventListener('ma-start-event', startPlayer);
           logWarnStub.restore();
+          maVariableNames().forEach(key => delete window[key]);
         });
 
         function outstreamBidResponses(bids) {

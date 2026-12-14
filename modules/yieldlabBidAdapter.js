@@ -226,6 +226,8 @@ function setVideoSize(resp, ctx) {
   }
 }
 
+let lastPlayerConfigKeys = [];
+
 /**
  * Renderer entry point for outstream.
  * @param {Bid} bid
@@ -233,6 +235,9 @@ function setVideoSize(resp, ctx) {
  */
 function outstreamRender(bid, playerConfig) {
   bid.renderer.push(() => {
+    // a previous bid's playerConfig must not carry over to this one
+    lastPlayerConfigKeys.forEach(key => delete window[`ma_${key}`]);
+    lastPlayerConfigKeys = Object.keys(playerConfig);
     // first, so the adapter's own values below win
     Object.entries(playerConfig).forEach(([key, value]) => {
       window[`ma_${key}`] = value;
