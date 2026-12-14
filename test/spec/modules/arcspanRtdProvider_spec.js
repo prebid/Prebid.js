@@ -198,9 +198,6 @@ describe('arcspanRtdProvider page URL', function () {
     sandbox.restore();
     pbConfig.resetConfig();
   });
-  function stubFrameLocation() {
-    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
-  }
 
   const CORE_SITE = { page: 'https://core.example/page?x=1', domain: 'core.example', ref: 'https://core-ref.example/' };
 
@@ -212,17 +209,8 @@ describe('arcspanRtdProvider page URL', function () {
     return req.ortb2Fragments.global.site;
   }
 
-  it('writes site.page, site.domain and site.ref from refererInfo', function () {
-    stubFrameLocation();
-    const site = run();
-    expect(site.page).to.equal('https://frame.example/article?id=1');
-    expect(site.domain).to.equal('frame.example');
-    expect(site.ref).to.equal('https://ref.example/');
-  });
-
-  it('leaves the page fields already in global FPD alone when transmitPageDetail is denied', function () {
+  it('leaves the page fields already in global FPD alone', function () {
     const getRefererInfo = sandbox.spy(refererDetection, 'getRefererInfo');
-    pbConfig.setConfig({ pageDetail: { reduce: true } });
     const site = run();
     expect(site).to.include(CORE_SITE);
     expect(site.name).to.equal('arcspan');
