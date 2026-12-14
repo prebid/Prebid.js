@@ -78,8 +78,8 @@ or with only image syncs allowed, the adapter registers the image syncs listed i
 ## Disclosures
 
 - This bidder can record win, render, timeout and error events with a pixel call (keepalive request) to the
-  Bidlayer domain. The events are off by default; a publisher switches them on with
-  `pbjs.bidderSettings.ringier = { sendEvents: true }`. Auctions work the same without them. The requests carry the
+  Bidlayer domain. The events are off by default; a publisher switches them on with `sendEvents: true` in
+  `pbjs.bidderSettings.ringier` (see Configuration). Auctions work the same without them. The requests carry the
   cookies of the Bidlayer domain.
   - `onBidWon`, `onAdRenderSucceeded`: the event token of the bid (`/event?t=<token>&type=win|render`).
   - `onTimeout`, `onBidderError`: `publisherId`, the `placementId`s of the ad units, and the auction timeout

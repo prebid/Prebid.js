@@ -160,8 +160,13 @@ describe('ringierBidAdapter', function () {
       expect(buildSingleRequest().data.ext.ringier.clientBidders).to.deep.equal([]);
     });
 
-    it('ignores clientBidders that is not a list or is set under standard', function () {
-      getGlobal().bidderSettings = { ringier: { clientBidders: 'bidderA' }, standard: { clientBidders: ['bidderB'] } };
+    it('ignores clientBidders that is not a list', function () {
+      getGlobal().bidderSettings = { ringier: { clientBidders: 'bidderA' } };
+      expect(buildSingleRequest().data.ext.ringier).to.deep.equal({ publisherId: 'pub-1', pvId: 'prebid-pv-1' });
+    });
+
+    it('does not take clientBidders from bidderSettings.standard', function () {
+      getGlobal().bidderSettings = { standard: { clientBidders: ['bidderB'] } };
       expect(buildSingleRequest().data.ext.ringier).to.deep.equal({ publisherId: 'pub-1', pvId: 'prebid-pv-1' });
     });
 
