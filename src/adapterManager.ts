@@ -861,6 +861,7 @@ const adapterManager = {
     });
 
     // requests not built by makeBidRequests have no recorded config; match those by position and bidder
+    // TODO: only hand-built test requests take this path; remove it once those tests build their requests through makeBidRequests
     const unattributed = uniqueServerBidRequests.filter(request => !s2sConfigForRequest.has(request));
     let counter = 0;
     const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
@@ -893,6 +894,11 @@ const adapterManager = {
         };
       });
 
+      // every request is announced before its `done`, including those that cannot be sent
+      uniqueServerRequests.forEach(bidRequest => {
+        events.emit(EVENTS.BID_REQUESTED, { ...bidRequest, tid: bidRequest.auctionId });
+      });
+
       const s2sBidRequest = { 'ad_units': adUnitsS2SCopy, s2sConfig, ortb2Fragments, requestBidsTimeout };
       if (!s2sAdapter) {
         logError('missing ' + s2sConfig.adapter);
@@ -902,12 +908,6 @@ const adapterManager = {
       } else {
         const bidders = getBidderCodes(s2sBidRequest.ad_units).filter((bidder) => adaptersServerSide.includes(bidder));
         logMessage(`CALLING S2S HEADER BIDDERS ==== ${bidders.length > 0 ? bidders.join(', ') : 'No bidder specified, using "ortb2Imp" definition(s) only'}`);
-
-        // fire BID_REQUESTED event for each s2s bidRequest
-        uniqueServerRequests.forEach(bidRequest => {
-          // add the new sourceTid
-          events.emit(EVENTS.BID_REQUESTED, { ...bidRequest, tid: bidRequest.auctionId });
-        });
 
         // make bid requests
         try {

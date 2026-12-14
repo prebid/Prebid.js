@@ -844,10 +844,36 @@ describe('adapterManager tests', function () {
       const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-missing', 1000);
       delete adapterManager.bidderRegistry['prebidServer'];
       sandbox.stub(utils, 'logError');
-      const doneBidders = [];
-      adapterManager.callBids(adUnits, bidRequests, () => {}, function () { doneBidders.push(this.bidderCode); }, undefined, 1000, () => {});
-      expect(doneBidders).to.eql(['appnexus']);
+      const sequence = [];
+      const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+      events.on(EVENTS.BID_REQUESTED, onRequested);
+      try {
+        adapterManager.callBids(adUnits, bidRequests, () => {}, function () { sequence.push(`done ${this.bidderCode}`); }, undefined, 1000, () => {});
+      } finally {
+        events.off(EVENTS.BID_REQUESTED, onRequested);
+      }
+      expect(sequence).to.eql(['requested appnexus', 'done appnexus']);
       sinon.assert.calledWith(utils.logError, 'missing prebidServer');
+    });
+
+    it('should emit BID_REQUESTED before calling done for s2s requests without ad units', function () {
+      const adUnits = [{
+        code: 'adUnit-code',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [{ bidder: 'appnexus', params: { placementId: 'id' } }]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-no-ad-units', 1000);
+      bidRequests.forEach(bidRequest => { bidRequest.adUnitsS2SCopy = []; });
+      const sequence = [];
+      const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+      events.on(EVENTS.BID_REQUESTED, onRequested);
+      try {
+        adapterManager.callBids(adUnits, bidRequests, () => {}, function () { sequence.push(`done ${this.bidderCode}`); }, undefined, 1000, () => {});
+      } finally {
+        events.off(EVENTS.BID_REQUESTED, onRequested);
+      }
+      expect(sequence).to.eql(['requested appnexus', 'done appnexus']);
+      sinon.assert.notCalled(prebidServerAdapterMock.callBids);
     });
   }); // end s2s tests
 
