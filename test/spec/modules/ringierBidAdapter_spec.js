@@ -1,15 +1,15 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { spec, ENDPOINT, getEndpoint } from 'modules/ringierBidAdapter.js';
+import { spec, ENDPOINT } from 'modules/ringierBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { config } from 'src/config.js';
+import { getGlobal } from 'src/prebidGlobal.js';
 import * as utils from 'src/utils.js';
 import { BANNER, NATIVE, VIDEO } from 'src/mediaTypes.js';
 import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG } from 'src/eventTrackers.js';
 import 'modules/priceFloors.js';
 
 const BIDDER_CODE = 'ringier';
-const OVERRIDE_ENDPOINT = 'https://other.ringier-advertising.ch/openrtb2/auction';
 
 function makeBidRequest(overrides = {}) {
   return {
@@ -93,6 +93,7 @@ describe('ringierBidAdapter', function () {
   afterEach(function () {
     sandbox.restore();
     config.resetConfig();
+    getGlobal().bidderSettings = {};
   });
 
   describe('spec', function () {
@@ -147,41 +148,46 @@ describe('ringierBidAdapter', function () {
       expect(request.data.ext.ringier).to.deep.equal({ publisherId: 'pub-1', pvId: 'prebid-pv-1' });
     });
 
-    it('adds configVersion, clientBidders and pvId from setConfig', function () {
-      config.setConfig({
-        ringier: { configVersion: 'v42', clientBidders: ['bidderA', 'bidderB', 7, ''], pvId: 'pv-1' },
-      });
-      const request = buildSingleRequest();
-      expect(request.data.ext.ringier).to.deep.equal({
-        publisherId: 'pub-1',
-        configVersion: 'v42',
-        clientBidders: ['bidderA', 'bidderB'],
-        pvId: 'pv-1',
+    it('adds clientBidders from bidderSettings', function () {
+      getGlobal().bidderSettings = { ringier: { clientBidders: ['bidderA', 'bidderB', 7, ''] } };
+      expect(buildSingleRequest().data.ext.ringier).to.deep.equal({
+        publisherId: 'pub-1', pvId: 'prebid-pv-1', clientBidders: ['bidderA', 'bidderB'],
       });
     });
 
     it('sends an empty clientBidders list, which tells the Bidlayer that no bidder runs client-side', function () {
-      config.setConfig({ ringier: { clientBidders: [] } });
-      const request = buildSingleRequest();
-      expect(request.data.ext.ringier.clientBidders).to.deep.equal([]);
+      getGlobal().bidderSettings = { ringier: { clientBidders: [] } };
+      expect(buildSingleRequest().data.ext.ringier.clientBidders).to.deep.equal([]);
     });
 
-    it('sends a numeric configVersion as a string, the only form the Bidlayer reads', function () {
-      config.setConfig({ ringier: { configVersion: 17 } });
-      const request = buildSingleRequest();
-      expect(request.data.ext.ringier.configVersion).to.equal('17');
+    it('ignores clientBidders that is not a list or is set under standard', function () {
+      getGlobal().bidderSettings = { ringier: { clientBidders: 'bidderA' }, standard: { clientBidders: ['bidderB'] } };
+      expect(buildSingleRequest().data.ext.ringier).to.deep.equal({ publisherId: 'pub-1', pvId: 'prebid-pv-1' });
     });
 
-    it('ignores invalid config values', function () {
-      config.setConfig({ ringier: { configVersion: { v: 1 }, clientBidders: 'bidderA', pvId: 5 } });
+    it('sends no pvId when Prebid.js assigns none', function () {
       const request = buildSingleRequest([makeBidRequest()], { pageViewId: undefined });
       expect(request.data.ext.ringier).to.deep.equal({ publisherId: 'pub-1' });
     });
 
-    it('reads bidder-specific config', function () {
-      config.setBidderConfig({ bidders: [BIDDER_CODE], config: { ringier: { configVersion: 'bidder-v1' } } });
-      const request = config.runWithBidder(BIDDER_CODE, () => buildSingleRequest());
-      expect(request.data.ext.ringier.configVersion).to.equal('bidder-v1');
+    it('does not read the former setConfig key', function () {
+      config.setConfig({
+        ringier: { endpoint: 'https://other.ringier-advertising.ch/openrtb2/auction', configVersion: 'v42', clientBidders: ['bidderA'], pvId: 'pv-1' },
+      });
+      const request = buildSingleRequest();
+      expect(request.url).to.equal(ENDPOINT);
+      expect(request.data.ext.ringier).to.deep.equal({ publisherId: 'pub-1', pvId: 'prebid-pv-1' });
+    });
+
+    it('does not pass ortb2.ext.ringier of the publisher on and keeps the rest of ortb2.ext', function () {
+      const publisherExt = { ringier: { configVersion: 'v42', publisherId: 'other', pvId: 'x', clientBidders: ['z'] }, bl_debug: 'key' };
+      const bids = [makeBidRequest()];
+      const bidderRequest = makeBidderRequest(bids);
+      bidderRequest.ortb2 = { ...bidderRequest.ortb2, ext: JSON.parse(JSON.stringify(publisherExt)) };
+      const [request] = spec.buildRequests(bids, bidderRequest);
+      expect(request.data.ext.ringier).to.deep.equal({ publisherId: 'pub-1', pvId: 'prebid-pv-1' });
+      expect(request.data.ext.bl_debug).to.equal('key');
+      expect(bidderRequest.ortb2.ext).to.deep.equal(publisherExt);
     });
 
     it('splits ad units of different publishers into separate requests', function () {
@@ -277,32 +283,11 @@ describe('ringierBidAdapter', function () {
         expect(JSON.parse(imp.native.request).assets).to.deep.equal([{ id: 1, required: 1, title: { len: 80 } }]);
       });
     }
-
-    describe('endpoint override', function () {
-      it('uses an https endpoint on the Bidlayer domain', function () {
-        config.setConfig({ ringier: { endpoint: OVERRIDE_ENDPOINT, sendEvents: true } });
-        expect(buildSingleRequest().url).to.equal(OVERRIDE_ENDPOINT);
-      });
-
-      [
-        ['another domain', 'https://evil.example/openrtb2/auction'],
-        ['a look-alike domain', 'https://bid.notringier-advertising.ch/openrtb2/auction'],
-        ['plain http', 'http://bid.at.ringier-advertising.ch/openrtb2/auction'],
-        ['an invalid URL', 'not a url'],
-      ].forEach(([description, endpoint]) => {
-        it(`ignores ${description}`, function () {
-          const logWarn = sandbox.stub(utils, 'logWarn');
-          config.setConfig({ ringier: { endpoint } });
-          expect(getEndpoint()).to.equal(ENDPOINT);
-          expect(logWarn.calledOnce).to.equal(true);
-        });
-      });
-    });
   });
 
   describe('interpretResponse', function () {
     it('returns all bids under the ringier bidder code with the OpenRTB fields', function () {
-      config.setConfig({ ringier: { sendEvents: true } });
+      getGlobal().bidderSettings = { ringier: { sendEvents: true } };
       const request = buildSingleRequest();
       const bids = spec.interpretResponse(makeServerResponse(request, [
         makeOrtbBid({ dealid: 'a1b2c3d4:deal-123', exp: 120 }),
@@ -326,7 +311,7 @@ describe('ringierBidAdapter', function () {
       });
       expect(bid.meta.advertiserDomains).to.deep.equal(['advertiser.example']);
       expect(bid.meta.demandSource).to.equal('opaque-origin-1');
-      expect(bid.ext.ringier).to.deep.equal({ token: 'event-token-1', eventBase: 'https://bid.at.ringier-advertising.ch' });
+      expect(bid.ext.ringier).to.deep.equal({ token: 'event-token-1' });
     });
 
     it('hands the DSA transparency data of a bid to Prebid.js', function () {
@@ -431,7 +416,7 @@ describe('ringierBidAdapter', function () {
     });
 
     it('does not keep event data for a bid without a token', function () {
-      config.setConfig({ ringier: { sendEvents: true } });
+      getGlobal().bidderSettings = { ringier: { sendEvents: true } };
       const request = buildSingleRequest();
       const bids = spec.interpretResponse(makeServerResponse(request, [
         makeOrtbBid({ ext: {} }),
@@ -462,7 +447,7 @@ describe('ringierBidAdapter', function () {
 
     beforeEach(function () {
       pixel = sandbox.stub(utils, 'politeTriggerPixel');
-      config.setConfig({ ringier: { sendEvents: true } });
+      getGlobal().bidderSettings = { ringier: { sendEvents: true } };
     });
 
     function wonBid() {
@@ -482,29 +467,33 @@ describe('ringierBidAdapter', function () {
       expect(pixel.calledOnceWith('https://bid.at.ringier-advertising.ch/event?t=tok%2Fen%2B1%3D&type=render')).to.equal(true);
     });
 
-    it('sends events to the origin of an overridden endpoint', function () {
-      config.setConfig({ ringier: { endpoint: OVERRIDE_ENDPOINT, sendEvents: true } });
-      spec.onBidWon(wonBid());
-      expect(pixel.calledOnceWith('https://other.ringier-advertising.ch/event?t=tok%2Fen%2B1%3D&type=win')).to.equal(true);
-    });
-
     it('sends nothing for a bid without event data', function () {
       spec.onBidWon({ bidder: BIDDER_CODE, cpm: 1 });
-      spec.onAdRenderSucceeded({ bidder: BIDDER_CODE, cpm: 1, ext: { ringier: { eventBase: 'https://bid.at.ringier-advertising.ch' } } });
+      spec.onAdRenderSucceeded({ bidder: BIDDER_CODE, cpm: 1, ext: { ringier: {} } });
       expect(pixel.called).to.equal(false);
     });
 
     it('sends nothing unless the publisher switched events on', function () {
-      config.setConfig({ ringier: {} });
+      getGlobal().bidderSettings = { ringier: {} };
       spec.onBidWon(wonBid());
       expect(pixel.called).to.equal(false);
     });
 
     it('sends nothing for an earlier bid once the publisher switched events off', function () {
       const bid = wonBid();
-      config.setConfig({ ringier: { sendEvents: false } });
+      getGlobal().bidderSettings = { ringier: { sendEvents: false } };
       spec.onBidWon(bid);
       spec.onAdRenderSucceeded(bid);
+      expect(pixel.called).to.equal(false);
+    });
+
+    it('does not switch events on through bidderSettings.standard or a value other than true', function () {
+      [{ standard: { sendEvents: true } }, { ringier: { sendEvents: 'true' } }, { ringier: { sendEvents: 1 } }, undefined].forEach(settings => {
+        getGlobal().bidderSettings = settings;
+        const bid = wonBid();
+        expect(bid.ext).to.equal(undefined);
+        spec.onBidWon({ ...bid, ext: { ringier: { token: 'tok' } } });
+      });
       expect(pixel.called).to.equal(false);
     });
   });
@@ -514,7 +503,7 @@ describe('ringierBidAdapter', function () {
 
     beforeEach(function () {
       pixel = sandbox.stub(utils, 'politeTriggerPixel');
-      config.setConfig({ ringier: { sendEvents: true } });
+      getGlobal().bidderSettings = { ringier: { sendEvents: true } };
     });
 
     function sentParams() {
@@ -530,7 +519,6 @@ describe('ringierBidAdapter', function () {
     }
 
     it('sends a timeout event per publisher with its placements', function () {
-      config.setConfig({ ringier: { configVersion: 'v42', sendEvents: true } });
       spec.onTimeout([
         timedOut('div-top', [{ publisherId: 'pub-1', placementId: 'example-top' }]),
         timedOut('div-rect', [{ publisherId: 'pub-1', placementId: 'example-rect' }]),
@@ -539,7 +527,7 @@ describe('ringierBidAdapter', function () {
       expect(sentParams()).to.deep.equal([{
         origin: 'https://bid.at.ringier-advertising.ch',
         path: '/event',
-        params: { type: 'timeout', pub: 'pub-1', pl: 'example-top,example-rect', cv: 'v42', tmax: '1000' },
+        params: { type: 'timeout', pub: 'pub-1', pl: 'example-top,example-rect', tmax: '1000' },
       }]);
     });
 
@@ -573,16 +561,17 @@ describe('ringierBidAdapter', function () {
       expect(pixel.firstCall.args[0]).to.contain('pub=pub%261&pl=a%20b%2Fc');
     });
 
-    it('sends to the origin of an overridden endpoint', function () {
-      config.setConfig({ ringier: { endpoint: OVERRIDE_ENDPOINT, sendEvents: true } });
-      spec.onBidderError({ error: { status: 500 }, bidderRequest: makeBidderRequest([makeBidRequest()]) });
-      expect(sentParams()[0].origin).to.equal('https://other.ringier-advertising.ch');
-    });
-
     it('sends nothing unless the publisher switched events on', function () {
-      config.setConfig({ ringier: {} });
+      getGlobal().bidderSettings = { ringier: {} };
       spec.onTimeout([timedOut('div-top', [{ publisherId: 'pub-1', placementId: 'top' }])]);
       spec.onBidderError({ error: { status: 500 }, bidderRequest: makeBidderRequest([makeBidRequest()]) });
+      expect(pixel.called).to.equal(false);
+    });
+
+    it('does not send events for the former setConfig key', function () {
+      getGlobal().bidderSettings = {};
+      config.setConfig({ ringier: { sendEvents: true } });
+      spec.onTimeout([timedOut('div-top', [{ publisherId: 'pub-1', placementId: 'top' }])]);
       expect(pixel.called).to.equal(false);
     });
 
@@ -660,13 +649,6 @@ describe('ringierBidAdapter', function () {
       });
       expect(logWarn.callCount).to.equal(5);
       expect(logWarn.firstCall.args[0]).to.contain('12345');
-    });
-
-    it('syncs on the origin of an overridden endpoint', function () {
-      config.setConfig({ ringier: { endpoint: OVERRIDE_ENDPOINT, sendEvents: true } });
-      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, null, null);
-      expect(parseSync(sync).origin).to.equal('https://other.ringier-advertising.ch');
-      expect(parseSync(sync).params.endpoint).to.equal('https://other.ringier-advertising.ch/cookie_sync');
     });
 
     it('does not sync when COPPA applies, whatever the other consent signals say', function () {

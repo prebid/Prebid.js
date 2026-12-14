@@ -1,17 +1,20 @@
 import { config } from '../src/config.js';
+import { bidderSettings, type BidderScopedSettings } from '../src/bidderSettings.js';
 import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
-import { isNumber, logWarn, politeTriggerPixel } from '../src/utils.js';
+import { logWarn, politeTriggerPixel } from '../src/utils.js';
 import { registerBidder, type AdapterRequest, type BidderSpec, type ExtendedResponse } from '../src/adapters/bidderFactory.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG } from '../src/eventTrackers.js';
 import type { BidderRequest, BidRequest } from '../src/adapterManager.js';
 import type { Bid } from '../src/bidfactory.js';
 import type { ORTBRequest } from '../src/types/ortb/request.d.ts';
+import type { BidderCode } from '../src/types/common.d.ts';
 
 const BIDDER_CODE = 'ringier' as const;
 const GVLID = 1436;
 const BIDLAYER_DOMAIN = 'ringier-advertising.ch';
-export const ENDPOINT = `https://bid.at.${BIDLAYER_DOMAIN}/openrtb2/auction`;
+const ORIGIN = `https://bid.at.${BIDLAYER_DOMAIN}`;
+export const ENDPOINT = `${ORIGIN}/openrtb2/auction`;
 const EVENT_PATH = '/event';
 const SYNC_IFRAME_PATH = '/static/load-cookie.html';
 const COOKIE_SYNC_PATH = '/cookie_sync';
@@ -30,39 +33,29 @@ export type RingierBidParams = {
   placementId: string;
 };
 
-export type RingierConfig = {
-  /**
-   * Overrides the auction endpoint, e.g. for a staging environment.
-   * Must be an https URL on the Ringier Bidlayer domain; anything else is ignored.
-   */
-  endpoint?: string;
-  /** Version of the publisher config the page was set up with. */
-  configVersion?: string | number;
-  /** Bidders the publisher requests client-side on this page; the Bidlayer does not call them again. */
-  clientBidders?: string[];
-  /** Page view ID used by the publisher; defaults to the page view ID Prebid.js assigns to this bidder. */
-  pvId?: string;
-  /** Set to true to send the event pixels (win, render, timeout, error). Off by default. */
-  sendEvents?: boolean;
-};
-
 declare module '../src/adUnits' {
   interface BidderParams {
     [BIDDER_CODE]: RingierBidParams;
   }
 }
 
-declare module '../src/config' {
-  interface Config {
-    [BIDDER_CODE]?: RingierConfig;
+declare module '../src/bidderSettings' {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  interface BidderScopedSettings<B extends BidderCode> {
+    /** Ringier: bidders the publisher requests client-side on this page; the Bidlayer does not call them again. */
+    clientBidders?: string[];
+    /** Ringier: set to true to send the event pixels (win, render, timeout, error). Off by default. */
+    sendEvents?: boolean;
   }
 }
+
+/** Set by the publisher in `pbjs.bidderSettings.ringier`. */
+export type RingierBidderSettings = Pick<BidderScopedSettings<typeof BIDDER_CODE>, 'clientBidders' | 'sendEvents'>;
 
 type RingierBidRequest = BidRequest<typeof BIDDER_CODE>;
 
 type RingierEventInfo = {
   token: string;
-  eventBase: string;
 };
 
 type RingierBid = Bid & {
@@ -79,8 +72,9 @@ type RingierResponseExt = {
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
-function getRingierConfig(): RingierConfig {
-  return config.getConfig(BIDDER_CODE) || {};
+/** Event pixels are an opt-in of the publisher; a value under `bidderSettings.standard` does not switch them on. */
+function eventsEnabled(): boolean {
+  return bidderSettings.getOwn(BIDDER_CODE, 'sendEvents') === true;
 }
 
 /**
@@ -92,39 +86,14 @@ function canSync(gdprConsent): boolean {
   return gdprConsent.vendorData?.purpose?.consents?.[1] === true;
 }
 
-function isBidlayerHost(hostname: string): boolean {
-  return hostname === BIDLAYER_DOMAIN || hostname.endsWith(`.${BIDLAYER_DOMAIN}`);
-}
-
-/**
- * Returns the auction endpoint. An override from `setConfig({ringier: {endpoint}})` is only accepted
- * when it points to the Bidlayer domain over https.
- */
-export function getEndpoint(): string {
-  const override = getRingierConfig().endpoint;
-  if (override == null) return ENDPOINT;
-  try {
-    const url = new URL(override);
-    if (url.protocol === 'https:' && isBidlayerHost(url.hostname)) return url.href;
-  } catch (e) {
-  }
-  logWarn(`${BIDDER_CODE}: ignoring endpoint override '${override}', it must be an https URL on ${BIDLAYER_DOMAIN}`);
-  return ENDPOINT;
-}
-
 function getRequestExt(publisherId: string, bidderRequest: BidderRequest<typeof BIDDER_CODE>) {
-  const { configVersion, clientBidders, pvId } = getRingierConfig();
   const ext: Record<string, unknown> = { publisherId };
-  if (isNonEmptyString(configVersion) || isNumber(configVersion)) {
-    // the Bidlayer reads configVersion as a string only
-    ext.configVersion = String(configVersion);
-  }
+  const clientBidders = bidderSettings.getOwn(BIDDER_CODE, 'clientBidders');
   if (Array.isArray(clientBidders)) {
     ext.clientBidders = clientBidders.filter(isNonEmptyString);
   }
-  const pageViewId = isNonEmptyString(pvId) ? pvId : bidderRequest.pageViewId;
-  if (isNonEmptyString(pageViewId)) {
-    ext.pvId = pageViewId;
+  if (isNonEmptyString(bidderRequest.pageViewId)) {
+    ext.pvId = bidderRequest.pageViewId;
   }
   return ext;
 }
@@ -149,6 +118,7 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
   request(buildRequest, imps, bidderRequest, context) {
     const request = buildRequest(imps, bidderRequest, context);
     request.ext = request.ext || {};
+    // set as a whole: nothing the page puts into ortb2.ext.ringier reaches the Bidlayer
     request.ext[BIDDER_CODE] = getRequestExt(context.bidRequests[0].params.publisherId, bidderRequest);
     return request;
   },
@@ -161,10 +131,8 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     if (isNonEmptyString(ringierExt?.o)) {
       bidResponse.meta.demandSource = ringierExt.o;
     }
-    if (isNonEmptyString(ringierExt?.t) && context.eventBase) {
-      (bidResponse as RingierBid).ext = {
-        [BIDDER_CODE]: { token: ringierExt.t, eventBase: context.eventBase as string }
-      };
+    if (isNonEmptyString(ringierExt?.t) && eventsEnabled()) {
+      (bidResponse as RingierBid).ext = { [BIDDER_CODE]: { token: ringierExt.t } };
     }
     // Prebid.js core fires `burl` only for Prebid Server bids; client adapters hand it over as a billing tracker.
     // Like for Prebid Server bids, the URL is used as is: the Bidlayer resolves its macros with the original price.
@@ -180,20 +148,20 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
   },
 });
 
-function sendEvent(eventBase: string, params: Record<string, string | number | undefined>) {
-  if (getRingierConfig().sendEvents !== true) return;
+function sendEvent(params: Record<string, string | number | undefined>) {
+  if (!eventsEnabled()) return;
   const query = Object.entries(params)
     .filter(([, value]) => value != null && value !== '')
     .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
     .join('&');
-  politeTriggerPixel(`${eventBase}${EVENT_PATH}?${query}`);
+  politeTriggerPixel(`${ORIGIN}${EVENT_PATH}?${query}`);
 }
 
 /** Win and render events of a bid, identified by the event token the Bidlayer issued for it. */
 function fireBidEvent(bid: RingierBid, type: 'win' | 'render') {
-  const info = bid?.ext?.[BIDDER_CODE];
-  if (!info?.token || !info?.eventBase) return;
-  sendEvent(info.eventBase, { t: info.token, type });
+  const token = bid?.ext?.[BIDDER_CODE]?.token;
+  if (!isNonEmptyString(token)) return;
+  sendEvent({ t: token, type });
 }
 
 /**
@@ -207,14 +175,11 @@ function fireRequestEvent(params: Partial<RingierBidParams>[], type: 'timeout' |
     .forEach(({ publisherId, placementId }) => {
       placementsByPublisher.set(publisherId, (placementsByPublisher.get(publisherId) || new Set()).add(placementId));
     });
-  const eventBase = new URL(getEndpoint()).origin;
-  const { configVersion } = getRingierConfig();
   placementsByPublisher.forEach((placementIds, publisherId) => {
-    sendEvent(eventBase, {
+    sendEvent({
       type,
       pub: publisherId,
       pl: [...placementIds].join(','),
-      cv: isNonEmptyString(configVersion) || isNumber(configVersion) ? configVersion : undefined,
       ...details,
     });
   });
@@ -226,6 +191,9 @@ let syncAccount: string | undefined;
 /**
  * The bidders synced behind the iframe are chosen on the server, and load-cookie.html cannot pass the publisher's
  * filterSettings on to cookie_sync. The iframe is therefore only used when no bidder is kept from iframe syncs.
+ *
+ * This is the adapter's only read of the global config. `syncOptions` and `userSync.canBidderRegisterSync` answer
+ * for the bidder code `ringier` alone, not for the bidders Prebid Server syncs behind the iframe.
  */
 function iframeSyncsOpenToAllBidders(): boolean {
   const filterSettings = config.getConfig('userSync')?.filterSettings;
@@ -256,8 +224,6 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   buildRequests(validBidRequests, bidderRequest) {
-    const url = getEndpoint();
-    const eventBase = getRingierConfig().sendEvents === true ? new URL(url).origin : undefined;
     // One request per auction; ad units of a different publisher (a misconfiguration) get their own request.
     const byPublisher = new Map<string, RingierBidRequest[]>();
     validBidRequests.forEach(bidRequest => {
@@ -270,8 +236,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     syncAccount = [...byPublisher.keys()][0];
     return [...byPublisher.values()].map(bidRequests => ({
       method: 'POST' as const,
-      url,
-      data: converter.toORTB({ bidRequests, bidderRequest, context: { eventBase } }),
+      url: ENDPOINT,
+      data: converter.toORTB({ bidRequests, bidderRequest }),
       options: {
         withCredentials: true,
         endpointCompression: true,
@@ -290,11 +256,10 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
 
   getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
     if (coppa === true || !canSync(gdprConsent)) return [];
-    const origin = new URL(getEndpoint()).origin;
 
     if (syncOptions.iframeEnabled && iframeSyncsOpenToAllBidders()) {
       const params: Record<string, string> = {
-        endpoint: `${origin}${COOKIE_SYNC_PATH}`,
+        endpoint: `${ORIGIN}${COOKIE_SYNC_PATH}`,
         max_sync_count: String(MAX_SYNC_COUNT),
       };
       // load-cookie.html has no parameter of its own for these two; `args` puts them into the cookie_sync request
@@ -325,7 +290,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         }
       }
       const query = Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
-      return [{ type: 'iframe', url: `${origin}${SYNC_IFRAME_PATH}?${query}` }];
+      return [{ type: 'iframe', url: `${ORIGIN}${SYNC_IFRAME_PATH}?${query}` }];
     }
 
     if (syncOptions.pixelEnabled) {
