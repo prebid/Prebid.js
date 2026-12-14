@@ -1,3 +1,4 @@
+import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { deepClone, parseQueryStringParameters, parseSizesInput, getWindowTop } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -60,7 +61,7 @@ export const spec = {
         'hb': '1',
         'hb.cd': CUST_DATA ? encodedParamValue(CUST_DATA) : '',
         'hb.floor': '',
-        'hb.spb': i === 0 ? pixelSyncPossibility(bidderRequest) : -1,
+        'hb.spb': i === 0 ? pixelSyncPossibility() : -1,
         'hb.ver': WS_ADAPTER_VERSION,
         'hb.name': 'prebidjs-$prebid.version$',
         'hb.bidId': bid.bidId,
@@ -189,9 +190,9 @@ function getData(name, remove = true) {
   return data;
 }
 
-function pixelSyncPossibility(bidderRequest) {
-  const syncOptions = bidderRequest?.syncOptions;
-  return syncOptions?.syncEnabled && syncOptions.pixelEnabled ? syncOptions.syncsPerBidder : -1;
+function pixelSyncPossibility() {
+  const userSync = config.getConfig('userSync');
+  return userSync && userSync.pixelEnabled && userSync.syncEnabled ? userSync.syncsPerBidder : -1;
 }
 
 function visibleOnLoad(element) {
