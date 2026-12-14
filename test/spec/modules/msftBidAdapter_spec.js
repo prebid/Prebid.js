@@ -15,10 +15,19 @@ import {
 import {
   appnexusAliases
 } from '../../../libraries/appnexusUtils/anUtils.js';
+import sinon from 'sinon';
+import * as utils from '../../../src/utils.js';
+import { Renderer } from '../../../src/Renderer.js';
 
 const ENDPOINT_URL_NORMAL = 'https://ib.adnxs.com/openrtb2/prebidjs';
 
 describe('msftBidAdapter', function () {
+  const sandbox = sinon.createSandbox();
+
+  afterEach(function () {
+    sandbox.restore();
+  });
+
   describe('aliases', function () {
     it('should register Project Agora with Microsoft only', function () {
       const projectAgoraAlias = { code: 'projectagora', gvlid: 1032 };
@@ -152,6 +161,31 @@ describe('msftBidAdapter', function () {
   });
 
   describe('buildRequests', function () {
+    it('should enable debug query parameters and the test header without enabling unrelated parameters', function () {
+      sandbox.stub(document, 'cookie').get(() => '');
+      const getParam = sandbox.stub(utils, 'getParameterByName').returns('');
+      getParam.withArgs('apn_debug_dongle').returns('test-dongle');
+      getParam.withArgs('apn_debug_member_id').returns('1234');
+      getParam.withArgs('apn_debug_timeout').returns('1000');
+      getParam.withArgs('apn_test').returns('true');
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      }];
+      const bidderRequest = { ...deepClone(baseBidderRequest), bids: bidRequests };
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+
+      expect(request.url.split('?')[0]).to.equal(ENDPOINT_URL_NORMAL);
+      expect(Object.fromEntries(new URL(request.url).searchParams)).to.deep.equal({
+        dongle: 'test-dongle',
+        member_id: '1234',
+        debug_timeout: '1000',
+        debug: 'true'
+      });
+      expect(request.options.customHeaders).to.deep.equal({ 'X-Is-Test': 1 });
+    });
+
     it('should build a basic banner request', function () {
       let testBidRequest = deepClone(baseBidRequests);
       testBidRequest.params = Object.assign({}, testBidRequest.params, {
@@ -1533,6 +1567,51 @@ describe('msftBidAdapter', function () {
         expect(bid.playerHeight).to.equal(480);
         expect(bid.meta.advertiser_id).to.equal(10896419);
         expect(typeof bid.renderer.render).to.equal('function');
+      });
+
+      it('should render outstream video, hide competing containers and handle playback events', function () {
+        sandbox.stub(Renderer, 'install').callsFake(options => new Renderer({
+          ...options,
+          loaded: true,
+          renderNow: true
+        }));
+        const request = spec.buildRequests(videoOutstreamBidderRequest.bids, videoOutstreamBidderRequest)[0];
+        const [bid] = spec.interpretResponse(videoOutstreamBidResponse, request);
+        bid.adUnitCode = videoOutstreamBidderRequest.bids[0].adUnitCode;
+        bid.getSize = () => '640x480';
+        const container = document.createElement('div');
+        container.id = bid.adUnitCode;
+        container.innerHTML = '<div id="google_ads_msft_test"></div><script id="sas_script_msft_test" type="text/plain"></script><iframe></iframe>';
+        const renderAd = sandbox.spy();
+        const logMessage = sandbox.stub(utils, 'logMessage');
+        const renderDocument = { defaultView: { ANOutstreamVideo: { renderAd } } };
+        document.body.appendChild(container);
+
+        try {
+          bid.renderer.render(bid, renderDocument);
+
+          expect(container.querySelector('div').style.display).to.equal('none');
+          expect(container.querySelector('iframe').style.display).to.equal('none');
+          sinon.assert.calledOnce(renderAd);
+          expect(renderAd.firstCall.args[0]).to.deep.equal({
+            tagId: bid.adResponse.tag_id,
+            sizes: [['640', '480']],
+            targetId: bid.adUnitCode,
+            uuid: bid.requestId,
+            adResponse: bid.adResponse,
+            rendererOptions: bid.renderer.getConfig()
+          });
+          const onEvent = renderAd.firstCall.args[1];
+          onEvent('video-id', 'impression');
+          sinon.assert.calledWith(logMessage, 'AppNexus outstream video impression event');
+          onEvent('video-id', 'loaded');
+          sinon.assert.calledWith(logMessage, 'AppNexus outstream video loaded event');
+          expect(container.style.display).to.equal('');
+          onEvent('video-id', 'ended');
+          expect(container.style.display).to.equal('none');
+        } finally {
+          container.remove();
+        }
       });
     }
 
