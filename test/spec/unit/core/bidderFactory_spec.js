@@ -377,6 +377,46 @@ describe('bidderFactory', () => {
           });
         });
 
+        it('should use the same transmitTid decision and bid request views for validation and buildRequests', () => {
+          let tidChecks = 0;
+          activityRules.isActivityAllowed.callsFake((activity) => {
+            if (activity !== ACTIVITY_TRANSMIT_TID) return true;
+            // denied on the first check, allowed on any later one
+            return tidChecks++ > 0;
+          });
+          const validated = [];
+          spec.isBidRequestValid.callsFake(br => {
+            validated.push(br);
+            return true;
+          });
+          spec.buildRequests.callsFake((bidReqs, bidderReq) => {
+            expect(bidderReq.auctionId).to.not.exist;
+            bidReqs.forEach(br => {
+              expect(br.auctionId).to.not.exist;
+              expect(br.transactionId).to.not.exist;
+            });
+            expect(bidReqs[0]).to.equal(validated[0]);
+            return { method: 'POST' };
+          });
+
+          newBidder(spec).callBids({
+            bidderCode: 'mockBidder',
+            auctionId: 'aid',
+            ortb2: { source: { tid: 'bidder-tid' } },
+            bids: [{
+              adUnitCode: 'mockAU',
+              bidId: 'bid',
+              transactionId: 'tid',
+              auctionId: 'aid',
+              ortb2: { source: { tid: 'bidder-tid' } },
+              ortb2Imp: { ext: { tid: 'bidder-ext-tid' } }
+            }]
+          }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+
+          sinon.assert.calledOnce(spec.buildRequests);
+          expect(tidChecks).to.equal(1);
+        });
+
         it('should not be hidden from request methods', (done) => {
           const bidderRequest = {
             bidderCode: 'mockBidder',

@@ -383,6 +383,8 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
 
       // a copy, so the bidder request shared with events and other modules isn't changed
       const bidderRequestWithSyncs: typeof bidderRequest = { ...bidderRequest, syncOptions: getSyncOptions(spec.code) };
+      // the copy shares the original's guard, so validation and buildRequests see one transmitTid decision
+      tidGuards.set(bidderRequestWithSyncs, tidGuard);
 
       processBidderRequests(spec, validBidRequests as any, bidderRequestWithSyncs, ajax, configEnabledCallback, {
         onRequest: requestObject => events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject),
