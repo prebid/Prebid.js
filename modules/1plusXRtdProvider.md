@@ -35,7 +35,7 @@ pbjs.setConfig({
             waitForIt: true,
             params: {
                 customerId: 'acme',
-                bidders: ['msft', 'rubicon'],
+                bidders: ['msft', 'magnite'],
                 timeout: TIMEOUT
             }
         }]
@@ -59,7 +59,7 @@ pbjs.setConfig({
 
 To view an example of how the 1plusX RTD module works :
 
-`gulp serve --modules=rtdModule,1plusXRtdProvider,msftBidAdapter,rubiconBidAdapter`
+`gulp serve --modules=rtdModule,1plusXRtdProvider,msftBidAdapter,magniteBidAdapter`
 
 and then point your browser at:
 

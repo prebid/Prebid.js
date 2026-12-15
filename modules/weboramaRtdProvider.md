@@ -623,7 +623,7 @@ We also set the bidder (and global, if no specific bidders are set on `sendToBid
 
 To view an example of available segments returned by Weborama's backends:
 
-`gulp serve --notest --nolint --modules=rtdModule,weboramaRtdProvider,smartadserverBidAdapter,pubmaticBidAdapter,msftBidAdapter,rubiconBidAdapter,criteoBidAdapter`
+`gulp serve --notest --nolint --modules=rtdModule,weboramaRtdProvider,smartadserverBidAdapter,pubmaticBidAdapter,msftBidAdapter,magniteBidAdapter,criteoBidAdapter`
 
 and then point your browser at:
 
