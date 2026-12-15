@@ -2,7 +2,7 @@ import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from './activities/activities.js'
 import { activityParams } from './activities/activityParams.js';
 import { isActivityAllowed } from './activities/rules.js';
 import { config } from './config.js';
-import { getReferrerPolicy, isNoReferrer } from './activities/pageDetail.js';
+import { getReferrerPolicy, isNoReferrer, PAGE_DETAIL_DENIED_REFERRER_POLICY } from './activities/pageDetail.js';
 import { buildUrl, logError, logWarn, parseUrl } from './utils.js';
 import type { ModuleType } from "./activities/modules.ts";
 
@@ -55,7 +55,7 @@ export interface AjaxOptions {
   /**
    * Referrer policy for the request. Only 'no-referrer' is used: a request's policy replaces the page's, and any other
    * could send more than the page's own. Other values are ignored, leaving the page's Referrer-Policy in charge.
-   * When `transmitPageDetail` is denied to the caller, core sets 'no-referrer' regardless.
+   * When `transmitPageDetail` is denied to the caller, or the caller is not known, core sets 'no-referrer' regardless.
    */
   referrerPolicy?: ReferrerPolicy
 }
@@ -147,6 +147,16 @@ function fixedCallerContext(moduleType, moduleName) {
 }
 
 /**
+ * `getReferrerPolicy` for the callers in `context`. Unknown callers are treated as denied `transmitPageDetail`, since
+ * there is no component to check it for.
+ */
+function callerReferrerPolicy(context, policy?: ReferrerPolicy): ReferrerPolicy | undefined {
+  const callers = context.getCallers();
+  if (callers.length === 0) return PAGE_DETAIL_DENIED_REFERRER_POLICY;
+  return getReferrerPolicy(callers.map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)), policy);
+}
+
+/**
  * Return a version of `fetch` that automatically cancels requests after `timeout` milliseconds.
  *
  * If provided, `request` and `done` should be functions accepting a single argument.
@@ -180,14 +190,11 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
         options = Object.assign({ signal: to.signal }, options);
       }
       const isKeepaliveRequest = resource instanceof Request && resource.keepalive === true;
-      // when `transmitPageDetail` is denied to a caller, don't let the Referer header carry the page URL.
+      // when `transmitPageDetail` is denied to a caller, or the caller is not known, don't let the Referer header carry the page URL.
       // A `Request`'s own policy is kept only if it is 'no-referrer' (as `ajax` options are): copying the request
       // below would otherwise drop it.
       const resourcePolicy = resource instanceof Request && isNoReferrer(resource.referrerPolicy) ? resource.referrerPolicy : undefined;
-      const referrerPolicy = getReferrerPolicy(
-        context.getCallers().map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)),
-        options?.referrerPolicy ?? resourcePolicy
-      );
+      const referrerPolicy = callerReferrerPolicy(context, options?.referrerPolicy ?? resourcePolicy);
       // `new Request(request, init)` resets the referrer policy when `init` is not empty, so set it every time
       const withReferrerPolicy = (init: RequestInit): RequestInit => referrerPolicy ? { ...init, referrerPolicy } : init;
       let request = dep.makeRequest(resource, withReferrerPolicy({
@@ -458,7 +465,7 @@ const beaconContext = callerContext();
 /**
  * simple wrapper around sendBeacon such that invocations of navigator.sendBeacon can be centrally maintained.
  * verifies that the navigator and sendBeacon are defined for maximum compatibility.
- * When `transmitPageDetail` is denied to the caller (see plugins/callerContext.js), sends through a keepalive
+ * When `transmitPageDetail` is denied to the caller, or the caller is not known (see plugins/callerContext.js), sends through a keepalive
  * `fetch` that sets a restrictive referrer policy instead, as `navigator.sendBeacon` cannot set one; when the fetch
  * implementation does not carry `referrerPolicy`, uses `navigator.sendBeacon`.
  * @param url The URL that will receive the data. Can be relative or absolute.
@@ -466,7 +473,7 @@ const beaconContext = callerContext();
  * @returns true if the user agent successfully queued the data for transfer. Otherwise, it returns false.
  */
 export function sendBeacon(url: string, data?): boolean {
-  const referrerPolicy = getReferrerPolicy(beaconContext.getCallers().map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)));
+  const referrerPolicy = callerReferrerPolicy(beaconContext);
   if (referrerPolicy != null) {
     const sent = fetchBeacon(url, data, referrerPolicy);
     if (sent !== undefined) return sent;

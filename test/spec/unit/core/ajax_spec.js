@@ -506,10 +506,9 @@ describe('ajax', () => {
           fn.withCallers([['bidder', 'allowed'], ['bidder', 'denied']])(...args());
           expect(sentPolicy()).to.eql('no-referrer');
         });
-        it('should not be set when the caller is not known', () => {
-          denyPageDetail = true;
-          fn(...args());
-          expect(sentPolicy()).to.eql('');
+        it('should be no-referrer when the caller is not known', () => {
+          fn(...args('unsafe-url'));
+          expect(sentPolicy()).to.eql('no-referrer');
         });
       });
     });
@@ -556,6 +555,10 @@ describe('ajax', () => {
           fn.withCallers([['bidder', 'test']])(...args);
           expect(sentPolicy()).to.eql('');
         });
+        it('should be no-referrer when the caller is not known', () => {
+          fn(...args);
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
         it('should still not include credentials when the caller is allowed them', () => {
           fn.withCallers([['bidder', 'test']])(...args);
           expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
@@ -588,11 +591,12 @@ describe('ajax', () => {
       beaconStub.restore();
     });
 
-    it('should use navigator.sendBeacon when the caller is not known', () => {
-      denyPageDetail = true;
+    it('should send a no-referrer fetch when the caller is not known', () => {
       expect(sendBeacon(EXAMPLE_URL, 'data')).to.be.true;
-      sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
-      expect(server.requests.length).to.equal(0);
+      sinon.assert.notCalled(beaconStub);
+      expect(server.requests.length).to.equal(1);
+      expect(server.requests[0].fetch.request.referrerPolicy).to.eql('no-referrer');
+      server.requests[0].respond(204);
     });
 
     it('should use navigator.sendBeacon when transmitPageDetail is allowed', () => {
