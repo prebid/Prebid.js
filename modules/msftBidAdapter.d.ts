@@ -17,6 +17,8 @@ interface MsftBidderParamsBase {
   ext_imp_id?: string;
   /** Banner API frameworks (`imp.banner.api`). */
   banner_frameworks?: number[];
+  /** API frameworks; a list containing `6` (OMID) declares OMID support in `source.ext.omidpn`/`omidpv`. */
+  frameworks?: number[];
 }
 
 /** Parameters accepted by the Microsoft bidder adapter: `placement_id`, or `member` with `inv_code`. */

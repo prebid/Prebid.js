@@ -8,6 +8,7 @@ export type MsftAliasIsTyped = Assert<'oftmedia' extends keyof BidderParams ? tr
 
 export const definition: AdUnitDefinition<'adapex'> = { code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 'publisher' } }] };
 export const customBid: AdUnitBidDefinition<'adapex' | 'custom'> = { bidder: 'custom', params: { anything: true } };
+export const msftOmidBid: AdUnitBidDefinition<'msft'> = { bidder: 'msft', params: { placement_id: 1, frameworks: [6] } };
 
 // @ts-expect-error - an explicit definition checks the declared bidder's parameters
 export const invalidDefinition: AdUnitDefinition<'adapex'> = { code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 42 } }] };
