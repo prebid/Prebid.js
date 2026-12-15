@@ -2066,26 +2066,16 @@ describe('auctionmanager.js', function () {
             },
           }]
         });
+        adUnits[0].mediaTypes = { banner: { sizes: [[300, 250], [300, 600]] } };
         adUnits[0].bids.push({ bidder: 'mock-s2s-1' }, { bidder: 'mock-s2s-2' });
-        const s2sBids = ['1', '2'].map(pbsTid => mockBid({
-          bidderCode: `mock-s2s-${pbsTid}`,
-          src: S2S.SRC,
-          adUnits: deepClone(adUnits),
-          uniquePbsTid: pbsTid
-        }));
-        s2sBids.forEach(bid => Object.assign(bid._ctx.adUnits[0], {
-          mediaTypes: {
-            banner: {
-              sizes: [[300, 250], [300, 600]]
-            }
-          },
-          bids: [{ bidder: bid.bidderCode, bid_id: bid.requestId }]
-        }));
-        bids.unshift(...s2sBids);
+        makeRequestsStub.callThrough();
 
-        const pm = runAuction().then(() => {
+        const pm = new Promise((resolve) => {
+          auctionDone = resolve;
+          auction.callBids();
+        }).then(() => {
           const toBids = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).getCalls()[0].args[1];
-          expect(toBids.map(bid => bid.bidder)).to.eql([
+          expect(toBids.map(bid => bid.bidder)).to.have.members([
             'mock-s2s-2',
             BIDDER_CODE,
             BIDDER_CODE1,

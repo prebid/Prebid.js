@@ -5,6 +5,7 @@ import adapterManager, {
   dep,
   filterBidsForAdUnit,
   gdprDataHandler,
+  getS2SBidderOwners,
   getS2SBidderSet,
   partitionBidders,
   PARTITIONS
@@ -97,6 +98,16 @@ var badAdapterMock = {
   bidder: 'badBidder',
   callBids: sinon.stub().throws(Error('some fake error'))
 };
+
+/**
+ * The fixture ad units with only the given bidders' bids.
+ */
+function s2sAdUnits(bidders) {
+  return utils.deepClone(getAdUnits()).map(adUnit => {
+    adUnit.bids = adUnit.bids.filter(bid => bidders.includes(bid.bidder));
+    return adUnit;
+  });
+}
 
 describe('adapterManager tests', function () {
   let orgAppnexusAdapter;
@@ -581,147 +592,11 @@ describe('adapterManager tests', function () {
       prebidServerAdapterMock.callBids.resetBehavior();
     });
 
-    const bidRequests = [{
-      'bidderCode': 'appnexus',
-      'auctionId': '1863e370099523',
-      'bidderRequestId': '2946b569352ef2',
-      'uniquePbsTid': '34566b569352ef2',
-      'timeout': 1000,
-      'src': 's2s',
-      'adUnitsS2SCopy': [
-        {
-          'code': '/19968336/header-bid-tag1',
-          'sizes': [
-            {
-              'w': 728,
-              'h': 90
-            },
-            {
-              'w': 970,
-              'h': 90
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '543221',
-                'test': 'me'
-              },
-              'adUnitCode': '/19968336/header-bid-tag1',
-              'sizes': [
-                [
-                  728,
-                  90
-                ],
-                [
-                  970,
-                  90
-                ]
-              ],
-              'bidId': '68136e1c47023d',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220995,
-              'status': 1,
-              'bid_id': '68136e1c47023d'
-            }
-          ]
-        },
-        {
-          'code': '/19968336/header-bid-tag-0',
-          'sizes': [
-            {
-              'w': 300,
-              'h': 250
-            },
-            {
-              'w': 300,
-              'h': 600
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '5324321'
-              },
-              'adUnitCode': '/19968336/header-bid-tag-0',
-              'sizes': [
-                [
-                  300,
-                  250
-                ],
-                [
-                  300,
-                  600
-                ]
-              ],
-              'bidId': '7e5d6af25ed188',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220996,
-              'bid_id': '7e5d6af25ed188'
-            }
-          ]
-        }
-      ],
-      'bids': [
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418',
-            'test': 'me'
-          },
-          'adUnitCode': '/19968336/header-bid-tag1',
-          'sizes': [
-            [
-              728,
-              90
-            ],
-            [
-              970,
-              90
-            ]
-          ],
-          'bidId': '392b5a6b05d648',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897462,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        },
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418'
-          },
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'sizes': [
-            [
-              300,
-              250
-            ],
-            [
-              300,
-              600
-            ]
-          ],
-          'bidId': '4dccdc37746135',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897463,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        }
-      ],
-      'start': 1462918897460
-    }];
-
     it('invokes callBids on the S2S adapter', function () {
+      const adUnits = s2sAdUnits(['appnexus']);
       adapterManager.callBids(
-        getAdUnits(),
-        bidRequests,
+        adUnits,
+        adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000),
         () => {},
         () => () => {}
       );
@@ -730,7 +605,7 @@ describe('adapterManager tests', function () {
 
     // Enable this test when prebidServer adapter is made 1.0 compliant
     it('invokes callBids with only s2s bids', function () {
-      const adUnits = getAdUnits();
+      const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
       // adUnit without appnexus bidder
       adUnits.push({
         'code': '123',
@@ -748,7 +623,7 @@ describe('adapterManager tests', function () {
 
       adapterManager.callBids(
         adUnits,
-        bidRequests,
+        adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000),
         () => {},
         () => () => {}
       );
@@ -833,6 +708,47 @@ describe('adapterManager tests', function () {
 
       delete adapterManager.bidderRegistry['rubicon'];
     });
+
+    it('should call done for s2s requests whose adapter is missing', function () {
+      const adUnits = [{
+        code: 'adUnit-code',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [{ bidder: 'appnexus', params: { placementId: 'id' } }]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-missing', 1000);
+      delete adapterManager.bidderRegistry['prebidServer'];
+      sandbox.stub(utils, 'logError');
+      const sequence = [];
+      const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+      events.on(EVENTS.BID_REQUESTED, onRequested);
+      try {
+        adapterManager.callBids(adUnits, bidRequests, () => {}, function () { sequence.push(`done ${this.bidderCode}`); }, undefined, 1000, () => {});
+      } finally {
+        events.off(EVENTS.BID_REQUESTED, onRequested);
+      }
+      expect(sequence).to.eql(['requested appnexus', 'done appnexus']);
+      sinon.assert.calledWith(utils.logError, 'missing prebidServer');
+    });
+
+    it('should emit BID_REQUESTED before calling done for s2s requests without ad units', function () {
+      const adUnits = [{
+        code: 'adUnit-code',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [{ bidder: 'appnexus', params: { placementId: 'id' } }]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-no-ad-units', 1000);
+      bidRequests.forEach(bidRequest => { bidRequest.adUnitsS2SCopy = []; });
+      const sequence = [];
+      const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+      events.on(EVENTS.BID_REQUESTED, onRequested);
+      try {
+        adapterManager.callBids(adUnits, bidRequests, () => {}, function () { sequence.push(`done ${this.bidderCode}`); }, undefined, 1000, () => {});
+      } finally {
+        events.off(EVENTS.BID_REQUESTED, onRequested);
+      }
+      expect(sequence).to.eql(['requested appnexus', 'done appnexus']);
+      sinon.assert.notCalled(prebidServerAdapterMock.callBids);
+    });
   }); // end s2s tests
 
   describe('Multiple S2S tests', function () {
@@ -843,286 +759,17 @@ describe('adapterManager tests', function () {
       prebidServerAdapterMock.callBids.resetBehavior();
     });
 
-    const bidRequests = [{
-      'bidderCode': 'appnexus',
-      'auctionId': '1863e370099523',
-      'bidderRequestId': '2946b569352ef2',
-      'uniquePbsTid': '34566b569352ef2',
-      'timeout': 1000,
-      'src': 's2s',
-      'adUnitsS2SCopy': [
-        {
-          'code': '/19968336/header-bid-tag1',
-          'sizes': [
-            {
-              'w': 728,
-              'h': 90
-            },
-            {
-              'w': 970,
-              'h': 90
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '543221',
-                'test': 'me'
-              },
-              'adUnitCode': '/19968336/header-bid-tag1',
-              'sizes': [
-                [
-                  728,
-                  90
-                ],
-                [
-                  970,
-                  90
-                ]
-              ],
-              'bidId': '68136e1c47023d',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220995,
-              'status': 1,
-              'bid_id': '68136e1c47023d'
-            }
-          ]
-        },
-        {
-          'code': '/19968336/header-bid-tag-0',
-          'sizes': [
-            {
-              'w': 300,
-              'h': 250
-            },
-            {
-              'w': 300,
-              'h': 600
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '5324321'
-              },
-              'adUnitCode': '/19968336/header-bid-tag-0',
-              'sizes': [
-                [
-                  300,
-                  250
-                ],
-                [
-                  300,
-                  600
-                ]
-              ],
-              'bidId': '7e5d6af25ed188',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220996,
-              'bid_id': '7e5d6af25ed188'
-            }
-          ]
-        }
-      ],
-      'bids': [
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418',
-            'test': 'me'
-          },
-          'adUnitCode': '/19968336/header-bid-tag1',
-          'sizes': [
-            [
-              728,
-              90
-            ],
-            [
-              970,
-              90
-            ]
-          ],
-          'bidId': '392b5a6b05d648',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897462,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        },
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418'
-          },
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'sizes': [
-            [
-              300,
-              250
-            ],
-            [
-              300,
-              600
-            ]
-          ],
-          'bidId': '4dccdc37746135',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897463,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        }
-      ],
-      'start': 1462918897460
-    },
-    {
-      'bidderCode': 'pubmatic',
-      'auctionId': '1863e370099523',
-      'bidderRequestId': '2946b569352ef2',
-      'uniquePbsTid': '2342342342lfi23',
-      'timeout': 1000,
-      'src': 's2s',
-      'adUnitsS2SCopy': [
-        {
-          'code': '/19968336/header-bid-tag1',
-          'sizes': [
-            {
-              'w': 728,
-              'h': 90
-            },
-            {
-              'w': 970,
-              'h': 90
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'pubmatic',
-              'params': {
-                'placementId': '543221',
-                'test': 'me'
-              },
-              'adUnitCode': '/19968336/header-bid-tag1',
-              'sizes': [
-                [
-                  728,
-                  90
-                ],
-                [
-                  970,
-                  90
-                ]
-              ],
-              'bidId': '68136e1c47023d',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220995,
-              'status': 1,
-              'bid_id': '68136e1c47023d'
-            }
-          ]
-        },
-        {
-          'code': '/19968336/header-bid-tag-0',
-          'sizes': [
-            {
-              'w': 300,
-              'h': 250
-            },
-            {
-              'w': 300,
-              'h': 600
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'pubmatic',
-              'params': {
-                'placementId': '5324321'
-              },
-              'adUnitCode': '/19968336/header-bid-tag-0',
-              'sizes': [
-                [
-                  300,
-                  250
-                ],
-                [
-                  300,
-                  600
-                ]
-              ],
-              'bidId': '7e5d6af25ed188',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220996,
-              'bid_id': '7e5d6af25ed188'
-            }
-          ]
-        }
-      ],
-      'bids': [
-        {
-          'bidder': 'pubmatic',
-          'params': {
-            'placementId': '4799418',
-            'test': 'me'
-          },
-          'adUnitCode': '/19968336/header-bid-tag1',
-          'sizes': [
-            [
-              728,
-              90
-            ],
-            [
-              970,
-              90
-            ]
-          ],
-          'bidId': '392b5a6b05d648',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897462,
-          'status': 1,
-          'transactionId': '4r42r23r23'
-        },
-        {
-          'bidder': 'pubmatic',
-          'params': {
-            'placementId': '4799418'
-          },
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'sizes': [
-            [
-              300,
-              250
-            ],
-            [
-              300,
-              600
-            ]
-          ],
-          'bidId': '4dccdc37746135',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897463,
-          'status': 1,
-          'transactionId': '4r42r23r23'
-        }
-      ],
-      'start': 1462918897460
-    }];
-
     it('does not send one Prebid Server the bidder requests (and bidder data) meant for another', () => {
-      const requests = utils.deepClone(bidRequests);
-      const [appnexusRequest, pubmaticRequest] = requests;
-      appnexusRequest.ortb2 = { site: { keywords: 'appnexus-only' } };
-      pubmaticRequest.ortb2 = { site: { keywords: 'pubmatic-only' } };
+      const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+      const requests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000, [], {
+        global: {},
+        bidder: {
+          appnexus: { site: { keywords: 'appnexus-only' } },
+          pubmatic: { site: { keywords: 'pubmatic-only' } }
+        }
+      });
 
-      adapterManager.callBids(getAdUnits(), requests, () => {}, () => {});
+      adapterManager.callBids(adUnits, requests, () => {}, () => {});
       sinon.assert.calledTwice(prebidServerAdapterMock.callBids);
 
       const sentToServer = {};
@@ -1151,9 +798,13 @@ describe('adapterManager tests', function () {
         });
       });
 
+      let bidRequests;
+
       function runTest() {
+        const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+        bidRequests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000);
         adapterManager.callBids(
-          getAdUnits(),
+          adUnits,
           bidRequests,
           () => {},
           done,
@@ -1180,7 +831,7 @@ describe('adapterManager tests', function () {
 
     // Enable this test when prebidServer adapter is made 1.0 compliant
     it('invokes callBids with only s2s bids', function () {
-      const adUnits = getAdUnits();
+      const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
       // adUnit without appnexus bidder
       adUnits.push({
         'code': '123',
@@ -1198,7 +849,7 @@ describe('adapterManager tests', function () {
 
       adapterManager.callBids(
         adUnits,
-        bidRequests,
+        adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000),
         () => {},
         () => () => {}
       );
@@ -1273,6 +924,42 @@ describe('adapterManager tests', function () {
       adapterManager.callBids(adUnits, bidRequests, () => {}, () => {});
       sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
       expect(prebidServerAdapterMock.callBids.firstCall.args[0].s2sConfig.accountId).to.equal(CONFIG2.accountId);
+    });
+
+    describe('when a hook replaces a server request after makeBidRequests', () => {
+      function copyAppnexusRequest(next, bidderRequests) {
+        next.call(this, bidderRequests.map(request => request.bidderCode === 'appnexus' ? { ...request } : request));
+      }
+      beforeEach(() => {
+        adapterManager.makeBidRequests.after(copyAppnexusRequest);
+      });
+      afterEach(() => {
+        adapterManager.makeBidRequests.getHooks({ hook: copyAppnexusRequest }).remove();
+      });
+
+      it('warns, announces and finishes the replaced request without sending it', () => {
+        sandbox.stub(utils, 'logWarn');
+        const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+        const bidRequests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000);
+        const sequence = [];
+        const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+        const onTimelyResponse = sinon.stub();
+        events.on(EVENTS.BID_REQUESTED, onRequested);
+        try {
+          adapterManager.callBids(adUnits, bidRequests, () => {}, function (timedOut) {
+            sequence.push(`done ${this.bidderCode} ${timedOut}`);
+          }, undefined, 1000, onTimelyResponse);
+        } finally {
+          events.off(EVENTS.BID_REQUESTED, onRequested);
+        }
+        sinon.assert.calledWith(utils.logWarn, sinon.match(/"appnexus".*replaced after makeBidRequests/));
+        expect(sequence.slice(0, 2)).to.eql(['requested appnexus', 'done appnexus false']);
+        sinon.assert.calledWith(onTimelyResponse, bidRequests.find(request => request.bidderCode === 'appnexus').bidderRequestId);
+        sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
+        const [{ s2sConfig }, sentRequests] = prebidServerAdapterMock.callBids.firstCall.args;
+        expect(s2sConfig.accountId).to.equal(CONFIG2.accountId);
+        expect(sentRequests.map(request => request.bidderCode)).to.eql(['pubmatic']);
+      });
     });
   }); // end multiple s2s tests
 
@@ -2857,16 +2544,8 @@ describe('adapterManager tests', function () {
 
       it('should pass FPD', () => {
         const ortb2Fragments = {};
-        const req = {
-          bidderCode: 'appnexus',
-          src: S2S.SRC,
-          adUnitsS2SCopy: adUnits,
-          bids: [{
-            bidder: 'appnexus',
-            src: S2S.SRC
-          }]
-        };
-        adapterManager.callBids(adUnits, [req], sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
+        const reqs = makeBidRequests().filter(req => req.src === S2S.SRC);
+        adapterManager.callBids(adUnits, reqs, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
         sinon.assert.calledWith(adapterManager.bidderRegistry.mockS2S.callBids, sinon.match({
           ortb2Fragments: sinon.match.same(ortb2Fragments)
         }));
@@ -3444,6 +3123,55 @@ describe('adapterManager tests', function () {
     });
   });
 
+  describe('getS2SBidderOwners', () => {
+    beforeEach(() => {
+      adapterManager.bidderRegistry.ownerTestAdapter = { isConfigValid: (s2sConfig) => s2sConfig.valid !== false };
+      adapterManager.bidderRegistry.ownerTestAdapterNoCheck = {};
+    });
+    afterEach(() => {
+      delete adapterManager.bidderRegistry.ownerTestAdapter;
+      delete adapterManager.bidderRegistry.ownerTestAdapterNoCheck;
+    });
+
+    function cfg(name, bidders, props = {}) {
+      return { name, enabled: true, adapter: 'ownerTestAdapter', bidders, ...props };
+    }
+
+    it('gives each bidder to the first enabled config that lists it', () => {
+      const configs = [cfg('one', ['A']), cfg('two', ['A', 'B']), cfg('three', ['B', 'C'])];
+      const owners = getS2SBidderOwners(configs);
+      expect(owners.get('A')).to.equal(configs[0]);
+      expect(owners.get('B')).to.equal(configs[1]);
+      expect(owners.get('C')).to.equal(configs[2]);
+      expect(owners.has(null)).to.be.false;
+    });
+
+    it('skips disabled configs', () => {
+      const configs = [cfg('one', ['A'], { enabled: false }), cfg('two', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[1]);
+    });
+
+    it('skips configs whose adapter is missing or rejects them', () => {
+      const configs = [cfg('one', ['A'], { adapter: 'notRegistered' }), cfg('two', ['A'], { valid: false }), cfg('three', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[2]);
+    });
+
+    it('treats adapters without isConfigValid as accepting every config', () => {
+      const configs = [cfg('one', ['A'], { adapter: 'ownerTestAdapterNoCheck' }), cfg('two', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[0]);
+    });
+
+    it('falls back to the first enabled config when none is usable', () => {
+      const configs = [cfg('one', ['A'], { valid: false }), cfg('two', ['A'], { adapter: 'notRegistered' })];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[0]);
+    });
+
+    it('accepts a single config', () => {
+      const conf = cfg('one', ['A']);
+      expect(getS2SBidderOwners(conf).get('A')).to.equal(conf);
+    });
+  });
+
   describe('separation of client and server bidders', () => {
     let s2sBidders, getS2SBidders;
     beforeEach(() => {
@@ -3552,6 +3280,38 @@ describe('adapterManager tests', function () {
           it(`should remove bidders that specify a different s2sConfig name (${configName} => ${expectedBidders.join(',')})`, () => {
             expect(filterBids(bids, { name: configName }).map(bid => bid.bidder)).to.eql(expectedBidders);
           });
+        });
+      });
+
+      describe('when several configs list the same bidder', () => {
+        let configs;
+        beforeEach(() => {
+          s2sBidders = new Set(['A', 'B']);
+          configs = [{ name: 'one', enabled: true, adapter: 'notRegistered' }, { name: 'two', enabled: true, adapter: 'notRegistered' }];
+          config.setConfig({ s2sConfig: configs });
+        });
+
+        it('sends a bid without s2sConfigName only to the owning config', () => {
+          const bids = [{ bidder: 'A' }, { bidder: 'B' }, { bidder: 'A', s2sConfigName: 'two' }];
+          expect(filterBids(bids, configs[0]).map(bid => bid.bidder)).to.eql(['A', 'B']);
+          expect(filterBids(bids, configs[1]).map(bid => bid.bidder)).to.eql(['A']);
+        });
+
+        it('computes the owners once rather than for every ad unit and bid', () => {
+          const bids = [{ bidder: 'A' }, { bidder: 'B' }];
+          for (let i = 0; i < 5; i++) {
+            configs.forEach(s2sConfig => filterBids(bids, s2sConfig));
+          }
+          // one call per filterBids for its own config, plus one per config to compute the owners
+          expect(getS2SBidders.callCount).to.equal(10 + configs.length);
+        });
+
+        it('recomputes the owners when s2sConfig changes', () => {
+          filterBids([{ bidder: 'A' }], configs[0]);
+          const reordered = [configs[1], configs[0]];
+          config.setConfig({ s2sConfig: reordered });
+          expect(filterBids([{ bidder: 'A' }], configs[0])).to.eql([]);
+          expect(filterBids([{ bidder: 'A' }], configs[1])).to.eql([{ bidder: 'A' }]);
         });
       });
     });
