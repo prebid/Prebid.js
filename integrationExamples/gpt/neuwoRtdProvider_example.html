@@ -33,9 +33,9 @@
                     }
                 },
                 bids: [{
-                    bidder: "appnexus",
+                    bidder: "msft",
                     params: {
-                        placementId: 13144370
+                        placement_id: 13144370
                     }
                 }]
             },
@@ -47,9 +47,9 @@
                     }
                 },
                 bids: [{
-                    bidder: "appnexus",
+                    bidder: "msft",
                     params: {
-                        placementId: 13144370
+                        placement_id: 13144370
                     }
                 }]
             }
@@ -215,13 +215,13 @@
             npm ci
 
             // Run a local development server
-            npx gulp serve --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
+            npx gulp serve --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
 
             // No tests
-            npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
+            npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
 
             // Only tests
-            npx gulp test-only --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
+            npx gulp test-only --modules=rtdModule,neuwoRtdProvider,msftBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
         </code>
     </div>
 

@@ -43,7 +43,7 @@ pbjs.setConfig(
  
             // The list of bidders to target with Relevad categories and segments. If absent or empty, target all bidders.
             bidders: [
-              { bidder: "appnexus",                   // Bidder name
+              { bidder: "msft",                   // Bidder name
                 adUnitCodes: ['adUnit-1','adUnit-2'], // List of adUnit codes to target. If absent or empty, target all ad units.
                 minscore: 70, // Minimum relevancy score for this bidder (0-100). If absent, defaults to the global minscore.
               },

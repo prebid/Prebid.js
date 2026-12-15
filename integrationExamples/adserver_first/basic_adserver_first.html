@@ -8,7 +8,7 @@
   Notes:
 
   - add your ad server's bid adapter to each adunit's bids so it competes in
-  the auction; the appnexus bids below are placeholders.
+  the auction; the msft bids below are placeholders.
   - this approach assumes that the adunit.code is the div name. There
   are many other ways to match the adunit to the div.
   - there's not a separate failsafe timeout here. Since the ad server competes
@@ -30,9 +30,9 @@
           },
           bids: [
             {
-              bidder: 'appnexus',
+              bidder: 'msft',
               params: {
-                placementId: 13144370
+                placement_id: 13144370
               }
             }
           ]
@@ -46,9 +46,9 @@
           },
           bids: [
             {
-              bidder: 'appnexus',
+              bidder: 'msft',
               params: {
-                placementId: 13144370
+                placement_id: 13144370
               }
             }
           ]

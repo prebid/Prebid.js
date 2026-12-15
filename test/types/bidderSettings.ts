@@ -40,11 +40,11 @@ export function assignSettings(pbjs: PrebidJS) {
 
 export function checkBidderSettings(pbjs: PrebidJS) {
   pbjs.bidderSettings = {
-    appnexus: {
+    msft: {
       bidCpmAdjustment(cpm, _bid, request) {
-        expectType<'appnexus'>(request.bidder);
-        expectType<number | string | undefined>(request.params.placementId);
-        // @ts-expect-error - callback inference uses appnexus parameters
+        expectType<'msft'>(request.bidder);
+        expectType<number | undefined>(request.params.placement_id);
+        // @ts-expect-error - callback inference uses msft parameters
         expectType<unknown>(request.params.seat);
         return cpm;
       }

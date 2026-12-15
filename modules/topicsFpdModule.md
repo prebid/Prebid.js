@@ -49,7 +49,7 @@ pbjs.setConfig({
                 iframeURL: 'https://rubicon.com:8080/topics/fpd/topic.html', // dummy URL
                 expiry: 7 // Configurable expiry days
             },{
-                bidder: 'appnexus',
+                bidder: 'msft',
                 iframeURL: 'https://appnexus.com:8080/topics/fpd/topic.html', // dummy URL
                 expiry: 7 // Configurable expiry days
             }, {

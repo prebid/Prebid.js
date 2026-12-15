@@ -4,7 +4,7 @@ import type { AdUnitBidDefinition, AdUnitDefinition, BidderParams } from '../../
 
 type Assert<T extends true> = T;
 export type AdapexIsTyped = Assert<'adapex' extends keyof BidderParams ? true : false>;
-export type AppnexusAliasIsTyped = Assert<'appnexusAst' extends keyof BidderParams ? true : false>;
+export type MsftAliasIsTyped = Assert<'oftmedia' extends keyof BidderParams ? true : false>;
 
 export const definition: AdUnitDefinition<'adapex'> = { code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 'publisher' } }] };
 export const customBid: AdUnitBidDefinition<'adapex' | 'custom'> = { bidder: 'custom', params: { anything: true } };
@@ -19,7 +19,7 @@ export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: Ad
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 'publisher' } }] });
   pbjs.addAdUnits([
     { code: 'first', bids: [{ bidder: 'adapex', params: { seat: 'publisher' } }, customBid] },
-    { code: 'second', bids: [{ bidder: 'appnexusAst', params: { placementId: 1 } }, { module: 'pbsBidAdapter', params: { configName: 'stored' } }] }
+    { code: 'second', bids: [{ bidder: 'oftmedia', params: { placement_id: 1 } }, { module: 'pbsBidAdapter', params: { configName: 'stored' } }] }
   ]);
   pbjs.addAdUnits({ code: 'dynamic', bids: [{ bidder: dynamicBidder, params: { anything: true } }] });
   pbjs.addAdUnits(existing);
@@ -39,11 +39,11 @@ export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: Ad
   // @ts-expect-error - excess parameters are checked alongside a custom bidder
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'custom', params: { anything: true } }, { bidder: 'adapex', params: { seat: 'publisher', bogus: true } }] });
   // @ts-expect-error - parameters from another typed bidder do not satisfy adapex
-  pbjs.addAdUnits([{ code: 'slot', bids: [{ bidder: 'appnexus', params: { placementId: 1 } }, { bidder: 'adapex', params: { placementId: 1 } }] }]);
+  pbjs.addAdUnits([{ code: 'slot', bids: [{ bidder: 'msft', params: { placement_id: 1 } }, { bidder: 'adapex', params: { placementId: 1 } }] }]);
   // @ts-expect-error - inference also covers different bidders in different ad units
   pbjs.addAdUnits([{ code: 'first', bids: [{ bidder: 'custom', params: {} }] }, { code: 'second', bids: [{ bidder: 'adapex', params: { seat: false } }] }]);
   // @ts-expect-error - declared aliases retain the original bidder's parameter types
-  pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'appnexusAst', params: { placementId: true } }] });
+  pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'oftmedia', params: { placement_id: true } }] });
   // @ts-expect-error - requesting ad units validates bidder params too
   pbjs.requestBids({ adUnits: [{ code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 42 } }] }] });
   // @ts-expect-error - a custom alias does not weaken a typed bidder in requestBids

@@ -1,15 +1,15 @@
 import { expect } from 'chai';
-import { spec } from 'modules/appnexusBidAdapter.js';
+import { spec } from 'libraries/appnexusUtils/anSpec.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { deepClone } from 'src/utils.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
-import { getGlobal } from '../../../src/prebidGlobal.js';
+import { getGlobal } from '../../../../src/prebidGlobal.js';
 
 const ENDPOINT = 'https://ib.adnxs.com/ut/v3/prebid';
 
-describe('AppNexusAdapter', function () {
+describe('appnexusUtils/anSpec', function () {
   const adapter = newBidder(spec);
 
   describe('inherited functions', function () {

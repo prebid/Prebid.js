@@ -15,23 +15,21 @@ import {
   logMessage,
   logWarn,
   mergeDeep
-} from '../src/utils.js';
-import { Renderer } from '../src/Renderer.js';
-import { config } from '../src/config.js';
-import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
-import { INSTREAM, OUTSTREAM } from '../src/video.js';
-import { getStorageManager } from '../src/storageManager.js';
-import { bidderSettings } from '../src/bidderSettings.js';
-import { hasPurpose1Consent } from '../src/utils/gdpr.js';
-import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
+} from '../../src/utils.js';
+import { Renderer } from '../../src/Renderer.js';
+import { config } from '../../src/config.js';
+import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
+import { INSTREAM, OUTSTREAM } from '../../src/video.js';
+import { getStorageManager } from '../../src/storageManager.js';
+import { bidderSettings } from '../../src/bidderSettings.js';
+import { hasPurpose1Consent } from '../../src/utils/gdpr.js';
+import { convertOrtbRequestToProprietaryNative } from '../../src/native.js';
 import {
   convertKeywordStringToANMap,
   getANKewyordParamFromMaps,
   getANKeywordParam
-} from '../libraries/appnexusUtils/anKeywords.js';
+} from './anKeywords.js';
 import {
-  appnexusAliases,
   buildNativeRequest,
   convertCamelToUnderscore,
   convertUserParams,
@@ -42,21 +40,18 @@ import {
   hasMemberId,
   isErrorResponse,
   parseMediaType
-} from '../libraries/appnexusUtils/anUtils.js';
-import { transformSizes } from '../libraries/sizeUtils/tranformSize.js';
-import { convertTypes } from '../libraries/transformParamsUtils/convertTypes.js';
-import { chunk } from '../libraries/chunk/chunk.js';
-import { getAdUnitElement } from '../src/utils/adUnits.js';
-import { coppaDataHandler } from '../src/consentHandler.js';
+} from './anUtils.js';
+import { transformSizes } from '../sizeUtils/tranformSize.js';
+import { convertTypes } from '../transformParamsUtils/convertTypes.js';
+import { chunk } from '../chunk/chunk.js';
+import { getAdUnitElement } from '../../src/utils/adUnits.js';
+import { coppaDataHandler } from '../../src/consentHandler.js';
 
 /**
- * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
- * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
- * @typedef {import('./appnexusBidAdapter.d.ts').AppnexusBidderParams} AppnexusBidderParams
- * @typedef {BidRequest & {params: AppnexusBidderParams}} AppnexusBidRequest
+ * @typedef {import('../../src/adapters/bidderFactory.js').BidRequest} BidRequest
+ * @typedef {import('../../src/adapters/bidderFactory.js').Bid} Bid
  */
 
-const BIDDER_CODE = 'appnexus';
 const URL = 'https://ib.adnxs.com/ut/v3/prebid';
 const URL_SIMPLE = 'https://ib.adnxs-simple.com/ut/v3/prebid';
 const VIDEO_TARGETING = ['id', 'minduration', 'maxduration',
@@ -95,8 +90,6 @@ const VIDEO_MAPPING = {
 };
 const SOURCE = 'pbjs';
 const MAX_IMPS_PER_REQUEST = 15;
-const GVLID = 32;
-const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 // ORTB2 device types according to the OpenRTB specification
 const ORTB2_DEVICE_TYPE = {
   MOBILE_TABLET: 1,
@@ -120,16 +113,16 @@ const ORTB2_DEVICE_TYPE_MAP = new Map([
   [ORTB2_DEVICE_TYPE.OOH_DEVICE, 'OOH Device'],
 ]);
 
+/**
+ * Bidder spec functions for the AppNexus `ut/v3` endpoint, for adapters that build on it.
+ */
 export const spec = {
-  code: BIDDER_CODE,
-  gvlid: GVLID,
-  aliases: appnexusAliases,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   /**
    * Determines whether or not the given bid request is valid.
    *
-   * @param {AppnexusBidRequest} bid The bid to validate.
+   * @param {BidRequest} bid The bid to validate.
    * @return boolean True if this is a valid bid, and false otherwise.
    */
   isBidRequestValid: function (bid) {
@@ -166,7 +159,7 @@ export const spec = {
     let debugObj = {};
     const debugObjParams = {};
     const debugCookieName = 'apn_prebid_debug';
-    const debugCookie = storage.getCookie(debugCookieName) || null;
+    const debugCookie = getStorageManager({ bidderCode: bidRequests[0].bidder }).getCookie(debugCookieName) || null;
 
     if (debugCookie) {
       try {
@@ -1162,5 +1155,3 @@ function convertORTB2DeviceDataToAppNexusDeviceObject(ortb2DeviceData) {
       return r;
     }, {});
 }
-
-registerBidder(spec);
