@@ -1,7 +1,7 @@
 import * as promises from '../../src/utils/promise.js';
 
 export const schedulingCases = [
-  { scheduling: undefined, urgent: false },
+  { scheduling: undefined, urgent: true },
   { scheduling: 'timer', urgent: false },
   { scheduling: 'urgent', urgent: true }
 ];

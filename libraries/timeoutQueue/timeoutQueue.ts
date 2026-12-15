@@ -15,7 +15,7 @@ export interface TimeoutQueue {
 export function timeoutQueue(): TimeoutQueue {
   const queue = new Set<TimeoutQueueItem>();
   return {
-    submit(timeout, onResume, onTimeout, scheduling = 'timer') {
+    submit(timeout, onResume, onTimeout, scheduling = 'urgent') {
       const item: TimeoutQueueItem = { onResume };
       queue.add(item);
       const expire = () => {
