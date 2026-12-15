@@ -8,7 +8,7 @@ import {
   BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_MAX_TIMEOUT_MS, DEMO_ORIGIN, DEMO_PLACEMENT_ID, DEMO_SIZE,
   REVIEW_PLACEMENT_ID, httpOrigin, sameSize, validId
 } from './contract.js';
-import { selectPlacements } from './placement.js';
+import { bannerFormats, matchesPixels, selectPlacements } from './placement.js';
 import { type Privacy, privacySignals, supplyChain } from './signals.js';
 
 type Auction = ClientBidderRequest<'nexus'>;
@@ -81,25 +81,69 @@ function eligibleSlot(bid: Slot): boolean {
     ![banner?.battr, banner?.btype, banner?.mimes, imp?.banner?.battr, imp?.banner?.btype, imp?.banner?.mimes].some(list => list?.length);
 }
 
-function floorUsd(bid: Slot, size: Size): number | null {
-  const { bidfloor = 0, bidfloorcur = 'USD' } = bid.ortb2Imp || {};
-  if (bidfloorcur !== 'USD' || !Number.isFinite(bidfloor) || bidfloor < 0) return null;
-  if (typeof bid.getFloor !== 'function') return bidfloor;
+interface FloorMinimum {
+  floorMin?: unknown;
+  floorMinCur?: unknown;
+}
+
+// A malformed rule must invalidate the affected size, even if another rule quotes zero.
+function usd(amount: unknown = 0, currency: unknown = 'USD'): number {
+  return currency === 'USD' && typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 ? amount : NaN;
+}
+
+function sharedFloor(bid: Slot): number {
+  const imp = bid.ortb2Imp;
+  const banner = imp?.banner?.ext;
+  const prebid = imp?.ext?.prebid as (FloorMinimum & { floors?: FloorMinimum }) | undefined;
+  return Math.max(
+    usd(imp?.bidfloor, imp?.bidfloorcur),
+    usd(banner?.bidfloor, banner?.bidfloorcur),
+    usd(prebid?.floorMin, prebid?.floorMinCur),
+    usd(prebid?.floors?.floorMin, prebid?.floors?.floorMinCur ?? prebid?.floorMinCur)
+  );
+}
+
+function sizeFloor(bid: Slot, size: Size, minimum: number): number {
+  let floor = minimum;
+  for (const format of bannerFormats(bid) ?? []) {
+    if (matchesPixels(format, size)) {
+      floor = Math.max(floor, usd(format.ext?.bidfloor, format.ext?.bidfloorcur));
+    }
+  }
+  if (!Number.isFinite(floor) || typeof bid.getFloor !== 'function') return floor;
   try {
     const quote = bid.getFloor({ currency: 'USD', mediaType: 'banner', size });
-    if (quote?.floor == null) return bidfloor;
-    if (quote.currency !== 'USD' || !Number.isFinite(quote.floor) || quote.floor < 0) return null;
-    return Math.max(bidfloor, quote.floor);
+    if (quote?.floor == null) return floor;
+    return quote.currency === 'USD' ? Math.max(floor, usd(quote.floor)) : NaN;
   } catch {
-    return null;
+    return NaN;
   }
 }
 
-function reservePlacement(bid: Slot, alternates: NexusPlacement[]): PricedPlacement | undefined {
-  for (const { placementId, size } of alternates) {
-    if (placementId === DEMO_PLACEMENT_ID) continue;
-    const floor = floorUsd(bid, size);
-    if (floor !== null) return { placementId, size, floor };
+function testPlacement(id: string): boolean {
+  return id === DEMO_PLACEMENT_ID || id === REVIEW_PLACEMENT_ID;
+}
+
+function pricedPlacements(bid: Slot, placements: NexusPlacement[], testing: boolean): PricedPlacement[] {
+  const priced: PricedPlacement[] = [];
+  const minimum = sharedFloor(bid);
+  if (!Number.isFinite(minimum)) return priced;
+  for (let i = 0; i < placements.length; i++) {
+    const { placementId, size } = placements[i];
+    if (i > 0 && testPlacement(placementId)) continue;
+    const floor = sizeFloor(bid, size, minimum);
+    if (Number.isFinite(floor)) priced[priced.length] = { placementId, size, floor };
+    if (testing || priced.length === 2) break;
+  }
+  return priced;
+}
+
+function errorPlacementId(bid: Slot, reported?: string | null): string | undefined {
+  const placements = selectPlacements(bid);
+  if (placements.length === 1) return placements[0].placementId;
+  // Repeating getFloor here could select a different size from the one sent.
+  for (const { placementId } of placements) {
+    if (placementId === reported) return placementId;
   }
 }
 
@@ -139,17 +183,18 @@ export function nexusSpec(endpoint: string | null, {
 }: NexusOptions = {}): BidderSpec<'nexus'> {
   function resolveSlot(bid: Slot) {
     if (!eligibleSlot(bid)) return;
-    const [primary, ...alternates] = selectPlacements(bid);
+    const placements = selectPlacements(bid);
+    const primary = placements[0];
     if (!primary) return;
     const { placementId, size } = primary;
     const demo = placementId === DEMO_PLACEMENT_ID;
     const configured = bid.params.endpoint;
     let target: string | null;
+    if (testPlacement(placementId) && !sameSize(size, DEMO_SIZE)) {
+      diagnose('invalid_placement', bid.bidId, placementId);
+      return;
+    }
     if (demo) {
-      if (!sameSize(size, DEMO_SIZE)) {
-        diagnose('invalid_placement', bid.bidId, placementId);
-        return;
-      }
       target = demoEndpoint === DEMO_BID_ENDPOINT && (configured === undefined || configured === DEMO_BID_ENDPOINT)
         ? DEMO_BID_ENDPOINT : null;
     } else {
@@ -159,7 +204,7 @@ export function nexusSpec(endpoint: string | null, {
       diagnose(!demo && configured === undefined ? 'missing_endpoint' : 'invalid_endpoint', bid.bidId, placementId);
       return;
     }
-    return { primary, alternates, demo, target };
+    return { placements, demo, target };
   }
 
   return {
@@ -197,11 +242,12 @@ export function nexusSpec(endpoint: string | null, {
         if (!validId(bid?.bidId)) continue;
         const slot = resolveSlot(bid);
         if (!slot) continue;
-        const { primary: { placementId, size }, alternates, demo, target } = slot;
-        if (demo && (!testing || origin !== DEMO_ORIGIN || schain || privacy.gdpr !== 0 || privacy.gpp)) continue;
-        const floor = floorUsd(bid, size);
-        if (floor === null) continue;
-        const fallback = testing ? undefined : reservePlacement(bid, alternates);
+        const { placements, demo, target } = slot;
+        if (demo && origin !== DEMO_ORIGIN) continue;
+        if (testPlacement(placements[0].placementId) && (!testing || schain || privacy.gdpr !== 0 || privacy.gpp)) continue;
+        const [primary, fallback] = pricedPlacements(bid, placements, testing);
+        if (!primary) continue;
+        const { placementId, size, floor } = primary;
         const nexus: RequestContext = {
           id: bid.bidId,
           placementId,
@@ -241,8 +287,8 @@ export function nexusSpec(endpoint: string | null, {
       const reason = error?.getResponseHeader?.(NO_BID_HEADER);
       const known = knownReason(reason);
       if (!known && (error?.timedOut || typeof error?.status !== 'number')) return;
-      const placement = bid && selectPlacements(bid)[0];
-      diagnose(known ? reason : 'requestError', bid?.bidId, placement?.placementId);
+      const placementId = bid && errorPlacementId(bid, error?.getResponseHeader?.(PLACEMENT_ID_HEADER));
+      diagnose(known ? reason : 'requestError', bid?.bidId, placementId);
     },
     interpretResponse(serverResponse, request: AdapterRequest & { nexus?: RequestContext }): NexusBid[] {
       const nexus = request?.nexus;
@@ -258,7 +304,8 @@ export function nexusSpec(endpoint: string | null, {
       }
       if (!body || body.id !== nexus.id || body.cur !== 'USD' || !Array.isArray(body.seatbid)) return [];
       const response = body.ext?.nexus;
-      const expectsTest = nexus.test === 1 || nexus.placementId === REVIEW_PLACEMENT_ID;
+      const expectsTest = nexus.test === 1;
+      if (!expectsTest && testPlacement(nexus.placementId)) return [];
       if (expectsTest ? response?.test !== 1 : response?.test !== undefined && response.test !== 0) return [];
       const placement = responsePlacement(nexus, response?.placementId);
       if (!placement) return [];

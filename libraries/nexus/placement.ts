@@ -2,6 +2,37 @@ import type { BidRequest } from '../../src/adapterManager.js';
 import type { Size } from '../../src/types/common.d.ts';
 import { type NexusPlacement, sameSize, validId, validSize } from './contract.js';
 
+export function bannerFormats(bid: BidRequest<'nexus'>) {
+  return bid.ortb2Imp?.banner?.format ?? bid.mediaTypes?.banner?.format;
+}
+
+type BannerFormat = NonNullable<ReturnType<typeof bannerFormats>>[number];
+
+export function matchesPixels(format: BannerFormat, [width, height]: Size): boolean {
+  return format?.w === width && format.h === height && format.wratio == null && format.hratio == null;
+}
+
+function pixelSizes(bid: BidRequest<'nexus'>): Size[] {
+  const declared = bid.mediaTypes?.banner?.sizes;
+  const sizes = validSize(declared) ? [declared] : declared;
+  if (!Array.isArray(sizes)) return [];
+  // Core also puts [wratio, hratio] in sizes. Only explicit pixel formats can select a fixed banner.
+  const formats = bannerFormats(bid);
+  if (formats == null) return sizes;
+  if (!Array.isArray(formats)) return [];
+  const pixels: Size[] = [];
+  for (const size of sizes) {
+    if (!validSize(size)) continue;
+    for (const format of formats) {
+      if (matchesPixels(format, size)) {
+        pixels[pixels.length] = size;
+        break;
+      }
+    }
+  }
+  return pixels;
+}
+
 function supportsSize(sizes: Size[], target: Size): boolean {
   for (const size of sizes) {
     if (sameSize(target, size)) return true;
@@ -28,9 +59,7 @@ function matchingPlacements(placements: NexusPlacement[], sizes: Size[]): NexusP
 
 export function selectPlacements(bid: BidRequest<'nexus'>): NexusPlacement[] {
   const { placementId, placements } = bid.params || {};
-  const declared = bid.mediaTypes?.banner?.sizes;
-  const sizes = validSize(declared) ? [declared] : declared;
-  if (!Array.isArray(sizes)) return [];
+  const sizes = pixelSizes(bid);
   if (placements !== undefined) {
     return placementId === undefined ? matchingPlacements(placements, sizes) : [];
   }

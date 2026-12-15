@@ -90,17 +90,31 @@ function optedOut(value: unknown): boolean {
   return value === true || value === 1 || value === '1';
 }
 
+function needsDisclosure(dsa?: DSARequest): boolean {
+  return (dsa?.dsarequired ?? 0) >= 2 || dsa?.datatopub === 2;
+}
+
 export function privacySignals(request: Auction, { coppa, gvlId }: { coppa?: boolean; gvlId?: number }): Privacy | undefined {
   const regs: Regulations = request.ortb2?.regs || {};
-  const dsa = regs.ext?.dsa;
   if (coppa || regs.coppa || optedOut(regs.gpc) || optedOut(regs.ext?.gpc) ||
       request.uspConsent || regs.us_privacy || regs.ext?.us_privacy ||
-      (dsa?.dsarequired ?? 0) >= 2 || dsa?.datatopub === 2) return;
+      needsDisclosure(regs.ext?.dsa) || needsDisclosure(request.ortb2?.ext?.dsa)) return;
   const gdpr = explicitGdpr(request, regs);
   if (gdpr === undefined) return;
   const tc = readTcf(request, gdpr, gvlId);
   const gpp = readGpp(request, regs, gdpr);
   if (tc && gpp) return { gdpr, ...tc, ...gpp };
+}
+
+function sellerDomain(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 253) return;
+  const domain = value.toLowerCase();
+  const labels = domain.split('.');
+  if (labels.length < 2 || !/^[a-z]/.test(labels[labels.length - 1])) return;
+  for (const label of labels) {
+    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-') || /[^a-z0-9-]/.test(label)) return;
+  }
+  return domain;
 }
 
 function wireChain(chain: unknown) {
@@ -111,11 +125,12 @@ function wireChain(chain: unknown) {
   const nodes: ChainNode[] = [];
   for (let i = 0; i < chain.nodes.length; i++) {
     const node = chain.nodes[i];
-    if (typeof node?.asi !== 'string' || !node.asi || node.asi.length > 253 ||
-        typeof node.sid !== 'string' || !node.sid || node.sid.length > 256 || (node.hp !== 0 && node.hp !== 1)) return null;
+    const asi = sellerDomain(node?.asi);
+    if (!asi || typeof node.sid !== 'string' || !node.sid || node.sid.length > 256 ||
+        /[\s,/#]/.test(node.sid) || (node.hp !== 0 && node.hp !== 1)) return null;
     const { rid } = node;
     const validRid = typeof rid === 'string' && rid.length <= 256 && rid.trim().length > 0;
-    nodes[i] = { asi: node.asi.toLowerCase(), sid: node.sid, hp: node.hp, ...(validRid ? { rid } : {}) };
+    nodes[i] = { asi, sid: node.sid, hp: node.hp, ...(validRid ? { rid } : {}) };
   }
   return { ver, complete, nodes };
 }
