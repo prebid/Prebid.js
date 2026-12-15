@@ -1,3 +1,4 @@
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { deepAccess, getWinDimensions, getWindowTop, isGptPubadsDefined, inIframe } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
@@ -9,6 +10,9 @@ import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { isWebdriverEnabled, isSeleniumDetected } from '../libraries/webdriver/webdriver.js';
 import { buildNativeRequest, parseNativeResponse } from '../libraries/nativeAssetsUtils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const storage = getStorageManager({ bidderCode: 'datablocks' });
 
@@ -238,7 +242,7 @@ export const spec = {
 
     // GENERATE SITE OBJECT
     const site = {
-      domain: window.location.host,
+      domain: getFrameLocationPart(bidderRequest.refererInfo, 'host'),
       // TODO: is 'page' the right value here?
       page: bidderRequest.refererInfo.page,
       schain: validRequests[0]?.ortb2?.source?.ext?.schain || {},
@@ -252,12 +256,12 @@ export const spec = {
     };
 
     // ADD REF URL IF FOUND
-    if (!inIframe() && document.referrer) {
-      site.ref = document.referrer;
+    if (!inIframe() && bidderRequest.refererInfo.ref) {
+      site.ref = bidderRequest.refererInfo.ref;
     }
 
     // ADD META KEYWORDS IF FOUND
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+    const keywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || 'datablocks'))?.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       site.keywords = keywords.content;
     }

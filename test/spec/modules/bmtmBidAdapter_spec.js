@@ -123,6 +123,14 @@ describe('brightMountainMediaBidAdapter_spec', function () {
     const request = spec.buildRequests([bidBanner], bidderRequest)[0];
     const data = JSON.parse(request.data);
 
+    it('takes the site name and publisher domain from the frame location in refererInfo', function () {
+      const build = refererInfo => JSON.parse(spec.buildRequests([bidBanner], { ...bidderRequest, refererInfo })[0].data).site;
+      expect(build({ domain: 'publisher.example', page: 'https://publisher.example/', frameLocation: 'https://frame.example:8443/ad' })).to.deep.include({
+        name: 'frame.example', publisher: { domain: 'frame.example' }
+      });
+      expect(build({ page: null }).publisher).to.deep.equal({});
+    });
+
     it('Creates a ServerRequest object with method, URL and data', function () {
       expect(request).to.exist;
       expect(request.method).to.exist;

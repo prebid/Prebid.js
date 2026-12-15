@@ -7,6 +7,8 @@ const augmentationReachable = require('./augmentationReachable.js');
 const noDeepAccessImport = require('./noDeepAccessImport.js');
 const noSynchronousLayoutRead = require('./noSynchronousLayoutRead.js');
 const noWindowTop = require('./noWindowTop.js');
+const refererInfoParams = require('./refererInfoParams.js');
+const noDirectPageDetailRead = require('./noDirectPageDetailRead.js');
 
 const COMPARISON_OPERATORS = new Set(['<', '<=', '>', '>=']);
 
@@ -57,6 +59,8 @@ module.exports = {
     'augmentation-reachable': augmentationReachable,
     'no-synchronous-layout-read': noSynchronousLayoutRead,
     'no-window-top': noWindowTop,
+    'referer-info-params': refererInfoParams,
+    'no-direct-page-detail-read': noDirectPageDetailRead,
     'validate-imports': {
       meta: {
         docs: {

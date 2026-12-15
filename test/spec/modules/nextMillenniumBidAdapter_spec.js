@@ -908,6 +908,16 @@ describe('nextMillenniumBidAdapterTests', () => {
   }
 
   describe('check parameters group_id or placement_id', function() {
+    it('uses the bidder request page and domain in the site and group placement', function () {
+      const refererInfo = { domain: 'publisher.example', page: 'https://publisher.example/', ref: null, topmostLocation: 'https://top.example:8443/article' };
+      const data = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo })[0].data);
+      expect(data.site).to.include({ domain: refererInfo.domain, page: refererInfo.page, ref: null });
+      expect(data.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;top.example:8443');
+      const missing = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo: {} })[0].data);
+      expect(missing.site).not.to.have.property('page');
+      expect(missing.site).not.to.have.property('domain');
+      expect(missing.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;');
+    });
     let numberTest = 0;
     for (const test of bidRequestDataGI) {
       it(`test - ${++numberTest}`, () => {
@@ -935,6 +945,24 @@ describe('nextMillenniumBidAdapterTests', () => {
         };
       });
     };
+  });
+
+  describe('page data from bidderRequest.refererInfo', function() {
+    it('should use bidderRequest.refererInfo for site', () => {
+      const bidderRequest = {
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          ref: 'https://video-referrer.example/list',
+          domain: 'video-publisher.example',
+        },
+      };
+
+      const request = spec.buildRequests([bidRequestDataGI[2]], bidderRequest);
+      const requestData = JSON.parse(request[0].data);
+      expect(requestData.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(requestData.site.ref).to.equal('https://video-referrer.example/list');
+      expect(requestData.site.domain).to.equal('video-publisher.example');
+    });
   });
 
   describe('Check ext.next_mil_imps', function() {
@@ -1147,7 +1175,7 @@ describe('nextMillenniumBidAdapterTests', () => {
     const tests = [
       {
         title: 'test - 1',
-        bidderRequest: { bidderRequestId: 'mock-uuid', timeout: 1200 },
+        bidderRequest: { bidderRequestId: 'mock-uuid', timeout: 1200, refererInfo: { domain: 'example.com', page: 'http://example.com' } },
         bidRequests: [
           {
             adUnitCode: 'test-div',
