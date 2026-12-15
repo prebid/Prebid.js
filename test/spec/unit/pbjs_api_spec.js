@@ -2341,6 +2341,18 @@ describe('Unit: Prebid Module', function () {
           .and.to.match(/[a-f0-9\-]{36}/i);
       });
 
+      it('should accept a single ad unit object', async () => {
+        await runAuction({
+          adUnits: {
+            code: 'single-ad-unit',
+            mediaTypes: { banner: { sizes: [[300, 250]] } },
+            bids: []
+          }
+        });
+        expect(auctionArgs.adUnits.map(au => au.code)).to.eql(['single-ad-unit']);
+        expect(auctionArgs.adUnitCodes).to.eql(['single-ad-unit']);
+      });
+
       it('should use the same transactionID for ad units with the same code', async () => {
         await runAuction({
           adUnits: [
