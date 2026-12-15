@@ -752,6 +752,64 @@ describe('IntentIQ tests', function () {
     });
   });
 
+  describe('overlapping lookups for different partners', function () {
+    const partnerKey = (p) => `${FIRST_PARTY_KEY}_${p}`;
+
+    afterEach(function () {
+      [101, 202].forEach(p => { delete window[`iiq_identity_${p}`]; });
+    });
+
+    async function overlappingLookups() {
+      const first = intentIqIdSubmodule.getId({ params: { partner: 101 } });
+      const second = intentIqIdSubmodule.getId({ params: { partner: 202 } });
+      first.callback(() => {});
+      second.callback(() => {});
+      await waitForClientHints();
+      expect(server.requests.length).to.equal(2);
+      expect(server.requests[0].url).to.contain('dpi=101');
+      expect(server.requests[1].url).to.contain('dpi=202');
+    }
+
+    it('stores each response under the partner that requested it', async function () {
+      await overlappingLookups();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, data: 'eid-for-101', ct: 2 }));
+
+      const stored101 = JSON.parse(localStorage.getItem(partnerKey(101)));
+      const stored202 = JSON.parse(localStorage.getItem(partnerKey(202)));
+      expect(JSON.parse(decryptData(stored101.data))).to.deep.equal({ eids: ['eid-for-101'] });
+      expect(stored101.clientType).to.equal(2);
+      expect(stored202.data).to.be.undefined;
+      expect(stored202.clientType).to.be.undefined;
+    });
+
+    it('writes each partner to its own identity global', async function () {
+      await overlappingLookups();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, data: 'eid-for-101', ct: 2 }));
+      server.requests[1].respond(200, responseHeader, JSON.stringify({ ls: true, data: 'eid-for-202', ct: 3 }));
+
+      expect(window.iiq_identity_101.partnerData.clientType).to.equal(2);
+      expect(window.iiq_identity_202.partnerData.clientType).to.equal(3);
+      expect(window.iiq_identity_202.wsrvcll).to.be.true;
+    });
+
+    it('does not carry one partner\'s counters into another partner\'s request', async function () {
+      localStorage.setItem(partnerKey(101), JSON.stringify({
+        date: Date.now(), cttl: 3600000, callCount: 7, failCount: 3, noDataCounter: 2
+      }));
+      await overlappingLookups();
+
+      expect(server.requests[0].url).to.contain('&jaesc=7&jafc=3&jaensc=2');
+      expect(server.requests[1].url).to.contain('&jaesc=0&jafc=0&jaensc=0');
+    });
+
+    it('builds the sync pixel from the AB group it is given', function () {
+      const url = createPixelUrl({}, undefined, { partner: 101 }, {}, {}, WITH_IIQ);
+      expect(url).to.contain('&testGroup=' + encodeURIComponent(WITH_IIQ));
+      expect(url).to.contain('&isInTestGroup=true');
+      expect(createPixelUrl({}, undefined, { partner: 101 }, {}, {})).to.contain('&isInTestGroup=false');
+    });
+  });
+
   describe('wsrvcll (was server called) flag', function () {
     const globalName = `iiq_identity_${partner}`;
 
