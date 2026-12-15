@@ -1,3 +1,4 @@
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { deepAccess, getWinDimensions, getWindowTop, isGptPubadsDefined, inIframe } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
@@ -241,7 +242,7 @@ export const spec = {
 
     // GENERATE SITE OBJECT
     const site = {
-      domain: window.location.host,
+      domain: getFrameLocationPart(bidderRequest.refererInfo, 'host'),
       // TODO: is 'page' the right value here?
       page: bidderRequest.refererInfo.page,
       schain: validRequests[0]?.ortb2?.source?.ext?.schain || {},
