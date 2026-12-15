@@ -90,8 +90,15 @@ describe('onscrollBidAdapter', function () {
           seatbid: [{
             seat: 'onscroll',
             bid: [{
-              id: 'b1', impid: impId, price: 1.75, adm: '<div>ad</div>', w: 300, h: 250, mtype: 1,
-              crid: 'cr1', adomain: ['brand.com'],
+              id: 'b1',
+              impid: impId,
+              price: 1.75,
+              adm: '<div>ad</div>',
+              w: 300,
+              h: 250,
+              mtype: 1,
+              crid: 'cr1',
+              adomain: ['brand.com'],
               nurl: 'https://ssp.onscrollmedia.com/rtb/win?t=abc',
               burl: 'https://ssp.onscrollmedia.com/rtb/bill?t=abc',
             }],
