@@ -25,6 +25,7 @@ import * as events from '../../src/events.js';
 import { ajax } from '../../src/ajax.js';
 import { hook } from '../../src/hook.js';
 import { insertUserSyncIframe } from '../../src/userSync.js';
+import { coppaDataHandler } from '../../src/consentHandler.js';
 import { hasPurpose1Consent } from '../../src/utils/gdpr.js';
 import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { hasVendorPurposeConsent } from '../../libraries/consentManagement/consentUtils.js';
@@ -196,14 +197,20 @@ function updateConfigDefaults(s2sConfig: S2SConfig) {
   return true;
 }
 
+const REQUIRED_CONFIG_PROPS = ['accountId', 'endpoint'] as const;
+
 function validateConfigRequiredProps(s2sConfig: S2SConfig) {
-  for (const key of ['accountId', 'endpoint']) {
+  for (const key of REQUIRED_CONFIG_PROPS) {
     if (s2sConfig[key] == null) {
       logError(key + ' missing in server to server config');
       return false;
     }
   }
   return true;
+}
+
+function hasRequiredProps(s2sConfig: S2SConfig) {
+  return REQUIRED_CONFIG_PROPS.every(key => s2sConfig[key] != null);
 }
 
 // temporary change to modify the s2sConfig for new format used for endpoint URLs;
@@ -229,7 +236,6 @@ export function validateConfig(options: S2SConfig[]) {
     return;
   }
   options = Array.isArray(options) ? options : [options];
-  const activeBidders = new Set();
   return options.filter(s2sConfig => {
     formatUrlParams(s2sConfig);
     if (
@@ -238,11 +244,12 @@ export function validateConfig(options: S2SConfig[]) {
       s2sConfig.enabled
     ) {
       if (Array.isArray(s2sConfig.bidders)) {
+        const configBidders = new Set();
         s2sConfig.bidders = s2sConfig.bidders.filter(bidder => {
-          if (activeBidders.has(bidder)) {
+          if (configBidders.has(bidder)) {
             return false;
           } else {
-            activeBidders.add(bidder);
+            configBidders.add(bidder);
             return true;
           }
         });
@@ -413,11 +420,14 @@ function doBidderSync(type, url, bidder, done, timeout) {
  * Do client-side syncs for bidders.
  *
  * @param {Array} bidders a list of bidder names
+ * @param {Array} bidRequests the bidder requests sent to PBS; a bidder-level `coppa` reaches only its request's `regs.coppa`
  */
-function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
+function doClientSideSyncs(bidders, bidRequests, gdprConsent, uspConsent, gppConsent) {
   bidders.forEach(bidder => {
     const clientAdapter = adapterManager.getBidAdapter(bidder);
     if (clientAdapter && clientAdapter.registerSyncs) {
+      const coppa = coppaDataHandler.getCoppa() ||
+        (bidRequests ?? []).some(bidderRequest => bidderRequest.bidderCode === bidder && bidderRequest.ortb2?.regs?.coppa === 1);
       config.runWithBidder(
         bidder,
         clientAdapter.registerSyncs.bind(
@@ -425,7 +435,8 @@ function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
           [],
           gdprConsent,
           uspConsent,
-          gppConsent
+          gppConsent,
+          coppa
         )
       );
     }
@@ -511,7 +522,12 @@ export function PrebidServer() {
     if (Array.isArray(_s2sConfigs)) {
       if (s2sBidRequest.s2sConfig && s2sBidRequest.s2sConfig.syncEndpoint && getMatchingConsentUrl(s2sBidRequest.s2sConfig.syncEndpoint, gdprConsent, s2sBidRequest.s2sConfig.hostGvlid)) {
         const s2sAliases = (s2sBidRequest.s2sConfig.extPrebid && s2sBidRequest.s2sConfig.extPrebid.aliases) ?? {};
+        // a bidder listed by several configs is synced through the first of them, and through any other it was requested from
+        const requestedBidders = new Set(bidRequests.map(bidderRequest => bidderRequest.bidderCode));
+        const isListedConfig = _s2sConfigs.includes(s2sBidRequest.s2sConfig);
         const syncBidders = s2sBidRequest.s2sConfig.bidders
+          .filter(bidder => !isListedConfig || requestedBidders.has(bidder) ||
+            _s2sConfigs.find(cfg => cfg.bidders?.includes(bidder)) === s2sBidRequest.s2sConfig)
           .map(bidder => adapterManager.aliasRegistry[bidder] || s2sAliases[bidder] || bidder)
           .filter((bidder, index, array) => (array.indexOf(bidder) === index));
 
@@ -537,7 +553,7 @@ export function PrebidServer() {
             events.emit(EVENTS.PBS_ANALYTICS, data);
           }
           done(false);
-          doClientSideSyncs(requestedBidders, gdprConsent, uspConsent, gppConsent);
+          doClientSideSyncs(requestedBidders, bidRequests, gdprConsent, uspConsent, gppConsent);
         },
         onError(msg, error) {
           const { p1Consent = '', noP1Consent = '' } = s2sBidRequest?.s2sConfig?.endpoint || {};
@@ -570,6 +586,7 @@ export function PrebidServer() {
   Object.assign(this, {
     callBids: baseAdapter.callBids,
     setBidderCode: baseAdapter.setBidderCode,
+    isConfigValid: hasRequiredProps,
     type: TYPE
   });
 }

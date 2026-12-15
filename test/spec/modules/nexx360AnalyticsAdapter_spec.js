@@ -9,6 +9,8 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from 'src/auctionIndex.js';
 import { setDebounceDelay } from 'libraries/analyticsAdapter/AnalyticsAdapter.js';
 import 'modules/nexx360BidAdapter.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const events = require('src/events');
 
@@ -145,6 +147,39 @@ describe('Nexx360 Analytics Adapter', function () {
     const posts = eventPosts();
     expect(posts.length).to.equal(1);
     posts[0].forEach((e) => expect(e).to.not.have.property('abTestLabel'));
+  });
+
+  describe('page URL', function () {
+    afterEach(function () {
+      config.resetConfig();
+    });
+
+    function sendAuction(auctionId) {
+      enable();
+      events.emit(EVENTS.AUCTION_INIT, { auctionId, timeout: 1000, adUnits: [] });
+      endAuction(auctionId);
+      return eventPosts()[0];
+    }
+
+    it('reads referrer and domain from refererInfo', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/path?q=1' });
+      try {
+        sendAuction('auction-page').forEach((e) => {
+          expect(e.referrer).to.equal('https://frame.example/path?q=1');
+          expect(e.domain).to.equal('frame.example');
+        });
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('sends only the origin when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      sendAuction('auction-page-denied').forEach((e) => {
+        expect(e.referrer).to.equal(window.location.origin + '/');
+        expect(e.domain).to.equal(window.location.hostname);
+      });
+    });
   });
 
   it('sends bidWon immediately as its own request', function () {
