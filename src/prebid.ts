@@ -851,7 +851,7 @@ export const requestBids = (function() {
     const metrics = newMetrics();
     metrics.checkpoint('requestBids');
 
-    const { included, excluded, adUnitCodes } = filterAdUnits(adUnits, options.adUnitCodes);
+    const { included, excluded, adUnitCodes } = filterAdUnits(options.adUnits, options.adUnitCodes);
 
     events.emit(REQUEST_BIDS, Object.assign(options, {
       adUnits: included,

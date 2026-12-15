@@ -587,6 +587,53 @@ describe('IntentIQ tests', function () {
     expect(callBackSpy.args[0][0]).to.deep.equal([testResponseWithValues.data]);
   });
 
+  describe('partner callback', function () {
+    it('reports an invalid partner through the callback instead of throwing', function () {
+      const partnerCallback = sinon.spy();
+      let result;
+      expect(() => {
+        result = intentIqIdSubmodule.getId({ params: { callback: partnerCallback } });
+      }).to.not.throw();
+      expect(result).to.be.undefined;
+      expect(logErrorStub.calledOnce).to.be.true;
+      expect(partnerCallback.calledOnce).to.be.true;
+    });
+
+    it('fires the callback once for a blacklisted browser, even after the timeout', function () {
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+
+    it('fires the callback once for a blacklisted browser when the user is opted out', function () {
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
+        pcid: 'test-pcid-blacklist', pcidDate: Date.now(), isOptedOut: true, sCal: Date.now()
+      }));
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+
+    it('fires the callback once with an empty result for a blacklisted browser with cached IDs', function () {
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValueWithData));
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+  });
+
   describe('wsrvcll (was server called) flag', function () {
     const globalName = `iiq_identity_${partner}`;
 
@@ -1148,9 +1195,36 @@ describe('IntentIQ tests', function () {
       // CMP not loaded yet — all strings are null
       // (no consent handler stubs → getCmpData returns null for all strings)
 
+      const result = intentIqIdSubmodule.getId(defaultConfigParams);
+      result?.callback?.(sinon.spy());
       await waitForClientHints();
 
+      expect(result?.callback, 'VR callback').to.be.undefined;
       expect(server.requests.length).to.equal(0);
+      expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).gdprString).to.equal('stored_gdpr_consent');
+    });
+
+    it('should call the server when one consent string is cleared while other CMP data is present', async function () {
+      const partnerDataKey = `${FIRST_PARTY_KEY}_${partner}`;
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
+        pcid: 'test-pcid-cleared',
+        pcidDate: Date.now(),
+        sCal: Date.now(),
+        gdprString: null,
+        gppString: 'stored_gpp',
+        uspString: '1YNN'
+      }));
+      localStorage.setItem(partnerDataKey, JSON.stringify({ date: Date.now(), cttl: 3600000 }));
+      const uspStub = sinon.stub(uspDataHandler, 'getConsentData').returns('1YNN');
+      try {
+        const result = intentIqIdSubmodule.getId(defaultConfigParams);
+        result.callback(() => {});
+        await waitForClientHints();
+        expect(server.requests.length).to.equal(1);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).gppString).to.equal(null);
+      } finally {
+        uspStub.restore();
+      }
     });
 
     it('should NOT call the server for opted-out user when partner data has no cttl (e.g. only terminationCause stored)', async function () {

@@ -27,7 +27,7 @@ import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
-import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
+import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { enableStorage, getCoreStorageManager } from '../../../src/storageManager.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
@@ -1348,14 +1348,23 @@ describe('Unit: Prebid Module', function () {
       });
     });
 
-    it('should not render videos', function () {
-      pushBidResponseToAuction({
-        mediatype: 'video'
+    if (FEATURES.VIDEO) {
+      it('should not render videos', function () {
+        sandbox.stub(events, 'emit');
+        pushBidResponseToAuction({
+          mediaType: VIDEO,
+          ad: "<script type='text/javascript' src='http://server.example.com/ad/ad.js'></script>"
+        });
+        return renderAd(doc, bidId).then(() => {
+          sinon.assert.notCalled(doc.createElement);
+          sinon.assert.calledWith(events.emit, EVENTS.AD_RENDER_FAILED, sinon.match({
+            adId: bidId,
+            reason: AD_RENDER_FAILED_REASON.PREVENT_WRITING_ON_MAIN_DOCUMENT,
+            message: 'Cannot render video ad without a renderer'
+          }));
+        });
       });
-      return renderAd(doc, bidId).then(() => {
-        sinon.assert.notCalled(doc.createElement);
-      });
-    });
+    }
 
     it('should catch errors thrown when trying to write ads to the page', function () {
       pushBidResponseToAuction({
@@ -2339,6 +2348,18 @@ describe('Unit: Prebid Module', function () {
           .and.not.to.equal('d0676a3c-ff32-45a5-af65-8175a8e7ddca');
         expect(auctionArgs.adUnits[1]).to.have.property('transactionId')
           .and.to.match(/[a-f0-9\-]{36}/i);
+      });
+
+      it('should accept a single ad unit object', async () => {
+        await runAuction({
+          adUnits: {
+            code: 'single-ad-unit',
+            mediaTypes: { banner: { sizes: [[300, 250]] } },
+            bids: []
+          }
+        });
+        expect(auctionArgs.adUnits.map(au => au.code)).to.eql(['single-ad-unit']);
+        expect(auctionArgs.adUnitCodes).to.eql(['single-ad-unit']);
       });
 
       it('should use the same transactionID for ad units with the same code', async () => {
