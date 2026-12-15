@@ -5,6 +5,7 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
@@ -199,7 +200,8 @@ export const spec = {
       });
     }
 
-    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)));
+    // `this.code` is the alias when registered as one, so alias-specific activity rules apply
+    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE)));
 
     if (syncOptions.pixelEnabled && referer != null && syncs.length === 0 && raiSync.raiImage !== 'exclude') {
       let syncUrl = `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=${referer}`;
@@ -350,9 +352,8 @@ function raiGetTimeoutURL(data) {
 
   url = url.replace('[timeout_publisher]', timeout);
   url = url.replace('[placement_hash]', params[0].pid);
-  if (document.location.host != null) {
-    url = url.replace('[domain]', document.location.host);
-  }
+  // the host of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+  url = url.replace('[domain]', getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, data[0]?.bidder || BIDDER_CODE)), 'host') || '');
   return url;
 }
 
