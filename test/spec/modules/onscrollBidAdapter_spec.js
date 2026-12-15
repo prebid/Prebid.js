@@ -130,14 +130,14 @@ describe('onscrollBidAdapter', function () {
 
   describe('notices', function () {
     let pixel;
-    beforeEach(function () { pixel = sinon.stub(utils, 'triggerPixel'); });
+    beforeEach(function () { pixel = sinon.stub(utils, 'politeTriggerPixel'); });
     afterEach(function () { pixel.restore(); });
 
-    it('fires nurl on win', function () {
+    it('fires nurl on win in the background', function () {
       spec.onBidWon({ nurl: 'https://ssp.onscrollmedia.com/rtb/win?t=1' });
       expect(pixel.calledOnceWith('https://ssp.onscrollmedia.com/rtb/win?t=1')).to.equal(true);
     });
-    it('fires burl when billable', function () {
+    it('fires burl in the background when billable', function () {
       spec.onBidBillable({ burl: 'https://ssp.onscrollmedia.com/rtb/bill?t=1' });
       expect(pixel.calledOnceWith('https://ssp.onscrollmedia.com/rtb/bill?t=1')).to.equal(true);
     });
