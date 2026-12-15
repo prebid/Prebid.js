@@ -176,7 +176,7 @@ export function consentHandler<T, M>(
     resolvedWhileDisabled = false;
     error = err;
     hasError = true;
-    df.reject(err);
+    if (waiting) df.reject(err);
     notifyListeners(changed);
   }
   reset();

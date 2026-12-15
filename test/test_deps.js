@@ -10,14 +10,8 @@ window.addEventListener('error', function (ev) {
 });
 
 window.addEventListener('unhandledrejection', function (ev) {
-  // this message is used for counting intentional failures created in the tests
+  // This rejection is deliberately left unhandled in the promise comparison tests.
   if (ev.reason === 'pending failure' || ev.reason == null) return;
-  // consentManagement tests intentionally exercise missing and rejecting CMP paths
-  if ([
-    'TCF CMP not found',
-    'CMP unable to register callback function.',
-    'GPP CMP not found'
-  ].some(msg => ev.reason?.message?.startsWith(msg))) return;
   // eslint-disable-next-line no-console
   console.error('Unhandled rejection:', ev.reason);
 });
