@@ -700,18 +700,19 @@ const _handleCustomParams = (params, conf) => {
 
 /**
  * Gets the minimum size from an array of sizes
- * @param {Array} sizes - Array of size objects with w and h properties
- * @returns {Object} The smallest size object
+ * @param {Array} sizes - Array of [w, h] pairs, as in bidRequest.sizes
+ * @returns {Object} The smallest size as an object with w and h properties
  */
 function _getMinSize(sizes) {
-  return (!sizes || !sizes.length ? { w: 0, h: 0 } : sizes.reduce((min, size) => size.h * size.w < min.h * min.w ? size : min, sizes[0]));
+  const boxes = (isArray(sizes) ? sizes : []).filter(isArray).map(([w, h]) => ({ w, h }));
+  return (!boxes.length ? { w: 0, h: 0 } : boxes.reduce((min, size) => size.h * size.w < min.h * min.w ? size : min, boxes[0]));
 }
 
 /**
  * Measures viewability for an element and adds it to the imp object at the ext level
  * @param {Object} imp - The impression object
  * @param {Object} bidRequest - The bid request for element identification
- * @param {Object} sizes - Sizes object with width and height properties
+ * @param {Array} sizes - Array of [w, h] pairs, as in bidRequest.sizes
  */
 export const addViewabilityToImp = (imp, bidRequest, sizes) => {
   let elementSize = { w: 0, h: 0 };
