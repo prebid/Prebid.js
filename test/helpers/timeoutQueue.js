@@ -1,8 +1,12 @@
-import { dep } from '../../libraries/timeoutQueue/timeoutQueue.js';
+import * as promises from '../../src/utils/promise.js';
 
-/**
- * Replaces the timeoutQueue delay with a timer the fake clock drives, whose continuation runs in the timer callback.
- */
+export const schedulingCases = [
+  { scheduling: undefined, urgent: false },
+  { scheduling: 'timer', urgent: false },
+  { scheduling: 'urgent', urgent: true }
+];
+
+// The fake clock cannot advance the browser's task scheduler.
 export function stubTimeoutQueueDelay(sandbox) {
-  return sandbox.stub(dep, 'delay').callsFake((delayMs) => ({ then: (callback) => setTimeout(callback, delayMs) }));
+  return sandbox.stub(promises, 'urgentDelay').callsFake((delayMs) => ({ then: (callback) => setTimeout(callback, delayMs) }));
 }

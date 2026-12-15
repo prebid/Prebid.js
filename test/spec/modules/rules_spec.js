@@ -8,6 +8,8 @@ import { activityParams } from 'src/activities/activityParams.js';
 import { ACTIVITY_FETCH_BIDS, ACTIVITY_ADD_BID_RESPONSE } from 'src/activities/activities.js';
 import { MODULE_TYPE_BIDDER } from 'src/activities/modules.ts';
 import { config } from 'src/config.js';
+import { server } from '../../mocks/xhr.js';
+import { schedulingCases, stubTimeoutQueueDelay } from '../../helpers/timeoutQueue.js';
 
 describe('Rules Module', function() {
   let sandbox;
@@ -30,6 +32,29 @@ describe('Rules Module', function() {
     sandbox.restore();
     config.resetConfig();
     rulesModule.reset();
+  });
+
+  schedulingCases.forEach(({ scheduling, urgent }) => {
+    it(`schedules the rules timeout with ${scheduling ?? 'default'} scheduling`, () => {
+      const clock = sandbox.useFakeTimers();
+      const urgentDelay = stubTimeoutQueueDelay(sandbox);
+      const next = sandbox.spy();
+      config.setConfig({
+        shapingRules: {
+          auctionDelay: 100,
+          auctionDelayScheduling: scheduling,
+          endpoint: { method: 'GET', url: 'https://example.com/rules.json' }
+        }
+      });
+      rulesModule.requestBidsHook(next, {});
+      server.respond([500, {}, '']);
+
+      expect(urgentDelay.calledWithExactly(100)).to.equal(urgent);
+      clock.tick(99);
+      sinon.assert.notCalled(next);
+      clock.tick(1);
+      sinon.assert.calledOnce(next);
+    });
   });
 
   describe('getAssignedModelGroups', function() {
