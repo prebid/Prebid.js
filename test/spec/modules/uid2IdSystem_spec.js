@@ -2,7 +2,7 @@ import { attachIdSystem, coreStorage, init, setSubmoduleRegistry } from 'modules
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
 import { uid2IdSubmodule, storage as uid2Storage } from 'modules/uid2IdSystem.js';
-import { Uid2ApiClient } from 'libraries/uid2IdSystemShared/uid2IdSystem_shared.js';
+import { Uid2ApiClient, Uid2GetId } from 'libraries/uid2IdSystemShared/uid2IdSystem_shared.js';
 import { requestBids } from '../../../src/prebid.js';
 import 'modules/consentManagementTcf.js';
 import { getGlobal } from 'src/prebidGlobal.js';
@@ -461,25 +461,25 @@ describe(`UID2 module`, function () {
         {
           name: 'email provided in config',
           identity: { email: 'test@example.com' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, ...this.identity }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, ...this.identity }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test . test@gmail.com' }, extraConfig))
         },
         {
           name: 'phone provided in config',
           identity: { phone: '+12345678910' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, ...this.identity }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, ...this.identity }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, phone: 'test123' }, extraConfig))
         },
         {
           name: 'email hash provided in config',
           identity: { email_hash: 'lz3+Rj7IV4X1+Vr1ujkG7tstkxwk5pgkqJ6mXbpOgTs=' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, emailHash: this.identity.email_hash }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, emailHash: this.identity.email_hash }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, emailHash: 'test@example.com' }, extraConfig))
         },
         {
           name: 'phone hash provided in config',
           identity: { phone_hash: 'kVJ+4ilhrqm3HZDDnCQy4niZknvCoM4MkoVzZrQSdJw=' },
-          setConfig: function (extraConfig) { config.setConfig(makePrebidConfig({ ...cstgConfigParams, phoneHash: this.identity.phone_hash }, extraConfig)); },
+          setConfig: function (extraConfig, uid2Params) { config.setConfig(makePrebidConfig({ ...uid2Params, ...cstgConfigParams, phoneHash: this.identity.phone_hash }, extraConfig)); },
           setInvalidConfig: (extraConfig) => config.setConfig(makePrebidConfig({ ...cstgConfigParams, phoneHash: '614332222111' }, extraConfig))
         },
       ];
@@ -497,7 +497,7 @@ describe(`UID2 module`, function () {
 
           describe('When valid identity is provided, and the auction is set to run immediately', function() {
             it('it should ignores token provided in config, and the auction should have no uid2', async function() {
-              scenario.setConfig({ uid2Token: apiHelpers.makeTokenResponse(initialToken), auctionDelay: 0, syncDelay: 1 });
+              scenario.setConfig({ auctionDelay: 0, syncDelay: 1 }, { uid2Token: apiHelpers.makeTokenResponse(initialToken) });
               const bid = await runAuction();
               expectNoIdentity(bid);
               expectGlobalToHaveNoUid2();
@@ -506,7 +506,7 @@ describe(`UID2 module`, function () {
 
             it('it should ignores token provided in server-set cookie', async function() {
               cookieHelpers.setPublisherCookie(publisherCookieName, initialToken);
-              scenario.setConfig({ ...newServerCookieConfigParams, auctionDelay: 0, syncDelay: 1 });
+              scenario.setConfig({ auctionDelay: 0, syncDelay: 1 }, newServerCookieConfigParams);
               const bid = await runAuction();
               expectNoIdentity(bid);
               expectGlobalToHaveNoUid2();
@@ -544,12 +544,13 @@ describe(`UID2 module`, function () {
         const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com' }, 'test-client', () => {}, () => {});
         configureUid2Response(refreshApiUrl, 200, responseBody);
         const response = respondWhenRequested(refreshApiUrl);
-        const promise = client.callRefreshApi(apiHelpers.makeTokenResponse(initialToken, true, true));
-        await response;
-        await promise.then(
+        // The rejection handler is attached before waiting, so the promise is never rejected without one.
+        const assertion = client.callRefreshApi(apiHelpers.makeTokenResponse(initialToken, true, true)).then(
           () => { throw new Error('refresh promise should reject'); },
           (error) => expect(error).to.equal('UID2 shared library - Call to UID2 API failed')
         );
+        await response;
+        await assertion;
       };
 
       it('should reject the refresh promise when Web Crypto key import fails', async function() {
@@ -569,7 +570,7 @@ describe(`UID2 module`, function () {
         testSandbox.stub(utils, 'logError');
         const response = JSON.stringify({ status: 'invalid_http_origin', message: 'origin is not allowed' });
         configureUid2CstgResponse(403, response);
-        config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com', auctionDelay: 100 }));
+        config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }, { auctionDelay: 100 }));
         const responseHandled = respondWhenRequested(cstgApiUrl);
         const bid = await runAuction();
         await responseHandled;
@@ -664,12 +665,8 @@ describe(`UID2 module`, function () {
     describe('When invalid CSTG configuration is provided', function () {
       const invalidConfigs = [
         {
-          name: 'CSTG option is not a object',
-          cstgOptions: ''
-        },
-        {
-          name: 'CSTG option is null',
-          cstgOptions: ''
+          name: 'serverPublicKey and subscriptionId are not set',
+          cstgOptions: {}
         },
         {
           name: 'serverPublicKey is not a string',
@@ -772,6 +769,265 @@ describe(`UID2 module`, function () {
       expectNoIdentity(bid);
     });
   });
+  describe('Uid2GetId token refresh bookkeeping', function () {
+    const storageName = '__uid2_shared_lib_test';
+    const now = Date.UTC(2026, 0, 1);
+    const hour = 60 * 60 * 1000;
+    let store; let refreshes; let sandbox; let logWarn;
+
+    // An in-memory stand-in for the Prebid storage manager (local storage only).
+    const prebidStorage = {
+      cookiesAreEnabled: () => false,
+      getCookie: () => null,
+      setCookie: () => {},
+      localStorageIsEnabled: () => true,
+      getDataFromLocalStorage: (key) => store[key] ?? null,
+      setDataInLocalStorage: (key, value) => { store[key] = value; },
+    };
+    const getStored = () => JSON.parse(store[storageName]);
+    const setStored = (value) => { store[storageName] = JSON.stringify(value); };
+    const makeToken = (advertisingToken, { identityExpires = now + hour, refreshFrom = now + hour / 2 } = {}) => ({
+      advertising_token: advertisingToken,
+      refresh_token: `${advertisingToken}-refresh-token`,
+      identity_expires: identityExpires,
+      refresh_from: refreshFrom,
+      refresh_expires: now + 24 * hour,
+      refresh_response_key: 'wR5t6HKMfJ2r4J7fEGX9Gw==',
+    });
+    const expiredToken = (advertisingToken) => makeToken(advertisingToken, { identityExpires: now - 1000, refreshFrom: now - 2000 });
+    const getId = (params) => Uid2GetId({ apiBaseUrl: 'https://prod.uidapi.com', clientId: 'test-client', internalStorage: storageName, storage: 'localStorage', ...params }, prebidStorage, () => {}, logWarn);
+    const runCallback = (result) => new Promise((resolve) => result.callback(resolve));
+    const respondToRefresh = (index, identity) => refreshes[index].resolve({ status: 'success', identity });
+
+    beforeEach(function () {
+      store = {};
+      refreshes = [];
+      sandbox = sinon.createSandbox();
+      sandbox.useFakeTimers({ now, toFake: ['Date'] });
+      logWarn = sandbox.spy();
+      sandbox.stub(Uid2ApiClient.prototype, 'callRefreshApi').callsFake((token) => new Promise((resolve) => refreshes.push({ token, resolve })));
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('keeps the publisher-supplied token as originalToken across repeated refreshes', async function () {
+      const supplied = makeToken('supplied-token', { refreshFrom: now - 1000 });
+
+      // Page 1: the supplied token is due for a refresh.
+      const page1 = getId({ paramToken: supplied });
+      expect(page1.id.latestToken.advertising_token).to.equal('supplied-token');
+      respondToRefresh(0, makeToken('refreshed-1', { identityExpires: now + 2 * hour, refreshFrom: now - 1000 }));
+      await runCallback(page1);
+      expect(getStored().originalToken.advertising_token).to.equal('supplied-token');
+
+      // Page 2: the publisher still supplies the same token; the stored one is newer and is refreshed again.
+      const page2 = getId({ paramToken: supplied });
+      expect(page2.id.latestToken.advertising_token).to.equal('refreshed-1');
+      expect(refreshes[1].token.advertising_token).to.equal('refreshed-1');
+      respondToRefresh(1, makeToken('refreshed-2', { identityExpires: now + 3 * hour }));
+      await runCallback(page2);
+      expect(getStored().originalToken.advertising_token).to.equal('supplied-token');
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-2');
+
+      // Page 3: the stored tokens still match the supplied token, so the newest one is used.
+      const page3 = getId({ paramToken: supplied });
+      expect(page3.id.latestToken.advertising_token).to.equal('refreshed-2');
+      expect(refreshes).to.have.length(2);
+    });
+
+    it('keeps the stored originalToken when an expired stored token is refreshed', async function () {
+      const supplied = makeToken('supplied-token', { identityExpires: now - 2000, refreshFrom: now - 3000 });
+      setStored({ originalToken: supplied, latestToken: expiredToken('refreshed-1') });
+
+      const result = getId({ paramToken: supplied });
+      expect(refreshes[0].token.advertising_token).to.equal('refreshed-1');
+      respondToRefresh(0, makeToken('refreshed-2'));
+      await runCallback(result);
+      expect(getStored().originalToken.advertising_token).to.equal('supplied-token');
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-2');
+    });
+
+    it('records a new publisher-supplied token as originalToken, also when it has to be refreshed first', async function () {
+      setStored({ originalToken: makeToken('old-supplied-token'), latestToken: makeToken('old-refreshed-token', { identityExpires: now + 5 * hour }) });
+
+      const result = getId({ paramToken: expiredToken('new-supplied-token') });
+      expect(refreshes[0].token.advertising_token).to.equal('new-supplied-token');
+      respondToRefresh(0, makeToken('new-refreshed-token'));
+      const tokens = await runCallback(result);
+      expect(tokens.originalToken.advertising_token).to.equal('new-supplied-token');
+      expect(getStored().originalToken.advertising_token).to.equal('new-supplied-token');
+      expect(getStored().latestToken.advertising_token).to.equal('new-refreshed-token');
+    });
+
+    it('does not store a refresh if a different token was stored while it was in flight, and hands on its own tokens', async function () {
+      // Another tab, with its own JavaScript context, stores token-b while this page's refresh of token-a is in flight.
+      const otherUser = { originalToken: makeToken('token-b'), latestToken: makeToken('token-b') };
+
+      const result = getId({ paramToken: expiredToken('token-a') });
+      setStored(otherUser);
+      respondToRefresh(0, makeToken('refreshed-a'));
+      const tokens = await runCallback(result);
+
+      expect(getStored()).to.eql(otherUser);
+      expect(tokens.originalToken.advertising_token).to.equal('token-a');
+      expect(tokens.latestToken.advertising_token).to.equal('refreshed-a');
+      sinon.assert.calledWithMatch(logWarn, /Stored identity changed/);
+    });
+
+    it('does not hand another tab\'s refreshed identity to this page when that tab\'s refresh finishes first', async function () {
+      // Two tabs refresh different expired tokens with empty storage. The other tab, with its own module state, stores
+      // its refreshed token-a while this page's refresh of token-b is in flight.
+      const resultB = getId({ paramToken: expiredToken('token-b') });
+      const tabA = { originalToken: expiredToken('token-a'), latestToken: makeToken('refreshed-a') };
+      setStored(tabA);
+      respondToRefresh(0, makeToken('refreshed-b'));
+      const tokensB = await runCallback(resultB);
+
+      expect(tokensB.originalToken.advertising_token).to.equal('token-b');
+      expect(tokensB.latestToken.advertising_token).to.equal('refreshed-b');
+      expect(getStored()).to.eql(tabA);
+    });
+
+    it('stores a refresh if another tab stored the same identity while it was in flight', async function () {
+      const supplied = expiredToken('token-a');
+      const result = getId({ paramToken: supplied });
+      setStored({ originalToken: supplied, latestToken: makeToken('refreshed-elsewhere') });
+      respondToRefresh(0, makeToken('refreshed-a'));
+      await runCallback(result);
+
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-a');
+      sinon.assert.neverCalledWithMatch(logWarn, /Stored identity changed/);
+    });
+
+    it('discards a refresh if a refresh for a different token was started after it', async function () {
+      // Neither expired token is written to storage before its refresh, so storage alone can't tell them apart.
+      const resultA = getId({ paramToken: expiredToken('token-a') });
+      const resultB = getId({ paramToken: expiredToken('token-b') });
+      respondToRefresh(0, makeToken('refreshed-a'));
+      const tokensA = await runCallback(resultA);
+      expect(tokensA).to.equal(null);
+      expect(store[storageName]).to.equal(undefined);
+
+      respondToRefresh(1, makeToken('refreshed-b'));
+      const tokensB = await runCallback(resultB);
+      expect(tokensB.latestToken.advertising_token).to.equal('refreshed-b');
+      expect(getStored().originalToken.advertising_token).to.equal('token-b');
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-b');
+    });
+
+    it('does not hand on stored tokens for an ignored identity when a superseded refresh is discarded', async function () {
+      // Storage holds another user's tokens from an earlier visit. Uid2GetId ignores them for token-a, and nothing is
+      // written before the refresh, so they are still there when the superseded refresh resolves.
+      const otherUser = { originalToken: makeToken('token-x'), latestToken: makeToken('token-x') };
+      setStored(otherUser);
+      const resultA = getId({ paramToken: expiredToken('token-a') });
+      getId({ paramToken: expiredToken('token-b') });
+      respondToRefresh(0, makeToken('refreshed-a'));
+      const tokensA = await runCallback(resultA);
+      expect(tokensA).to.equal(null);
+      expect(getStored()).to.eql(otherUser);
+    });
+
+    it('hands on the newer refresh\'s tokens when a superseded refresh resolves after it', async function () {
+      const resultA = getId({ paramToken: expiredToken('token-a') });
+      const resultB = getId({ paramToken: expiredToken('token-b') });
+      respondToRefresh(1, makeToken('refreshed-b'));
+      await runCallback(resultB);
+      respondToRefresh(0, makeToken('refreshed-a'));
+      const tokensA = await runCallback(resultA);
+      expect(tokensA.latestToken.advertising_token).to.equal('refreshed-b');
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-b');
+    });
+
+    it('stores a refresh if the same identity was refreshed elsewhere while it was in flight', async function () {
+      const supplied = expiredToken('token-a');
+      setStored({ originalToken: supplied, latestToken: supplied });
+
+      const result = getId({ paramToken: supplied });
+      setStored({ originalToken: supplied, latestToken: makeToken('refreshed-elsewhere') });
+      respondToRefresh(0, makeToken('refreshed-a'));
+      await runCallback(result);
+
+      expect(getStored().originalToken.advertising_token).to.equal('token-a');
+      expect(getStored().latestToken.advertising_token).to.equal('refreshed-a');
+      sinon.assert.neverCalledWithMatch(logWarn, /Stored identity changed/);
+    });
+
+    if (FEATURES.UID2_CSTG) {
+      it('does not store a refreshed CSTG token over a user who logged in while it was in flight', async function () {
+        setStored({ originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: expiredToken('token-a') });
+        const otherUser = { originalIdentity: makeOriginalIdentity('b@example.com', 2), latestToken: makeToken('token-b') };
+
+        const result = getId({ cstg: { ...cstgConfigParams, email: 'a@example.com' } });
+        expect(refreshes[0].token.advertising_token).to.equal('token-a');
+        setStored(otherUser);
+        respondToRefresh(0, makeToken('refreshed-a'));
+        const tokens = await runCallback(result);
+
+        expect(getStored()).to.eql(otherUser);
+        expect(tokens.originalIdentity).to.eql(makeOriginalIdentity('a@example.com'));
+        expect(tokens.latestToken.advertising_token).to.equal('refreshed-a');
+        sinon.assert.calledWithMatch(logWarn, /Stored identity changed/);
+      });
+
+      it('keeps the CSTG originalIdentity on a refreshed token', async function () {
+        const originalIdentity = makeOriginalIdentity('a@example.com');
+        setStored({ originalIdentity, latestToken: expiredToken('token-a') });
+
+        const result = getId({ cstg: { ...cstgConfigParams, email: 'a@example.com' } });
+        respondToRefresh(0, makeToken('refreshed-a'));
+        await runCallback(result);
+
+        expect(getStored().originalIdentity).to.eql(originalIdentity);
+        expect(getStored().latestToken.advertising_token).to.equal('refreshed-a');
+      });
+
+      // 44 Base64 characters with no padding encode 33 bytes, too many for a SHA-256 hash.
+      const base64Of33Bytes = btoa(String.fromCharCode(...new Array(33).fill(7)));
+
+      ['emailHash', 'phoneHash'].forEach((param) => {
+        it(`rejects a ${param} that decodes to 33 bytes`, function () {
+          expect(base64Of33Bytes).to.have.length(44);
+          getId({ cstg: { ...cstgConfigParams, [param]: base64Of33Bytes } });
+          sinon.assert.calledWith(logWarn, `CSTG opts.${param} is invalid`);
+        });
+
+        it(`returns no ID, rather than another user's stored token, for a ${param} that decodes to 33 bytes`, function () {
+          const otherUser = { originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: makeToken('token-a') };
+          setStored(otherUser);
+          const result = getId({ cstg: { ...cstgConfigParams, [param]: base64Of33Bytes } });
+          expect(result).to.eql({ id: null });
+          expect(getStored()).to.eql(otherUser);
+        });
+      });
+
+      it('returns no ID, rather than another user\'s stored token, for an invalid email', function () {
+        const otherUser = { originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: makeToken('token-a') };
+        setStored(otherUser);
+        const result = getId({ cstg: { ...cstgConfigParams, email: 'not an email' } });
+        expect(result).to.eql({ id: null });
+        expect(getStored()).to.eql(otherUser);
+      });
+
+      [['null', null], ['not an object', '']].forEach(([name, cstg]) => {
+        it(`does not use CSTG when the CSTG options are ${name}`, function () {
+          const result = getId({ cstg, paramToken: makeToken('supplied-token') });
+          sinon.assert.calledWithMatch(logWarn, /CSTG is not being used/);
+          expect(result.id.latestToken.advertising_token).to.equal('supplied-token');
+        });
+      });
+
+      it('uses a stored CSTG token when no identity is supplied', function () {
+        const stored = { originalIdentity: makeOriginalIdentity('a@example.com'), latestToken: makeToken('token-a') };
+        setStored(stored);
+        const result = getId({ cstg: { ...cstgConfigParams } });
+        expect(result.id.latestToken.advertising_token).to.equal('token-a');
+      });
+    }
+  });
+
   describe('eid', () => {
     it('uid2', function() {
       const userId = {
