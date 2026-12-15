@@ -44,6 +44,8 @@ export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: Ad
   pbjs.addAdUnits([{ code: 'first', bids: [{ bidder: 'custom', params: {} }] }, { code: 'second', bids: [{ bidder: 'adapex', params: { seat: false } }] }]);
   // @ts-expect-error - declared aliases retain the original bidder's parameter types
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'oftmedia', params: { placement_id: true } }] });
+  // @ts-expect-error - an inventory code needs a member ID
+  pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'msft', params: { inv_code: 'slot' } }] });
   // @ts-expect-error - requesting ad units validates bidder params too
   pbjs.requestBids({ adUnits: [{ code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 42 } }] }] });
   // @ts-expect-error - a custom alias does not weaken a typed bidder in requestBids

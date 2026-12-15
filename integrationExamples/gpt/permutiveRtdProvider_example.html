@@ -16,7 +16,7 @@
                 _psegs: ['1234', '1000001', '1000002'],
                 _ppam: ['ppam1', 'ppam2'],
                 _pcrprs: ['pcrprs1', 'pcrprs2'],
-                _pssps: { ssps: ['appnexus', 'some other'], cohorts: ['abcd', 'efgh', 'ijkl'] },
+                _pssps: { ssps: ['msft', 'some other'], cohorts: ['abcd', 'efgh', 'ijkl'] },
               }
 
               for (let key in data) {
@@ -148,7 +148,12 @@
                       name: 'permutive',
                       waitForIt: true,
                       params: {
-                        acBidders: ['appnexus', 'rubicon', 'ozone', 'trustx', 'ix'],
+                        acBidders: ['msft', 'rubicon', 'ozone', 'trustx', 'ix'],
+                        bidders: {
+                          msft: {
+                            customCohorts: { source: 'ls', key: '_papns' }
+                          }
+                        },
                         maxSegs: 500,
                         transformations: [
                           {
@@ -178,7 +183,7 @@
                 }
               });
               pbjs.setBidderConfig({
-                bidders: ['appnexus', 'rubicon', 'ix'],
+                bidders: ['msft', 'rubicon', 'ix'],
                 config: {
                   ortb2: {
                     site: {

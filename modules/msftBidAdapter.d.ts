@@ -1,11 +1,9 @@
-import type { RequireAtLeastOne } from '../src/types/objects.d.ts';
-
 interface MsftBidderParamsBase {
   /** Placement ID. */
   placement_id?: number;
-  /** Member ID; required with `inv_code`. */
+  /** Member ID. */
   member?: number;
-  /** Inventory code, used with `member` when `placement_id` is not set. */
+  /** Inventory code; used when `placement_id` is not set. */
   inv_code?: string;
   allow_smaller_sizes?: boolean;
   use_pmt_rule?: boolean;
@@ -22,7 +20,10 @@ interface MsftBidderParamsBase {
 }
 
 /** Parameters accepted by the Microsoft bidder adapter: `placement_id`, or `member` with `inv_code`. */
-export type MsftBidderParams = RequireAtLeastOne<MsftBidderParamsBase, 'placement_id' | 'inv_code'>;
+export type MsftBidderParams = MsftBidderParamsBase & (
+  { placement_id: number } |
+  { member: number; inv_code: string }
+);
 
 declare module '../src/adUnits' {
   interface BidderParams {

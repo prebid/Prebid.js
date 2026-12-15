@@ -56,6 +56,11 @@ const storage = getStorageManager({
 });
 
 /**
+ * @typedef {import('./msftBidAdapter.d.ts').MsftBidderParams} MsftBidderParams
+ * @typedef {import('../src/adapters/bidderFactory.js').BidRequest & {params: MsftBidderParams}} MsftBidRequest
+ */
+
+/**
  * STUFF FOR REQUEST SIDE
  *
  * list of old appnexus bid params -> how to set them now for msft adapter -> where are they in the openRTB request
@@ -120,6 +125,11 @@ const converter = ortbConverter({
     netRevenue: true,
     ttl: 300,
   },
+  /**
+   * @param {Function} buildImp
+   * @param {MsftBidRequest} bidRequest
+   * @param {object} context
+   */
   imp(buildImp, bidRequest, context) {
     const extANData = {};
     const bidderParams = bidRequest.params;
@@ -334,6 +344,10 @@ export const spec = {
   ], // TODO fill in after full transition or as separately requested
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
 
+  /**
+   * @param {MsftBidRequest} bid
+   * @return {boolean}
+   */
   isBidRequestValid: (bid) => {
     const params = bid.params;
     return !!(
