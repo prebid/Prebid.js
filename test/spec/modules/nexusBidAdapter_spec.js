@@ -36,6 +36,7 @@ describe('Nexus Bid Adapter', function () {
       reviewEndpoint + '?tracking=1', reviewEndpoint + '#fragment', reviewEndpoint + '/extra']) {
       const bid = publishedSlot();
       bid.params.endpoint = endpoint;
+      expect(spec.isBidRequestValid(bid)).to.equal(false);
       expect(spec.buildRequests([bid], auction())).to.deep.equal([]);
     }
   });
@@ -58,14 +59,29 @@ describe('Nexus Bid Adapter', function () {
     approved.hostname = '52.' + approved.hostname;
     const bid = publishedSlot();
     bid.params.endpoint = approved.href;
+    expect(spec.isBidRequestValid(bid)).to.equal(true);
     expect(spec.buildRequests([bid], auction())[0].url).to.equal(approved.href);
 
     for (const prefix of ['0.', '052.', 'other.', '52.other.']) {
       const wrong = new URL(reviewEndpoint);
       wrong.hostname = prefix + wrong.hostname;
       bid.params.endpoint = wrong.href;
+      expect(spec.isBidRequestValid(bid)).to.equal(false);
       expect(spec.buildRequests([bid], auction())).to.deep.equal([]);
     }
+  });
+
+  it('diagnoses missing and unapproved endpoints without logging the configured address', function () {
+    const diagnose = sinon.spy();
+    const bidder = nexusSpec(null, { bidderOrigins: [new URL(reviewEndpoint).origin], getOrigin: () => window.origin, diagnose });
+    const missing = slot('missing');
+    const invalid = publishedSlot('invalid');
+    invalid.params.endpoint = 'https://other.example/prebid/bid';
+    expect(bidder.isBidRequestValid(missing)).to.equal(false);
+    expect(bidder.isBidRequestValid(invalid)).to.equal(false);
+    expect(diagnose.args).to.deep.equal([['missing_endpoint', 'missing', placementId], ['invalid_endpoint', 'invalid', placementId]]);
+    expect(bidder.buildRequests([missing, publishedSlot(), invalid], auction()).map(req => req.nexus.id)).to.deep.equal(['imp-1']);
+    expect(nexusSpec(reviewEndpoint).isBidRequestValid(slot())).to.equal(true);
   });
 
   it('accepts a public ID and exactly one valid fixed banner size', function () {
@@ -148,7 +164,7 @@ describe('Nexus Bid Adapter', function () {
   it('rejects missing dimensions, duplicate mappings and rewarded inventory', function () {
     const wide = [728, 90];
     const bid = publishedSlot();
-    const check = placements => spec.isBidRequestValid({ ...bid, params: { placements } });
+    const check = placements => spec.isBidRequestValid({ ...bid, params: { placements, endpoint: reviewEndpoint } });
     const first = { placementId, size };
     expect(check([first, { placementId, size: wide }])).to.equal(false);
     expect(check([first, { placementId: 'other', size }])).to.equal(false);
@@ -236,6 +252,40 @@ describe('Nexus Bid Adapter', function () {
     expect(spec.buildRequests([firstPartyFloor], auction())[0].nexus.floor).to.equal(0.5);
   });
 
+  it('applies the higher USD floor independently to each size and rejects bids below it', function () {
+    const bid = {
+      ...slot(),
+      params: { endpoint: reviewEndpoint, placements: [{ placementId: 'wide', size: [728, 90] }, { placementId, size }] },
+      mediaTypes: { banner: { sizes: [[728, 90], size] } },
+      getFloor: ({ size }) => ({ currency: 'USD', floor: size[0] === 728 ? 2 : 1 })
+    };
+    for (const [bidfloor, primary, reserve] of [[0.5, 2, 1], [1.5, 2, 1.5], [2.5, 2.5, 2.5]]) {
+      const [req] = spec.buildRequests([{ ...bid, ortb2Imp: { bidfloor, bidfloorcur: 'USD' } }], auction());
+      expect(req.data.floor).to.equal(primary);
+      expect(req.data.fallback.floor).to.equal(reserve);
+      for (const [id, w, h, floor] of [['wide', 728, 90, primary], [placementId, 300, 250, reserve]]) {
+        const interpret = price => spec.interpretResponse({
+          body: { ...body({ ...winningBid(), w, h, price }), ext: { nexus: { placementId: id } } }
+        }, req);
+        expect(interpret(floor - 0.01)).to.deep.equal([]);
+        expect(interpret(floor)[0].cpm).to.equal(floor);
+      }
+    }
+  });
+
+  it('keeps impression floors when no rule matches and declines incompatible amounts', function () {
+    const build = (ortb2Imp, quote) => spec.buildRequests([{ ...publishedSlot(), ortb2Imp, getFloor: () => quote }], auction());
+    for (const quote of [undefined, null, {}, { currency: 'USD', floor: 0 }]) {
+      expect(build({ bidfloor: 2.5 }, quote)[0].data.floor).to.equal(2.5);
+    }
+    for (const imp of [{ bidfloor: 2.5, bidfloorcur: 'EUR' }, { bidfloor: -1 }, { bidfloor: Infinity }, { bidfloor: '2' }]) {
+      expect(build(imp, { currency: 'USD', floor: 1 })).to.deep.equal([]);
+    }
+    for (const floor of [-1, NaN, Infinity, '2']) {
+      expect(build({ bidfloor: 1 }, { currency: 'USD', floor })).to.deep.equal([]);
+    }
+  });
+
   it('accepts both single-size forms and preserves publisher restrictions per impression', function () {
     const flat = { ...publishedSlot(), mediaTypes: { banner: { sizes: [300, 250] } } };
     expect(spec.isBidRequestValid(flat)).to.equal(true);
@@ -284,6 +334,35 @@ describe('Nexus Bid Adapter', function () {
     expect(onPublisher.buildRequests([demoSlot], probe)).to.deep.equal([]);
     const unconfigured = nexusSpec(endpoint, { getOrigin: () => DEMO_ORIGIN });
     expect(unconfigured.buildRequests([demoSlot], probe)).to.deep.equal([]);
+  });
+
+  it('only accepts the registered demo size and endpoint, including responsive placements', function () {
+    const demo = { ...slot(), params: { placementId: DEMO_PLACEMENT_ID } };
+    const info = { page: DEMO_ORIGIN, frameLocation: DEMO_ORIGIN };
+    const probe = { ...auction(), refererInfo: info, ortb2: { test: 1 } };
+    const wide = [728, 90];
+    const wrongSize = { ...demo, mediaTypes: { banner: { sizes: [wide] } } };
+    const mapped = { ...wrongSize, params: { placements: [{ placementId: DEMO_PLACEMENT_ID, size: wide }] } };
+    const wrongEndpoint = { ...demo, params: { ...demo.params, endpoint: reviewEndpoint } };
+    expect(spec.isBidRequestValid(demo)).to.equal(true);
+    for (const bid of [wrongSize, mapped, wrongEndpoint]) {
+      expect(spec.isBidRequestValid(bid)).to.equal(false);
+      expect(spec.buildRequests([bid], probe)).to.deep.equal([]);
+    }
+    expect(spec.buildRequests([demo], { ...probe, ortb2: { test: 0 } })).to.deep.equal([]);
+  });
+
+  it('limits only the demo request to its supported timeout in a mixed test auction', function () {
+    const demo = { ...slot('demo'), params: { placementId: DEMO_PLACEMENT_ID } };
+    for (const timeout of [800, 1000, 1001, 2500]) {
+      const probe = { ...auction(), timeout, refererInfo: { page: DEMO_ORIGIN, frameLocation: DEMO_ORIGIN }, ortb2: { test: 1 } };
+      const [preview, other] = spec.buildRequests([demo, publishedSlot()], probe);
+      expect(preview.url).to.equal(DEMO_BID_ENDPOINT + '?test=1');
+      expect(preview.data.timeout).to.equal(Math.min(timeout, 1000));
+      expect(preview.nexus.timeout).to.equal(preview.data.timeout);
+      expect(other.data.timeout).to.equal(timeout);
+      expect(probe.timeout).to.equal(timeout);
+    }
   });
 
   it('selects a matching responsive placement and passes eligible TCF, GPP and SupplyChain', function () {

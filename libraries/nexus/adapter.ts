@@ -5,7 +5,8 @@ import type { Size } from '../../src/types/common.d.ts';
 import type { ORTBBid, ORTBResponse } from '../../src/types/ortb/response.d.ts';
 import {
   type NexusPlacement,
-  BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_ORIGIN, DEMO_PLACEMENT_ID, REVIEW_PLACEMENT_ID, httpOrigin, sameSize, validId
+  BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_MAX_TIMEOUT_MS, DEMO_ORIGIN, DEMO_PLACEMENT_ID, DEMO_SIZE,
+  REVIEW_PLACEMENT_ID, httpOrigin, sameSize, validId
 } from './contract.js';
 import { selectPlacements } from './placement.js';
 import { type Privacy, privacySignals, supplyChain } from './signals.js';
@@ -81,17 +82,17 @@ function eligibleSlot(bid: Slot): boolean {
 }
 
 function floorUsd(bid: Slot, size: Size): number | null {
-  if (typeof bid.getFloor === 'function') {
-    try {
-      const quote = bid.getFloor({ currency: 'USD', mediaType: 'banner', size });
-      if (quote?.currency === 'USD' && typeof quote.floor === 'number' && Number.isFinite(quote.floor) && quote.floor >= 0) return quote.floor;
-      if (quote?.floor != null) return null;
-    } catch {
-      return null;
-    }
-  }
   const { bidfloor = 0, bidfloorcur = 'USD' } = bid.ortb2Imp || {};
-  return bidfloorcur === 'USD' && Number.isFinite(bidfloor) && bidfloor >= 0 ? bidfloor : null;
+  if (bidfloorcur !== 'USD' || !Number.isFinite(bidfloor) || bidfloor < 0) return null;
+  if (typeof bid.getFloor !== 'function') return bidfloor;
+  try {
+    const quote = bid.getFloor({ currency: 'USD', mediaType: 'banner', size });
+    if (quote?.floor == null) return bidfloor;
+    if (quote.currency !== 'USD' || !Number.isFinite(quote.floor) || quote.floor < 0) return null;
+    return Math.max(bidfloor, quote.floor);
+  } catch {
+    return null;
+  }
 }
 
 function reservePlacement(bid: Slot, alternates: NexusPlacement[]): PricedPlacement | undefined {
@@ -136,11 +137,36 @@ function advertiserDomains(value: unknown): string[] {
 export function nexusSpec(endpoint: string | null, {
   getOrigin, coppa, getGvlId, demoEndpoint, bidderOrigins = [], diagnose = () => {}, requestDiagnostics
 }: NexusOptions = {}): BidderSpec<'nexus'> {
+  function resolveSlot(bid: Slot) {
+    if (!eligibleSlot(bid)) return;
+    const [primary, ...alternates] = selectPlacements(bid);
+    if (!primary) return;
+    const { placementId, size } = primary;
+    const demo = placementId === DEMO_PLACEMENT_ID;
+    const configured = bid.params.endpoint;
+    let target: string | null;
+    if (demo) {
+      if (!sameSize(size, DEMO_SIZE)) {
+        diagnose('invalid_placement', bid.bidId, placementId);
+        return;
+      }
+      target = demoEndpoint === DEMO_BID_ENDPOINT && (configured === undefined || configured === DEMO_BID_ENDPOINT)
+        ? DEMO_BID_ENDPOINT : null;
+    } else {
+      target = configured === undefined ? endpoint : platformEndpoint(configured, bidderOrigins);
+    }
+    if (!target) {
+      diagnose(!demo && configured === undefined ? 'missing_endpoint' : 'invalid_endpoint', bid.bidId, placementId);
+      return;
+    }
+    return { primary, alternates, demo, target };
+  }
+
   return {
     code: 'nexus',
     supportedMediaTypes: ['banner'],
     isBidRequestValid(bid) {
-      return eligibleSlot(bid) && selectPlacements(bid).length > 0;
+      return resolveSlot(bid) !== undefined;
     },
     buildRequests(bids, request) {
       if (!request || !eligibleAuction(request.ortb2)) return [];
@@ -168,26 +194,20 @@ export function nexusSpec(endpoint: string | null, {
       const testing = request.ortb2?.test === 1;
       const requests: NexusRequest[] = [];
       for (const bid of bids) {
-        if (!eligibleSlot(bid) || !validId(bid.bidId)) continue;
-        const [primary, ...alternates] = selectPlacements(bid);
-        if (!primary) continue;
-        const { placementId, size } = primary;
-        const demoPlacement = placementId === DEMO_PLACEMENT_ID;
-        if (demoPlacement && (!testing || origin !== DEMO_ORIGIN || demoEndpoint !== DEMO_BID_ENDPOINT)) continue;
-        if (demoPlacement && (schain || privacy.gdpr !== 0 || privacy.gpp)) continue;
-        const configured = bid.params?.endpoint;
-        const target = demoPlacement ? demoEndpoint
-          : configured === undefined ? endpoint : platformEndpoint(configured, bidderOrigins);
-        if (!target) continue;
+        if (!validId(bid?.bidId)) continue;
+        const slot = resolveSlot(bid);
+        if (!slot) continue;
+        const { primary: { placementId, size }, alternates, demo, target } = slot;
+        if (demo && (!testing || origin !== DEMO_ORIGIN || schain || privacy.gdpr !== 0 || privacy.gpp)) continue;
         const floor = floorUsd(bid, size);
         if (floor === null) continue;
-        const fallback = !testing && !demoPlacement ? reservePlacement(bid, alternates) : undefined;
+        const fallback = testing ? undefined : reservePlacement(bid, alternates);
         const nexus: RequestContext = {
           id: bid.bidId,
           placementId,
           size,
           floor,
-          timeout,
+          timeout: demo ? Math.min(timeout, DEMO_MAX_TIMEOUT_MS) : timeout,
           origin,
           gdpr: privacy.gdpr,
           ...(testing ? { test: 1 } : {}),

@@ -10,6 +10,8 @@ export const BID_PATH = '/prebid/bid';
 export const DEMO_ORIGIN = 'https://demo.nexus-soft.org';
 export const DEMO_BID_ENDPOINT = DEMO_ORIGIN + BID_PATH;
 export const DEMO_PLACEMENT_ID = 'nexus-demo-direct-300x250';
+export const DEMO_SIZE: Size = [300, 250];
+export const DEMO_MAX_TIMEOUT_MS = 1000;
 export const REVIEW_PLACEMENT_ID = 'nexus-review-300x250';
 export const BID_TTL_SECONDS = 30;
 
