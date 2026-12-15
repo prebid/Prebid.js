@@ -10,7 +10,7 @@ describe('jwplayerBidAdapter', function() {
       },
       uspConsent: 'testCCPA',
       refererInfo: {
-        referer: 'https://example.com'
+        ref: 'https://example.com'
       },
       ortb2: {
         site: {
@@ -257,6 +257,84 @@ describe('jwplayerBidAdapter', function() {
 
         expect(openrtbRequest.tmax).to.equal(1000);
       });
+    });
+
+    it('should fall back to the page in bidderRequest.refererInfo, not the frame URL, for site.page', function() {
+      const incomingBidRequests = [{
+        bidder: 'jwplayer',
+        params: {
+          placementId: 'testPlacementId',
+          publisherId: 'testPublisherId',
+          siteId: 'testSiteId'
+        },
+        mediaTypes: {
+          video: {
+            playerSize: [640, 480],
+            mimes: ['video/mp4']
+          }
+        },
+        adUnitCode: 'testAdUnitCode',
+        bidId: 'testBidId'
+      }];
+      const bidderRequest = {
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          domain: 'video-publisher.example',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        },
+        ortb2: {
+          site: {
+            content: {
+              url: 'media.mp4'
+            }
+          }
+        }
+      };
+
+      const [serverRequest] = spec.buildRequests(incomingBidRequests, bidderRequest);
+      const openrtbRequest = JSON.parse(serverRequest.data);
+      expect(openrtbRequest.site.page).to.equal('https://video-publisher.example/watch/123?ep=4');
+    });
+
+    it('should fall back to the topmost location, not the frame, for site.page and site.domain', function() {
+      const incomingBidRequests = [{
+        bidder: 'jwplayer',
+        params: {
+          placementId: 'testPlacementId',
+          publisherId: 'testPublisherId',
+          siteId: 'testSiteId'
+        },
+        mediaTypes: {
+          video: {
+            playerSize: [640, 480],
+            mimes: ['video/mp4']
+          }
+        },
+        adUnitCode: 'testAdUnitCode',
+        bidId: 'testBidId'
+      }];
+      const bidderRequest = {
+        refererInfo: {
+          page: null,
+          domain: null,
+          ref: null,
+          topmostLocation: 'https://video-publisher.example/watch/123',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        },
+        ortb2: {
+          site: {
+            content: {
+              url: 'media.mp4'
+            }
+          }
+        }
+      };
+
+      const [serverRequest] = spec.buildRequests(incomingBidRequests, bidderRequest);
+      const openrtbRequest = JSON.parse(serverRequest.data);
+      expect(openrtbRequest.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(openrtbRequest.site.domain).to.equal('video-publisher.example');
+      expect(openrtbRequest.site).to.not.have.property('ref');
     });
   });
 

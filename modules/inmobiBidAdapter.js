@@ -4,7 +4,10 @@ import { fetch } from '../src/ajax.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { ortb25Translator } from '../libraries/ortb2.5Translator/translator.js';
-import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -284,7 +287,7 @@ export const spec = {
    * @param {Bid} bid - The bid object
    */
   onSetTargeting: (bid) => {
-    report('onSetTargeting', bid?.meta);
+    report('onSetTargeting', bid?.meta, bid);
   },
 
   /**
@@ -293,7 +296,7 @@ export const spec = {
    * @param {Bid} bid - The bid that successfully rendered.
    */
   onAdRenderSucceeded: (bid) => {
-    report('onAdRenderSucceeded', bid?.meta);
+    report('onAdRenderSucceeded', bid?.meta, bid);
   },
 
   /**
@@ -311,7 +314,7 @@ export const spec = {
    * @param {Bid} bid - The bid that won the auction.
    */
   onBidWon: (bid) => {
-    report('onBidWon', bid?.meta);
+    report('onBidWon', bid?.meta, bid);
   }
 
 };
@@ -320,7 +323,7 @@ function isReportingAllowed(loggingPercentage) {
   return loggingPercentage !== 0;
 }
 
-function report(type, data) {
+function report(type, data, event = data) {
   if (!data) {
     return;
   }
@@ -328,7 +331,8 @@ function report(type, data) {
     return;
   }
   const payload = JSON.stringify({
-    domain: location.hostname,
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+    domain: getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, event?.bidder || BIDDER_CODE)), 'hostname'),
     eventPayload: data
   });
 

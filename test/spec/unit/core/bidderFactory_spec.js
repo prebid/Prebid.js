@@ -226,6 +226,13 @@ describe('bidderFactory', () => {
             expect(spec.getUserSyncs.firstCall.args[5]).to.equal(coppa);
           });
         });
+
+        it('should pass coppa=true to getUserSyncs when the bidder request has regs.coppa = 1', () => {
+          config.setConfig({ coppa: false });
+          const bidder = newBidder(spec);
+          bidder.callBids({ bids: [], ortb2: { regs: { coppa: 1 } } }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+          expect(spec.getUserSyncs.firstCall.args[5]).to.equal(true);
+        });
       });
 
       describe('transaction IDs', () => {

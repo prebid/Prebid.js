@@ -9,7 +9,9 @@
  */
 
 import { config } from './config.js';
-import { getParentWindow, getWindowTop, logWarn } from './utils.js';
+import { deepClone, getParentWindow, getWindowTop, logWarn } from './utils.js';
+import { redactor } from './activities/redactor.js';
+import type { ActivityParams } from './activities/params.js';
 
 /**
  * Prepend a URL with the page's protocol (http/https), if necessary.
@@ -239,6 +241,11 @@ export function detectReferer(win) {
       page = `${page}${location.substring(location.indexOf('?'))}`;
     }
 
+    let frameLocation: string;
+    try {
+      frameLocation = win.location.href;
+    } catch (e) {}
+
     return {
       /**
        * True if the top window is accessible.
@@ -277,6 +284,12 @@ export function detectReferer(win) {
        * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions)
        */
       ref: ref || null,
+      /**
+       * the location of the window Prebid runs in (`window.location.href`): its own iframe's URL when it runs in one,
+       * as distinct from `page`. Use `page` for the page URL; this is only for adapters that need the frame's own URL.
+       * It does not reflect the `pageUrl` setting.
+       */
+      frameLocation: frameLocation || null,
       // TODO: the "legacy" refererInfo object is provided here, for now, to accommodate
       // adapters that decided to just send it verbatim to their backend.
       legacy: {
@@ -312,4 +325,19 @@ export function cacheWithLocation(fn, win = window) {
 }
 
 export type RefererInfo = ReturnType<ReturnType<typeof detectReferer>>;
-export const getRefererInfo: () => RefererInfo = cacheWithLocation(detectReferer(window));
+
+/**
+ * Referer info before activity redaction. Only for core code that redacts what it derives from it per component.
+ */
+export const getUnredactedRefererInfo: () => RefererInfo = cacheWithLocation(detectReferer(window));
+
+/**
+ * Referer info as `params` (the component that will use it, e.g. `activityParams(MODULE_TYPE_ANALYTICS, 'myAdapter')`)
+ * may see it: page URLs are reduced when `transmitPageDetail` is denied.
+ */
+export function getRefererInfo(params: ActivityParams): RefererInfo {
+  if (params == null) {
+    throw new Error('getRefererInfo requires activity params, e.g. activityParams(MODULE_TYPE_BIDDER, bidderCode)');
+  }
+  return redactor(params).refererInfo(deepClone(getUnredactedRefererInfo()));
+}
