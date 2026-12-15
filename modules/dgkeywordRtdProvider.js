@@ -12,6 +12,8 @@ import { submodule } from '../src/hook.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -97,7 +99,7 @@ export function getProfileApiUrl(customeUrl, enableReadFpid) {
   const URL = 'https://mediaconsortium.profiles.tagger.opecloud.com/api/v1';
   const fpid = (enableReadFpid) ? readFpidFromLocalStrage() : '';
   let url = customeUrl || URL;
-  url = url + '?url=' + encodeURIComponent(window.location.href) + ((fpid) ? `&fpid=${fpid}` : '');
+  url = url + '?url=' + encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_RTD, 'dgkeyword')).frameLocation) + ((fpid) ? `&fpid=${fpid}` : '');
   return url;
 }
 

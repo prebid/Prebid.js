@@ -1,4 +1,6 @@
 import s2sTestgingMod from 'modules/s2sTesting.js';
+import { partitionBidders } from 'src/adapterManager.js';
+import { validateConfig } from 'modules/prebidServerBidAdapter/index.js';
 
 var expect = require('chai').expect;
 
@@ -342,6 +344,59 @@ describe('s2sTesting', function () {
         expect(serverClientBidders.server).to.have.members(['rubicon', 'appnexus']);
         expect(serverClientBidders.client).to.have.members(['rubicon', 'appnexus']);
       });
+    });
+  });
+
+  describe('a bidder shared by several s2sConfigs', function () {
+    const base = { accountId: '1', enabled: true, adapter: 'prebidServer' };
+    const adUnits = [{ code: 'au', bids: [{ bidder: 'rubicon' }] }];
+
+    function s2sConfig(name, props) {
+      return { ...base, name, endpoint: { p1Consent: `https://${name}.example/auction`, noP1Consent: `https://${name}.example/auction` }, bidders: ['rubicon'], ...props };
+    }
+
+    afterEach(function () {
+      s2sTestgingMod.bidSource = {};
+      s2sTestgingMod.clientTestBidders.clear();
+    });
+
+    it('keeps the first config\'s bidSource for a shared bidder', function () {
+      const configs = validateConfig([
+        s2sConfig('one', { testing: true, bidderControl: { rubicon: { bidSource: { client: 1 } } } }),
+        s2sConfig('two', { testing: true }),
+      ]);
+      partitionBidders(adUnits, configs);
+      expect(s2sTestgingMod.bidSource.rubicon).to.equal('client');
+    });
+
+    it('does not let a later config move a shared bidder client-side', function () {
+      const configs = validateConfig([
+        s2sConfig('one', { testing: true }),
+        s2sConfig('two', { testing: true, bidderControl: { rubicon: { bidSource: { client: 1 } } } }),
+      ]);
+      partitionBidders(adUnits, configs);
+      expect(s2sTestgingMod.bidSource.rubicon).to.equal('server');
+      expect(s2sTestgingMod.clientTestBidders.has('rubicon')).to.be.false;
+    });
+
+    it('ignores a later testing config when the owning config does not test', function () {
+      const configs = validateConfig([
+        s2sConfig('one', {}),
+        s2sConfig('two', { testing: true, bidderControl: { rubicon: { bidSource: { client: 1 } } } }),
+      ]);
+      const partitions = partitionBidders(adUnits, configs);
+      expect(s2sTestgingMod.bidSource.rubicon).to.equal('server');
+      expect(partitions.client).to.eql([]);
+      expect(partitions.server).to.eql(['rubicon']);
+    });
+
+    it('uses the bidSource of the config that owns the bidder when an earlier one has no adapter', function () {
+      const configs = [
+        s2sConfig('one', { testing: true, adapter: 'notAnAdapter' }),
+        s2sConfig('two', { testing: true, bidderControl: { rubicon: { bidSource: { client: 1 } } } }),
+      ];
+      partitionBidders(adUnits, configs);
+      expect(s2sTestgingMod.bidSource.rubicon).to.equal('client');
     });
   });
 });

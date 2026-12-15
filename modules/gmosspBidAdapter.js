@@ -161,7 +161,7 @@ function getUrlInfo(bidderRequest) {
     canonicalLink: canonicalLink,
     // TODO: are these the right refererInfo values?
     url: refererInfo.topmostLocation,
-    ref: refererInfo.ref || window.document.referrer,
+    ref: refererInfo.ref,
   };
 }
 
