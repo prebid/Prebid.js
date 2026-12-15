@@ -7,6 +7,8 @@
 
 import { logError, parseQueryStringParameters, parseUrl } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { UID1_EIDS } from '../libraries/uid1Eids/uid1Eids.js';
@@ -69,7 +71,7 @@ export const unifiedIdSubmodule = {
       if (!ridUrl.searchParams.has('gdpr_consent') && typeof gdprConsent?.consentString === 'string' && gdprConsent.consentString) {
         ridUrl.searchParams.set('gdpr_consent', gdprConsent.consentString);
       }
-      const domain = getRefererInfo().domain;
+      const domain = getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)).domain;
       if (!ridUrl.searchParams.has('domain') && domain) {
         ridUrl.searchParams.set('domain', domain);
       }

@@ -38,6 +38,23 @@ describe('Brid Bid Adapter', function() {
     expect(payload.imp[0].ext.prebid.storedrequest.id).to.equal(12345);
   });
 
+  it('Test the site object is read from bidderRequest.refererInfo', function () {
+    const request = spec.buildRequests(videoRequest, {
+      bidderRequestId: 'mock-uuid',
+      refererInfo: {
+        page: 'https://video-publisher.example/watch/123',
+        ref: 'https://video-referrer.example/list',
+        domain: 'video-publisher.example',
+      },
+    });
+    const payload = JSON.parse(request[0].data);
+    expect(payload.site).to.deep.equal({
+      page: 'https://video-publisher.example/watch/123',
+      ref: 'https://video-referrer.example/list',
+      domain: 'video-publisher.example',
+    });
+  });
+
   it('Test the request schain sending', function() {
     const globalSchain = {
       ver: '1.0',

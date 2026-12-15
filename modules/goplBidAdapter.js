@@ -1,3 +1,7 @@
+import { getRefererInfo } from '../src/refererDetection.js';
+import { getTopmostLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
@@ -231,19 +235,6 @@ const getContentLanguage = () => {
 };
 
 /**
- * Get host name of the top level html object
- * @returns {string} host name
- */
-const getTopHost = () => {
-  try {
-    const topWindow = getWindowTop();
-    return topWindow.location.host;
-  } catch (err) {
-    logWarn('Could not read host from top-level window', err);
-  }
-};
-
-/**
  * Get Bid parameters - returns bid params from Object, or 1el array
  * @param {*} bidParams - bid (bidWon), or array of bids (timeout)
  * @returns {object} params object
@@ -386,7 +377,8 @@ const handleMessage = (event) => {
   window.removeEventListener('message', handleMessage);
 };
 
-const getUserSyncs = (syncOptions, _, gdprConsent = {}) => {
+// a function, not an arrow: `this.code` is the alias when registered as one
+const getUserSyncs = function (syncOptions, _, gdprConsent = {}) {
   const { iframeEnabled, pixelEnabled } = syncOptions;
   const { gdprApplies, consentString = '' } = gdprConsent;
   let mySyncs = [];
@@ -400,7 +392,7 @@ const getUserSyncs = (syncOptions, _, gdprConsent = {}) => {
   } else if (pixelEnabled) {
     mySyncs.push({
       type: 'image',
-      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${getTopHost() || ''}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
+      url: `${SYNC_URL_IMAGE}?inver=0&platform=wpartner&host=${getTopmostLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE)), 'host') || ''}&gdpr=${gdprApplies ? 1 : 0}&gdpr_consent=${consentString}`,
     });
   }
   return mySyncs;
