@@ -2701,7 +2701,7 @@ describe('User ID', function () {
       });
 
       [
-        ['by default', {}, 'delay'],
+        ['by default', {}, 'urgentDelay'],
         ['with timer scheduling', { auctionDelayScheduling: 'timer' }, 'delay'],
         ['with urgent scheduling', { auctionDelayScheduling: 'urgent' }, 'urgentDelay']
       ].forEach(([scenario, settings, expected]) => {
