@@ -63,9 +63,13 @@ export interface UserSyncConfig<P extends string = string> {
   syncDelay?: number;
   /**
    * Delay in milliseconds of the auction to retrieve user ids via the userId module before the auction starts.
-   * Continues auction once all IDs are retrieved or delay times out. Does not apply to bid adapter user sync pixels. Default: 0.
+   * Continues auction once all IDs are retrieved or delay times out. Does not apply to bid adapter user sync pixels. Default: 500.
    */
   auctionDelay?: number;
+  /**
+   * Use a regular timer for auctionDelay or also schedule a high-priority task to reduce overruns on busy pages.
+   */
+  auctionDelayScheduling?: 'timer' | 'urgent';
   /**
    * Enable/disable publisher to trigger user syncs by calling pbjs.triggerUserSyncs(). Default: false.
    */
@@ -99,6 +103,7 @@ export const USERSYNC_DEFAULT_CONFIG: UserSyncConfig = {
   syncsPerBidder: 5,
   syncDelay: 3000,
   auctionDelay: 500,
+  auctionDelayScheduling: 'timer',
   usePoliteSync: false
 };
 

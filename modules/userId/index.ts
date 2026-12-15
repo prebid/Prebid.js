@@ -540,6 +540,11 @@ function getPPID(eids = getUserIdsAsEids() || []) {
   }
 }
 
+function scheduleAuctionDelay(ms: number) {
+  const scheduling = config.getConfig('userSync.auctionDelayScheduling') ?? USERSYNC_DEFAULT_CONFIG.auctionDelayScheduling;
+  return scheduling === 'urgent' ? urgentDelay(ms) : delay(ms);
+}
+
 /**
  * Hook is executed before adapters, but after consentManagement. Consent data is requied because
  * this module requires GDPR consent with Purpose #1 to save data locally.
@@ -549,7 +554,7 @@ function getPPID(eids = getUserIdsAsEids() || []) {
  * @param {Object} reqBidsConfigObj required; This is the same param that's used in pbjs.requestBids.
  * @param {function} fn required; The next function in the chain, used by hook.ts
  */
-export const startAuctionHook = timedAuctionHook('userId', function requestBidsHook(fn, reqBidsConfigObj: StartAuctionOptions, { mkDelay = urgentDelay, getIds = getUserIdsAsync } = {}) {
+export const startAuctionHook = timedAuctionHook('userId', function requestBidsHook(fn, reqBidsConfigObj: StartAuctionOptions, { mkDelay = scheduleAuctionDelay, getIds = getUserIdsAsync } = {}) {
   PbPromise.race([
     getIds().catch(() => null),
     mkDelay(auctionDelay)
