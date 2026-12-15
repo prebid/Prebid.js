@@ -105,7 +105,8 @@ export type IntentIqIdSystemParams = {
 
   /**
    * GAM targeting key used to pass the A/B group. Defaults to
-   * `'intent_iq_group'`.
+   * `'iiq_group_<partner>'`; while the default is used, the legacy
+   * `'intent_iq_group'` key is set as well.
    */
   gamParameterName?: string;
 
@@ -548,7 +549,13 @@ export const intentIqIdSubmodule = {
     let runtimeEids: any = { eids: [] };
 
     const gamObjectReference = isPlainObject(configParams.gamObjectReference) ? configParams.gamObjectReference : undefined;
-    const gamParameterName = configParams.gamParameterName ? configParams.gamParameterName : 'intent_iq_group';
+    // TODO: drop 'intent_iq_group' in the next release; existing GAM setups still target the old default key
+    const gamParameterNames = configParams.gamParameterName
+      ? [configParams.gamParameterName]
+      : [`iiq_group_${configParams.partner}`, 'intent_iq_group'];
+    const setGamGroup = (group: any, isBlacklisted = false): void => {
+      gamParameterNames.forEach(name => setGamReporting(gamObjectReference, name, group, isBlacklisted));
+    };
     const groupChanged = typeof configParams.groupChanged === 'function' ? configParams.groupChanged : undefined;
     const siloEnabled = typeof configParams.siloEnabled === 'boolean' ? configParams.siloEnabled : false;
     sourceMetaData = isStr(configParams.sourceMetaData) ? translateMetadata(configParams.sourceMetaData as string) : '';
@@ -582,7 +589,7 @@ export const intentIqIdSubmodule = {
     let newUser = false;
     let needsStore = false;
 
-    setGamReporting(gamObjectReference, gamParameterName, actualABGroup, isBlacklisted);
+    setGamGroup(actualABGroup, isBlacklisted);
 
     callbackTimeoutID = setTimeout(() => {
       firePartnerCallback();
@@ -805,7 +812,7 @@ export const intentIqIdSubmodule = {
               partnerData.terminationCause = respJson.tc;
               actualABGroup = defineABTestingGroup(configParams, respJson.tc,);
 
-              if (gamObjectReference) setGamReporting(gamObjectReference, gamParameterName, actualABGroup);
+              if (gamObjectReference) setGamGroup(actualABGroup);
               if (groupChanged) groupChanged(actualABGroup, partnerData?.terminationCause);
             }
             if ('isOptedOut' in respJson) {

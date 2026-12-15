@@ -368,7 +368,7 @@ describe('IntentIQ tests', function () {
   it('should set GAM targeting to B initially and update to A after server response', async function () {
     const callBackSpy = sinon.spy();
     const mockGamObject = mockGAM();
-    const expectedGamParameterName = 'intent_iq_group';
+    const expectedGamParameterName = `iiq_group_${partner}`;
     defaultConfigParams.params.abPercentage = 0; // "B" provided percentage by user
 
     const setTargetingSpy = sinon.spy(mockGamObject, 'setConfig');
@@ -395,7 +395,8 @@ describe('IntentIQ tests', function () {
     expect(request.url).to.contain('https://api.intentiq.com/profiles_engine/ProfilesEngineServlet?at=39');
     expect(groupBeforeResponse).to.deep.equal([WITHOUT_IIQ]);
     expect(groupAfterResponse).to.deep.equal([WITH_IIQ]);
-    expect(setTargetingSpy.calledTwice).to.be.true;
+    expect(getGamTargeting(mockGamObject, 'intent_iq_group')).to.deep.equal([WITH_IIQ]);
+    expect(setTargetingSpy.callCount).to.equal(4);
   });
 
   it('should set GAM targeting to B when server tc=41', async () => {
@@ -410,11 +411,11 @@ describe('IntentIQ tests', function () {
 
     const req = server.requests[0];
     mockGam.cmd.forEach(fn => fn());
-    const before = getGamTargeting(mockGam, 'intent_iq_group');
+    const before = getGamTargeting(mockGam, `iiq_group_${partner}`);
 
     req.respond(200, responseHeader, JSON.stringify({ tc: 41 }));
     mockGam.cmd.forEach(fn => fn());
-    const after = getGamTargeting(mockGam, 'intent_iq_group');
+    const after = getGamTargeting(mockGam, `iiq_group_${partner}`);
 
     expect(before).to.deep.equal([WITH_IIQ]);
     expect(after).to.deep.equal([WITHOUT_IIQ]);
@@ -434,7 +435,7 @@ describe('IntentIQ tests', function () {
     await waitForClientHints();
 
     mockGam.cmd.forEach(fn => fn());
-    const group = getGamTargeting(mockGam, 'intent_iq_group');
+    const group = getGamTargeting(mockGam, `iiq_group_${partner}`);
 
     expect(group).to.deep.equal([WITHOUT_IIQ]);
   });
@@ -453,6 +454,8 @@ describe('IntentIQ tests', function () {
     const targetingKeys = getGamTargetingKeys(mockGamObject);
 
     expect(targetingKeys).to.include(customParamName);
+    expect(targetingKeys).to.not.include('intent_iq_group');
+    expect(targetingKeys).to.not.include(`iiq_group_${partner}`);
   });
 
   it('should NOT call GAM setTargeting when current browser is in browserBlackList', function () {
