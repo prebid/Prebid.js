@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { spec, ENDPOINT } from 'modules/ringierBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
+import { userSync } from 'src/userSync.js';
 import { config } from 'src/config.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import * as utils from 'src/utils.js';
@@ -141,6 +142,15 @@ describe('ringierBidAdapter', function () {
       expect(request.options).to.deep.equal({ withCredentials: true, endpointCompression: true });
       expect(request.data.imp.map(imp => imp.id)).to.deep.equal(['bid-1', 'bid-2']);
       expect(request.data.imp.map(imp => imp.ext.ringier.placementId)).to.deep.equal(['example-top', 'example-rect']);
+    });
+
+    it('warns only above the Bidlayer limit of 18 impressions per request', function () {
+      const warn = sandbox.stub(utils, 'logWarn');
+      const bids = Array.from({ length: 19 }, (_, i) => makeBidRequest({ bidId: String(i) }));
+      buildSingleRequest(bids.slice(0, 18));
+      expect(warn.called).to.equal(false);
+      expect(buildSingleRequest(bids).data.imp).to.have.lengthOf(19);
+      expect(warn.calledOnceWithMatch(/18 valid impressions/)).to.equal(true);
     });
 
     it('sends the publisherId and the page view ID in ext.ringier', function () {
@@ -667,16 +677,20 @@ describe('ringierBidAdapter', function () {
     });
 
     it('skips syncs without an unambiguous request', function () {
-      expect(spec.getUserSyncs(options, [])).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, [])).to.equal(undefined);
       expect(spec.getUserSyncs(options, [{ body: {} }])).to.deep.equal([]);
       expect(spec.getUserSyncs(options, [...responses, responseFor(requestFor('pub-2'))])).to.deep.equal([]);
     });
 
     it('skips syncs when load-cookie.html cannot pass the publisherId on', function () {
+      const warn = sandbox.stub(utils, 'logWarn');
       ['12345', 'pub:1', 'pub,1', 'pub 1', 'pub&1'].forEach(publisherId => {
         const response = responseFor(requestFor(publisherId));
+        response.body.ext = { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } };
         expect(spec.getUserSyncs(options, [response], null, '1-N-'), publisherId).to.deep.equal([]);
+        expect(spec.getUserSyncs({ pixelEnabled: true }, [response]), publisherId).to.deep.equal([]);
       });
+      expect(warn.calledWithMatch(/publisherId/)).to.equal(true);
     });
 
     it('does not sync when COPPA applies, whatever the other consent signals say', function () {
@@ -724,6 +738,82 @@ describe('ringierBidAdapter', function () {
       const [sync] = spec.getUserSyncs(options, responses, null, null, { gppString: 'DBABMA~gpp', applicableSections: [] });
       expect(parseSync(sync).params.gpp).to.equal('DBABMA~gpp');
       expect(parseSync(sync).params).to.not.have.property('gpp_sid');
+    });
+
+    describe('through bidderFactory', function () {
+      let register, done;
+
+      beforeEach(function () {
+        getGlobal().bidderSettings = { ringier: { disableGzipCompression: true } };
+        config.setConfig({ userSync: { filterSettings: { all: { bidders: '*' } } } });
+        register = sandbox.stub(userSync, 'registerSync');
+        done = sandbox.stub(userSync, 'bidderDone');
+      });
+
+      function auction(statuses) {
+        const bids = Object.keys(statuses).map(publisherId => makeBidRequest({
+          bidId: publisherId, params: { publisherId, placementId: 'p' }
+        }));
+        const ajax = (url, callbacks, payload) => {
+          const { id, ext } = JSON.parse(payload);
+          const status = statuses[ext.ringier.publisherId];
+          if (status === 500) {
+            callbacks.error('Server error', { status });
+          } else {
+            callbacks.success(status === 204 ? '' : JSON.stringify({ id, seatbid: [] }), { status, getResponseHeader: () => null });
+          }
+        };
+        newBidder(spec).callBids(makeBidderRequest(bids), sandbox.stub(), sandbox.stub(), ajax, sandbox.stub(), fn => fn);
+      }
+
+      it('keeps registration open after a failed auction and syncs on the next 204', function () {
+        auction({ 'pub-a': 500 });
+        expect(done.called).to.equal(false);
+        expect(register.called).to.equal(false);
+        auction({ 'pub-a': 204 });
+        expect(register.calledOnceWith('iframe', BIDDER_CODE)).to.equal(true);
+        expect(parseSync({ url: register.firstCall.args[2] }).params.args).to.equal('account:pub-a');
+        expect(done.calledOnceWith(BIDDER_CODE)).to.equal(true);
+      });
+
+      it('checks the current publisher restrictions again after a failed auction', function () {
+        auction({ 'pub-a': 500 });
+        config.setConfig({ userSync: { filterSettings: { all: { bidders: ['bidderA'], filter: 'exclude' } } } });
+        auction({ 'pub-a': 200 });
+        expect(register.called).to.equal(false);
+        expect(done.calledOnceWith(BIDDER_CODE)).to.equal(true);
+      });
+
+      it('uses only the responding publisher when one split request fails', function () {
+        auction({ 'pub-a': 500, 'pub-b': 200 });
+        expect(register.calledOnceWith('iframe', BIDDER_CODE)).to.equal(true);
+        expect(parseSync({ url: register.firstCall.args[2] }).params.args).to.equal('account:pub-b');
+      });
+    });
+
+    it('skips delegated syncs when syncUser can deny a downstream bidder or pixel', function () {
+      responses[0].body.ext = { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } };
+      const syncs = syncUser => {
+        config.setConfig({ allowActivities: { syncUser } });
+        return spec.getUserSyncs(options, responses);
+      };
+      expect(syncs({ rules: [{ allow: true }] })).to.have.lengthOf(1);
+      expect(syncs({ rules: [{ condition: p => p.syncType === 'image', allow: false }] })).to.deep.equal([]);
+      expect(syncs({ rules: [{ condition: p => p.componentName === 'bidderA' }] })).to.deep.equal([]);
+      expect(syncs({ default: false })).to.deep.equal([]);
+    });
+
+    it('honours global and bidder-specific restrictions even when the other configuration allows all', function () {
+      const open = { userSync: { filterSettings: { image: { bidders: '*', filter: 'include' } } } };
+      const restricted = { userSync: { filterSettings: { image: { bidders: ['bidderA'], filter: 'exclude' } } } };
+      function syncs(globalConfig, bidderConfig) {
+        config.setConfig(globalConfig);
+        config.setBidderConfig({ bidders: [BIDDER_CODE], config: bidderConfig });
+        return config.runWithBidder(BIDDER_CODE, () => spec.getUserSyncs(options, responses));
+      }
+      expect(syncs(open, open)).to.have.lengthOf(1);
+      expect(syncs(open, restricted)).to.deep.equal([]);
+      expect(syncs(restricted, open)).to.deep.equal([]);
     });
 
     describe('with userSync.filterSettings', function () {

@@ -19,6 +19,7 @@ const EVENT_PATH = '/event';
 const SYNC_IFRAME_PATH = '/static/load-cookie.html';
 const COOKIE_SYNC_PATH = '/cookie_sync';
 const MAX_SYNC_COUNT = 10;
+const MAX_IMPRESSIONS = 18;
 // load-cookie.html splits `args` at `,` and `:` and turns digit-only values into numbers, which Prebid Server rejects as account
 const SYNC_ACCOUNT_PATTERN = /^(?!\d+$)[\w.-]+$/;
 const US_PRIVACY_PATTERN = /^\d[YN-]{3}$/i;
@@ -190,12 +191,15 @@ function fireRequestEvent(params: Partial<RingierBidParams>[], type: 'timeout' |
 // bidderFactory passes the same response to interpretResponse and getUserSyncs, including for a 204.
 const syncAccounts = new WeakMap<ServerResponse, string>();
 
-// syncOptions covers ringier alone. The loader also fires image pixels for PBS redirects and cannot pass on bidder filters.
-function openToAllBidders(type: 'iframe' | 'image'): boolean {
+// The loader chooses bidders and redirect pixels on the server. It cannot evaluate publisher rules for them.
+function syncPermissions() {
   const filters = config.getConfig('userSync')?.filterSettings;
-  return [filters?.all, filters?.[type]].every(filter =>
+  const activity = config.getConfig('allowActivities')?.syncUser;
+  const unrestricted = activity?.default !== false && !activity?.rules?.some(rule => rule.allow !== true);
+  const open = (type: 'iframe' | 'image') => unrestricted && [filters?.all, filters?.[type]].every(filter =>
     filter == null || (filter.bidders === '*' && (filter.filter ?? 'include') === 'include')
   );
+  return { image: open('image'), iframe: open('iframe') };
 }
 
 function getImageSyncs(response: ServerResponse): string[] {
@@ -229,7 +233,11 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (byPublisher.size > 1) {
       logWarn(`${BIDDER_CODE}: ad units use different publisherIds (${[...byPublisher.keys()].join(', ')}), sending one request per publisherId`);
     }
-    return [...byPublisher.values()].map(bidRequests => ({
+    const groups = [...byPublisher.values()];
+    if (groups.some(bids => bids.length > MAX_IMPRESSIONS)) {
+      logWarn(`${BIDDER_CODE}: the Bidlayer processes only the first ${MAX_IMPRESSIONS} valid impressions per publisher`);
+    }
+    return groups.map(bidRequests => ({
       method: 'POST' as const,
       url: ENDPOINT,
       data: converter.toORTB({ bidRequests, bidderRequest }),
@@ -252,12 +260,23 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
-    if (coppa === true || !canSync(gdprConsent) || !syncOptions.pixelEnabled || serverResponses?.length !== 1) return [];
+    if (coppa === true || !canSync(gdprConsent) || !syncOptions.pixelEnabled) return [];
+    // Even [] marks the bidder done for this page. Let a later auction retry after a transport failure.
+    if (!serverResponses?.length) return undefined;
+    if (serverResponses.length !== 1) return [];
     const [response] = serverResponses;
     const account = syncAccounts.get(response);
-    if (!account || !SYNC_ACCOUNT_PATTERN.test(account) || !openToAllBidders('image')) return [];
+    if (!account) return [];
+    if (!SYNC_ACCOUNT_PATTERN.test(account)) {
+      logWarn(`${BIDDER_CODE}: publisherId cannot be used for user sync, skipping syncs`);
+      return [];
+    }
 
-    if (syncOptions.iframeEnabled && openToAllBidders('iframe')) {
+    // bidderFactory runs with bidder overrides. Those must not relax global exclusions for other bidders.
+    const global = config.runWithBidder(null, syncPermissions);
+    const scoped = syncPermissions();
+    if (!global.image || !scoped.image) return [];
+    if (syncOptions.iframeEnabled && global.iframe && scoped.iframe) {
       const params: Record<string, string> = {
         endpoint: `${ORIGIN}${COOKIE_SYNC_PATH}`,
         max_sync_count: String(MAX_SYNC_COUNT),

@@ -47,6 +47,7 @@ Optional settings via `pbjs.bidderSettings.ringier`:
 | `sendEvents`    | boolean  | `true` switches on the event pixels (see Disclosures). Default: `false`.                                       |
 
 ```javascript
+pbjs.bidderSettings = pbjs.bidderSettings || {};
 pbjs.bidderSettings.ringier = {
   ...pbjs.bidderSettings.ringier,
   clientBidders: ['exampleBidder']
@@ -55,9 +56,11 @@ pbjs.bidderSettings.ringier = {
 
 ## User Sync
 
-The adapter uses the `publisherId` from the request that produced the response, including HTTP 204. It skips syncing unless exactly one response maps to a usable account. The ID must contain only ASCII letters, digits, `.`, `_` and `-` and cannot consist entirely of digits.
+The adapter syncs only when the auction returns exactly one Bidlayer response and the corresponding request has a usable `publisherId`. HTTP 204 counts as a response. If a network or HTTP error leaves the auction without a response, a later auction on the page can still sync. The ID may contain ASCII letters, digits, `.`, `_` and `-` and must not consist entirely of digits.
 
-The Bidlayer iframe (`/static/load-cookie.html`) calls `/cookie_sync` for the bidders configured for that account. The iframe can load both nested iframes and image pixels. The adapter registers it only when `userSync.filterSettings` allows both sync types for all bidders.
+The Bidlayer iframe (`/static/load-cookie.html`) calls `/cookie_sync` for the bidders configured for that account. It can load both nested iframes and image pixels. The adapter registers it only when `userSync.filterSettings` allows both sync types for all bidders. Ringier-specific settings cannot relax global exclusions.
+
+The server chooses the bidders, so the adapter cannot evaluate `allowActivities.syncUser` rules for each of them. It skips both sync paths if the default is to deny syncs or if any rule can deny a sync, even when the rule targets just one bidder.
 
 ```javascript
 pbjs.setConfig({
