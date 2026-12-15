@@ -285,7 +285,7 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
   return adUnits.reduce((result, adUnit) => {
     const bids = adUnit.bids.filter(bid => bid.bidder === bidderCode);
     if (bidderCode == null && bids.length === 0 && (adUnit as PBSAdUnit).s2sBid != null) {
-      bids.push({ bidder: null });
+      bids.push({ bidder: null, bid_id: (adUnit as PBSAdUnit).s2sBid.bid_id } as PBSAdUnitBid);
     }
     result.push(
       bids.reduce((bids: BidRequest<BIDDER>[], bid: BidRequest<BIDDER>) => {
@@ -401,6 +401,8 @@ function getAdUnitCopyForPrebidServer(adUnits: AdUnit[], s2sConfig) {
     ));
     if (s2sBids.length === 1) {
       adUnit.s2sBid = s2sBids[0];
+      // ties the stored-impression (null bidder) request to Prebid Server's responses for this ad unit
+      adUnit.s2sBid.bid_id = getUniqueIdentifierStr();
       hasModuleBids = true;
       adUnit.ortb2Imp = mergeDeep({}, adUnit.s2sBid.ortb2Imp, adUnit.ortb2Imp);
     } else if (s2sBids.length > 1) {

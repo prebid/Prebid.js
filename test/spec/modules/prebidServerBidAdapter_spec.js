@@ -3964,6 +3964,33 @@ describe('S2S Adapter', function () {
         sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }));
       });
 
+      it('uses the "null" request\'s ID for responses to a "module" stored impression, without adding it to the imp', function () {
+        const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
+        config.setConfig({ s2sConfig: cfg });
+        const s2sReq = { ...REQUEST, s2sConfig: cfg, ad_units: [{ ...REQUEST.ad_units[0], bids: [], s2sBid: { module: 'pbsBidAdapter', bid_id: 'testId' } }] };
+        adapter.callBids(s2sReq, [bidReq], addBidResponse, done, ajax);
+        expect(JSON.parse(server.requests[0].requestBody).imp[0].ext.prebid.bidder).to.not.exist;
+        server.requests[0].respond(200, {}, JSON.stringify(response));
+        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }));
+      });
+
+      it('links responses to a "module" stored impression to the null bidder request built by adapterManager', function () {
+        const cfg = { ...CONFIG, name: 'stored', allowUnknownBidderCodes: true };
+        config.setConfig({ s2sConfig: cfg });
+        const adUnits = [{
+          code: 'div-gpt-ad-1460505748561-0',
+          mediaTypes: { banner: { sizes: [[300, 250]] } },
+          ortb2Imp: { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } },
+          bids: [{ module: 'pbsBidAdapter', params: { configName: 'stored' } }]
+        }];
+        const fragments = { global: {}, bidder: {} };
+        const bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], fragments);
+        expect(bidderRequests.map(req => req.bidderCode)).to.eql([null]);
+        adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), fragments);
+        server.requests[0].respond(200, {}, JSON.stringify(response));
+        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: bidderRequests[0].bids[0].bidId }));
+      });
+
       it('does not allow null requests (= stored impressions) if allowUnknownBidderCodes is not set', () => {
         config.setConfig({ s2sConfig: CONFIG });
         adapter.callBids(mks2sReq(), [bidReq], addBidResponse, done, ajax);
