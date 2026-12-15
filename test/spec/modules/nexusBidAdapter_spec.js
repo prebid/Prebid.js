@@ -23,7 +23,7 @@ describe('Nexus Bid Adapter', function () {
     for (const complete of [0, 1, 2]) {
       const schain = { ver: '1.1', complete, nodes };
       const [req] = build(schain);
-      expect(JSON.parse(req.data).schain).to.deep.equal(schain);
+      expect(req.data.schain).to.deep.equal(schain);
     }
     expect(build({ ver: '1.0', complete: 2, nodes })).to.deep.equal([]);
     expect(build({ ver: '1.1', complete: 3, nodes })).to.deep.equal([]);
@@ -37,6 +37,19 @@ describe('Nexus Bid Adapter', function () {
       const bid = publishedSlot();
       bid.params.endpoint = endpoint;
       expect(spec.buildRequests([bid], auction())).to.deep.equal([]);
+    }
+  });
+
+  it('normalizes the approved host and requires the exact bid path without user information', function () {
+    const build = endpoint => spec.buildRequests([{ ...slot(), params: { placementId, endpoint } }], auction());
+    expect(build('https://US.MYBESTCPM.COM:443/prebid/bid')[0].url).to.equal(reviewEndpoint);
+    for (const endpoint of [
+      'https://name@us.mybestcpm.com/prebid/bid', 'https://us.mybestcpm.com:9443/prebid/bid',
+      'https://us.mybestcpm.com/other/../prebid/bid', 'https://us.mybestcpm.com?x=/prebid/bid',
+      'https://us.mybestcpm.com/prebid/bid?', 'https://us.mybestcpm.com/prebid/bid#',
+      '//us.mybestcpm.com/prebid/bid', DEMO_BID_ENDPOINT
+    ]) {
+      expect(build(endpoint), endpoint).to.deep.equal([]);
     }
   });
 
@@ -78,7 +91,7 @@ describe('Nexus Bid Adapter', function () {
     expect(new URL(a.url).pathname).to.equal('/prebid/bid');
     expect(a.url).to.equal(b.url);
     expect(a.options).to.include({ contentType: 'text/plain', withCredentials: false });
-    expect(JSON.parse(b.data)).to.deep.equal({
+    expect(b.data).to.deep.equal({
       id: 'imp-2',
       placementId,
       size,
@@ -103,7 +116,19 @@ describe('Nexus Bid Adapter', function () {
     for (const refererInfo of [{ page, frameLocation: page }, { topmostLocation: page, frameLocation: page },
       { page, topmostLocation: differentOrigin, frameLocation: page }, { page, stack: [page, window.origin + '/frame'] }]) {
       const [request] = spec.buildRequests([publishedSlot()], { ...auction(), refererInfo });
-      expect(JSON.parse(request.data).origin).to.equal(window.origin);
+      expect(request.data.origin).to.equal(window.origin);
+    }
+  });
+
+  it('strips page details and only accepts HTTP on a loopback host', function () {
+    const build = url => spec.buildRequests([publishedSlot()], { ...auction(), refererInfo: { page: url, frameLocation: url } });
+    for (const origin of ['https://publisher.example:8443', 'http://localhost:3000', 'http://127.0.0.1', 'http://[::1]:8000']) {
+      const [request] = build(origin + '/article/@author?ref=private#section');
+      expect(request.data.origin).to.equal(origin);
+    }
+    for (const url of ['http://publisher.example', 'http://localhost.example', 'https://name@publisher.example/article',
+      'blob:https://publisher.example/opaque', 'https://invalid:port', '/relative', 'about:blank']) {
+      expect(build(url), url).to.deep.equal([]);
     }
   });
 
@@ -142,14 +167,14 @@ describe('Nexus Bid Adapter', function () {
       ortb2: { regs: { gpp: signal, gpp_sid: ids, ext: { gpp_sid: extIds } } }
     });
     const [request] = build([8, 7], [7, 8], [8, 7]);
-    expect(JSON.parse(request.data).gppSid).to.deep.equal([8, 7]);
+    expect(request.data.gppSid).to.deep.equal([8, 7]);
     expect(build([7, 7], [7, 7], [7, 7])).to.deep.equal([]);
     expect(build([8, 7], [7, 7], [8, 7])).to.deep.equal([]);
     expect(build([8, 7], [8, 7], [7])).to.deep.equal([]);
     expect(build([7], [7], [7], 'different')).to.deep.equal([]);
     expect(build([2], [2], [2])).to.deep.equal([]);
     const [noSection] = build([-1], [-1], [-1]);
-    expect(JSON.parse(noSection.data)).to.not.have.property('gpp');
+    expect(noSection.data).to.not.have.property('gpp');
   });
 
   it('normalizes the seller path and validates every hop without copying extra fields', function () {
@@ -159,7 +184,7 @@ describe('Nexus Bid Adapter', function () {
       ortb2: { source: { ext: { schain: { ver: '1.0', complete: 1, nodes } } } }
     });
     const [request] = build([node]);
-    expect(JSON.parse(request.data).schain.nodes).to.deep.equal([{ asi: 'seller.example', sid: '42', hp: 0, rid: 'req-1' }]);
+    expect(request.data.schain.nodes).to.deep.equal([{ asi: 'seller.example', sid: '42', hp: 0, rid: 'req-1' }]);
     expect(build([node, { ...node, hp: 2 }])).to.deep.equal([]);
     expect(build([null])).to.deep.equal([]);
   });
@@ -182,7 +207,7 @@ describe('Nexus Bid Adapter', function () {
   it('forwards Prebid’s timeout even when the auction was queued before dispatch', function () {
     for (const timeout of [800, 2500]) {
       const [request] = spec.buildRequests([publishedSlot()], { ...auction(), timeout, auctionStart: Date.now() - 3000 });
-      expect(JSON.parse(request.data).timeout).to.equal(timeout);
+      expect(request.data.timeout).to.equal(timeout);
     }
     for (const timeout of [undefined, Number.NaN, Infinity, 0, -1]) {
       expect(spec.buildRequests([publishedSlot()], { ...auction(), timeout })).to.deep.equal([]);
@@ -238,8 +263,8 @@ describe('Nexus Bid Adapter', function () {
     const [probe] = spec.buildRequests([publishedSlot()], { ...auction(), ortb2: { test: 1 } });
     expect(normal.url).to.equal(new URL(normal.url).origin + '/prebid/bid');
     expect(probe.url).to.equal(normal.url + '?test=1');
-    expect(JSON.parse(normal.data)).not.to.have.property('test');
-    expect(JSON.parse(probe.data).test).to.equal(1);
+    expect(normal.data).not.to.have.property('test');
+    expect(probe.data.test).to.equal(1);
     const bid = { impid: probe.nexus.id, w: 300, h: 250, crid: 'probe', price: 1.2, adm: '<b>Preview</b>' };
     const response = { id: probe.nexus.id, cur: 'USD', seatbid: [{ bid: [bid] }] };
     expect(spec.interpretResponse({ body: response }, { ...probe, url: normal.url })).to.deep.equal([]);
@@ -275,11 +300,29 @@ describe('Nexus Bid Adapter', function () {
     };
     const gppConsent = { gppString: 'DBABLA~HDABY.FYAB.Q', applicableSections: [7] };
     const [request] = bidder.buildRequests([bid], { ...auction(), gdprConsent, gppConsent, ortb2: { source: { schain } } });
-    expect(JSON.parse(request.data)).to.include({ placementId, gdpr: 1, consent: gdprConsent.consentString, gpp: gppConsent.gppString });
-    expect(JSON.parse(request.data).schain).to.deep.equal(schain);
-    expect(JSON.parse(request.data).gppSid).to.deep.equal([7]);
+    expect(request.data).to.include({ placementId, gdpr: 1, consent: gdprConsent.consentString, gpp: gppConsent.gppString });
+    expect(request.data.schain).to.deep.equal(schain);
+    expect(request.data.gppSid).to.deep.equal([7]);
     expect(bidder.buildRequests([bid], { ...auction(), gdprConsent: { ...gdprConsent, vendorData: {} } })).to.deep.equal([]);
     expect(bidder.buildRequests([{ ...bid, params: { ...bid.params, placementId } }], auction())).to.deep.equal([]);
+  });
+
+  it('selects sizes in placement order and rejects duplicate mappings even for an unmatched size', function () {
+    const placements = [
+      { placementId: 'wide', size: [728, 90] },
+      { placementId: 'square', size },
+      { placementId: 'mobile', size: [320, 50] }
+    ];
+    const bid = {
+      ...slot(),
+      params: { placements, endpoint: reviewEndpoint },
+      mediaTypes: { banner: { sizes: [[320, 50], size, size] } }
+    };
+    const [request] = spec.buildRequests([bid], auction());
+    expect(request.data.placementId).to.equal('square');
+    expect(request.data.fallback.placementId).to.equal('mobile');
+    placements[0].placementId = 'square';
+    expect(spec.buildRequests([bid], auction())).to.deep.equal([]);
   });
 
   it('matches a reserve placement and its own USD floor within the original request', function () {
@@ -291,7 +334,7 @@ describe('Nexus Bid Adapter', function () {
       getFloor: ({ size }) => ({ currency: 'USD', floor: size[0] === 728 ? 2 : 1 })
     };
     const [request] = bidder.buildRequests([bid], { timeout: 500, auctionStart: Date.now(), ortb2: { regs: { gdpr: 0 } } });
-    expect(JSON.parse(request.data).fallback).to.deep.equal({ placementId: 'reserve', size: [300, 250], floor: 1 });
+    expect(request.data.fallback).to.deep.equal({ placementId: 'reserve', size: [300, 250], floor: 1 });
     const offer = { impid: 'banner', crid: '1', w: 300, h: 250, adm: '<b>test</b>', price: 1 };
     const response = {
       id: 'banner',
@@ -369,6 +412,12 @@ describe('Nexus Bid Adapter', function () {
     const [short] = spec.interpretResponse({ body: body({ ...winningBid(), exp: 4, adomain: null }) }, request);
     expect(short.ttl).to.equal(4);
     expect(short.meta.advertiserDomains).to.deep.equal([]);
+  });
+
+  it('keeps only non-empty advertiser domains in response order', function () {
+    const adomain = ['a.example', null, '  ', 7, 'b.example'];
+    const [bid] = spec.interpretResponse({ body: body({ ...winningBid(), adomain }) }, call());
+    expect(bid.meta.advertiserDomains).to.deep.equal(['a.example', 'b.example']);
   });
 
   it('rejects unmatched, unusable and below-floor bids and both empty response forms', function () {

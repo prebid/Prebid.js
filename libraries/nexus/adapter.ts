@@ -5,10 +5,10 @@ import type { Size } from '../../src/types/common.d.ts';
 import type { ORTBBid, ORTBResponse } from '../../src/types/ortb/response.d.ts';
 import {
   type NexusPlacement,
-  BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_ORIGIN, DEMO_PLACEMENT_ID, REVIEW_PLACEMENT_ID, httpUrl, sameSize, validId
+  BID_PATH, BID_TTL_SECONDS, DEMO_BID_ENDPOINT, DEMO_ORIGIN, DEMO_PLACEMENT_ID, REVIEW_PLACEMENT_ID, httpOrigin, sameSize, validId
 } from './contract.js';
 import { selectPlacements } from './placement.js';
-import { privacySignals, supplyChain } from './signals.js';
+import { type Privacy, privacySignals, supplyChain } from './signals.js';
 
 type Auction = ClientBidderRequest<'nexus'>;
 type Slot = BidRequest<'nexus'>;
@@ -27,7 +27,7 @@ interface RequestContext extends PricedPlacement {
 
 interface NexusRequest extends AdapterRequest {
   method: 'POST';
-  data: string;
+  data: RequestContext & Privacy & { schain?: NonNullable<ReturnType<typeof supplyChain>> };
   nexus: RequestContext;
 }
 
@@ -116,12 +116,21 @@ function usableBid(bid: ORTBBid, request: PricedPlacement & { id: string }): bid
 }
 
 function platformEndpoint(value: unknown, origins: readonly string[] | null): string | null {
-  const url = httpUrl(value);
-  if (url?.protocol !== 'https:' || url.pathname !== BID_PATH || url.origin === DEMO_ORIGIN ||
-      url.href !== url.origin + BID_PATH) return null;
-  const xidLabel = /^[1-9]\d{0,14}\./.exec(url.hostname)?.[0];
-  const base = xidLabel && 'https://' + url.host.slice(xidLabel.length);
-  return origins === null || origins.indexOf(url.origin) !== -1 || (base && origins.indexOf(base) !== -1) ? url.href : null;
+  const origin = httpOrigin(value, BID_PATH);
+  if (!origin?.startsWith('https://') || origin === DEMO_ORIGIN) return null;
+  const base = origin.replace(/^https:\/\/[1-9]\d{0,14}\./, 'https://');
+  if (origins !== null && origins.indexOf(origin) === -1 && origins.indexOf(base) === -1) return null;
+  return origin + BID_PATH;
+}
+
+function advertiserDomains(value: unknown): string[] {
+  const domains: string[] = [];
+  if (Array.isArray(value)) {
+    for (const domain of value) {
+      if (typeof domain === 'string' && domain.trim()) domains[domains.length] = domain;
+    }
+  }
+  return domains;
 }
 
 export function nexusSpec(endpoint: string | null, {
@@ -135,7 +144,7 @@ export function nexusSpec(endpoint: string | null, {
     },
     buildRequests(bids, request) {
       if (!request || !eligibleAuction(request.ortb2)) return [];
-      const origin = httpUrl(getOrigin?.(request.refererInfo))?.origin;
+      const origin = httpOrigin(getOrigin?.(request.refererInfo));
       if (!origin) {
         diagnose('invalid_origin');
         return [];
@@ -185,13 +194,13 @@ export function nexusSpec(endpoint: string | null, {
           ...(fallback ? { fallback } : {})
         };
         requestDiagnostics?.track(bid.bidId, placementId);
-        requests.push({
+        requests[requests.length] = {
           method: 'POST',
           url: testing ? target + '?test=1' : target,
-          data: JSON.stringify({ ...nexus, ...privacy, ...(schain ? { schain } : {}) }),
+          data: { ...nexus, ...privacy, ...(schain ? { schain } : {}) },
           options: { contentType: 'text/plain', withCredentials: false },
           nexus
-        });
+        };
       }
       return requests;
     },
@@ -241,8 +250,7 @@ export function nexusSpec(endpoint: string | null, {
         }
       }
       if (!winner) return [];
-      const domains = Array.isArray(winner.adomain) ? winner.adomain.filter(v => typeof v === 'string' && v.trim()) : [];
-      const meta = { advertiserDomains: domains };
+      const meta = { advertiserDomains: advertiserDomains(winner.adomain) };
       requestDiagnostics?.rememberPlacement(meta, placement.placementId);
       return [{
         requestId: nexus.id,

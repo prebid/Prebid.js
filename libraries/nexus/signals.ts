@@ -8,7 +8,7 @@ type Regulations = NonNullable<Auction['ortb2']['regs']> & {
 };
 type Gdpr = 0 | 1;
 
-interface Privacy {
+export interface Privacy {
   gdpr: Gdpr;
   consent?: string;
   gpp?: string;
@@ -109,12 +109,13 @@ function wireChain(chain: unknown) {
   if ((ver !== '1.0' && ver !== '1.1') || (complete !== 0 && complete !== 1 && !(ver === '1.1' && complete === 2)) ||
       !Array.isArray(chain.nodes) || !chain.nodes.length || chain.nodes.length > MAX_CHAIN_NODES) return null;
   const nodes: ChainNode[] = [];
-  for (const node of chain.nodes) {
+  for (let i = 0; i < chain.nodes.length; i++) {
+    const node = chain.nodes[i];
     if (typeof node?.asi !== 'string' || !node.asi || node.asi.length > 253 ||
         typeof node.sid !== 'string' || !node.sid || node.sid.length > 256 || (node.hp !== 0 && node.hp !== 1)) return null;
     const { rid } = node;
     const validRid = typeof rid === 'string' && rid.length <= 256 && rid.trim().length > 0;
-    nodes.push({ asi: node.asi.toLowerCase(), sid: node.sid, hp: node.hp, ...(validRid ? { rid } : {}) });
+    nodes[i] = { asi: node.asi.toLowerCase(), sid: node.sid, hp: node.hp, ...(validRid ? { rid } : {}) };
   }
   return { ver, complete, nodes };
 }

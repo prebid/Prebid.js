@@ -1,4 +1,5 @@
 import type { Size } from '../../src/types/common.d.ts';
+import { toOrigin } from '../urlUtils/urlUtils.js';
 
 export interface NexusPlacement {
   placementId: string;
@@ -24,14 +25,12 @@ export function validSize(value: unknown): value is Size {
 
 export const sameSize = (a: Size, b: unknown): boolean => validSize(a) && validSize(b) && a[0] === b[0] && a[1] === b[1];
 
-export function httpUrl(value: unknown): URL | null {
+export function httpOrigin(value: unknown, requiredPath?: string): string | null {
   if (typeof value !== 'string') return null;
-  try {
-    const url = new URL(value);
-    const local = url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === 'localhost';
-    if (url.username || url.password || !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) return null;
-    return url;
-  } catch {
-    return null;
-  }
+  // toOrigin drops user information and paths, so check both before normalizing the host.
+  const authority = /^https?:\/\/[^/?#@\\\s]+(?=[/?#]|$)/i.exec(value)?.[0];
+  if (!authority || (requiredPath !== undefined && value !== authority + requiredPath)) return null;
+  const origin = toOrigin(authority);
+  if (origin && (origin.startsWith('https://') || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin))) return origin;
+  return null;
 }
