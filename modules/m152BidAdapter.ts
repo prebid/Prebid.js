@@ -15,9 +15,11 @@ const AD_URL = 'https://#{SUBDOMAIN}#.152media-ssp.com/pbjs';
 const GVLID = 1111;
 const SYNC_URL = 'https://cs.152media-ssp.com';
 
+export type M152BidParams = TeqBlazeBidParams & { region?: string };
+
 declare module '../src/adUnits' {
   interface BidderParams {
-    [BIDDER_CODE]: TeqBlazeBidParams;
+    [BIDDER_CODE]: M152BidParams;
   }
 }
 

@@ -15,9 +15,11 @@ const AD_URL = 'https://#{SUBDOMAIN}#.al-ad.com/pbjs';
 const GVLID = 1223;
 const SYNC_URL = 'https://csync.al-ad.com';
 
+export type AppStockSSPBidParams = TeqBlazeBidParams & { region?: string };
+
 declare module '../src/adUnits' {
   interface BidderParams {
-    [BIDDER_CODE]: TeqBlazeBidParams;
+    [BIDDER_CODE]: AppStockSSPBidParams;
   }
 }
 
