@@ -363,7 +363,7 @@ function logEvent(event, data) {
   event.cid = customerId;
   const bidder = data?.[0]?.bidder;
   const loggingEndpoint = getLoggingEndpoint(bidder);
-  errorLogger(event, logData, false, loggingEndpoint, bidder).send();
+  errorLogger(event, logData, false, loggingEndpoint, data?.[0]?.adapterCode || bidder).send();
 }
 
 function addRenderer(bid) {
