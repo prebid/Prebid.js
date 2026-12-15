@@ -204,12 +204,11 @@ function getDescriptionUrl(bid, components, prop) {
 }
 
 /**
- * True if the publisher has opted the GAM video tag in with `pageDetail.gamVideo`, and the `transmitPageDetail`
- * activity is denied to this module (as `pageDetail.reduce` does, or an `allowActivities` rule).
+ * True if the `transmitPageDetail` activity is denied to this module (as `pageDetail` config or an
+ * `allowActivities` rule can do).
  */
 function useHomePage() {
-  return config.getConfig('pageDetail.gamVideo') === true &&
-    !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
+  return !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
 }
 
 /**
