@@ -847,6 +847,34 @@ describe('The DFP video support module', function () {
     expect(customParams).to.have.property('hb_rand', 'random');
   });
 
+  [false, true].forEach(deny => {
+    it(`should request the GAM wrapper without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+        if (deny && component === 'prebid.gamAdServerVideo') return { allow: false };
+      });
+      try {
+        getVastXml({}).catch(() => null);
+        const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+        expect(credentials).to.equal('same-origin');
+        expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+      } finally {
+        unregister();
+      }
+    });
+  });
+
+  [[undefined, 'no-referrer'], [true, 'no-referrer'], [false, '']].forEach(([gamVideo, expected]) => {
+    it(`should request the GAM wrapper with referrer policy '${expected}' when pageDetail is { reduce: true, gamVideo: ${gamVideo} }`, () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo } });
+      try {
+        getVastXml({}).catch(() => null);
+        expect(server.requests[0].fetch.request.referrerPolicy).to.equal(expected);
+      } finally {
+        config.resetConfig();
+      }
+    });
+  });
+
   it('should return unmodified fetched gam vast wrapper if local cache is not used', (done) => {
     const gamWrapper = (
       `<VAST version="3.0">` +

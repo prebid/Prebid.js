@@ -33,6 +33,9 @@ import { buildPBSRequest, interpretPBSResponse } from './ortbConverter.js';
 import { useMetrics } from '../../src/utils/perfMetrics.js';
 import { isActivityAllowed } from '../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_UFPD } from '../../src/activities/activities.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
+import { getReferrerPolicy } from '../../src/activities/pageDetail.js';
 import type { Identifier, BidderCode } from '../../src/types/common.d.ts';
 import type { Metrics } from "../../src/utils/perfMetrics.ts";
 import type { ORTBResponse } from "../../src/types/ortb/response.d.ts";
@@ -354,7 +357,8 @@ function queueSync(bidderCodes, gdprConsent, uspConsent, gppConsent, s2sConfig: 
     jsonPayload,
     {
       contentType: 'text/plain',
-      withCredentials: true
+      withCredentials: true,
+      referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sConfig))
     });
 }
 
@@ -388,7 +392,9 @@ function doPreBidderSync(type, url, bidder, done, s2sConfig) {
   if (s2sConfig.syncUrlModifier && typeof s2sConfig.syncUrlModifier[bidder] === 'function') {
     url = s2sConfig.syncUrlModifier[bidder](type, url, bidder);
   }
-  doBidderSync(type, url, bidder, done, s2sConfig.syncTimeout);
+  // the sync reaches the bidder and, through its redirect back to the PBS host's setuid endpoint, the PBS host
+  const referrerPolicy = getReferrerPolicy([activityParams(MODULE_TYPE_BIDDER, bidder), s2sActivityParams(s2sConfig)]);
+  doBidderSync(type, url, bidder, done, s2sConfig.syncTimeout, referrerPolicy);
 }
 
 /**
@@ -399,17 +405,18 @@ function doPreBidderSync(type, url, bidder, done, s2sConfig) {
  * @param {string} bidder name of bidder doing sync for
  * @param {function} done an exit callback; to signify this pixel has either: finished rendering or something went wrong
  * @param {number} timeout maximum time to wait for rendering in milliseconds
+ * @param [referrerPolicy] referrer policy for the sync; if omitted, the page's applies
  */
-function doBidderSync(type, url, bidder, done, timeout) {
+function doBidderSync(type, url, bidder, done, timeout, referrerPolicy?: ReferrerPolicy) {
   if (!url) {
     logError(`No sync url for bidder "${bidder}": ${url}`);
     done();
   } else if (type === 'image' || type === 'redirect') {
     logMessage(`Invoking image pixel user sync for bidder: "${bidder}"`);
-    triggerPixel(url, done, timeout);
+    triggerPixel(url, done, timeout, referrerPolicy);
   } else if (type === 'iframe') {
     logMessage(`Invoking iframe user sync for bidder: "${bidder}"`);
-    insertUserSyncIframe(url, done, timeout);
+    insertUserSyncIframe(url, done, timeout, undefined, referrerPolicy);
   } else {
     logError(`User sync type "${type}" not supported for bidder: "${bidder}"`);
     done();
@@ -658,6 +665,8 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
           contentType: 'text/plain',
           withCredentials: true,
           browsingTopics: isActivityAllowed(ACTIVITY_TRANSMIT_UFPD, s2sActivityParams(s2sBidRequest.s2sConfig)),
+          // the caller context names the PBS adapter but not the s2sConfig, so config-scoped denials are checked here
+          referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sBidRequest.s2sConfig)),
           customHeaders: requestData.customHeaders
         }
       );
