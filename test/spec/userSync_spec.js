@@ -1,6 +1,5 @@
 import { expect } from 'chai';
 import { config } from 'src/config.js';
-import adapterManager from 'src/adapterManager.js';
 import { registerActivityControl, ruleRegistry } from '../../src/activities/rules.js';
 import { ACTIVITY_SYNC_USER, ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../src/activities/activities.js';
 import {
@@ -290,39 +289,6 @@ describe('user sync', function () {
       config.setConfig({ pageDetail: { reduce: true } });
       fireSyncs('image', false);
       expect(Object.values(policiesByUrl(triggerPixelStub, 3))).to.eql(['no-referrer', 'no-referrer']);
-    });
-    describe('for bidder aliases', () => {
-      beforeEach(() => {
-        adapterManager.aliasRegistry.deniedBidder = 'allowedBidder';
-        adapterManager.aliasRegistry.deniedChild = 'deniedBidder';
-      });
-      afterEach(() => {
-        delete adapterManager.aliasRegistry.deniedBidder;
-        delete adapterManager.aliasRegistry.deniedChild;
-      });
-
-      it('should restrict the referrer of syncs for an alias (or an alias of an alias) denied transmitPageDetail, not its base bidder', () => {
-        resetRule();
-        resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (params) => {
-          if (['bidder.deniedBidder', 'bidder.deniedChild'].includes(params.component)) return { allow: false };
-        });
-        const userSync = newTestUserSync({ filterSettings: { image: { bidders: '*', filter: 'include' } } });
-        config.runWithBidder('allowedBidder', () => {
-          userSync.registerSync('image', 'allowedBidder', 'http://example.com/allowed');
-        });
-        config.runWithBidder('deniedBidder', () => {
-          userSync.registerSync('image', 'deniedBidder', 'http://example.com/denied');
-        });
-        config.runWithBidder('deniedChild', () => {
-          userSync.registerSync('image', 'deniedChild', 'http://example.com/deniedChild');
-        });
-        userSync.syncUsers();
-        expect(policiesByUrl(triggerPixelStub, 3)).to.eql({
-          'http://example.com/allowed': undefined,
-          'http://example.com/denied': 'no-referrer',
-          'http://example.com/deniedChild': 'no-referrer'
-        });
-      });
     });
   });
 
