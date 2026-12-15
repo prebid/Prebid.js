@@ -20,6 +20,17 @@ import { gamPredictionReport } from '../libraries/intentIqUtils/gamPredictionRep
 import { defineABTestingGroup, IntentIqABConfigSource } from '../libraries/intentIqUtils/defineABTestingGroupUtils.ts';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { auctionManager } from '../src/auctionManager.js';
+import { getStorageManager } from '../src/storageManager.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import {
+  AllowedStorageType,
+  defineStorageType,
+  generateGUID,
+  getFirstPartyKey,
+  readData,
+  storeData,
+  tryParse
+} from '../libraries/intentIqUtils/storageUtils.ts';
 
 /**
  * Payload passed to `window.intentIqAnalyticsAdapter_<partnerId>.reportExternalWin()`.
@@ -177,8 +188,16 @@ export interface IntentIqAnalyticsAdapterOptions {
 
   /**
    * When `true`, first-party data is stored under a partner-specific key.
+   * Must match the intentIqId submodule's `siloEnabled` so both use the same key.
    */
   siloEnabled?: boolean;
+
+  /**
+   * Storage types the adapter may use to read or persist the first-party ID when the
+   * intentIqId submodule is not loaded. Must match the submodule's `enabledStorageTypes`.
+   * Defaults to `['html5']`.
+   */
+  enabledStorageTypes?: AllowedStorageType[];
 
   /**
    * Reference to the GAM `googletag.pubads()` object for predict-score
@@ -196,6 +215,7 @@ declare module '../libraries/analyticsAdapter/AnalyticsAdapter' {
 }
 
 const MODULE_NAME = 'iiqAnalytics' as const;
+const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_NAME });
 const analyticsType = 'endpoint' as const;
 const prebidVersion = '$prebid.version$';
 const pbjs: any = getGlobal();
@@ -266,6 +286,8 @@ const getDefaultInitOptions = () => {
     manualWinReportEnabled: false,
     domainName: null,
     siloEnabled: false,
+    allowedStorage: ['html5'] as AllowedStorageType[],
+    localFpid: undefined as any,
     reportMethod: null,
     abPercentage: null,
     userPercentage: null,
@@ -314,7 +336,7 @@ function initAdapterConfig(config: any): void {
 
   const options = config?.options || {};
   iiqConfig = options;
-  const { manualWinReportEnabled, gamPredictReporting, reportMethod, reportingServerAddress, region, adUnitConfig, partner, ABTestingConfigurationSource, browserBlackList, domainName, additionalParams } = options;
+  const { manualWinReportEnabled, gamPredictReporting, reportMethod, reportingServerAddress, region, adUnitConfig, partner, ABTestingConfigurationSource, browserBlackList, domainName, additionalParams, siloEnabled, enabledStorageTypes } = options;
   iiqAnalyticsAnalyticsAdapter.initOptions.manualWinReportEnabled =
             manualWinReportEnabled || false;
   iiqAnalyticsAnalyticsAdapter.initOptions.reportMethod = parseReportingMethod(reportMethod);
@@ -331,6 +353,8 @@ function initAdapterConfig(config: any): void {
           : '';
   iiqAnalyticsAnalyticsAdapter.initOptions.domainName = domainName || '';
   iiqAnalyticsAnalyticsAdapter.initOptions.additionalParams = additionalParams || null;
+  iiqAnalyticsAnalyticsAdapter.initOptions.siloEnabled = siloEnabled === true;
+  iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage = defineStorageType(enabledStorageTypes);
   if (!partner) {
     logError('IIQ ANALYTICS -> partner ID is missing');
     iiqAnalyticsAnalyticsAdapter.initOptions.partner = -1;
@@ -344,6 +368,8 @@ function receivePartnerData(): boolean | void {
     iiqAnalyticsAnalyticsAdapter.initOptions.dataInLs = null;
     const FPD = (window as any)[identityGlobalName as string]?.firstPartyData;
     if (!(window as any)[identityGlobalName as string] || !FPD) {
+      const localFpid = getLocalFirstPartyData();
+      if (localFpid) iiqAnalyticsAnalyticsAdapter.initOptions.fpid = localFpid;
       return false;
     }
     iiqAnalyticsAnalyticsAdapter.initOptions.fpid = FPD;
@@ -375,6 +401,46 @@ function receivePartnerData(): boolean | void {
   } catch (e) {
     logError(e);
     return false;
+  }
+}
+
+function canUseStorage(allowedStorage: AllowedStorageType[]): boolean {
+  return (allowedStorage.includes('html5') && storage.hasLocalStorage()) ||
+    (allowedStorage.includes('cookie') && storage.cookiesAreEnabled());
+}
+
+/**
+ * Fallback for when the intentIqId submodule has not run: reads the first-party ID from the
+ * submodule's key, or creates and persists one there. Never calls the IIQ server.
+ * Returns undefined when storage is unavailable or the user is opted out.
+ */
+function getLocalFirstPartyData(): { pcid: string; pcidDate?: number } | undefined {
+  const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
+  if (opts.localFpid !== undefined) return opts.localFpid || undefined;
+  try {
+    const { allowedStorage, siloEnabled, partner } = opts;
+    if (!canUseStorage(allowedStorage)) return;
+    opts.localFpid = null;
+
+    const key = getFirstPartyKey(partner, siloEnabled);
+    const stored: any = tryParse(readData(key, allowedStorage, storage) as string) || {};
+    const cmpData = getCmpData();
+    const gdprDetected = cmpData.gdprApplies || cmpData.gdprString;
+    // Same rule as the ID module: a GDPR user with no known status is treated as opted out
+    // until the IIQ server says otherwise.
+    if (stored.isOptedOut || (gdprDetected && !('isOptedOut' in stored))) return;
+
+    if (stored.pcid) {
+      opts.localFpid = { pcid: stored.pcid, pcidDate: stored.pcidDate };
+      return opts.localFpid;
+    }
+
+    const created = { ...stored, pcid: generateGUID(), pcidDate: Date.now() };
+    storeData(key, JSON.stringify(created), allowedStorage, created, storage);
+    opts.localFpid = { pcid: created.pcid, pcidDate: created.pcidDate };
+    return opts.localFpid;
+  } catch (e) {
+    logError(e);
   }
 }
 

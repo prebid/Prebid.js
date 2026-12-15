@@ -21,6 +21,8 @@ import { getCmpData, areCmpValuesEqual, isValidValue } from '../libraries/intent
 import {
   AllowedStorageType,
   defineStorageType,
+  generateGUID,
+  getFirstPartyKey,
   readData,
   removeDataByKey,
   storeData,
@@ -238,20 +240,6 @@ function getEffectiveAbPercentage(abPercentage: unknown): number {
   const n = Number(abPercentage);
   if (!Number.isFinite(n)) return DEFAULT_PERCENTAGE;
   return Math.max(0, Math.min(100, n));
-}
-
-/**
- * Generate standard UUID string
- * @return {string}
- */
-function generateGUID(): string {
-  let d = new Date().getTime();
-  const guid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c: string) {
-    const r = (d + Math.random() * 16) % 16 | 0;
-    d = Math.floor(d / 16);
-    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-  });
-  return guid;
 }
 
 function addUniquenessToUrl(url: string): string {
@@ -565,7 +553,7 @@ export const intentIqIdSubmodule = {
 
     let rrttStrtTime = 0;
     let shouldCallServer = false;
-    FIRST_PARTY_KEY_FINAL = `${FIRST_PARTY_KEY}${siloEnabled ? '_p_' + configParams.partner : ''}`;
+    FIRST_PARTY_KEY_FINAL = getFirstPartyKey(configParams.partner, siloEnabled);
     const cmpData = getCmpData();
     const gdprDetected = cmpData.gdprApplies || cmpData.gdprString;
     firstPartyData = tryParse(readData(FIRST_PARTY_KEY_FINAL, allowedStorage) as string);

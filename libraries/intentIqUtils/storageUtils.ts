@@ -1,6 +1,6 @@
 import { logError, logInfo } from '../../src/utils.js';
 import { SUPPORTED_TYPES, FIRST_PARTY_KEY } from '../intentIqConstants/intentIqConstants.js';
-import { getStorageManager } from '../../src/storageManager.js';
+import { getStorageManager, type StorageManager } from '../../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
 
 const MODULE_NAME = 'intentIqId';
@@ -19,6 +19,27 @@ interface FirstPartyData {
 }
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
+const idModuleStorage = storage;
+
+/**
+ * First-party data key: `_iiq_fdata`, or `_iiq_fdata_p_<partnerId>` when siloEnabled.
+ */
+export function getFirstPartyKey(partner: number | string, siloEnabled?: boolean): string {
+  return `${FIRST_PARTY_KEY}${siloEnabled ? '_p_' + partner : ''}`;
+}
+
+/**
+ * Generate standard UUID string
+ */
+export function generateGUID(): string {
+  let d = new Date().getTime();
+  const guid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c: string) {
+    const r = (d + Math.random() * 16) % 16 | 0;
+    d = Math.floor(d / 16);
+    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+  return guid;
+}
 
 /**
  * Detects partner-data keys of the form `_iiq_fdata_<partnerId>`.
@@ -49,11 +70,13 @@ export function isFirstPartyKey(key: string): boolean {
  * Read data from local storage or cookie based on allowed storage types.
  * @param {string} key - The key to read data from.
  * @param {Array} allowedStorage - Array of allowed storage types ('html5' or 'cookie').
+ * @param storage - Storage manager to use; defaults to the ID module's.
  * @return {string|null} - The retrieved data or null if an error occurs.
  */
 export function readData(
   key: string,
-  allowedStorage: AllowedStorageType[]
+  allowedStorage: AllowedStorageType[],
+  storage: StorageManager = idModuleStorage
 ): string | null {
   try {
     if (storage.hasLocalStorage() && allowedStorage.includes('html5')) {
@@ -75,12 +98,14 @@ export function readData(
  * @param {string} value - The value to be stored (e.g., IntentIQ ID).
  * @param {Array} allowedStorage - An array of allowed storage types: 'html5' for Local Storage and/or 'cookie' for Cookies.
  * @param {Object} firstPartyData - Contains user consent data; when isOptedOut is true only a stripped subset is persisted to device.
+ * @param storage - Storage manager to use; defaults to the ID module's.
  */
 export function storeData(
   key: string,
   value: string,
   allowedStorage: AllowedStorageType[],
-  firstPartyData?: FirstPartyData
+  firstPartyData?: FirstPartyData,
+  storage: StorageManager = idModuleStorage
 ): void {
   try {
     if (firstPartyData?.isOptedOut) {
