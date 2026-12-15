@@ -5,7 +5,7 @@
 <!-- see https://docs.prebid.org/dev-docs/modules/userid-submodules/pubprovided.html -->
 
 <!-- this file can be tested with  -->
-<!-- gulp serve --notest --modules=rtdModule,raveltechRtdProvider,msftBidAdapter,userId  -->
+<!-- gulp serve --notest --modules=rtdModule,raveltechRtdProvider,appnexusBidAdapter,userId  -->
 
 <!DOCTYPE html>
 <html lang="en">
@@ -26,9 +26,9 @@
         },
         bids: [
           {
-            bidder: 'msft',
+            bidder: 'appnexus',
             params: {
-              placement_id: 234234,
+              placementId: 234234,
             }
           }
         ]
@@ -57,7 +57,7 @@
           dataProviders: [{
             name: 'raveltech',
             params: {
-              bidders: ['msft'],
+              bidders: ['appnexus'],
               // Set to true if you want to keep the original bid request along with the RTD‐modified one.
               preserveOriginalBid: false
             }

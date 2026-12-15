@@ -26,7 +26,7 @@ For the anonymization feature to work, you also need to load a javascript in the
 
 ### Build
 ```
-gulp build --modules="rtdModule,raveltechRtdProvider,msftBidAdapter,..."  
+gulp build --modules="rtdModule,raveltechRtdProvider,appnexusBidAdapter,..."  
 ```
 
 > Note that the global RTD module, `rtdModule`, is a prerequisite of the raveltech RTD module.
@@ -46,7 +46,7 @@ pbjs.setConfig({
         dataProviders: [{
             name: 'raveltech',
             params: {
-                bidders: ['msft', 'rubicon'],
+                bidders: ['appnexus', 'rubicon'],
                 preserveOriginalBid: true
             }
         }]
