@@ -35,7 +35,7 @@ Sizes, consent, user IDs and first-party data come from the ad unit and the Preb
 
 Use one `publisherId` per auction. The Bidlayer processes up to 18 valid impressions per request in the order sent.
 
-The adapter sends the Prebid Floors Module value in `imp.bidfloor`. The Bidlayer replaces it with the configured placement floor or removes it if the placement has none. Use client-side enforcement in the Floors Module to enforce your Prebid floor.
+The adapter sends the Prebid Floors Module value in `imp.bidfloor` with its currency in `imp.bidfloorcur`. The Bidlayer converts this floor to the publisher currency and sends the higher of the browser and placement floors to Prebid Server. It checks the browser floor against the net bid after fees and price adjustments, even when placement floors are advisory. Configured deal exemptions apply. If the floor is invalid or cannot be converted, the Bidlayer skips that impression. Fixed test creatives bypass floor checks.
 
 ## Configuration
 
