@@ -2867,6 +2867,47 @@ describe('Unit: Prebid Module', function () {
               expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
               assert.ok(logErrorSpy.calledWith('Detected a mediaTypes.banner object without a proper sizes field.  Please ensure the sizes are listed like: [[300, 250], ...].  Removing invalid mediaTypes.banner object from request.'));
             });
+            if (FEATURES.AUDIO) {
+              it('bad banner with audio', async () => {
+                await runAuction({
+                  adUnits: [{
+                    code: 'testb1-audio',
+                    bids: [],
+                    sizes: [[300, 250]],
+                    mediaTypes: {
+                      banner: {
+                        name: 'test'
+                      },
+                      audio: {
+                        mimes: ['audio/mp4']
+                      }
+                    }
+                  }]
+                });
+                expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
+                expect(auctionArgs.adUnits[0].mediaTypes.audio).to.eql({ mimes: ['audio/mp4'] });
+              });
+              if (FEATURES.VIDEO) {
+                it('video with audio keeps the normalized playerSize', async () => {
+                  await runAuction({
+                    adUnits: [{
+                      code: 'testb2-audio',
+                      bids: [],
+                      mediaTypes: {
+                        video: {
+                          playerSize: [640, 480]
+                        },
+                        audio: {
+                          mimes: ['audio/mp4']
+                        }
+                      }
+                    }]
+                  });
+                  expect(auctionArgs.adUnits[0].mediaTypes.video.playerSize).to.eql([[640, 480]]);
+                  expect(auctionArgs.adUnits[0].sizes).to.eql([[640, 480]]);
+                });
+              }
+            }
             if (FEATURES.VIDEO) {
               it('bad video 1', async () => {
                 const badVideo1 = [{
