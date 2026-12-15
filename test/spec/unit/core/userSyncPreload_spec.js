@@ -31,6 +31,9 @@ describe('userSync.preloadSyncBidders', function () {
 
   beforeEach(function () {
     sandbox = sinon.createSandbox();
+    sandbox.stub(utils, 'isSafariBrowser').returns(false);
+    sandbox.stub(utils, 'isFirefoxBrowser').returns(false);
+    sandbox.stub(utils, 'isChromeIOSBrowser').returns(false);
     sandbox.stub(utils, 'logWarn');
     sandbox.stub(utils, 'triggerPixel');
   });
