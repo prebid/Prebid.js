@@ -821,6 +821,22 @@ describe('The DFP video support module', function () {
     expect(customParams).to.have.property('hb_rand', 'random');
   });
 
+  [false, true].forEach(deny => {
+    it(`should request the GAM wrapper without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+        if (deny && component === 'prebid.gamAdServerVideo') return { allow: false };
+      });
+      try {
+        getVastXml({}).catch(() => null);
+        const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+        expect(credentials).to.equal('same-origin');
+        expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+      } finally {
+        unregister();
+      }
+    });
+  });
+
   it('should return unmodified fetched gam vast wrapper if local cache is not used', (done) => {
     const gamWrapper = (
       `<VAST version="3.0">` +
