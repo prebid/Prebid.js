@@ -4304,13 +4304,6 @@
     },
     {
       "componentType": "bidder",
-      "componentName": "big-richmedia",
-      "aliasOf": null,
-      "gvlid": null,
-      "disclosureURL": null
-    },
-    {
-      "componentType": "bidder",
       "componentName": "biddo",
       "aliasOf": null,
       "gvlid": null,
