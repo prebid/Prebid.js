@@ -6,8 +6,8 @@
   adapter to load an ad.
   NOTE that many ad servers won't send back an ad if the URL is localhost... so you might need to
   set an alias in your /etc/hosts file so that you can load this page from a different domain.
-  The docs:* comments mark what docs.prebid.org publishes from this page: the html and js sections,
-  with the bids section swapped for the docs site's test bidder. Keep each start/end pair in place.
+  The docs:html and docs:js comments mark the markup and script that docs.prebid.org publishes from
+  this page; the docs site answers the bids with a test creative. Keep each start/end pair in place.
 -->
 
 <html>
@@ -27,7 +27,6 @@
                     sizes: [[300, 250]]
                 }
             },
-            // docs:bids:start
             // Replace this object to test a new Adapter!
             bids: [{
                 bidder: 'appnexus',
@@ -35,7 +34,6 @@
                     placementId: 13144370
                 }
             }]
-            // docs:bids:end
         }];
 
         window.pbjs = window.pbjs || {};
