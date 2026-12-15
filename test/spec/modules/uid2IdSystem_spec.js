@@ -604,10 +604,11 @@ describe(`UID2 module`, function () {
               const refreshedIdentity = apiHelpers.makeTokenResponse(refreshedToken, true, true, true);
               const moduleCookie = { originalIdentity: makeOriginalIdentity('test@test.com'), latestToken: refreshedIdentity };
               coreStorage.setCookie(moduleCookieName, JSON.stringify(moduleCookie), cookieHelpers.getFutureCookieExpiry());
-              config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }));
-              apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
+              config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }, { auctionDelay: 100 }));
+              const response = respondWhenRequested(cstgApiUrl);
 
               const bid = await runAuction();
+              await response;
 
               if (apiSucceeds) expectToken(bid, clientSideGeneratedToken);
               else expectNoIdentity(bid);
