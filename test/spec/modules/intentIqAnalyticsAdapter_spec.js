@@ -822,10 +822,10 @@ describe("IntentIQ tests all", function () {
     it("should NOT send report if a matching bidWon already exists", function () {
       const gam = createMockGAM();
 
-      localStorage.setItem(
-        FIRST_PARTY_KEY + "_" + partner,
-        JSON.stringify({ gpr: true })
-      );
+      enableAnalyticWithSpecialOptions({
+        gamObjectReference: gam
+      });
+      window[`iiq_identity_${partner}`].partnerData.gpr = true;
 
       // provide prior bidWon matching placementId and hb_adid
       events.getEvents.restore();
@@ -846,10 +846,9 @@ describe("IntentIQ tests all", function () {
         }
       );
 
+      expect(gam._listeners["slotRenderEnded"]).to.be.a("function");
       const initialRequests = server.requests.length;
-      if (gam._listeners["slotRenderEnded"]) {
-        gam._listeners["slotRenderEnded"]({ isEmpty: false, slot });
-      }
+      gam._listeners["slotRenderEnded"]({ isEmpty: false, slot });
       expect(server.requests.length).to.equal(initialRequests);
     });
   });
@@ -1172,6 +1171,49 @@ describe("IntentIQ tests all", function () {
       events.emit(EVENTS.BID_WON, getWonRequest());
 
       expect(getDecodedPayload().rtt).to.equal(0);
+    });
+  });
+
+  describe('identity removed after a report in the same session', function () {
+    beforeEach(function () {
+      Object.assign(window[identityName], {
+        rrtt: 250,
+        eidt: 1700000000000,
+        eidl: 3,
+        abPercentage: 80,
+        userProvidedAbPercentage: 80
+      });
+      window[identityName].partnerData.siteId = 77;
+      window[identityName].partnerData.data = 'encrypted';
+    });
+
+    it('does not reuse the identity data of the earlier report', function () {
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      const first = getDecodedPayload(0);
+      expect(first.pcid).to.equal(defaultIdentityObject.firstPartyData.pcid);
+      expect(first.clientType).to.equal(2);
+      expect(new URL(server.requests[0].url).searchParams.get('iiqid')).to.equal(defaultIdentityObject.firstPartyData.pcid);
+
+      delete window[identityName];
+      events.emit(EVENTS.BID_WON, getWonRequest());
+
+      const url = new URL(server.requests[1].url);
+      expect(url.searchParams.has('iiqid')).to.be.false;
+      expect(url.searchParams.get('uh')).to.equal('');
+      const second = getDecodedPayload(1);
+      expect(second.terminationCause).to.equal(-1);
+      expect(second).to.not.have.property('pcid');
+      expect(second).to.not.have.property('profile');
+      expect(second).to.not.have.property('abTestUuid');
+      expect(second).to.not.have.property('abPercentage');
+      expect(second).to.not.have.property('userPercentage');
+      expect(second.idls).to.equal(false);
+      expect(second.aeidln).to.equal(-1);
+      expect(second.clientType).to.equal(null);
+      expect(second.sid).to.equal(null);
+      expect(second.wsrvcll).to.equal(false);
+      expect(second.rtt).to.equal(0);
+      expect(second.eidt).to.equal(null);
     });
   });
 

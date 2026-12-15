@@ -341,7 +341,23 @@ function initAdapterConfig(config: any): void {
 
 function receivePartnerData(): boolean | void {
   try {
-    iiqAnalyticsAnalyticsAdapter.initOptions.dataInLs = null;
+    // identity-derived fields; reset so a missing identity global doesn't report stale values
+    Object.assign(iiqAnalyticsAnalyticsAdapter.initOptions, {
+      dataIdsInitialized: false,
+      dataInLs: null,
+      fpid: null,
+      clientHints: '',
+      eidl: null,
+      terminationCause: undefined,
+      abTestUuid: null,
+      clientType: null,
+      siteId: null,
+      wsrvcll: false,
+      rrtt: undefined,
+      eidt: undefined,
+      abPercentage: null,
+      userPercentage: null
+    });
     const FPD = (window as any)[identityGlobalName as string]?.firstPartyData;
     if (!(window as any)[identityGlobalName as string] || !FPD) {
       return false;
