@@ -541,7 +541,7 @@ describe(`UID2 module`, function () {
         });
       });
       const expectRefreshRejection = async (responseBody) => {
-        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com' }, 'test-client', () => {}, () => {});
+        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com', moduleName: 'uid2' }, 'test-client', () => {}, () => {});
         configureUid2Response(refreshApiUrl, 200, responseBody);
         const response = respondWhenRequested(refreshApiUrl);
         const promise = client.callRefreshApi(apiHelpers.makeTokenResponse(initialToken, true, true));
