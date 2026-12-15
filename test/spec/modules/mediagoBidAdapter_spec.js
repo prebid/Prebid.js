@@ -399,15 +399,14 @@ describe('mediago:BidAdapterTests', function () {
         expect(payload.device.os).to.be.a('string');
       });
 
-      it('should use userAgentData.platform when available', function() {
-        Object.defineProperty(navigator, 'userAgentData', {
-          configurable: true,
-          value: { platform: 'TestPlatform' }
-        });
+      it('should use ortb2.device.sua.platform.brand when available', function() {
         const bidRequests = makeBidRequest();
         spec.isBidRequestValid(bidRequests[0]);
-        const payload = JSON.parse(spec.buildRequests(bidRequests, baseBidderRequest).data);
-        expect(payload.device.os).to.equal('TestPlatform');
+        const payload = JSON.parse(spec.buildRequests(bidRequests, {
+          ...baseBidderRequest,
+          ortb2: { device: { sua: { platform: { brand: 'Chrome OS' } } } }
+        }).data);
+        expect(payload.device.os).to.equal('Chrome OS');
       });
     });
   });
@@ -1525,8 +1524,7 @@ describe('mediago: Native Ad Support', function() {
 
 describe('mediago: OpenRTB standard dual-write fields', function () {
   let sandbox;
-  let originalUAD;
-  let originalPlatform;
+  let originalUA;
 
   const makeBid = (overrides = {}) => ({
     bidder: 'mediago',
@@ -1552,21 +1550,19 @@ describe('mediago: OpenRTB standard dual-write fields', function () {
     sandbox.stub(storage, 'getCookie').returns(null);
     sandbox.stub(storage, 'setCookie');
     sandbox.stub(storage, 'cookiesAreEnabled').returns(true);
-    originalUAD = navigator.userAgentData;
-    originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
   });
 
   afterEach(function () {
     sandbox.restore();
-    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: originalUAD });
-    if (originalPlatform) {
-      Object.defineProperty(navigator, 'platform', originalPlatform);
+    if (originalUA) {
+      Object.defineProperty(navigator, 'userAgent', originalUA);
     } else {
-      try { delete navigator.platform; } catch (e) {}
+      try { delete navigator.userAgent; } catch (e) {}
     }
   });
 
-  it('should dual-write GDPR consent to regs.ext.gdpr, user.ext.consent and imp[0].ext', function () {
+  it('should dual-write GDPR consent to ORTB 2.6, ORTB 2.5 and legacy imp[0].ext fields', function () {
     const bid = makeBid();
     spec.isBidRequestValid(bid);
     const payload = JSON.parse(spec.buildRequests([bid], {
@@ -1575,13 +1571,31 @@ describe('mediago: OpenRTB standard dual-write fields', function () {
       gdprConsent: { gdprApplies: true, consentString: 'CP_TEST_CONSENT' }
     }).data);
 
-    // Standard OpenRTB top-level fields
+    // Standard OpenRTB 2.6 & 2.5 top-level fields
     expect(payload.regs.coppa).to.equal(0);
+    expect(payload.regs.gdpr).to.equal(1);
     expect(payload.regs.ext.gdpr).to.equal(1);
+    expect(payload.user.consent).to.equal('CP_TEST_CONSENT');
     expect(payload.user.ext.consent).to.equal('CP_TEST_CONSENT');
     // Legacy imp[0].ext fields preserved
     expect(payload.imp[0].ext.gdpr).to.equal(1);
     expect(payload.imp[0].ext.consent).to.equal('CP_TEST_CONSENT');
+  });
+
+  it('should fallback to ortb2.user.consent when gdprConsent is absent', function () {
+    const bid = makeBid();
+    spec.isBidRequestValid(bid);
+    const payload = JSON.parse(spec.buildRequests([bid], {
+      ...baseBidderRequest,
+      ortb2: {
+        regs: { gdpr: 1 },
+        user: { consent: 'ORTB2_CONSENT' }
+      }
+    }).data);
+
+    expect(payload.regs.gdpr).to.equal(1);
+    expect(payload.user.consent).to.equal('ORTB2_CONSENT');
+    expect(payload.user.ext.consent).to.equal('ORTB2_CONSENT');
   });
 
   it('should dual-write eids to user.ext.eids and legacy locations, with ortb2 fallback', function () {
@@ -1623,7 +1637,7 @@ describe('mediago: OpenRTB standard dual-write fields', function () {
     expect(emptyPayload.site.cat).to.deep.equal([]);
   });
 
-  it('should populate device.sua, device.w, device.h, and device.devicetype', function () {
+  it('should pass through ortb2.device fields and derive device.os from sua.platform.brand', function () {
     const bid = makeBid();
     spec.isBidRequestValid(bid);
     const sua = {
@@ -1637,15 +1651,18 @@ describe('mediago: OpenRTB standard dual-write fields', function () {
         device: {
           w: 1920,
           h: 1080,
+          ua: 'Mozilla/5.0 TestUA',
+          language: 'en-US',
           devicetype: 2,
-          sua,
-          os: 'MacIntel'
+          sua
         }
       }
     }).data);
 
     expect(payload.device.w).to.equal(1920);
     expect(payload.device.h).to.equal(1080);
+    expect(payload.device.ua).to.equal('Mozilla/5.0 TestUA');
+    expect(payload.device.language).to.equal('en-US');
     expect(payload.device.devicetype).to.equal(2);
     expect(payload.device.sua).to.deep.equal(sua);
     expect(payload.device.os).to.equal('macOS');
@@ -1656,28 +1673,16 @@ describe('mediago: OpenRTB standard dual-write fields', function () {
     expect(fallbackPayload.device.sua).to.be.undefined;
   });
 
-  it('should normalize non-standard device.os platform values', function () {
+  it('should detect Chrome OS from UA before Linux when ortb2.device.os and sua are absent', function () {
     const bid = makeBid();
     spec.isBidRequestValid(bid);
-    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: undefined });
-
-    const cases = [
-      ['MacIntel', 'macOS'],
-      ['Win32', 'Windows'],
-      ['Windows Phone', 'Windows Phone'],
-      ['iPhone', 'iOS'],
-      ['Android', 'Android'],
-      ['Linux x86_64', 'Linux'],
-      ['CrOS', 'Chrome OS']
-    ];
-
-    cases.forEach(([raw, expected]) => {
-      const payload = JSON.parse(spec.buildRequests([bid], {
-        ...baseBidderRequest,
-        ortb2: { device: { os: raw } }
-      }).data);
-      expect(payload.device.os).to.equal(expected);
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     });
+
+    const payload = JSON.parse(spec.buildRequests([bid], baseBidderRequest).data);
+    expect(payload.device.os).to.equal('Chrome OS');
   });
 
   it('should preserve full 320x50 and 320x100 format array from mediaTypes.banner.sizes', function () {
