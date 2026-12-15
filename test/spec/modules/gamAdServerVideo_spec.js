@@ -863,6 +863,18 @@ describe('The DFP video support module', function () {
     });
   });
 
+  [[undefined, 'no-referrer'], [true, 'no-referrer'], [false, '']].forEach(([gamVideo, expected]) => {
+    it(`should request the GAM wrapper with referrer policy '${expected}' when pageDetail is { reduce: true, gamVideo: ${gamVideo} }`, () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo } });
+      try {
+        getVastXml({}).catch(() => null);
+        expect(server.requests[0].fetch.request.referrerPolicy).to.equal(expected);
+      } finally {
+        config.resetConfig();
+      }
+    });
+  });
+
   it('should return unmodified fetched gam vast wrapper if local cache is not used', (done) => {
     const gamWrapper = (
       `<VAST version="3.0">` +
