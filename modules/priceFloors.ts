@@ -29,7 +29,7 @@ import { timedAuctionHook, timedBidResponseHook } from '../src/utils/perfMetrics
 import { adjustCpm } from '../src/utils/cpm.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { convertCurrency } from '../libraries/currencyUtils/currency.js';
-import { timeoutQueue } from '../libraries/timeoutQueue/timeoutQueue.js';
+import { timeoutQueue, type AuctionDelayScheduling } from '../libraries/timeoutQueue/timeoutQueue.js';
 import { ALL_MEDIATYPES, BANNER, type MediaType } from '../src/mediaTypes.js';
 import type { Currency, Size, BidderCode } from "../src/types/common.d.ts";
 import type { BidRequest } from '../src/adapterManager.ts';
@@ -677,7 +677,7 @@ export const requestBidsHook = timedAuctionHook('priceFloors', function requestB
       logWarn(`${MODULE_NAME}: Fetch attempt did not return in time for auction`);
       _floorsConfig.fetchStatus = 'timeout';
       continueAuction(hookConfig);
-    });
+    }, _floorsConfig.auctionDelayScheduling);
   } else {
     continueAuction(hookConfig);
   }
@@ -879,6 +879,8 @@ export type FloorsConfig = Pick<Schema1FloorData, 'skipRate' | 'floorProvider'> 
    * How long (in milliseconds) auctions should be delayed to wait for dynamic floor data.
    */
   auctionDelay?: number;
+  /** How to schedule the auction delay while waiting for dynamic floors. */
+  auctionDelayScheduling?: AuctionDelayScheduling;
   endpoint?: {
     /**
      * URL of endpoint to retrieve dynamic floor data.
@@ -902,6 +904,7 @@ export function handleSetFloorsConfig(config) {
     'floorMin',
     'enabled', enabled => enabled !== false, // defaults to true
     'auctionDelay', auctionDelay => auctionDelay || 0,
+    'auctionDelayScheduling',
     'floorProvider', floorProvider => deepAccess(config, 'data.floorProvider', floorProvider),
     'endpoint', endpoint => endpoint || {},
     'skipRate', () => !isNaN(deepAccess(config, 'data.skipRate')) ? config.data.skipRate : config.skipRate || 0,

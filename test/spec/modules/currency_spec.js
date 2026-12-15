@@ -16,6 +16,7 @@ import { createBid } from '../../../src/bidfactory.js';
 import * as utils from 'src/utils.js';
 import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
 import { server } from '../../mocks/xhr.js';
+import { schedulingCases, stubTimeoutQueueDelay } from '../../helpers/timeoutQueue.js';
 import * as events from 'src/events.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 
@@ -25,6 +26,7 @@ describe('currency', function () {
   let fakeCurrencyFileServer;
   let sandbox;
   let clock;
+  let urgentDelay;
 
   function makeBid(bidProps) {
     return Object.assign(createBid(), bidProps);
@@ -679,6 +681,7 @@ describe('currency', function () {
     beforeEach(function() {
       sandbox = sinon.createSandbox();
       clock = sinon.useFakeTimers(1046952000000); // 2003-03-06T12:00:00Z
+      urgentDelay = stubTimeoutQueueDelay(sandbox);
       logWarnSpy = sinon.spy(utils, 'logWarn');
     });
 
@@ -688,6 +691,19 @@ describe('currency', function () {
       clock.restore();
       utils.logWarn.restore();
       continueAuction.resetHistory();
+    });
+
+    schedulingCases.forEach(({ scheduling, urgent }) => {
+      it(`schedules the rates timeout with ${scheduling ?? 'default'} scheduling`, () => {
+        setConfig({ auctionDelay: 2000, auctionDelayScheduling: scheduling, adServerCurrency: 'USD' });
+        requestBidsHook(continueAuction, { auctionId: '128937' });
+
+        expect(urgentDelay.calledWithExactly(2000)).to.equal(urgent);
+        clock.tick(1999);
+        sinon.assert.notCalled(continueAuction);
+        clock.tick(1);
+        sinon.assert.calledOnce(continueAuction);
+      });
     });
 
     it('should delay auction start when auctionDelay set in module config', () => {
