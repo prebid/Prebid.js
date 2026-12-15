@@ -522,11 +522,14 @@ export const intentIqIdSubmodule = {
   getId(config: UserIdConfig<IntentIqIdSystemModuleName>) {
     const configParams: Partial<IntentIqIdSystemParams> = config?.params ?? {};
 
-    const firePartnerCallback = (): void => {
+    let decryptedData: any, callbackTimeoutID: ReturnType<typeof setTimeout> | undefined;
+    let callbackFired = false;
+    let runtimeEids: any = { eids: [] };
+
+    const firePartnerCallback = (data: any = runtimeEids): void => {
       if (configParams.callback && !callbackFired) {
         callbackFired = true;
         if (callbackTimeoutID) clearTimeout(callbackTimeoutID);
-        let data = runtimeEids;
         if (data?.eids?.length === 1 && typeof data.eids[0] === 'string') data = data.eids[0];
         configParams.callback(data);
       }
@@ -540,10 +543,6 @@ export const intentIqIdSubmodule = {
     }
 
     initializeGlobalIIQ(configParams.partner);
-
-    let decryptedData: any, callbackTimeoutID: ReturnType<typeof setTimeout> | undefined;
-    let callbackFired = false;
-    let runtimeEids: any = { eids: [] };
 
     const gamObjectReference = isPlainObject(configParams.gamObjectReference) ? configParams.gamObjectReference : undefined;
     const gamParameterName = configParams.gamParameterName ? configParams.gamParameterName : 'intent_iq_group';
@@ -681,7 +680,9 @@ export const intentIqIdSubmodule = {
     const pdLength = Object.keys(partnerData).length;
     const hasPartnerData = pdLength && pdLength > 1; // in OptOut case we keep one property inside
 
-    if ((!isCMPStringTheSame(firstPartyData, cmpData)) ||
+    // every string is empty while the CMP is still loading, which is not a consent change
+    const hasCmpData = isValidValue(cmpData.uspString) || isValidValue(cmpData.gppString) || isValidValue(cmpData.gdprString);
+    if ((hasCmpData && !isCMPStringTheSame(firstPartyData, cmpData)) ||
       !firstPartyData.sCal ||
       (hasPartnerData && (!partnerData.cttl || !partnerData.date || Date.now() - partnerData.date > partnerData.cttl))) {
       firstPartyData.uspString = cmpData.uspString;
@@ -699,13 +700,13 @@ export const intentIqIdSubmodule = {
 
     if (firstPartyData.isOptedOut) {
       partnerData.data = runtimeEids = { eids: [] };
-      firePartnerCallback();
+      if (!isBlacklisted) firePartnerCallback();
     }
 
     (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
     if (runtimeEids?.eids?.length) {
       setEidsReadTimeOnce();
-      firePartnerCallback();
+      if (!isBlacklisted) firePartnerCallback();
     }
 
     function buildAndSendPixel(ch: string): void {
@@ -716,7 +717,7 @@ export const intentIqIdSubmodule = {
     // Check if current browser is in blacklist
     if (isBlacklisted) {
       logError('User ID - intentIqId submodule: browser is in blacklist! Data will be not provided.');
-      if (configParams.callback) configParams.callback('');
+      firePartnerCallback('');
 
       if (clientHints && configParams.partnerClientIdSource != null) {
         // other modules' IDs only become visible once every submodule has initialised
