@@ -5,12 +5,13 @@ import {
   interpretResponse,
   buildRequestsBase,
   getUserSyncs,
+  getSubdomainFromTimezone,
   type TeqBlazeBidParams
 } from '../libraries/teqblazeUtils/bidderUtils.ts';
 import type { BaseBidderRequest, BidRequest } from '../src/adapterManager.ts';
 
 const BIDDER_CODE = 'm152';
-const AD_URL = 'https://#{REGION}#.152media-ssp.com/pbjs';
+const AD_URL = 'https://#{SUBDOMAIN}#.152media-ssp.com/pbjs';
 const GVLID = 1111;
 const SYNC_URL = 'https://cs.152media-ssp.com';
 
@@ -20,20 +21,35 @@ declare module '../src/adUnits' {
   }
 }
 
+enum Subdomain {
+  EU = 'eu',
+  US_EAST = 'east'
+}
+
+const subdomainFromRegionMap: Record<string, string> = {
+  eu: Subdomain.EU,
+  'us-east': Subdomain.US_EAST
+};
+
+const subdomainFromTimezoneMap: Record<string, Subdomain> = {
+  'Europe': Subdomain.EU,
+  'Africa': Subdomain.EU,
+  'Atlantic': Subdomain.EU,
+  'Arctic': Subdomain.EU,
+  'Asia': Subdomain.EU,
+  'Australia': Subdomain.US_EAST,
+  'Antarctica': Subdomain.US_EAST,
+  'Pacific': Subdomain.US_EAST,
+  'Indian': Subdomain.US_EAST,
+  'America': Subdomain.US_EAST
+};
+
 const buildRequests = (validBidRequests: BidRequest<string>[] = [], bidderRequest: BaseBidderRequest<string>) => {
-  const request = buildRequestsBase({ adUrl: AD_URL, validBidRequests, bidderRequest });
   const region = validBidRequests[0].params?.region as string;
+  const subdomain = subdomainFromRegionMap[region] || getSubdomainFromTimezone(subdomainFromTimezoneMap, Subdomain.US_EAST);
+  const adUrl = AD_URL.replace('#{SUBDOMAIN}#', subdomain);
 
-  const regionMap: Record<string, string> = {
-    eu: 'eu',
-    'us-east': 'east'
-  };
-
-  // A missing or unknown region (wrappers often pass no `region`) uses US East, rather than an
-  // `undefined.` hostname.
-  request.url = AD_URL.replace('#{REGION}#', regionMap[region] ?? regionMap['us-east']);
-
-  return request;
+  return buildRequestsBase({ adUrl, validBidRequests, bidderRequest });
 };
 
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
