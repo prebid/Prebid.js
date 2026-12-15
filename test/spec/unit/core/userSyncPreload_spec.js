@@ -1,5 +1,7 @@
 import { expect } from 'chai';
 import { config } from 'src/config.js';
+import { allConsent } from 'src/consentHandler.js';
+import { defer } from 'src/utils/promise.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { userSync } from 'src/userSync.js';
 import { preloadSyncs } from 'src/userSyncPreload.js';
@@ -124,6 +126,38 @@ describe('userSync.preloadSyncBidders', function () {
 
       sinon.assert.calledOnce(getUserSyncs);
       sinon.assert.calledWith(utils.triggerPixel, 'https://sync.example.com/preload');
+    });
+
+    it('should only preload the latest bidder list when the configuration changes', async function () {
+      const first = mkBidder();
+      const second = mkBidder();
+
+      config.setConfig({ userSync: { preloadSyncBidders: [first.code] } });
+      config.setConfig({ userSync: { preloadSyncBidders: [second.code] } });
+      await settle();
+
+      sinon.assert.notCalled(first.getUserSyncs);
+      sinon.assert.calledOnce(second.getUserSyncs);
+      sinon.assert.calledOnce(utils.triggerPixel);
+    });
+
+    it('should cancel pending syncs when the option is removed while waiting for consent', async function () {
+      const bidder = mkBidder();
+      const consent = defer();
+      const waiting = defer();
+      sandbox.stub(allConsent, 'promise').get(() => {
+        waiting.resolve();
+        return consent.promise;
+      });
+
+      config.setConfig({ userSync: { preloadSyncBidders: [bidder.code] } });
+      await waiting.promise;
+      config.setConfig({ userSync: {} });
+      consent.resolve({});
+      await settle();
+
+      sinon.assert.notCalled(bidder.getUserSyncs);
+      sinon.assert.notCalled(utils.triggerPixel);
     });
 
     it('should do nothing when the option is not set', async function () {

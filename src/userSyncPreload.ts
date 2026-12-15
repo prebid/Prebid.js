@@ -49,7 +49,9 @@ function isValidBidderList(bidders): bidders is '*' | BidderCode[] {
  * so bundlers that honor the package `sideEffects` list do not drop it.
  */
 export function setupPreloadSyncs() {
+  let revision = 0;
   config.getConfig('userSync', ({ userSync: userSyncConfig }) => {
+    const current = ++revision;
     const bidders = userSyncConfig?.preloadSyncBidders;
     if (bidders == null) {
       return;
@@ -64,8 +66,16 @@ export function setupPreloadSyncs() {
       .then(() => delay())
       .then(() => allConsent.promise)
       .then(
-        (consent) => preloadSyncs(bidders, consent),
-        () => logWarn('userSync.preloadSyncBidders: consent data is not available, preload syncs skipped')
+        (consent) => {
+          if (current === revision) {
+            preloadSyncs(bidders, consent);
+          }
+        },
+        () => {
+          if (current === revision) {
+            logWarn('userSync.preloadSyncBidders: consent data is not available, preload syncs skipped');
+          }
+        }
       );
   });
 }
