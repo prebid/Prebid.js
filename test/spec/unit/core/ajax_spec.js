@@ -7,6 +7,7 @@ import {
   fetcherFactory,
   noCredsAjax,
   noCredsFetch,
+  qualifiedSendBeacon,
   sendBeacon,
   toFetchRequest
 } from '../../../../src/ajax.js';
@@ -603,6 +604,21 @@ describe('ajax', () => {
       expect(sendBeacon.withCallers([['analytics', 'test']])(EXAMPLE_URL, 'data')).to.be.true;
       sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
       expect(server.requests.length).to.equal(0);
+    });
+
+    it('qualifiedSendBeacon should use the given caller', () => {
+      denyPageDetail = true;
+      expect(qualifiedSendBeacon('analytics', 'other')(EXAMPLE_URL, 'data')).to.be.true;
+      sinon.assert.calledOnce(beaconStub);
+      expect(qualifiedSendBeacon('analytics', 'test')(EXAMPLE_URL, 'data')).to.be.true;
+      sinon.assert.calledOnce(beaconStub);
+      expect(server.requests[0].fetch.request.referrerPolicy).to.eql('no-referrer');
+      server.requests[0].respond(204);
+    });
+
+    it('qualifiedSendBeacon should require moduleType and moduleName', () => {
+      expect(() => qualifiedSendBeacon('analytics')).to.throw();
+      expect(() => qualifiedSendBeacon(undefined, 'test')).to.throw();
     });
 
     it('should return what navigator.sendBeacon returns', () => {

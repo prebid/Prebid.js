@@ -76,7 +76,7 @@ module.exports = function (api, options) {
             if (path.node.source.value === relPath(state.filename, file)) {
               path.node.specifiers.forEach((specifier) => {
                 if (t.isImportNamespaceSpecifier(specifier)) {
-                  warn(`File '${relFilename}' imports * from '${file}', so its requests cannot be associated with a module: they will not include credentials or the Referer header. Import names individually, or use one of the "qualified" variants of ajax / fetch, instead.`);
+                  warn(`File '${relFilename}' imports * from '${file}', so its requests cannot be associated with a module: they will not include credentials or the Referer header. Import names individually, or use one of the "qualified" variants of ajax / fetch / sendBeacon, instead.`);
                   return;
                 }
                 if (t.isImportSpecifier(specifier) && [...credentials, ...referrerOnly].includes(specifier.imported.name)) {
@@ -84,7 +84,7 @@ module.exports = function (api, options) {
                   const usesCredentials = credentials.includes(name);
                   const {callers, multipleGvlids} = getCallers(relFilename);
                   if (!callers.length) {
-                    warn(`cannot determine moduleType/moduleName to associate with '${relFilename}'. If this is a new adapter it may need metadata to be updated. Requests made with '${name}' will not include ${usesCredentials ? 'credentials or ' : ''}the Referer header. Consider using one of the "qualified" variants of ajax / fetch instead.`);
+                    warn(`cannot determine moduleType/moduleName to associate with '${relFilename}'. If this is a new adapter it may need metadata to be updated. Requests made with '${name}' will not include ${usesCredentials ? 'credentials or ' : ''}the Referer header. Consider using one of the "qualified" variants of ajax / fetch / sendBeacon instead.`);
                   } else if (multipleGvlids && usesCredentials) {
                     warn(`more than one GVL ID is associated with '${relFilename}'. Credentials may be unexpectedly denied to requests made with '${name}'. Consider using one of the "qualified" or "noCreds" variants of ajax / fetch instead.`);
                   }

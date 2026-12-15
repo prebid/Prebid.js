@@ -505,6 +505,16 @@ export const qualifiedAjaxBuilder = requireNames(ajaxBuilder);
  */
 export const qualifiedFetcherFactory = requireNames(fetcherFactory);
 
+/**
+ * A version of sendBeacon that requires an explicit moduleType and moduleName.
+ */
+export function qualifiedSendBeacon(moduleType: ModuleType, moduleName: string): typeof sendBeacon {
+  if (!moduleType || !moduleName) {
+    throw new Error('moduleType and moduleName are required');
+  }
+  return (sendBeacon as any).withCallers([[moduleType, moduleName]]);
+}
+
 export const ajax = ajaxBuilder();
 export const fetch = fetcherFactory();
 
