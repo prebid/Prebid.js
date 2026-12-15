@@ -31,7 +31,11 @@ provides the renderer.
 | `publisherId` | required | string | Publisher ID provided by Ringier Advertising.   | `'pub-123'`       |
 | `placementId` | required | string | Placement ID provided by Ringier Advertising.   | `'example-top'`   |
 
-Sizes, floors, consent, user IDs and first party data are taken from the ad unit and the Prebid.js configuration.
+Sizes, consent, user IDs and first-party data come from the ad unit and the Prebid.js configuration.
+
+Use one `publisherId` per auction. The Bidlayer processes up to 18 valid impressions per request in the order sent.
+
+The adapter sends the Prebid Floors Module value in `imp.bidfloor`. The Bidlayer replaces it with the configured placement floor or removes it if the placement has none. Use client-side enforcement in the Floors Module to enforce your Prebid floor.
 
 ## Configuration
 
@@ -43,24 +47,17 @@ Optional settings via `pbjs.bidderSettings.ringier`:
 | `sendEvents`    | boolean  | `true` switches on the event pixels (see Disclosures). Default: `false`.                                       |
 
 ```javascript
-pbjs.bidderSettings = {
-  ringier: {
-    clientBidders: ['exampleBidder']
-  }
+pbjs.bidderSettings.ringier = {
+  ...pbjs.bidderSettings.ringier,
+  clientBidders: ['exampleBidder']
 };
 ```
 
 ## User Sync
 
-With iframe syncs allowed, the adapter registers one iframe from the Bidlayer domain (`/static/load-cookie.html`).
-It calls the Prebid Server `/cookie_sync` endpoint of the Bidlayer with the `publisherId` as account, and Prebid Server
-syncs the bidders configured for this publisher. A `publisherId` made of digits only, or with characters other than
-letters, digits, `.`, `_` and `-`, cannot be passed on; the sync then runs without account.
-GDPR, GPP and US Privacy consent are passed on. No sync takes place when COPPA applies. When GDPR applies, no sync
-takes place without TCF purpose 1 consent; an unknown GDPR scope counts as GDPR applying.
+The adapter uses the `publisherId` from the request that produced the response, including HTTP 204. It skips syncing unless exactly one response maps to a usable account. The ID must contain only ASCII letters, digits, `.`, `_` and `-` and cannot consist entirely of digits.
 
-The bidders behind the iframe are synced by Prebid Server, which does not see `userSync.filterSettings`. The adapter
-therefore registers the iframe only when iframe syncs are open to every bidder:
+The Bidlayer iframe (`/static/load-cookie.html`) calls `/cookie_sync` for the bidders configured for that account. The iframe can load both nested iframes and image pixels. The adapter registers it only when `userSync.filterSettings` allows both sync types for all bidders.
 
 ```javascript
 pbjs.setConfig({
@@ -72,8 +69,9 @@ pbjs.setConfig({
 });
 ```
 
-When `filterSettings` names bidders for iframe syncs (an `include` list or an `exclude` list, under `iframe` or `all`),
-or with only image syncs allowed, the adapter registers the image syncs listed in the auction response instead.
+If only image syncs are open to all bidders, the adapter can register HTTPS image syncs from the auction response. Restricting image syncs to particular bidders disables both paths.
+
+The iframe passes GDPR, GPP and US Privacy signals to Prebid Server. COPPA disables all syncs. When GDPR applies or the TCF module reports an unknown scope, syncing requires purpose 1 consent.
 
 ## Disclosures
 
@@ -83,7 +81,8 @@ or with only image syncs allowed, the adapter registers the image syncs listed i
   cookies of the Bidlayer domain.
   - `onBidWon`, `onAdRenderSucceeded`: the event token of the bid (`/event?t=<token>&type=win|render`).
   - `onTimeout`, `onBidderError`: `publisherId`, the `placementId`s of the ad units, and the auction timeout
-    or the HTTP status (`/event?type=timeout|error&pub=…&pl=…&tmax=…|status=…`).
+    or the HTTP status (`/event?type=timeout|error&pub=…&pl=…&tmax=…|status=…`). When an auction spans multiple
+    publisher IDs, the adapter skips HTTP error events because Prebid.js does not identify which request failed.
 - Billing URLs (`burl`) of the bids are handed to Prebid.js as impression trackers. Prebid.js fires them once when
   the bid wins, that is when the creative is rendered through Prebid.js (`pbjs.renderAd`) or the bid is marked as
   used (`pbjs.markWinningBidAsUsed`). They do not depend on `sendEvents`.

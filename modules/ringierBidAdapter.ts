@@ -2,7 +2,7 @@ import { config } from '../src/config.js';
 import { bidderSettings, type BidderScopedSettings } from '../src/bidderSettings.js';
 import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { logWarn, politeTriggerPixel } from '../src/utils.js';
-import { registerBidder, type AdapterRequest, type BidderSpec, type ExtendedResponse } from '../src/adapters/bidderFactory.js';
+import { registerBidder, type AdapterRequest, type BidderSpec, type ExtendedResponse, type ServerResponse } from '../src/adapters/bidderFactory.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG } from '../src/eventTrackers.js';
 import type { BidderRequest, BidRequest } from '../src/adapterManager.js';
@@ -175,6 +175,8 @@ function fireRequestEvent(params: Partial<RingierBidParams>[], type: 'timeout' |
     .forEach(({ publisherId, placementId }) => {
       placementsByPublisher.set(publisherId, (placementsByPublisher.get(publisherId) || new Set()).add(placementId));
     });
+  // onBidderError identifies the whole bidder request, so a split request has no reliable error attribution.
+  if (type === 'error' && placementsByPublisher.size > 1) return;
   placementsByPublisher.forEach((placementIds, publisherId) => {
     sendEvent({
       type,
@@ -185,27 +187,21 @@ function fireRequestEvent(params: Partial<RingierBidParams>[], type: 'timeout' |
   });
 }
 
-// Prebid Server syncs the bidders configured for this account
-let syncAccount: string | undefined;
+// bidderFactory passes the same response to interpretResponse and getUserSyncs, including for a 204.
+const syncAccounts = new WeakMap<ServerResponse, string>();
 
-/**
- * The bidders synced behind the iframe are chosen on the server, and load-cookie.html cannot pass the publisher's
- * filterSettings on to cookie_sync. The iframe is therefore only used when no bidder is kept from iframe syncs.
- *
- * This is the adapter's only read of the global config. `syncOptions` and `userSync.canBidderRegisterSync` answer
- * for the bidder code `ringier` alone, not for the bidders Prebid Server syncs behind the iframe.
- */
-function iframeSyncsOpenToAllBidders(): boolean {
-  const filterSettings = config.getConfig('userSync')?.filterSettings;
-  const iframeFilter = filterSettings?.all ?? filterSettings?.iframe;
-  return iframeFilter == null || (iframeFilter.bidders === '*' && (iframeFilter.filter || 'include') === 'include');
+// syncOptions covers ringier alone. The loader also fires image pixels for PBS redirects and cannot pass on bidder filters.
+function openToAllBidders(type: 'iframe' | 'image'): boolean {
+  const filters = config.getConfig('userSync')?.filterSettings;
+  return [filters?.all, filters?.[type]].every(filter =>
+    filter == null || (filter.bidders === '*' && (filter.filter ?? 'include') === 'include')
+  );
 }
 
-function getImageSyncs(serverResponses): string[] {
-  const urls: string[] = (serverResponses || []).flatMap(response => {
-    const syncs = response?.body?.ext?.[BIDDER_CODE]?.syncs;
-    return Array.isArray(syncs) ? syncs : [];
-  })
+function getImageSyncs(response: ServerResponse): string[] {
+  const syncs = response.body?.ext?.[BIDDER_CODE]?.syncs;
+  if (!Array.isArray(syncs)) return [];
+  const urls: string[] = syncs
     .filter(sync => sync?.type === 'image' && isNonEmptyString(sync.url) && sync.url.startsWith('https://'))
     .map(sync => sync.url);
   return [...new Set(urls)].slice(0, MAX_SYNC_COUNT);
@@ -233,7 +229,6 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (byPublisher.size > 1) {
       logWarn(`${BIDDER_CODE}: ad units use different publisherIds (${[...byPublisher.keys()].join(', ')}), sending one request per publisherId`);
     }
-    syncAccount = [...byPublisher.keys()][0];
     return [...byPublisher.values()].map(bidRequests => ({
       method: 'POST' as const,
       url: ENDPOINT,
@@ -246,6 +241,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   interpretResponse(serverResponse, request: AdapterRequest) {
+    const publisherId = request.data?.ext?.[BIDDER_CODE]?.publisherId;
+    if (serverResponse && isNonEmptyString(publisherId)) syncAccounts.set(serverResponse, publisherId);
     if (!serverResponse?.body) return [];
     const response = converter.fromORTB({
       request: request.data as ORTBRequest,
@@ -255,28 +252,21 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
-    if (coppa === true || !canSync(gdprConsent)) return [];
+    if (coppa === true || !canSync(gdprConsent) || !syncOptions.pixelEnabled || serverResponses?.length !== 1) return [];
+    const [response] = serverResponses;
+    const account = syncAccounts.get(response);
+    if (!account || !SYNC_ACCOUNT_PATTERN.test(account) || !openToAllBidders('image')) return [];
 
-    if (syncOptions.iframeEnabled && iframeSyncsOpenToAllBidders()) {
+    if (syncOptions.iframeEnabled && openToAllBidders('iframe')) {
       const params: Record<string, string> = {
         endpoint: `${ORIGIN}${COOKIE_SYNC_PATH}`,
         max_sync_count: String(MAX_SYNC_COUNT),
       };
-      // load-cookie.html has no parameter of its own for these two; `args` puts them into the cookie_sync request
-      const args: string[] = [];
-      if (isNonEmptyString(syncAccount)) {
-        if (SYNC_ACCOUNT_PATTERN.test(syncAccount)) {
-          args.push(`account:${syncAccount}`);
-        } else {
-          logWarn(`${BIDDER_CODE}: publisherId ${syncAccount} cannot be passed to the user sync, syncing without account`);
-        }
-      }
+      const args = [`account:${account}`];
       if (isNonEmptyString(uspConsent) && US_PRIVACY_PATTERN.test(uspConsent)) {
         args.push(`us_privacy:${uspConsent}`);
       }
-      if (args.length > 0) {
-        params.args = args.join(',');
-      }
+      params.args = args.join(',');
       if (typeof gdprConsent?.gdprApplies === 'boolean') {
         params.gdpr = gdprConsent.gdprApplies ? '1' : '0';
       }
@@ -293,10 +283,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       return [{ type: 'iframe', url: `${ORIGIN}${SYNC_IFRAME_PATH}?${query}` }];
     }
 
-    if (syncOptions.pixelEnabled) {
-      return getImageSyncs(serverResponses).map(url => ({ type: 'image' as const, url }));
-    }
-    return [];
+    return getImageSyncs(response).map(url => ({ type: 'image' as const, url }));
   },
 
   onBidWon(bid) {

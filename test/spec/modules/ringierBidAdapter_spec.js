@@ -555,6 +555,12 @@ describe('ringierBidAdapter', function () {
       }]);
     });
 
+    it('skips ambiguous errors when the bidder request was split by publisher', function () {
+      const bids = [makeBidRequest(), makeBidRequest({ bidId: 'bid-2', params: { publisherId: 'pub-2', placementId: 'other' } })];
+      spec.onBidderError({ error: { status: 500 }, bidderRequest: makeBidderRequest(bids) });
+      expect(sentParams()).to.deep.equal([]);
+    });
+
     it('reports status 0 for a network error and ignores invalid bids', function () {
       const bids = [makeBidRequest(), makeBidRequest({ bidId: 'bid-2', params: { publisherId: '' } })];
       spec.onBidderError({ error: {}, bidderRequest: makeBidderRequest(bids) });
@@ -600,20 +606,25 @@ describe('ringierBidAdapter', function () {
       return { origin: url.origin, path: url.pathname, params: Object.fromEntries(url.searchParams) };
     }
 
-    function syncFor(publisherIds) {
-      const bids = publisherIds.map((publisherId, i) => makeBidRequest({ bidId: `bid-${i}`, params: { publisherId, placementId: 'p' } }));
-      spec.buildRequests(bids, makeBidderRequest(bids));
-      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, null, null);
-      return parseSync(sync).params;
+    const options = { iframeEnabled: true, pixelEnabled: true };
+    let responses;
+
+    function responseFor(request, body = makeServerResponse(request).body) {
+      const response = { body };
+      spec.interpretResponse(response, request);
+      return response;
+    }
+
+    function requestFor(publisherId) {
+      return buildSingleRequest([makeBidRequest({ params: { publisherId, placementId: 'p' } })]);
     }
 
     beforeEach(function () {
-      // the sync account is the publisherId of the latest request
-      buildSingleRequest();
+      responses = [responseFor(buildSingleRequest())];
     });
 
     it('loads the sync iframe that calls the Bidlayer cookie_sync', function () {
-      const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [], consentWithPurpose1, undefined, gppConsent);
+      const syncs = spec.getUserSyncs(options, responses, consentWithPurpose1, undefined, gppConsent);
       expect(syncs).to.have.lengthOf(1);
       expect(syncs[0].type).to.equal('iframe');
       expect(parseSync(syncs[0])).to.deep.equal({
@@ -632,7 +643,7 @@ describe('ringierBidAdapter', function () {
     });
 
     it('syncs without consent parameters when GDPR does not apply', function () {
-      const syncs = spec.getUserSyncs({ iframeEnabled: true }, [], { gdprApplies: false }, undefined, undefined);
+      const syncs = spec.getUserSyncs(options, responses, { gdprApplies: false }, undefined, undefined);
       expect(parseSync(syncs[0]).params).to.deep.equal({
         endpoint: 'https://bid.at.ringier-advertising.ch/cookie_sync',
         max_sync_count: '10',
@@ -641,64 +652,67 @@ describe('ringierBidAdapter', function () {
       });
     });
 
-    it('passes the publisherId of the latest request as Prebid Server account', function () {
-      sandbox.stub(utils, 'logWarn');
-      expect(syncFor(['pub_b.2026-v1']).args).to.equal('account:pub_b.2026-v1');
-      expect(syncFor(['pub-a', 'pub-b', 'pub-a']).args).to.equal('account:pub-a');
+    it('uses the matching account when auctions overlap and responses arrive out of order', function () {
+      const a = requestFor('pub_a.2026-v1');
+      const b = requestFor('pub-b');
+      const second = responseFor(b);
+      const first = responseFor(a);
+      expect(parseSync(spec.getUserSyncs(options, [first])[0]).params.args).to.equal('account:pub_a.2026-v1');
+      expect(parseSync(spec.getUserSyncs(options, [second])[0]).params.args).to.equal('account:pub-b');
     });
 
-    it('syncs without account when load-cookie.html cannot pass the publisherId on', function () {
-      const logWarn = sandbox.stub(utils, 'logWarn');
+    it('keeps the account on a 204 no-bid response', function () {
+      const response = responseFor(requestFor('pub-empty'), '');
+      expect(parseSync(spec.getUserSyncs(options, [response])[0]).params.args).to.equal('account:pub-empty');
+    });
+
+    it('skips syncs without an unambiguous request', function () {
+      expect(spec.getUserSyncs(options, [])).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, [{ body: {} }])).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, [...responses, responseFor(requestFor('pub-2'))])).to.deep.equal([]);
+    });
+
+    it('skips syncs when load-cookie.html cannot pass the publisherId on', function () {
       ['12345', 'pub:1', 'pub,1', 'pub 1', 'pub&1'].forEach(publisherId => {
-        expect(syncFor([publisherId]), publisherId).to.not.have.property('args');
+        const response = responseFor(requestFor(publisherId));
+        expect(spec.getUserSyncs(options, [response], null, '1-N-'), publisherId).to.deep.equal([]);
       });
-      expect(logWarn.callCount).to.equal(5);
-      expect(logWarn.firstCall.args[0]).to.contain('12345');
     });
 
     it('does not sync when COPPA applies, whatever the other consent signals say', function () {
-      const options = { iframeEnabled: true, pixelEnabled: true };
-      const responses = [{ body: { ext: { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } } } }];
+      responses[0].body.ext = { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } };
       expect(spec.getUserSyncs(options, responses, consentWithPurpose1, undefined, gppConsent, true)).to.deep.equal([]);
       expect(spec.getUserSyncs({ pixelEnabled: true }, responses, null, null, null, true)).to.deep.equal([]);
       expect(spec.getUserSyncs(options, responses, null, null, null, false)).to.have.lengthOf(1);
     });
 
     it('hands the US Privacy string to cookie_sync next to the account', function () {
-      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, '1YYN', null);
+      const [sync] = spec.getUserSyncs(options, responses, null, '1YYN', null);
       expect(parseSync(sync).params.args).to.equal('account:pub-1,us_privacy:1YYN');
-    });
-
-    it('hands the US Privacy string on when the publisherId cannot be passed as account', function () {
-      sandbox.stub(utils, 'logWarn');
-      const bids = [makeBidRequest({ params: { publisherId: '12345', placementId: 'p' } })];
-      spec.buildRequests(bids, makeBidderRequest(bids));
-      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, '1-N-', null);
-      expect(parseSync(sync).params.args).to.equal('us_privacy:1-N-');
     });
 
     it('ignores a US Privacy value that is not a US Privacy string', function () {
       ['', '1YY', '1YYN,account:other', 'YYNN', 7, undefined].forEach(usp => {
-        const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, usp, null);
+        const [sync] = spec.getUserSyncs(options, responses, null, usp, null);
         expect(parseSync(sync).params.args).to.equal('account:pub-1');
       });
     });
 
     it('does not sync without purpose 1 consent', function () {
       const noPurpose1 = { gdprApplies: true, consentString: 'X', vendorData: { purpose: { consents: { 1: false } } } };
-      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [], noPurpose1)).to.deep.equal([]);
-      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [], { gdprApplies: true })).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, responses, noPurpose1)).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, responses, { gdprApplies: true })).to.deep.equal([]);
     });
 
     it('treats an unknown GDPR scope as GDPR applying', function () {
       const unknownScope = { consentString: 'X' };
-      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [], unknownScope)).to.deep.equal([]);
+      expect(spec.getUserSyncs(options, responses, unknownScope)).to.deep.equal([]);
       const unknownScopeWithConsent = { consentString: 'X', vendorData: { purpose: { consents: { 1: true } } } };
-      expect(spec.getUserSyncs({ iframeEnabled: true }, [], unknownScopeWithConsent)).to.have.lengthOf(1);
+      expect(spec.getUserSyncs(options, responses, unknownScopeWithConsent)).to.have.lengthOf(1);
     });
 
     it('leaves the decision to Prebid Server when the page has no GDPR data', function () {
-      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, null, null);
+      const [sync] = spec.getUserSyncs(options, responses, null, null, null);
       expect(parseSync(sync).params).to.deep.equal({
         endpoint: 'https://bid.at.ringier-advertising.ch/cookie_sync',
         max_sync_count: '10',
@@ -707,18 +721,29 @@ describe('ringierBidAdapter', function () {
     });
 
     it('sends the GPP string without sections when none apply', function () {
-      const [sync] = spec.getUserSyncs({ iframeEnabled: true }, [], null, null, { gppString: 'DBABMA~gpp', applicableSections: [] });
+      const [sync] = spec.getUserSyncs(options, responses, null, null, { gppString: 'DBABMA~gpp', applicableSections: [] });
       expect(parseSync(sync).params.gpp).to.equal('DBABMA~gpp');
       expect(parseSync(sync).params).to.not.have.property('gpp_sid');
     });
 
     describe('with userSync.filterSettings', function () {
-      const responses = [{ body: { ext: { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } } } }];
-
-      function syncsWith(filterSettings, syncOptions = { iframeEnabled: true }) {
+      function syncsWith(filterSettings, syncOptions = options) {
         config.setConfig({ userSync: { filterSettings } });
         return spec.getUserSyncs(syncOptions, responses, null, null, null);
       }
+
+      it('skips the iframe when pixels are disabled even if iframes are open', function () {
+        expect(syncsWith({ iframe: { bidders: '*' } }, { iframeEnabled: true, pixelEnabled: false })).to.deep.equal([]);
+      });
+
+      it('respects image exclusions for redirect syncs inside the iframe and for fallback pixels', function () {
+        responses[0].body.ext = { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } };
+        const iframe = { bidders: '*' };
+        expect(syncsWith({ iframe, image: { bidders: '*', filter: 'exclude' } })).to.deep.equal([]);
+        expect(syncsWith({ iframe, image: { bidders: ['bidderA'], filter: 'exclude' } })).to.deep.equal([]);
+        expect(syncsWith({ iframe, image: { bidders: ['ringier'], filter: 'include' } })).to.deep.equal([]);
+        expect(syncsWith({ iframe, image: { bidders: '*' } }).map(sync => sync.type)).to.deep.equal(['iframe']);
+      });
 
       it('keeps the sync iframe when every bidder may sync by iframe', function () {
         expect(syncsWith({ iframe: { bidders: '*', filter: 'include' } }).map(sync => sync.type)).to.deep.equal(['iframe']);
@@ -741,6 +766,7 @@ describe('ringierBidAdapter', function () {
       });
 
       it('falls back to image syncs when the sync iframe is dropped', function () {
+        responses[0].body.ext = { ringier: { syncs: [{ type: 'image', url: 'https://ssp-a.example/sync' }] } };
         const filterSettings = { iframe: { bidders: ['ringier'], filter: 'include' } };
         expect(syncsWith(filterSettings, { iframeEnabled: true, pixelEnabled: true })).to.deep.equal([
           { type: 'image', url: 'https://ssp-a.example/sync' },
@@ -750,36 +776,27 @@ describe('ringierBidAdapter', function () {
 
     it('registers at most ten image syncs and ignores malformed sync lists', function () {
       const syncs = Array.from({ length: 12 }, (_, i) => ({ type: 'image', url: `https://ssp-${i}.example/sync` }));
-      const responses = [
-        { body: { ext: { ringier: { syncs: 'https://not-a-list.example' } } } },
-        { body: { ext: { ringier: { syncs: [null, 42, ...syncs] } } } },
-        null,
-      ];
+      responses[0].body.ext = { ringier: { syncs: 'https://not-a-list.example' } };
+      expect(spec.getUserSyncs({ pixelEnabled: true }, responses, null)).to.deep.equal([]);
+      responses[0].body.ext.ringier.syncs = [null, 42, ...syncs];
       const result = spec.getUserSyncs({ pixelEnabled: true }, responses, null);
       expect(result).to.have.lengthOf(10);
       expect(result[0]).to.deep.equal({ type: 'image', url: 'https://ssp-0.example/sync' });
     });
 
     it('falls back to image syncs from the response when iframes are not allowed', function () {
-      const responses = [
-        {
-          body: {
-            ext: {
-              ringier: {
-                syncs: [
-                  { type: 'image', url: 'https://ssp-a.example/sync?gdpr=1' },
-                  { type: 'image', url: 'https://ssp-a.example/sync?gdpr=1' },
-                  { type: 'iframe', url: 'https://ssp-b.example/sync' },
-                  { type: 'image', url: 'http://insecure.example/sync' },
-                  { type: 'image' },
-                ]
-              }
-            }
-          }
+      responses[0].body.ext = {
+        ringier: {
+          syncs: [
+            { type: 'image', url: 'https://ssp-a.example/sync?gdpr=1' },
+            { type: 'image', url: 'https://ssp-a.example/sync?gdpr=1' },
+            { type: 'iframe', url: 'https://ssp-b.example/sync' },
+            { type: 'image', url: 'http://insecure.example/sync' },
+            { type: 'image' },
+            { type: 'image', url: 'https://ssp-c.example/sync' },
+          ],
         },
-        { body: { ext: { ringier: { syncs: [{ type: 'image', url: 'https://ssp-c.example/sync' }] } } } },
-        { body: {} },
-      ];
+      };
       expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, responses, consentWithPurpose1)).to.deep.equal([
         { type: 'image', url: 'https://ssp-a.example/sync?gdpr=1' },
         { type: 'image', url: 'https://ssp-c.example/sync' },
@@ -787,7 +804,7 @@ describe('ringierBidAdapter', function () {
     });
 
     it('returns nothing when no sync type is allowed', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: false }, [], consentWithPurpose1)).to.deep.equal([]);
+      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: false }, responses, consentWithPurpose1)).to.deep.equal([]);
     });
   });
 });
