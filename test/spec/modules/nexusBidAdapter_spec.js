@@ -107,6 +107,78 @@ describe('Nexus Bid Adapter', function () {
     }
   });
 
+  it('builds requests without optional array helpers on the publisher inputs', function () {
+    const stack = [page, window.origin + '/frame'];
+    const bids = [publishedSlot(), publishedSlot('imp-2')];
+    const cur = ['USD'];
+    stack.at = undefined;
+    bids.flatMap = undefined;
+    cur.includes = undefined;
+    const context = { ...auction(), refererInfo: { page, stack }, ortb2: { cur } };
+    expect(spec.buildRequests(bids, context).map(req => req.nexus.id)).to.deep.equal(['imp-1', 'imp-2']);
+    stack[1] = 'https://other.example/frame';
+    expect(spec.buildRequests(bids, context)).to.deep.equal([]);
+  });
+
+  it('rejects missing dimensions, duplicate mappings and rewarded inventory', function () {
+    const wide = [728, 90];
+    const bid = publishedSlot();
+    const check = placements => spec.isBidRequestValid({ ...bid, params: { placements } });
+    const first = { placementId, size };
+    expect(check([first, { placementId, size: wide }])).to.equal(false);
+    expect(check([first, { placementId: 'other', size }])).to.equal(false);
+    expect(check([first, { placementId: 'other', size: new Array(2) }])).to.equal(false);
+    expect(check([first, { placementId: 'other', size: wide }])).to.equal(true);
+    bid.ortb2Imp = { ext: { prebid: { is_rewarded_inventory: true } } };
+    expect(spec.isBidRequestValid(bid)).to.equal(false);
+    expect(spec.buildRequests([bid], auction())).to.deep.equal([]);
+  });
+
+  it('checks GPP sections across the CMP and both OpenRTB locations without changing their order', function () {
+    const gppString = 'DBABLA~HDABY.FYAB.Q';
+    const build = (applicableSections, ids, extIds, signal = gppString) => spec.buildRequests([publishedSlot()], {
+      ...auction(),
+      gppConsent: { gppString, applicableSections },
+      ortb2: { regs: { gpp: signal, gpp_sid: ids, ext: { gpp_sid: extIds } } }
+    });
+    const [request] = build([8, 7], [7, 8], [8, 7]);
+    expect(JSON.parse(request.data).gppSid).to.deep.equal([8, 7]);
+    expect(build([7, 7], [7, 7], [7, 7])).to.deep.equal([]);
+    expect(build([8, 7], [7, 7], [8, 7])).to.deep.equal([]);
+    expect(build([8, 7], [8, 7], [7])).to.deep.equal([]);
+    expect(build([7], [7], [7], 'different')).to.deep.equal([]);
+    expect(build([2], [2], [2])).to.deep.equal([]);
+    const [noSection] = build([-1], [-1], [-1]);
+    expect(JSON.parse(noSection.data)).to.not.have.property('gpp');
+  });
+
+  it('normalizes the seller path and validates every hop without copying extra fields', function () {
+    const node = { asi: 'Seller.Example', sid: '42', hp: 0, rid: 'req-1', name: 'unused' };
+    const build = nodes => spec.buildRequests([publishedSlot()], {
+      ...auction(),
+      ortb2: { source: { ext: { schain: { ver: '1.0', complete: 1, nodes } } } }
+    });
+    const [request] = build([node]);
+    expect(JSON.parse(request.data).schain.nodes).to.deep.equal([{ asi: 'seller.example', sid: '42', hp: 0, rid: 'req-1' }]);
+    expect(build([node, { ...node, hp: 2 }])).to.deep.equal([]);
+    expect(build([null])).to.deep.equal([]);
+  });
+
+  it('only attributes a bidder error when the impression is known', function () {
+    const diagnose = sinon.spy();
+    const requestDiagnostics = { finish: sinon.spy(), markUnattributedError: sinon.spy() };
+    const bidder = nexusSpec(null, { diagnose, requestDiagnostics });
+    const bids = [publishedSlot(), publishedSlot('imp-2')];
+    bids.find = undefined;
+    bidder.onBidderError({ bidderRequest: { bids }, error: { timedOut: true } });
+    expect(requestDiagnostics.markUnattributedError.calledOnceWithExactly(bids)).to.equal(true);
+    expect(diagnose.called).to.equal(false);
+    const error = { status: 500, getResponseHeader: name => name === 'X-Nexus-Bid-Id' ? 'imp-2' : 'unknown' };
+    bidder.onBidderError({ bidderRequest: { bids }, error });
+    expect(requestDiagnostics.finish.calledOnceWithExactly('imp-2', false)).to.equal(true);
+    expect(diagnose.calledOnceWithExactly('requestError', 'imp-2', placementId)).to.equal(true);
+  });
+
   it('forwards Prebid’s timeout even when the auction was queued before dispatch', function () {
     for (const timeout of [800, 2500]) {
       const [request] = spec.buildRequests([publishedSlot()], { ...auction(), timeout, auctionStart: Date.now() - 3000 });
