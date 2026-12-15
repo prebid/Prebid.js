@@ -3,7 +3,7 @@ import { config } from 'src/config.js';
 import { euidIdSubmodule } from 'modules/euidIdSystem.js';
 import 'modules/consentManagementTcf.js';
 import { requestBids } from '../../../src/prebid.js';
-import { apiHelpers, cookieHelpers, runAuction, setGdprApplies } from './uid2IdSystem_helpers.js';
+import { apiHelpers, cookieHelpers, runAuction, runAuctionWithResponse, setGdprApplies } from './uid2IdSystem_helpers.js';
 import { hook } from 'src/hook.js';
 import { uninstall as uninstallTcfControl } from 'modules/tcfControl.js';
 import { server } from 'test/mocks/xhr';
@@ -19,7 +19,7 @@ const publisherCookieName = '__EUID_SERVER_COOKIE';
 const initialToken = `initial-advertising-token`;
 const legacyToken = 'legacy-advertising-token';
 const refreshedToken = 'refreshed-advertising-token';
-const auctionDelayMs = 10;
+const auctionDelayMs = 100;
 
 const makeEuidIdentityContainer = (token) => ({ euid: { id: token } });
 const makeEuidOptoutContainer = () => ({ euid: { optout: true } });
@@ -142,8 +142,7 @@ describe('EUID module', function() {
     const euidToken = apiHelpers.makeTokenResponse(initialToken, true, true);
     configureEuidResponse(200, makeSuccessResponseBody(refreshedToken));
     config.setConfig(makePrebidConfig({ euidToken }));
-    apiHelpers.respondAfterDelay(1, server);
-    const bid = await runAuction();
+    const bid = await runAuctionWithResponse(apiUrl);
     expectToken(bid, refreshedToken);
   });
 
@@ -153,9 +152,7 @@ describe('EUID module', function() {
       const euidToken = apiHelpers.makeTokenResponse(initialToken, true, true);
       configureEuidCstgResponse(200, makeSuccessResponseBody(clientSideGeneratedToken));
       config.setConfig(makePrebidConfig({ euidToken, ...cstgConfigParams, email: 'test@test.com' }));
-      apiHelpers.respondAfterDelay(1, server);
-
-      const bid = await runAuction();
+      const bid = await runAuctionWithResponse(cstgApiUrl);
       expectToken(bid, clientSideGeneratedToken);
     });
     it('Should receive an optout response when the user has opted out.', async function() {
@@ -163,9 +160,7 @@ describe('EUID module', function() {
       const euidToken = apiHelpers.makeTokenResponse(initialToken, true, true);
       configureEuidCstgResponse(200, makeOptoutResponseBody(optoutToken));
       config.setConfig(makePrebidConfig({ euidToken, ...cstgConfigParams, email: 'optout@test.com' }));
-      apiHelpers.respondAfterDelay(1, server);
-
-      const bid = await runAuction();
+      const bid = await runAuctionWithResponse(cstgApiUrl);
       expectOptout(bid);
     });
   }
