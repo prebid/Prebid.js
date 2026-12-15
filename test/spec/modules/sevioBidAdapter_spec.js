@@ -26,6 +26,40 @@ describe('sevioBidAdapter', function () {
     it('should return true where required params found', function () {
       expect(spec.isBidRequestValid(bid)).to.equal(true);
     });
+
+    it('should return false without a bid, params or zone', function () {
+      expect(spec.isBidRequestValid(undefined)).to.equal(false);
+      expect(spec.isBidRequestValid({ ...bid, params: undefined })).to.equal(false);
+      expect(spec.isBidRequestValid({ ...bid, params: {} })).to.equal(false);
+    });
+  });
+
+  describe('getUserSyncs', function () {
+    const serverResponses = [{
+      body: {
+        userSyncs: [
+          { type: 'image', url: 'https://sync.example/img' },
+          { type: 'iframe', url: 'https://sync.example/frame' }
+        ]
+      }
+    }];
+
+    it('returns image and iframe syncs when both are enabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: true }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' },
+        { type: 'iframe', url: 'https://sync.example/frame' }
+      ]);
+    });
+
+    it('skips iframe syncs when iframes are disabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: false }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' }
+      ]);
+    });
+
+    it('returns no syncs when pixels are disabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: false, iframeEnabled: true }, serverResponses)).to.deep.equal([]);
+    });
   });
 
   describe('buildRequests', function () {
@@ -548,27 +582,18 @@ describe('sevioBidAdapter', function () {
       }
     });
 
-    it('includes EUR currency when EUR is set in prebid config', function () {
-      config.setConfig({
-        currency: {
-          adServerCurrency: 'EUR'
-        }
-      });
+    // the currency module writes the ad server currency into the request's first party data
+    const withAdServerCurrency = (currency) => ({ ...bidderRequests, ortb2: { ext: { prebid: { adServerCurrency: currency } } } });
 
-      const req = spec.buildRequests(bidRequests, bidderRequests);
+    it('includes EUR currency when it is the ad server currency', function () {
+      const req = spec.buildRequests(bidRequests, withAdServerCurrency('EUR'));
       const payload = req[0].data;
 
       expect(payload.currency).to.equal('EUR');
     });
 
-    it('includes GBP currency when GBP is set in prebid config', function () {
-      config.setConfig({
-        currency: {
-          adServerCurrency: 'GBP'
-        }
-      });
-
-      const req = spec.buildRequests(bidRequests, bidderRequests);
+    it('includes GBP currency when it is the ad server currency', function () {
+      const req = spec.buildRequests(bidRequests, withAdServerCurrency('GBP'));
       const payload = req[0].data;
 
       expect(payload.currency).to.equal('GBP');
@@ -920,19 +945,14 @@ describe('sevioBidAdapter', function () {
     });
 
     it('derives the domain from the resolved page URL when referer detection reports none', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://host.example.com/page' } });
-
       const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc', domain: null }
+        refererInfo: { page: 'about:srcdoc', domain: null, reachedTop: true, topmostLocation: 'https://host.example.com/page' }
       });
       expect(out[0].data.pageUrl).to.equal('https://host.example.com/page');
       expect(out[0].data.pageDomain).to.equal('host.example.com');
     });
 
     it('sends an empty string when there is no page to take a domain from', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(false);
-
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc', domain: null }
       });
@@ -1055,23 +1075,26 @@ describe('sevioBidAdapter', function () {
       expect(canAccessWindowTop.called).to.equal(false);
     });
 
-    it('reads the top window when page is an about: URL (srcdoc/blank iframe)', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
-
+    it('uses the top window location from refererInfo when page is an about: URL (srcdoc/blank iframe)', function () {
       const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc' }
+        refererInfo: { page: 'about:srcdoc', reachedTop: true, topmostLocation: 'https://example.com/host-page' }
       });
       expect(out[0].data.pageUrl).to.equal('https://example.com/host-page');
       expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
     });
 
-    it('reads the top window when referer detection reports no page', function () {
+    it('uses the top window location from refererInfo when referer detection reports no page', function () {
+      const out = spec.buildRequests([bid()], { refererInfo: { page: null, reachedTop: true, topmostLocation: 'https://example.com/host-page' } });
+      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+    });
+
+    it('does not fall back to the browser top window for the page URL', function () {
       sandbox.stub(utils, 'canAccessWindowTop').returns(true);
       sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
 
-      const out = spec.buildRequests([bid()], { refererInfo: { page: null } });
-      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+      const out = spec.buildRequests([bid()], { refererInfo: { page: 'about:srcdoc' } });
+      expect(out[0].data.pageUrl).to.equal('');
+      expect(out[0].data.xPageUrl).to.equal('');
     });
 
     it('ignores topmostLocation, which may be an intermediate frame rather than the page', function () {
@@ -1095,17 +1118,6 @@ describe('sevioBidAdapter', function () {
       const out = spec.buildRequests([bid()], {
         refererInfo: { page: 'about:srcdoc' }
       });
-      expect(out[0].data.xPageUrl).to.equal('');
-    });
-
-    it('tolerates a throwing top window', function () {
-      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
-      sandbox.stub(utils, 'getWindowTop').throws(new Error('cross-origin'));
-
-      const out = spec.buildRequests([bid()], {
-        refererInfo: { page: 'about:srcdoc' }
-      });
-      expect(utils.getWindowTop.threw()).to.equal(true);
       expect(out[0].data.xPageUrl).to.equal('');
     });
 

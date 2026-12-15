@@ -15,6 +15,8 @@ import {
   coppaDataHandler
 } from 'src/adapterManager.js';
 import { expect } from 'chai';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const SITE_ID = 'test-site-123';
 const ENDPOINT = 'https://ingest.example.test/auction';
@@ -313,6 +315,35 @@ describe('scaleableAnalyticsAdapter:', function () {
       events.emit(EVENTS.AUCTION_INIT, { adUnits: [] }); // no auctionId
       expect(log.warn.calledWithMatch(/AUCTION_INIT missing fields/)).to.equal(true);
       expect(Object.keys(locals.auctions)).to.have.lengthOf(0);
+    });
+
+    it('falls back to refererInfo.frameLocation for the url when there is no page', function () {
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: null, frameLocation: 'https://frame.example/path?utm_source=src' });
+      const auctionId = 'auction-frame-url';
+      events.emit(EVENTS.AUCTION_INIT, makeAuctionInitArgs(auctionId));
+      events.emit(EVENTS.AUCTION_END, { auctionId });
+      sandbox.clock.tick(TICK_FOR_FLUSH);
+
+      const { metadata } = lastBeaconPayload();
+      expect(metadata.url).to.equal('https://frame.example/path?utm_source=src');
+      expect(metadata.utm).to.deep.equal({ utm_source: 'src' });
+    });
+
+    it('sends only the origin as url when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const auctionId = 'auction-denied-url';
+        events.emit(EVENTS.AUCTION_INIT, makeAuctionInitArgs(auctionId));
+        events.emit(EVENTS.AUCTION_END, { auctionId });
+        sandbox.clock.tick(TICK_FOR_FLUSH);
+
+        const { metadata } = lastBeaconPayload();
+        expect(metadata.url).to.equal(window.location.origin + '/');
+        expect(metadata.referrer).to.equal('');
+        expect(metadata.utm).to.deep.equal({});
+      } finally {
+        config.resetConfig();
+      }
     });
 
     it('captures ortb2 siteContext into metadata', function () {

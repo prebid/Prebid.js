@@ -37,7 +37,9 @@ const defaultRequest = {
     pid: '40',
     ext: {}
   },
-  bidRequestsCount: 1
+  bidRequestsCount: 1,
+  bidderRequestsCount: 3,
+  bidderWinsCount: 2
 };
 
 const defaultRequestVideo = deepClone(defaultRequest);
@@ -169,6 +171,9 @@ describe('xeBidAdapter', () => {
       expect(request).to.have.property('transactionId').and.to.equal(defaultRequest.ortb2Imp.ext.tid);
       expect(request).to.have.property('tz').and.to.equal(new Date().getTimezoneOffset());
       expect(request).to.have.property('bc').and.to.equal(1);
+      expect(request).to.have.property('adUnitCode').and.to.equal('test');
+      expect(request).to.have.property('bidderRequestsCount').and.to.equal(3);
+      expect(request).to.have.property('bidderWinsCount').and.to.equal(2);
       expect(request).to.have.property('floor').and.to.equal(null);
       expect(request).to.have.property('banner').and.to.deep.equal({ sizes: [[300, 250], [300, 200]] });
       expect(request).to.have.property('gdprConsent').and.to.deep.equal({});
@@ -183,6 +188,23 @@ describe('xeBidAdapter', () => {
       expect(request).to.have.property('device').and.to.deep.equal({
         ua: navigator.userAgent,
         lang: navigator.language
+      });
+    });
+
+    it('should send the GDPR consent without the decoded vendor data', function () {
+      const gdprConsent = {
+        consentString: 'CQ_consent',
+        gdprApplies: true,
+        addtlConsent: '2~1.35~dv.',
+        apiVersion: 2,
+        vendorData: { vendor: { consents: { 1: true } }, publisher: {} }
+      };
+      const request = JSON.parse(spec.buildRequests([defaultRequest], { gdprConsent }).data)[0];
+      expect(request.gdprConsent).to.deep.equal({
+        consentString: 'CQ_consent',
+        gdprApplies: true,
+        addtlConsent: '2~1.35~dv.',
+        apiVersion: 2
       });
     });
 
