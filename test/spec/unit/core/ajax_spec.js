@@ -12,6 +12,7 @@ import {
   toFetchRequest
 } from '../../../../src/ajax.js';
 import { config } from 'src/config.js';
+import adapterManager from 'src/adapterManager.js';
 import { server } from '../../../mocks/xhr.js';
 import * as utils from 'src/utils.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
@@ -743,6 +744,107 @@ describe('ajax', () => {
         sendBeacon.withCallers([['analytics', 'other']])(EXAMPLE_URL, 'data');
         sinon.assert.calledOnce(beaconStub);
         expect(server.requests.length).to.equal(0);
+      });
+    });
+  });
+
+  describe('for bidder aliases', () => {
+    let resetPageDetailRule, resetCredsRule, deniedComponents, beaconStub;
+    beforeEach(() => {
+      deniedComponents = ['bidder.restricted'];
+      const denyListed = (params) => deniedComponents.includes(params.component) ? { allow: false } : undefined;
+      resetPageDetailRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', denyListed);
+      resetCredsRule = registerActivityControl(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, 'test', denyListed);
+      adapterManager.aliasRegistry.restricted = 'base';
+      adapterManager.aliasRegistry.restrictedChild = 'restricted';
+      adapterManager.aliasRegistry.allowedAlias = 'base';
+      adapterManager.aliasRegistry.unrelated = 'other';
+      beaconStub = sinon.stub(navigator, 'sendBeacon').returns(true);
+    });
+    afterEach(() => {
+      resetPageDetailRule();
+      resetCredsRule();
+      ['restricted', 'restrictedChild', 'allowedAlias', 'unrelated'].forEach(alias => {
+        delete adapterManager.aliasRegistry[alias];
+      });
+      beaconStub.restore();
+    });
+
+    function sentPolicy() {
+      return server.requests[0].fetch.request.referrerPolicy;
+    }
+
+    const requests = {
+      'ajax': () => ajax.withCallers([['bidder', 'base']])(EXAMPLE_URL, null, null, { withCredentials: true }),
+      'fetch': () => fetch.withCallers([['bidder', 'base']])(EXAMPLE_URL, { credentials: 'include' }),
+      'noCredsAjax': () => noCredsAjax.withCallers([['bidder', 'base']])(EXAMPLE_URL),
+      'qualified ajax': () => ajaxBuilder(1000, {}, 'bidder', 'base')(EXAMPLE_URL, null, null, { withCredentials: true }),
+    };
+
+    Object.entries(requests).forEach(([t, send]) => {
+      describe(t, () => {
+        it('should be no-referrer when made for an alias that is denied transmitPageDetail', () => {
+          config.runWithBidder('restricted', send);
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should be no-referrer when made for an alias of an alias that is denied transmitPageDetail', () => {
+          deniedComponents = ['bidder.restrictedChild'];
+          config.runWithBidder('restrictedChild', send);
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should not be set when made for the base bidder', () => {
+          config.runWithBidder('base', send);
+          expect(sentPolicy()).to.eql('');
+        });
+        it('should not be set when made for an alias that is allowed', () => {
+          config.runWithBidder('allowedAlias', send);
+          expect(sentPolicy()).to.eql('');
+        });
+        it('should not be affected by a bidder that is not an alias of the caller', () => {
+          deniedComponents = ['bidder.unrelated'];
+          config.runWithBidder('unrelated', send);
+          expect(sentPolicy()).to.eql('');
+        });
+      });
+    });
+
+    [
+      ['ajax', requests.ajax],
+      ['fetch', requests.fetch],
+    ].forEach(([t, send]) => {
+      describe(`${t} credentials`, () => {
+        it('should be excluded when made for an alias that is denied accessRequestCredentials', () => {
+          config.runWithBidder('restricted', send);
+          expect(server.requests[0].fetch.request.credentials).to.eql('same-origin');
+        });
+        it('should be included when made for the base bidder', () => {
+          config.runWithBidder('base', send);
+          expect(server.requests[0].fetch.request.credentials).to.eql('include');
+        });
+      });
+    });
+
+    Object.entries({
+      sendBeacon: () => sendBeacon.withCallers([['bidder', 'base']]),
+      qualifiedSendBeacon: () => qualifiedSendBeacon('bidder', 'base'),
+    }).forEach(([t, getBeacon]) => {
+      describe(t, () => {
+        it('should send a no-referrer fetch when made for an alias that is denied transmitPageDetail', () => {
+          expect(config.runWithBidder('restricted', () => getBeacon()(EXAMPLE_URL, 'data'))).to.be.true;
+          sinon.assert.notCalled(beaconStub);
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should send a no-referrer fetch when made for an alias of an alias that is denied transmitPageDetail', () => {
+          deniedComponents = ['bidder.restrictedChild'];
+          config.runWithBidder('restrictedChild', () => getBeacon()(EXAMPLE_URL, 'data'));
+          sinon.assert.notCalled(beaconStub);
+          expect(sentPolicy()).to.eql('no-referrer');
+        });
+        it('should use navigator.sendBeacon when made for the base bidder', () => {
+          config.runWithBidder('base', () => getBeacon()(EXAMPLE_URL, 'data'));
+          sinon.assert.calledWith(beaconStub, EXAMPLE_URL, 'data');
+          expect(server.requests.length).to.equal(0);
+        });
       });
     });
   });

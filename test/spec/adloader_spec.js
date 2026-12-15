@@ -2,6 +2,7 @@ import * as utils from 'src/utils.js';
 import * as adLoader from 'test/mocks/adloaderStub.js';
 import { ACTIVITY_LOAD_EXTERNAL_SCRIPT, ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../src/activities/activities.js';
 import { config } from 'src/config.js';
+import adapterManager from 'src/adapterManager.js';
 import { registerActivityControl } from '../../src/activities/rules.js';
 import { MODULE_TYPE_PREBID } from '../../src/activities/modules.js';
 import { preloadExternalScript } from '../../src/adloader.js';
@@ -507,6 +508,31 @@ describe('adLoader', function () {
 
       it('does not change scripts of other modules', async () => {
         adLoader.loadExternalScript(url(), 'rtd', 'allowed');
+        await flush();
+        expect(insertedScript().hasAttribute('referrerpolicy')).to.be.false;
+      });
+    });
+
+    describe('when transmitPageDetail is denied only to a bidder alias', () => {
+      beforeEach(() => {
+        ruleHandle();
+        ruleHandle = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (params) => {
+          if (params.component === 'bidder.restrictedAlias') return { allow: false };
+        });
+        adapterManager.aliasRegistry.restrictedAlias = 'baseBidder';
+      });
+      afterEach(() => {
+        delete adapterManager.aliasRegistry.restrictedAlias;
+      });
+
+      it('sets a restrictive policy on scripts the base bidder loads while running for the alias', async () => {
+        config.runWithBidder('restrictedAlias', () => adLoader.loadExternalScript(url(), 'bidder', 'baseBidder'));
+        await flush();
+        expect(insertedScript().getAttribute('referrerpolicy')).to.eql('no-referrer');
+      });
+
+      it('does not set a policy on scripts the base bidder loads for itself', async () => {
+        config.runWithBidder('baseBidder', () => adLoader.loadExternalScript(url(), 'bidder', 'baseBidder'));
         await flush();
         expect(insertedScript().hasAttribute('referrerpolicy')).to.be.false;
       });

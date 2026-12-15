@@ -1,5 +1,5 @@
 import { ACTIVITY_LOAD_EXTERNAL_SCRIPT } from './activities/activities.js';
-import { activityParams } from './activities/activityParams.js';
+import { activityParams, callerActivityParams } from './activities/activityParams.js';
 import { isActivityAllowed } from './activities/rules.js';
 import { getReferrerPolicy } from './activities/pageDetail.js';
 import { defer } from "./utils/promise.ts";
@@ -20,7 +20,7 @@ function isAllowed(url, moduleType, moduleCode) {
  */
 function withReferrerPolicy(attributes: Record<string, unknown> = {}, moduleType: ModuleType, moduleCode: string) {
   const [key, policy] = Object.entries(attributes).find(([name]) => name.toLowerCase() === 'referrerpolicy') ?? [];
-  const referrerPolicy = getReferrerPolicy(activityParams(moduleType, moduleCode), policy as ReferrerPolicy);
+  const referrerPolicy = getReferrerPolicy(callerActivityParams(moduleType, moduleCode), policy as ReferrerPolicy);
   if (referrerPolicy === policy) return attributes;
   const result = { ...attributes };
   if (key != null) delete result[key];

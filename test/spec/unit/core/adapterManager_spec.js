@@ -29,6 +29,7 @@ import { getGlobal } from '../../../../src/prebidGlobal.js';
 import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../../../src/consentHandler.js';
 import { MODULE_TYPE_ANALYTICS, MODULE_TYPE_BIDDER } from '../../../../src/activities/modules.js';
 import { server } from '../../../mocks/xhr.js';
+import { qualifiedAjaxBuilder, qualifiedSendBeacon } from '../../../../src/ajax.js';
 
 import {
   ACTIVITY_ACCESS_REQUEST_CREDENTIALS,
@@ -1526,6 +1527,54 @@ describe('adapterManager tests', function () {
         const alias = 'bidderWithAliasAcpId';
         adapterManager.aliasBidAdapter(CODE, alias, { acpId: 321 });
         expect(adapterManager.bidderRegistry[alias].getSpec()?.acpId).to.eql(321);
+      });
+      describe('when transmitPageDetail is denied only to an alias', () => {
+        let resetRule, beaconStub;
+        beforeEach(() => {
+          resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+            if (['restrictedAlias', 'restrictedChildAlias'].includes(componentName)) return { allow: false };
+          });
+          beaconStub = sinon.stub(navigator, 'sendBeacon').returns(true);
+          spec.onBidWon = () => {
+            qualifiedAjaxBuilder(MODULE_TYPE_BIDDER, CODE)('https://example.com/won');
+            qualifiedSendBeacon(MODULE_TYPE_BIDDER, CODE)('https://example.com/beacon', 'data');
+          };
+          registerBidder(spec);
+          adapterManager.aliasBidAdapter(CODE, 'restrictedAlias');
+          adapterManager.aliasBidAdapter('restrictedAlias', 'restrictedChildAlias');
+        });
+        afterEach(() => {
+          resetRule();
+          beaconStub.restore();
+          ['restrictedAlias', 'restrictedChildAlias'].forEach(alias => {
+            delete adapterManager.bidderRegistry[alias];
+            delete adapterManager.aliasRegistry[alias];
+          });
+        });
+
+        function bidWon(bidder) {
+          const bid = { bidder, adUnitCode: 'au' };
+          adapterManager.callBidWonBidder(bidder, bid, [{ code: 'au', bids: [{ bidder, params: {} }] }]);
+        }
+
+        ['restrictedAlias', 'restrictedChildAlias'].forEach(alias => {
+          it(`should send onBidWon requests for ${alias} with no referrer`, () => {
+            bidWon(alias);
+            sinon.assert.notCalled(beaconStub);
+            expect(server.requests.map(r => [r.url, r.fetch.request.referrerPolicy])).to.eql([
+              ['https://example.com/won', 'no-referrer'],
+              ['https://example.com/beacon', 'no-referrer']
+            ]);
+          });
+        });
+
+        it('should not restrict onBidWon requests for the base bidder', () => {
+          bidWon(CODE);
+          expect(server.requests.map(r => [r.url, r.fetch.request.referrerPolicy])).to.eql([
+            ['https://example.com/won', '']
+          ]);
+          sinon.assert.calledWith(beaconStub, 'https://example.com/beacon', 'data');
+        });
       });
     });
 

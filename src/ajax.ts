@@ -1,5 +1,5 @@
 import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from './activities/activities.js';
-import { activityParams } from './activities/activityParams.js';
+import { callerActivityParams } from './activities/activityParams.js';
 import { isActivityAllowed } from './activities/rules.js';
 import { config } from './config.js';
 import { getReferrerPolicy, isNoReferrer, PAGE_DETAIL_DENIED_REFERRER_POLICY } from './activities/pageDetail.js';
@@ -148,12 +148,13 @@ function fixedCallerContext(moduleType, moduleName) {
 
 /**
  * `getReferrerPolicy` for the callers in `context`. Unknown callers are treated as denied `transmitPageDetail`, since
- * there is no component to check it for.
+ * there is no component to check it for. Callers are checked with `callerActivityParams`: a bidder adapter running for
+ * one of its aliases is checked as the alias.
  */
 function callerReferrerPolicy(context, policy?: ReferrerPolicy): ReferrerPolicy | undefined {
   const callers = context.getCallers();
   if (callers.length === 0) return PAGE_DETAIL_DENIED_REFERRER_POLICY;
-  return getReferrerPolicy(callers.map(([moduleType, moduleName]) => activityParams(moduleType, moduleName)), policy);
+  return getReferrerPolicy(callers.map(([moduleType, moduleName]) => callerActivityParams(moduleType, moduleName)), policy);
 }
 
 /**
@@ -205,7 +206,7 @@ function throwingFetcher(context, timeout = 3000, { request, done }: any = {}, m
       if (
         request.credentials === 'include' && (
           context.getCredentialCallers().length === 0 ||
-          context.getCredentialCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, activityParams(moduleType, moduleName)))
+          context.getCredentialCallers().some(([moduleType, moduleName]) => !isActivityAllowed(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, callerActivityParams(moduleType, moduleName)))
         )
       ) {
         request = dep.makeRequest(request, withReferrerPolicy({
