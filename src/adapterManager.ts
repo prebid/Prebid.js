@@ -841,10 +841,22 @@ const adapterManager = {
       return;
     }
 
-    const [clientBidderRequests, serverBidderRequests] = bidRequests.reduce((partitions, bidRequest) => {
+    const [clientBidderRequests, allServerBidderRequests] = bidRequests.reduce((partitions, bidRequest) => {
       partitions[Number(typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC)].push(bidRequest);
       return partitions;
     }, [[], []]);
+    const serverBidderRequests = allServerBidderRequests.filter(request => s2sConfigForRequest.has(request));
+
+    // a server request copied or replaced after makeBidRequests has no known server; fail it now rather than let it time out
+    allServerBidderRequests
+      .filter(request => !s2sConfigForRequest.has(request))
+      .forEach(bidRequest => {
+        logWarn(`Not sending the Prebid Server request for bidder "${bidRequest.bidderCode}": it was replaced after makeBidRequests, so its server is unknown`);
+        bidRequest.start = timestamp();
+        events.emit(EVENTS.BID_REQUESTED, { ...bidRequest, tid: bidRequest.auctionId });
+        onTimelyResponse(bidRequest.bidderRequestId);
+        doneCb.call(bidRequest, false);
+      });
 
     var uniqueServerBidRequests = [];
     serverBidderRequests.forEach(serverBidRequest => {
@@ -861,7 +873,6 @@ const adapterManager = {
     });
 
     const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
-      .filter(request => s2sConfigForRequest.has(request))
       .map((request): [any, S2SBidderRequest<any>] => [s2sConfigForRequest.get(request), request]);
     const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => () => {
       // s2s should get the same client side timeout as other client side requests.

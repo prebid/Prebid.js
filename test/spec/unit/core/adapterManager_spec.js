@@ -925,6 +925,42 @@ describe('adapterManager tests', function () {
       sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
       expect(prebidServerAdapterMock.callBids.firstCall.args[0].s2sConfig.accountId).to.equal(CONFIG2.accountId);
     });
+
+    describe('when a hook replaces a server request after makeBidRequests', () => {
+      function copyAppnexusRequest(next, bidderRequests) {
+        next.call(this, bidderRequests.map(request => request.bidderCode === 'appnexus' ? { ...request } : request));
+      }
+      beforeEach(() => {
+        adapterManager.makeBidRequests.after(copyAppnexusRequest);
+      });
+      afterEach(() => {
+        adapterManager.makeBidRequests.getHooks({ hook: copyAppnexusRequest }).remove();
+      });
+
+      it('warns, announces and finishes the replaced request without sending it', () => {
+        sandbox.stub(utils, 'logWarn');
+        const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+        const bidRequests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000);
+        const sequence = [];
+        const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+        const onTimelyResponse = sinon.stub();
+        events.on(EVENTS.BID_REQUESTED, onRequested);
+        try {
+          adapterManager.callBids(adUnits, bidRequests, () => {}, function (timedOut) {
+            sequence.push(`done ${this.bidderCode} ${timedOut}`);
+          }, undefined, 1000, onTimelyResponse);
+        } finally {
+          events.off(EVENTS.BID_REQUESTED, onRequested);
+        }
+        sinon.assert.calledWith(utils.logWarn, sinon.match(/"appnexus".*replaced after makeBidRequests/));
+        expect(sequence.slice(0, 2)).to.eql(['requested appnexus', 'done appnexus false']);
+        sinon.assert.calledWith(onTimelyResponse, bidRequests.find(request => request.bidderCode === 'appnexus').bidderRequestId);
+        sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
+        const [{ s2sConfig }, sentRequests] = prebidServerAdapterMock.callBids.firstCall.args;
+        expect(s2sConfig.accountId).to.equal(CONFIG2.accountId);
+        expect(sentRequests.map(request => request.bidderCode)).to.eql(['pubmatic']);
+      });
+    });
   }); // end multiple s2s tests
 
   describe('s2sTesting', function () {
