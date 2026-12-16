@@ -16,7 +16,7 @@
                 _psegs: ['1234', '1000001', '1000002'],
                 _ppam: ['ppam1', 'ppam2'],
                 _pcrprs: ['pcrprs1', 'pcrprs2'],
-                _pssps: { ssps: ['msft', 'some other'], cohorts: ['abcd', 'efgh', 'ijkl'] },
+                _pssps: { ssps: ['appnexus', 'some other'], cohorts: ['abcd', 'efgh', 'ijkl'] },
               }
 
               for (let key in data) {
@@ -53,10 +53,12 @@
                     }
                   },
                   {
-                    bidder: 'msft',
+                    bidder: 'appnexus',
                     params: {
-                      placement_id: 13144370,
-                      keywords: 'test_kv=true'
+                      placementId: 13144370,
+                      keywords: {
+                        test_kv: ['true']
+                      }
                     }
                   },
                   {
@@ -110,9 +112,9 @@
                 },
                 bids: [
                   {
-                    bidder: 'msft',
+                    bidder: 'appnexus',
                     params: {
-                      placement_id: 13144370
+                      placementId: 13144370
                     }
                   },
                   {
@@ -148,12 +150,7 @@
                       name: 'permutive',
                       waitForIt: true,
                       params: {
-                        acBidders: ['msft', 'magnite', 'ozone', 'trustx', 'ix'],
-                        bidders: {
-                          msft: {
-                            customCohorts: { source: 'ls', key: '_papns' }
-                          }
-                        },
+                        acBidders: ['appnexus', 'rubicon', 'ozone', 'trustx', 'ix'],
                         maxSegs: 500,
                         transformations: [
                           {
@@ -183,7 +180,7 @@
                 }
               });
               pbjs.setBidderConfig({
-                bidders: ['msft', 'magnite', 'ix'],
+                bidders: ['appnexus', 'rubicon', 'ix'],
                 config: {
                   ortb2: {
                     site: {
