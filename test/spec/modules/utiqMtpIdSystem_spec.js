@@ -1,4 +1,6 @@
 import { expect } from 'chai';
+import sinon from 'sinon';
+import { findUtiqService } from 'libraries/utiqUtils/utiqUtils.ts';
 import { utiqMtpIdSubmodule, storage } from 'modules/utiqMtpIdSystem.js';
 
 describe('utiqMtpIdSystem', () => {
@@ -239,6 +241,77 @@ describe('utiqMtpIdSystem', () => {
       expect(response.id.utiqMtp.mtid).to.be.equal('TEST MOBILE MTID');
       expect(response.id.utiqMtp.category).to.be.equal('mobile');
       done();
+    });
+  });
+
+  describe('findUtiqService ID graph reply', () => {
+    const utiqOrigin = 'https://utiq-host.example';
+    let locator, fakeStorage, refreshUserIds, handler, moduleName;
+
+    beforeEach(() => {
+      locator = document.createElement('iframe');
+      locator.name = '__utiqLocator';
+      document.body.appendChild(locator);
+      fakeStorage = {
+        setDataInLocalStorage: sinon.stub(),
+        removeDataFromLocalStorage: sinon.stub(),
+      };
+      refreshUserIds = sinon.stub();
+      moduleName = 'utiqMtpId';
+      const addEventListener = sinon.spy(window, 'addEventListener');
+      try {
+        findUtiqService(fakeStorage, refreshUserIds, 'test', moduleName);
+      } finally {
+        addEventListener.restore();
+      }
+      handler = addEventListener.args.find(([type]) => type === 'message')[1];
+    });
+
+    afterEach(() => {
+      window.removeEventListener('message', handler);
+      locator.remove();
+    });
+
+    function reply(data, source = window, origin = utiqOrigin) {
+      handler({ data, source, origin });
+    }
+
+    it('sets utiqPass from a reply sent by the Utiq frame', () => {
+      const idGraphData = { mtid: 'mtidValue', category: 'mobile' };
+      reply({ action: 'returnIdGraphEntry', idGraphData, description: { moduleName } });
+      sinon.assert.calledOnceWithExactly(fakeStorage.setDataInLocalStorage, 'utiqPass', JSON.stringify({
+        connectId: { idGraph: [idGraphData] },
+      }));
+      sinon.assert.calledOnce(refreshUserIds);
+    });
+
+    it('removes utiqPass when the Utiq frame replies without ID graph data', () => {
+      reply({ action: 'returnIdGraphEntry', idGraphData: null, description: { moduleName } });
+      sinon.assert.calledOnceWithExactly(fakeStorage.removeDataFromLocalStorage, 'utiqPass');
+      sinon.assert.calledOnce(refreshUserIds);
+    });
+
+    it('ignores the same reply when it comes from another frame', () => {
+      const other = document.createElement('iframe');
+      document.body.appendChild(other);
+      try {
+        reply({ action: 'returnIdGraphEntry', idGraphData: { mtid: 'x' }, description: { moduleName } }, other.contentWindow);
+        reply({ action: 'returnIdGraphEntry', idGraphData: null, description: { moduleName } }, other.contentWindow);
+        reply({ action: 'returnIdGraphEntry', idGraphData: { mtid: 'x' }, description: { moduleName } }, null);
+      } finally {
+        other.remove();
+      }
+      sinon.assert.notCalled(fakeStorage.setDataInLocalStorage);
+      sinon.assert.notCalled(fakeStorage.removeDataFromLocalStorage);
+      sinon.assert.notCalled(refreshUserIds);
+    });
+
+    it('does not throw on messages without object data or without a description', () => {
+      expect(() => reply(null)).to.not.throw();
+      expect(() => reply('a string')).to.not.throw();
+      expect(() => reply({ action: 'returnIdGraphEntry', idGraphData: { mtid: 'x' } })).to.not.throw();
+      sinon.assert.notCalled(fakeStorage.setDataInLocalStorage);
+      sinon.assert.notCalled(refreshUserIds);
     });
   });
 });
