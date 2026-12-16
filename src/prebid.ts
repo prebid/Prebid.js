@@ -1047,8 +1047,8 @@ function getEvents() {
 addApiMethod('getEvents', getEvents);
 
 /**
- * Register a bid adapter from a bidderFactory spec. The first argument is ignored; it used to take a
- * pre-bidderFactory adapter function, which Prebid 12 no longer accepts.
+ * Register a bid adapter from a bidderFactory spec. The first argument is ignored; adapter functions
+ * are not accepted.
  */
 function registerBidAdapter<B extends BidderCode>(adapter: null | undefined, bidderCode: B, spec: BidderSpec<B>): void {
   if (spec == null) {
