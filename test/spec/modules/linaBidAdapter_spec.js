@@ -1,7 +1,10 @@
 import { expect } from 'chai';
 import { spec } from 'modules/linaBidAdapter';
 import { config } from 'src/config';
-import { toFetchRequest } from 'src/ajax';
+import { qualifiedAjaxBuilder, toFetchRequest } from 'src/ajax';
+import { ACTIVITY_ACCESS_REQUEST_CREDENTIALS } from 'src/activities/activities';
+import { registerActivityControl } from 'src/activities/rules';
+import { server } from '../../mocks/xhr.js';
 import sinon from 'sinon';
 import 'src/prebid.js';
 import 'modules/currency.js';
@@ -179,7 +182,7 @@ describe('linaBidAdapter', function () {
       expect(request.data.imp[0].ext).to.deep.include(BID_REQUEST.ortb2Imp.ext);
     });
 
-    it('uses text/plain, no custom headers, and no cross-origin credentials', function () {
+    it('uses text/plain, no custom headers, and cross-origin credentials', function () {
       const request = spec.buildRequests([BID_REQUEST], BIDDER_REQUEST);
       const transport = toFetchRequest(request.url, JSON.stringify(request.data), {
         method: request.method,
@@ -188,13 +191,48 @@ describe('linaBidAdapter', function () {
 
       expect(request.options).to.deep.include({
         contentType: 'text/plain',
-        withCredentials: false,
+        withCredentials: true,
       });
       expect(request.options).not.to.have.property('customHeaders');
       expect(transport.method).to.equal('POST');
       expect([...transport.headers.keys()].sort()).to.deep.equal(['content-type']);
       expect(transport.headers.get('Content-Type')).to.equal('text/plain');
-      expect(transport.credentials).not.to.equal('include');
+      expect(transport.credentials).to.equal('include');
+    });
+
+    it('includes credentials in LINA requests when the activity is allowed', function () {
+      const request = spec.buildRequests([BID_REQUEST], BIDDER_REQUEST);
+      const ajax = qualifiedAjaxBuilder('bidder', 'lina');
+      ajax(request.url, {}, JSON.stringify(request.data), { ...request.options, method: request.method });
+      expect(server.requests).to.have.length(1);
+      expect(server.requests[0].fetch.request.credentials).to.equal('include');
+      server.respond();
+    });
+
+    it('excludes credentials from LINA requests when the activity is denied', function () {
+      const unregister = registerActivityControl(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, 'lina test', (params) => {
+        if (params.componentType === 'bidder' && params.componentName === 'lina') return { allow: false };
+      });
+      try {
+        const request = spec.buildRequests([BID_REQUEST], BIDDER_REQUEST);
+        const ajax = qualifiedAjaxBuilder('bidder', 'lina');
+        ajax(request.url, {}, JSON.stringify(request.data), { ...request.options, method: request.method });
+        expect(server.requests).to.have.length(1);
+        expect(server.requests[0].fetch.request.credentials).to.equal('same-origin');
+        server.respond();
+      } finally {
+        unregister();
+      }
+    });
+
+    it('excludes credentials from LINA requests when device access is disabled', function () {
+      config.setConfig({ deviceAccess: false });
+      const request = spec.buildRequests([BID_REQUEST], BIDDER_REQUEST);
+      const ajax = qualifiedAjaxBuilder('bidder', 'lina');
+      ajax(request.url, {}, JSON.stringify(request.data), { ...request.options, method: request.method });
+      expect(server.requests).to.have.length(1);
+      expect(server.requests[0].fetch.request.credentials).to.equal('same-origin');
+      server.respond();
     });
 
     it('uses the Prebid bidder timeout as OpenRTB tmax without modifying the input', function () {

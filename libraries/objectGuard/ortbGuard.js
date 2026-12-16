@@ -4,7 +4,9 @@ import {
   appliesWhenActivityDenied,
   ortb2TransmitRules,
   ORTB_EIDS_PATHS,
-  ORTB_UFPD_PATHS
+  ORTB_UFPD_PATHS,
+  redactedPathRules,
+  redactedPathsVersion
 } from '../../src/activities/redactor.js';
 import { objectGuard, targetOf, writeProtectRule } from './objectGuard.js';
 import { logError } from '../../src/utils.js';
@@ -25,7 +27,21 @@ function ortb2EnrichRules(isAllowed = isActivityAllowed) {
 }
 
 export function ortb2GuardFactory(isAllowed = isActivityAllowed) {
-  return objectGuard(ortb2TransmitRules(isAllowed).concat(ortb2EnrichRules(isAllowed)));
+  let version, guard;
+  // rebuilt when modules add redacted paths, which they usually do after this is first created
+  return function (...args) {
+    if (version !== redactedPathsVersion()) {
+      version = redactedPathsVersion();
+      try {
+        guard = objectGuard(ortb2TransmitRules(isAllowed).concat(redactedPathRules('ortb2', isAllowed), ortb2EnrichRules(isAllowed)));
+      } catch (e) {
+        // objectGuard rejects a path nested in another path with the same kind of rule
+        logError('Redacted paths added by modules conflict with core paths; RTD modules can read them', e);
+        guard = objectGuard(ortb2TransmitRules(isAllowed).concat(ortb2EnrichRules(isAllowed)));
+      }
+    }
+    return guard(...args);
+  };
 }
 
 /*

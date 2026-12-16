@@ -18,6 +18,7 @@ import { OUTSTREAM } from '../src/video.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -772,7 +773,7 @@ function fulfillInventoryInfo(payload, bidRequest, bidderRequest) {
   }
   // Fulfill key parameters.
   info.id = String(deepAccess(bidRequest, 'params.publisherId'));
-  info.domain = info.domain || bidderRequest?.refererInfo?.domain || window.location.host;
+  info.domain = info.domain || bidderRequest?.refererInfo?.domain || getFrameLocationPart(bidderRequest?.refererInfo, 'host');
   if (key === 'site') {
     info.ref = info.ref || bidderRequest?.refererInfo?.ref || '';
     info.page = info.page || bidderRequest?.refererInfo?.page;

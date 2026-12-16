@@ -123,8 +123,10 @@ describe('eightpodBidAdapter', function () {
     it('should return the top document keywords if available', function() {
       const keywordsContent = 'keyword1,keyword2,keyword3';
       const fakeTopDocument = {
-        querySelector: sandbox.stub()
-          .withArgs('meta[name="keywords"]').returns({ content: keywordsContent })
+        head: {
+          querySelector: sandbox.stub()
+            .withArgs('meta[name="keywords"]').returns({ content: keywordsContent })
+        }
       };
       const fakeTopWindow = { document: fakeTopDocument };
 
@@ -134,7 +136,7 @@ describe('eightpodBidAdapter', function () {
 
     it('should return the current document keywords if top document is not accessible', function() {
       const keywordsContent = 'keyword1,keyword2,keyword3';
-      sandbox.stub(document, 'querySelector')
+      sandbox.stub(document.head, 'querySelector')
         .withArgs('meta[name="keywords"]').returns({ content: keywordsContent });
 
       const fakeWindow = {
@@ -148,10 +150,20 @@ describe('eightpodBidAdapter', function () {
     });
 
     it('should return an empty string if no keywords meta tag is found', function() {
-      sandbox.stub(document, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
+      sandbox.stub(document.head, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
 
       const result = getPageKeywords();
       expect(result).to.equal('');
+    });
+
+    it('should return an empty string when transmitPageDetail is denied', function() {
+      const fakeTopWindow = { document: { head: { querySelector: () => ({ content: 'keyword1,keyword2' }) } } };
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        expect(getPageKeywords({ top: fakeTopWindow })).to.equal('');
+      } finally {
+        config.resetConfig();
+      }
     });
   });
 

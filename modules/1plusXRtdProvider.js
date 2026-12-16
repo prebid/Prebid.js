@@ -1,6 +1,8 @@
 import { submodule } from '../src/hook.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { ajax } from '../src/ajax.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getStorageManager, STORAGE_TYPE_COOKIES, STORAGE_TYPE_LOCALSTORAGE } from '../src/storageManager.js';
 import {
   logMessage, logError,
@@ -130,7 +132,7 @@ export const extractFpid = (fpidStorageType) => {
  */
 export const getPapiUrl = (customerId, consent, fpid) => {
   // https://[yourClientId].profiles.tagger.opecloud.com/[VERSION]/targeting?url=
-  const currentUrl = encodeURIComponent(window.location.href);
+  const currentUrl = encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).frameLocation);
   var papiUrl = `https://${customerId}.profiles.tagger.opecloud.com/${PAPI_VERSION}/targeting?url=${currentUrl}`;
   if (consent) {
     Object.entries(consent).forEach(([key, value]) => {

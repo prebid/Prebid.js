@@ -9,6 +9,9 @@ import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 import { getOsBrowserInfo } from '../libraries/userAgentUtils/detailed.js';
 import { getTimeZone } from '../libraries/timezone/timezone.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const versionCode = '4.4.1';
 const secretKey = 'bydata@123456';
@@ -228,7 +231,7 @@ ascAdapter.getVisitorData = function (data = {}) {
   if (!ua['uid']) {
     ua['uid'] = userId;
     ua['cid'] = clientId;
-    ua['pid'] = window.location.hostname;
+    ua['pid'] = getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)), 'hostname');
     ua["os"] = info.os.name;
     ua["osv"] = info.os.version;
     ua["br"] = info.browser.name;
