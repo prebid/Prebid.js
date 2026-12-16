@@ -127,6 +127,12 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   buildRequests(validBidRequests: any[], bidderRequest: any): any[] {
+    // GDPR applies but there is no consent string: the endpoint infers GDPR
+    // scope from the string, so it could not signal this downstream.
+    const gdprConsent = bidderRequest?.gdprConsent;
+    if (gdprConsent?.gdprApplies === true && !gdprConsent.consentString) {
+      return [];
+    }
     return (validBidRequests || []).map((bid: any) => {
       const params: PragmaAdxParams = bid.params || {};
       const hasBanner = !!(bid.mediaTypes && bid.mediaTypes.banner);
@@ -145,8 +151,14 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       if (params.userId) {
         payload.user_id = String(params.userId);
       }
-      if (params.ifa) {
-        payload.ifa = String(params.ifa);
+      const ifa = params.ifa || bid.ortb2?.device?.ifa || bidderRequest?.ortb2?.device?.ifa;
+      if (ifa) {
+        payload.ifa = String(ifa);
+      }
+
+      const schain = bid.ortb2?.source?.ext?.schain || bidderRequest?.ortb2?.source?.ext?.schain;
+      if (schain && typeof schain === 'object') {
+        payload.schain = schain;
       }
 
       if (bidderRequest) {
@@ -170,11 +182,6 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
             payload.gpp_sid = gpp.applicableSections;
           }
         }
-
-        const schain = bidderRequest.schain;
-        if (schain && typeof schain === 'object') {
-          payload.schain = schain;
-        }
       }
 
       return {
@@ -197,7 +204,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         // A bid without a real positive price is not a bid; the creative
         // itself (VAST document for video, markup for banner) must also
         // actually be present.
-        if (!bid || parseFloat(String(bid.cpm)) <= 0) {
+        const cpm = parseFloat(String(bid?.cpm));
+        if (!Number.isFinite(cpm) || cpm <= 0) {
           return false;
         }
         if (bid.mediaType === 'banner') {
@@ -245,6 +253,9 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     _coppa: boolean
   ): UserSync[] {
     if (!syncOptions.pixelEnabled) {
+      return [];
+    }
+    if (gdprConsent?.gdprApplies === true && !gdprConsent.consentString) {
       return [];
     }
     const params = new URLSearchParams();

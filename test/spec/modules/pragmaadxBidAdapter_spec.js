@@ -235,9 +235,27 @@ describe('Pragma Adx Bid Adapter', function () {
       expect(requests[0].data.gpp_sid).to.be.undefined;
     });
 
-    it('forwards schain from bidderRequest', function () {
+    it('builds no request when GDPR applies without a consent string', function () {
+      const requests = spec.buildRequests([validBidRequest], { gdprConsent: { gdprApplies: true } });
+      expect(requests).to.deep.equal([]);
+    });
+
+    it('uses ortb2.device.ifa unless the ifa param is set', function () {
+      const bidderRequest = { ortb2: { device: { ifa: 'ortb2-ifa' } } };
+      expect(spec.buildRequests([validBidRequest], bidderRequest)[0].data.ifa).to.equal('ortb2-ifa');
+      const bid = { ...validBidRequest, params: { ...validBidRequest.params, ifa: 'param-ifa' } };
+      expect(spec.buildRequests([bid], bidderRequest)[0].data.ifa).to.equal('param-ifa');
+    });
+
+    it('forwards schain from ortb2 on the bid request', function () {
+      const schain = { ver: '1.0', complete: 1, nodes: [{ asi: 'publisher.com', sid: 'pub-2', hp: 1 }] };
+      const bid = { ...validBidRequest, ortb2: { source: { ext: { schain } } } };
+      expect(spec.buildRequests([bid], {})[0].data.schain).to.deep.equal(schain);
+    });
+
+    it('forwards schain from bidderRequest.ortb2', function () {
       const schain = { ver: '1.0', complete: 1, nodes: [{ asi: 'publisher.com', sid: 'pub-1', hp: 1 }] };
-      const requests = spec.buildRequests([validBidRequest], { schain });
+      const requests = spec.buildRequests([validBidRequest], { ortb2: { source: { ext: { schain } } } });
       expect(requests[0].data.schain).to.deep.equal(schain);
     });
 
@@ -421,6 +439,13 @@ describe('Pragma Adx Bid Adapter', function () {
       expect(spec.interpretResponse(serverResponse)).to.deep.equal([]);
     });
 
+    it('filters out missing and non-finite cpm values', function () {
+      [undefined, 'abc', 'Infinity'].forEach((cpm) => {
+        const serverResponse = { body: { bids: [{ requestId: 'x', cpm, vastXml: '<VAST></VAST>' }] } };
+        expect(spec.interpretResponse(serverResponse)).to.deep.equal([]);
+      });
+    });
+
     it('defaults advertiserDomains to an empty array when meta is absent', function () {
       const serverResponse = {
         body: { bids: [{ requestId: 'x', cpm: 1.5, vastXml: '<VAST></VAST>' }] }
@@ -458,6 +483,11 @@ describe('Pragma Adx Bid Adapter', function () {
       const syncs = spec.getUserSyncs({ pixelEnabled: true }, [], gdpr, null, null, false);
       expect(syncs[0].url).to.include('gdpr=1');
       expect(syncs[0].url).to.include('gdpr_consent=CONSENT_STRING');
+    });
+
+    it('returns no sync when GDPR applies without a consent string', function () {
+      const syncs = spec.getUserSyncs({ pixelEnabled: true }, [], { gdprApplies: true }, null, null, false);
+      expect(syncs).to.deep.equal([]);
     });
 
     it('omits gdpr_consent when gdprApplies is false', function () {
