@@ -95,7 +95,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
     }
     let mod = moduleName;
     const curBidder = config.getCurrentBidder();
-    if (curBidder && moduleType === MODULE_TYPE_BIDDER && adapterManager.aliasRegistry[curBidder] === moduleName) {
+    if (curBidder && moduleType === MODULE_TYPE_BIDDER && adapterManager.resolveAlias(curBidder) === moduleName) {
       mod = curBidder;
     }
     const params = {

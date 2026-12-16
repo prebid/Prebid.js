@@ -4,6 +4,7 @@ import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
 import * as pageDetail from 'src/activities/pageDetail.js';
 import * as refererDetection from 'src/refererDetection.js';
+import { buildWindowTree } from '../../helpers/refererDetectionHelper.js';
 
 describe('MantisAdapter', function () {
   const sandbox = sinon.createSandbox();
@@ -206,6 +207,17 @@ describe('MantisAdapter', function () {
       } finally {
         window.context = oldContext;
       }
+    });
+
+    it('sends the AMP context referrer that referer detection reads in an AMP ad frame', function () {
+      const ampWindow = buildWindowTree(['https://example.com/some/page/amp/', 'https://ad-iframe.ampproject.org/ad']);
+      ampWindow.context = {
+        sourceUrl: 'https://example.com/some/page/amp/',
+        canonicalUrl: 'https://example.com/some/page/',
+        referrer: 'https://news.example/'
+      };
+      const request = spec.buildRequests(bidRequests, { refererInfo: refererDetection.detectReferer(ampWindow)() });
+      expect(request.url).to.include('referrer=https%3A%2F%2Fnews.example%2F');
     });
   });
 
