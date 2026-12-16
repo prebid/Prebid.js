@@ -116,7 +116,7 @@ function mantisHost() {
   }
   try {
     // resolved like the request URLs buildMantisUrl prefixes with it
-    return new URL(window.mantis_domain, document.location.href).host;
+    return new URL(window.mantis_domain, document.baseURI).host;
   } catch (e) {
     return null;
   }

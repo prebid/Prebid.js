@@ -573,6 +573,21 @@ describe('MantisAdapter iframe messages', function () {
     expect(pixelRequests()).to.have.length(1);
   });
 
+  it('resolves a relative mantis_domain against the document base', function () {
+    const base = document.createElement('base');
+    base.href = 'https://proxy.example/';
+    document.head.appendChild(base);
+    try {
+      window.mantis_domain = '/mantis';
+
+      post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https://proxy.example/mantis/viewed' } }, frameEl.contentWindow);
+    } finally {
+      base.remove();
+    }
+
+    expect(pixelRequests()).to.have.length(1);
+  });
+
   it('checks the pixel in the safeframe path', function () {
     window.$sf = { ext: { register: (w, h, callback) => callback(), inViewPercentage: () => 100 } };
 
