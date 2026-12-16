@@ -181,16 +181,21 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
     const capName = name.charAt(0).toUpperCase() + name.substring(1);
     const backend = () => window[name] as any;
 
+    /**
+     * Whether the storage backend can be reached, without any activity check.
+     */
+    function backendAvailable() {
+      try {
+        return !!backend();
+      } catch (e) {
+        logError(`${name} api disabled`);
+        return false;
+      }
+    }
+
     const hasStorage: AcceptsCallback<() => boolean> = function (done) {
       let cb = function (result) {
-        if (result && result.valid) {
-          try {
-            return !!backend();
-          } catch (e) {
-            logError(`${name} api disabled`);
-          }
-        }
-        return false;
+        return !!(result && result.valid) && backendAvailable();
       };
       return schedule(cb, STORAGE_TYPE_LOCALSTORAGE, null, false, done);
     } as any;
@@ -216,7 +221,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
       },
       [`setDataIn${capName}`](key, value, done) {
         let cb = function (result) {
-          if (result && result.valid && hasStorage()) {
+          if (result && result.valid && backendAvailable()) {
             backend().setItem(key, value);
           }
         };
@@ -224,7 +229,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
       },
       [`getDataFrom${capName}`](key, done) {
         let cb = function (result) {
-          if (result && result.valid && hasStorage()) {
+          if (result && result.valid && backendAvailable()) {
             return backend().getItem(key);
           }
           return null;
@@ -233,7 +238,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
       },
       [`removeDataFrom${capName}`](key, done) {
         let cb = function (result) {
-          if (result && result.valid && hasStorage()) {
+          if (result && result.valid && backendAvailable()) {
             backend().removeItem(key);
           }
         };
