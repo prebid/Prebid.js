@@ -698,6 +698,32 @@ describe('admaticBidAdapter', () => {
       ]);
     });
 
+    describe('schain', function () {
+      const schain = { ver: '1.0', complete: 1, nodes: [{ asi: 'pixad.com.tr', sid: 'px-pub-3000856707', hp: 1 }] };
+
+      function requestWithSchain(chain) {
+        return spec.buildRequests([{ ...validRequest[0], ortb2: { ...validRequest[0].ortb2, source: { ext: { schain: chain } } } }], bidderRequest);
+      }
+
+      it('should forward a valid schain', function () {
+        expect(requestWithSchain(schain).data.schain).to.deep.equal(schain);
+      });
+
+      it('should forward a schain with a technical node (hp: 0)', function () {
+        const chain = { ...schain, ver: '1.1', complete: 2, nodes: [{ asi: 'tech.example', sid: '1', hp: 0 }, ...schain.nodes] };
+        expect(requestWithSchain(chain).data.schain).to.deep.equal(chain);
+      });
+
+      it('should drop a schain whose node misses a required field', function () {
+        expect(requestWithSchain({ ...schain, nodes: [{ asi: 'pixad.com.tr', sid: '', hp: 1 }] }).data.schain).to.be.undefined;
+        expect(requestWithSchain({ ...schain, nodes: [{ asi: 'pixad.com.tr', sid: '1' }] }).data.schain).to.be.undefined;
+      });
+
+      it('should drop a schain without nodes', function () {
+        expect(requestWithSchain({ ver: '1.0', complete: 1 }).data.schain).to.be.undefined;
+      });
+    });
+
     it('should properly build a banner request with floors', function () {
       const request = spec.buildRequests(validRequest, bidderRequest);
       expect(request.data.imp[0].floors.banner).to.deep.equal({
