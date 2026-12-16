@@ -454,6 +454,16 @@ describe('DatablocksAdapter', function() {
         expect(storeSpy.firstCall.args[0]).to.deep.equal([{ id: 'frame', uid: 'abc' }]);
       });
 
+      it('stores syncs posted from the origin of a protocol-relative iframe sync', function () {
+        const response = deepClone(res_object);
+        response.body.ext.syncs = [{ type: 'iframe', url: '//relative-sync.example/sync' }];
+        spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response], { gdprApplies: true, consentString: 'consent_string' });
+        const relativeOrigin = new URL('//relative-sync.example', document.baseURI).origin;
+        postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'rel', uid: 'def' }] }, relativeOrigin);
+        expect(storeSpy.calledOnce).to.be.true;
+        expect(storeSpy.firstCall.args[0]).to.deep.equal([{ id: 'rel', uid: 'def' }]);
+      });
+
       it('ignores sync data posted from any other origin', function () {
         postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'other', uid: 'xyz' }] }, 'https://other.example');
         expect(storeSpy.called).to.be.false;

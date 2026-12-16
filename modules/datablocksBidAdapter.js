@@ -1,4 +1,4 @@
-import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, toOrigin } from '../libraries/urlUtils/urlUtils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { deepAccess, getWinDimensions, getWindowTop, isGptPubadsDefined, inIframe } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
@@ -18,11 +18,9 @@ export const storage = getStorageManager({ bidderCode: 'datablocks' });
 
 const ACP_ID = 3172; // Google Additional Consent provider ID
 
-// ORIGINS OF THE IFRAME USER SYNCS RETURNED BY getUserSyncs
 const syncFrameOrigins = new Set();
 let syncListenerAdded = false;
 
-// STORE SYNC DATA POSTED BY THE IFRAME USER SYNCS
 function receiveSyncData(event) {
   const data = event.data;
   if (!data || typeof data !== 'object' || !syncFrameOrigins.has(event.origin)) {
@@ -356,12 +354,14 @@ export const spec = {
         if (checkValid(sync)) {
           syncs.push(addParams(sync));
           if (sync.type === 'iframe') {
+            // RELATIVE SYNC URLS LOAD AGAINST THIS DOCUMENT
+            let origin = null;
             try {
-              const origin = new URL(sync.url).origin;
-              if (origin !== 'null') {
-                syncFrameOrigins.add(origin);
-              }
+              origin = toOrigin(new URL(sync.url, document.baseURI).href);
             } catch (e) {}
+            if (origin) {
+              syncFrameOrigins.add(origin);
+            }
           }
         }
       });
