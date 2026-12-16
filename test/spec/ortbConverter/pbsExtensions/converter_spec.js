@@ -92,6 +92,25 @@ describe('PBS ortbConverter', () => {
   });
 
   describe('fromORTB', () => {
+    describe('meta.seat', () => {
+      function bidFor(ext) {
+        return interpretSeatBid(buildRequest(), {
+          seat: 'msft',
+          bid: [{ id: 'seatbid-1', impid: IMP_ID, price: 1.5, ext }],
+        }).bids[0].bid;
+      }
+
+      it('is set from ext.prebid.meta.seat', () => {
+        expect(bidFor({ prebid: { meta: { seat: 'buyerSeat' } } }).meta.seat).to.equal('buyerSeat');
+      });
+
+      it('is not set from seatbid.seat, which is the bidder code', () => {
+        const bid = bidFor({ prebid: { meta: { adaptercode: 'msft' } } });
+        expect(bid.bidderCode).to.equal('msft');
+        expect(bid.meta.seat).to.not.exist;
+      });
+    });
+
     it('maps seatbid bid ext.prebid.meta.rendererUrl to bidResponse.safeRenderer', () => {
       const rendererUrl = 'https://cdn.example/safe-renderer.js';
       const request = buildRequest();

@@ -3634,6 +3634,30 @@ describe('S2S Adapter', function () {
       expect(response).to.have.property('ttl', 60);
     });
 
+    it('sets meta.seat from ext.prebid.meta.seat', function () {
+      config.setConfig({ CONFIG });
+      const response = deepClone(RESPONSE_OPENRTB);
+      response.seatbid[0].bid[0].ext.prebid.meta.seat = 'buyerSeat';
+
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(response));
+
+      sinon.assert.calledOnce(addBidResponse);
+      expect(addBidResponse.firstCall.args[1].meta.seat).to.equal('buyerSeat');
+    });
+
+    it('does not set meta.seat from seatbid.seat, which is the bidder code', function () {
+      config.setConfig({ CONFIG });
+
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_OPENRTB));
+
+      sinon.assert.calledOnce(addBidResponse);
+      const bidResponse = addBidResponse.firstCall.args[1];
+      expect(bidResponse.bidderCode).to.equal('appnexus');
+      expect(bidResponse.meta).to.not.have.property('seat');
+    });
+
     it('emits the PBS_ANALYTICS event and captures seatnonbid responses', function () {
       const original = CONFIG;
       CONFIG.extPrebid = { returnallbidstatus: true };
