@@ -236,8 +236,10 @@ function postBidEnrichmentMessage(msg, data) {
  * @param {Object} evt data object holding Event information
  */
 export function windowPostMessageReceived(evt) {
+  // the Qortex script runs in this window, so only messages it posts to itself are accepted
+  if (evt?.source !== window) return;
   const data = evt.data;
-  if (typeof data.target !== 'undefined' && data.target === 'QORTEX-PREBIDJS-RTD-MODULE') {
+  if (data !== null && typeof data === 'object' && data.target === 'QORTEX-PREBIDJS-RTD-MODULE') {
     if (shouldAllowBidEnrichment()) {
       if (data.message === QX_IN_MESSAGE.BID_ENRICH_INITIALIZED) {
         if (Boolean(data.params) && Boolean(data.params?.groupConfig)) {
