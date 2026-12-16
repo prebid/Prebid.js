@@ -554,6 +554,14 @@ describe('MantisAdapter iframe messages', function () {
     expect(pixelRequests()).to.have.length(0);
   });
 
+  it('fires the parsed absolute pixel URL', function () {
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https:/mantodea.mantisadnetwork.com/../viewed' } }, frameEl.contentWindow);
+
+    const requests = pixelRequests();
+    expect(requests).to.have.length(1);
+    expect(requests[0].url).to.equal('https://mantodea.mantisadnetwork.com/viewed');
+  });
+
   it('accepts pixels on the host of mantis_domain', function () {
     window.mantis_domain = 'https://custom.example';
 

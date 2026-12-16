@@ -122,15 +122,18 @@ function mantisHost() {
   }
 }
 
-function isMantisPixel(url) {
+/**
+ * The absolute URL of `url` when it is an https URL on the Mantis host, otherwise null.
+ */
+function mantisPixelUrl(url) {
   if (typeof url !== 'string') {
-    return false;
+    return null;
   }
   try {
     var parsed = new URL(url);
-    return parsed.protocol === 'https:' && parsed.host === mantisHost();
+    return parsed.protocol === 'https:' && parsed.host === mantisHost() ? parsed.href : null;
   } catch (e) {
-    return false;
+    return null;
   }
 }
 
@@ -347,10 +350,11 @@ export function iframePostMessage (win, name, callback, source) {
 }
 
 function onIframeMessage(data, source) {
-  if (!data || typeof data !== 'object' || !isMantisPixel(data.pixel)) {
+  const pixel = data && typeof data === 'object' ? mantisPixelUrl(data.pixel) : null;
+  if (!pixel) {
     return;
   }
-  const firePixel = () => noCredsAjax(data.pixel);
+  const firePixel = () => noCredsAjax(pixel);
   if (window.$sf) {
     sfPostMessage(window.$sf, data.width, data.height, firePixel);
   } else if (source) {
