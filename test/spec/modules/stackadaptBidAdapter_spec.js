@@ -228,6 +228,7 @@ describe('stackadaptBidAdapter', function () {
       'ad': '<!-- creative wp=6.97 -->',
       'mediaType': 'banner',
       'meta': {
+        'seat': 'StackAdapt',
         'advertiserDomains': ['mobility.com'],
         'primaryCatId': 'IAB1',
         'secondaryCatIds': [
@@ -366,6 +367,7 @@ describe('stackadaptBidAdapter', function () {
         'ad': '<!-- creative wp=3.5 -->',
         'mediaType': 'banner',
         'meta': {
+          'seat': 'StackAdapt',
           'advertiserDomains': ['test.com'],
           'primaryCatId': undefined,
           'secondaryCatIds': []
@@ -386,6 +388,7 @@ describe('stackadaptBidAdapter', function () {
         'ad': '<!-- creative wp=4.75 -->',
         'mediaType': 'banner',
         'meta': {
+          'seat': 'StackAdapt',
           'advertiserDomains': ['test.com'],
           'primaryCatId': undefined,
           'secondaryCatIds': []
@@ -463,7 +466,7 @@ describe('stackadaptBidAdapter', function () {
         'height': 480,
         'mediaType': 'video',
         'vastXml': '<VAST version=\"4.0\"><Ad id=\"12345\"><Wrapper><Impression><![CDATA[https://example.com/impression?wp=11.5]]></Impression></Wrapper></Ad></VAST>',
-        'meta': {}
+        'meta': { 'seat': 'StackAdapt' }
       };
 
       it('should match bid response with adm', function () {
