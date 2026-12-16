@@ -24,6 +24,42 @@ export interface TerceptAnalyticsAdapterOptions {
    * event payload.
    */
   analyticsBatchTimeout?: number;
+
+  /**
+   * Late answers (bid responses, no-bids and bidder errors that arrive after `AUCTION_END`) and render results,
+   * sent as events. Off unless set. `true` turns them on with the defaults; an object turns them on unless
+   * `enabled` is `false`.
+   */
+  postAuctionEvents?: boolean | TerceptPostAuctionEventsOptions;
+}
+
+export interface TerceptPostAuctionEventsOptions {
+  /**
+   * Turns all post-auction events on or off. Defaults to true when the object is given.
+   */
+  enabled?: boolean;
+
+  /**
+   * Send `lateBidResponse`, `lateNoBid` and `lateBidderError` events. Defaults to true.
+   */
+  lateAnswers?: boolean;
+
+  /**
+   * Send `adRenderSucceeded` and `adRenderFailed` events. Defaults to true.
+   */
+  renders?: boolean;
+
+  /**
+   * Milliseconds buffered events wait for another request to ride on before they are sent on their own.
+   * Defaults to 10000.
+   */
+  maxWait?: number;
+
+  /**
+   * Events per request, and the number of waiting events that triggers a send on its own. Defaults to 25,
+   * at most 100.
+   */
+  perRequest?: number;
 }
 
 declare module '../libraries/analyticsAdapter/AnalyticsAdapter' {

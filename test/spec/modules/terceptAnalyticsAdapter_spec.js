@@ -7,6 +7,7 @@ import * as ajax from 'src/ajax.js';
 import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
+import { setDebounceDelay } from 'libraries/analyticsAdapter/AnalyticsAdapter.js';
 
 const events = require('src/events');
 
@@ -567,39 +568,48 @@ describe('tercept analytics adapter', function () {
     });
   });
 
-  // ─── AD_RENDER_SUCCEEDED ──────────────────────────────────────────────────
+  // ─── AD_RENDER_SUCCEEDED / AD_RENDER_FAILED (sent as events) ──────────────
 
   describe('AD_RENDER_SUCCEEDED', function () {
-    it('updates bid to renderStatus 7 with renderTimestamp and location fields', function () {
+    beforeEach(function () {
+      terceptAnalyticsAdapter.disableAnalytics();
+      adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, postAuctionEvents: true } });
+    });
+    it('sends an adRenderSucceeded event with the batch and leaves the bid status unchanged', function () {
       emitFullAuction();
       events.emit(EVENTS.AD_RENDER_SUCCEEDED, {
-        bid: { requestId: BID_ID, auctionId: AUCTION_ID, adUnitCode: AD_UNIT_CODE, size: '300x250' }
+        bid: { requestId: BID_ID, auctionId: AUCTION_ID, adUnitCode: AD_UNIT_CODE, size: '300x250', bidderCode: 'appnexus', cpm: 0.5 }
       });
       clock.tick(0);
-      const { bids } = JSON.parse(server.requests[0].requestBody);
-      expect(bids[0].renderStatus).to.equal(7);
-      expect(bids[0].renderTimestamp).to.be.a('number');
-      expect(bids[0].renderedSize).to.equal('300x250');
-      expect(bids[0].host).to.be.a('string');
-      expect(bids[0].path).to.be.a('string');
+      const { bids, events: sent } = JSON.parse(server.requests[0].requestBody);
+      expect(bids[0].renderStatus).to.equal(2);
+      expect(sent).to.have.length(1);
+      expect(sent[0].eventType).to.equal('adRenderSucceeded');
+      expect(sent[0].bidId).to.equal(BID_ID);
+      expect(sent[0].renderedSize).to.equal('300x250');
+      expect(sent[0].eventTimestamp).to.be.a('number');
+      expect(sent[0].host).to.be.a('string');
+      expect(sent[0].path).to.be.a('string');
     });
 
-    it('maps adserverAdSlot and pbAdSlot', function () {
+    it('maps adserverAdSlot and pbAdSlot on the event', function () {
       emitFullAuction();
       events.emit(EVENTS.AD_RENDER_SUCCEEDED, {
         bid: { requestId: BID_ID, auctionId: AUCTION_ID, adUnitCode: AD_UNIT_CODE, size: '300x250' }
       });
       clock.tick(0);
-      const { bids } = JSON.parse(server.requests[0].requestBody);
-      expect(bids[0].adserverAdSlot).to.equal('/1234567/homepage-banner');
-      expect(bids[0].pbAdSlot).to.equal('homepage-banner-pbadslot');
+      const { events: sent } = JSON.parse(server.requests[0].requestBody);
+      expect(sent[0].adserverAdSlot).to.equal('/1234567/homepage-banner');
+      expect(sent[0].pbAdSlot).to.equal('homepage-banner-pbadslot');
     });
   });
 
-  // ─── AD_RENDER_FAILED ─────────────────────────────────────────────────────
-
   describe('AD_RENDER_FAILED', function () {
-    it('updates bid to renderStatus 8 with reason and message', function () {
+    beforeEach(function () {
+      terceptAnalyticsAdapter.disableAnalytics();
+      adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, postAuctionEvents: true } });
+    });
+    it('sends an adRenderFailed event with reason and message', function () {
       emitFullAuction();
       events.emit(EVENTS.AD_RENDER_FAILED, {
         bid: { requestId: BID_ID, auctionId: AUCTION_ID, adUnitCode: AD_UNIT_CODE },
@@ -607,12 +617,20 @@ describe('tercept analytics adapter', function () {
         message: 'Cannot read property of undefined'
       });
       clock.tick(0);
-      const { bids } = JSON.parse(server.requests[0].requestBody);
-      expect(bids[0].renderStatus).to.equal(8);
-      expect(bids[0].reason).to.equal('exception');
-      expect(bids[0].message).to.equal('Cannot read property of undefined');
-      expect(bids[0].host).to.be.a('string');
-      expect(bids[0].path).to.be.a('string');
+      const { bids, events: sent } = JSON.parse(server.requests[0].requestBody);
+      expect(bids[0].renderStatus).to.equal(2);
+      expect(sent[0].eventType).to.equal('adRenderFailed');
+      expect(sent[0].reason).to.equal('exception');
+      expect(sent[0].message).to.equal('Cannot read property of undefined');
+    });
+
+    it('records a failure that carries no bid', function () {
+      emitFullAuction();
+      events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'cannotFindAd', message: 'Cannot find ad', adId: 'x' });
+      clock.tick(0);
+      const { events: sent } = JSON.parse(server.requests[0].requestBody);
+      expect(sent[0].eventType).to.equal('adRenderFailed');
+      expect(sent[0].reason).to.equal('cannotFindAd');
     });
   });
 
@@ -1109,6 +1127,362 @@ describe('tercept analytics adapter', function () {
       events.emit(EVENTS.BID_RESPONSE, { ...bidResponse, auctionId: 'ghost-auction' });
       clock.tick(0);
       expect(server.requests.length).to.equal(1);
+    });
+  });
+  // ─── timeouts: late answers must not hide them ─────────────────────────────
+
+  describe('late answers after a timeout', function () {
+    const timedOut = [{ auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus' }];
+    const lateResponse = { ...bidResponse, timeToRespond: 1200, responseTimestamp: 1576823895036 };
+
+    function startAndTimeOut() {
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.BID_TIMEOUT, timedOut);
+      events.emit(EVENTS.AUCTION_END, auctionEnd);
+    }
+
+    function batchBid() {
+      const batch = server.requests.map(r => JSON.parse(r.requestBody)).find(b => b.bids);
+      return batch.bids.find(b => b.bidId === BID_ID);
+    }
+
+    it('keeps status 3 when the late bid is tracked before the batch is sent', function () {
+      startAndTimeOut();
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      clock.tick(0);
+      const bid = batchBid();
+      expect(bid.renderStatus).to.equal(3);
+      expect(bid.cpm).to.be.undefined;
+      expect(bid.timeToRespond).to.be.undefined;
+    });
+
+    it('keeps status 3 when a late NO_BID is tracked before the batch is sent', function () {
+      startAndTimeOut();
+      events.emit(EVENTS.NO_BID, { auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus', timeToRespond: 1100 });
+      clock.tick(0);
+      expect(batchBid().renderStatus).to.equal(3);
+    });
+
+    it('keeps status 3 when a late BIDDER_ERROR is tracked before the batch is sent', function () {
+      startAndTimeOut();
+      events.emit(EVENTS.BIDDER_ERROR, { bidderRequest: bidRequested, error: { timedOut: true } });
+      clock.tick(0);
+      const bid = batchBid();
+      expect(bid.renderStatus).to.equal(3);
+      expect(bid.status).to.not.equal('bidError');
+    });
+
+    it('keeps status 3 inside a longer analyticsBatchTimeout window', function () {
+      terceptAnalyticsAdapter.disableAnalytics();
+      adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, analyticsBatchTimeout: 1500 } });
+      startAndTimeOut();
+      clock.tick(400);
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      clock.tick(1100);
+      expect(batchBid().renderStatus).to.equal(3);
+    });
+
+    it('keeps status 3 with the real 100 ms analytics debounce, when late answers are tracked in the same drain as AUCTION_END', function () {
+      const previousDelay = setDebounceDelay(100);
+      try {
+        startAndTimeOut();
+        clock.tick(80);
+        events.emit(EVENTS.BID_RESPONSE, lateResponse);
+        clock.tick(500);
+        expect(batchBid().renderStatus).to.equal(3);
+      } finally {
+        setDebounceDelay(previousDelay);
+      }
+    });
+
+    it('does not let an answer tracked after AUCTION_END change a bid that never timed out', function () {
+      // e.g. the late bid of a bidder that answered another ad unit in time: Prebid lists no BID_TIMEOUT for it
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.AUCTION_END, auctionEnd);
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      clock.tick(0);
+      expect(batchBid().renderStatus).to.equal(1);
+    });
+
+    it('still records answers tracked before AUCTION_END', function () {
+      emitFullAuction();
+      clock.tick(0);
+      expect(batchBid().renderStatus).to.equal(2);
+    });
+
+    it('still sends the bidWon request for a timed-out bid that later wins, and keeps it a timeout in the batch', function () {
+      startAndTimeOut();
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      events.emit(EVENTS.BID_WON, bidWon);
+      clock.tick(0);
+      const won = server.requests.map(r => JSON.parse(r.requestBody)).find(b => b.bidWon);
+      expect(won.bidWon.renderStatus).to.equal(4);
+      expect(won.bidWon.bidId).to.equal(BID_ID);
+      expect(batchBid().renderStatus).to.equal(3);
+    });
+
+    it('reports adapter version v2.4.0', function () {
+      emitFullAuction();
+      clock.tick(0);
+      expect(server.requests[0].url).to.include('terceptAnalyticsVersion=v2.4.0');
+    });
+  });
+
+  // ─── page hide (Prebid flushOnPageHide) ──────────────────────────────────
+
+  describe('page hide', function () {
+    let beaconStub;
+
+    beforeEach(function () {
+      beaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+    });
+
+    afterEach(function () {
+      beaconStub.restore();
+    });
+
+    it('tracks the events still queued in Prebid before flushing, so the beacon carries the timeout', function () {
+      const previousDelay = setDebounceDelay(100);
+      try {
+        events.emit(EVENTS.AUCTION_INIT, auctionInit);
+        events.emit(EVENTS.BID_REQUESTED, bidRequested);
+        events.emit(EVENTS.BID_TIMEOUT, [{ auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus' }]);
+        events.emit(EVENTS.AUCTION_END, auctionEnd);
+        // nothing has reached track() yet: the debounce has not fired
+        window.dispatchEvent(new Event('pagehide'));
+        expect(beaconStub.calledOnce).to.be.true;
+        const blob = beaconStub.firstCall.args[1];
+        return blob.text().then(text => {
+          const { bids } = JSON.parse(text);
+          expect(bids[0].renderStatus).to.equal(3);
+          clock.tick(500);
+          expect(server.requests.length).to.equal(0);
+        });
+      } finally {
+        setDebounceDelay(previousDelay);
+      }
+    });
+  });
+  // ─── post-auction events (late answers, renders) ──────────────────────────
+
+  describe('post-auction events', function () {
+    beforeEach(function () {
+      terceptAnalyticsAdapter.disableAnalytics();
+      adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, postAuctionEvents: true } });
+    });
+    const timedOut = [{ auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus' }];
+    const lateResponse = { ...bidResponse, timeToRespond: 1200, responseTimestamp: 1576823895036 };
+    const lateNoBid = { auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus', bidderRequestId: BIDDER_REQUEST_ID, timeToRespond: 1100 };
+    const bodies = () => server.requests.map(r => JSON.parse(r.requestBody));
+
+    function flushedAuction() {
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.BID_TIMEOUT, timedOut);
+      events.emit(EVENTS.AUCTION_END, auctionEnd);
+      clock.tick(0); // batch sent
+    }
+
+    it('sends a late answer tracked before the batch with that batch, as a lateBidResponse event', function () {
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.BID_TIMEOUT, timedOut);
+      events.emit(EVENTS.AUCTION_END, auctionEnd);
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      clock.tick(0);
+      expect(server.requests.length).to.equal(1);
+      const { bids, events: sent } = bodies()[0];
+      expect(bids[0].renderStatus).to.equal(3);
+      expect(sent).to.have.length(1);
+      expect(sent[0]).to.include({ eventType: 'lateBidResponse', bidId: BID_ID, requestId: BIDDER_REQUEST_ID, bidderCode: 'appnexus', cpm: 0.5, timeToRespond: 1200 });
+    });
+
+    it('keeps a late answer for an already sent auction until the next request goes out, and rides on it', function () {
+      flushedAuction();
+      events.emit(EVENTS.NO_BID, lateNoBid);
+      expect(server.requests.length).to.equal(1);
+      events.emit(EVENTS.BID_WON, bidWon);
+      expect(server.requests.length).to.equal(2);
+      const won = bodies()[1];
+      expect(won.bidWon).to.exist;
+      expect(won.events.map(e => e.eventType)).to.deep.equal(['lateNoBid']);
+      expect(won.events[0]).to.include({ bidId: BID_ID, requestId: BIDDER_REQUEST_ID, timeToRespond: 1100 });
+    });
+
+    it('records a late BIDDER_ERROR as a lateBidderError event per bid', function () {
+      flushedAuction();
+      events.emit(EVENTS.BIDDER_ERROR, { bidderRequest: bidRequested, error: { message: 'timed out' } });
+      clock.tick(10000);
+      const sent = bodies()[1].events;
+      expect(sent[0]).to.include({ eventType: 'lateBidderError', bidId: BID_ID, status: 'bidError', error: 'timed out' });
+    });
+
+    it('sends events on their own after 10 s when nothing else is sent', function () {
+      flushedAuction();
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      clock.tick(9999);
+      expect(server.requests.length).to.equal(1);
+      clock.tick(1);
+      expect(server.requests.length).to.equal(2);
+      const body = bodies()[1];
+      expect(body.auctionInit).to.be.undefined;
+      expect(body.bidWon).to.be.undefined;
+      expect(body.initOptions.pubKey).to.equal(initOptions.pubKey);
+      expect(body.events[0].eventType).to.equal('lateBidResponse');
+      expect(server.requests[1].url).to.include('terceptAnalyticsVersion=v2.4.0');
+    });
+
+    it('sends at once when 25 events are waiting, 25 per request', function () {
+      flushedAuction();
+      for (let i = 0; i < 26; i++) {
+        events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'noAd', message: 'm' + i });
+      }
+      expect(server.requests.length).to.equal(2);
+      expect(bodies()[1].events).to.have.length(25);
+      clock.tick(10000);
+      expect(server.requests.length).to.equal(3);
+      expect(bodies()[2].events).to.have.length(1);
+    });
+
+    it('ignores answers for auctions it never saw', function () {
+      events.emit(EVENTS.BID_RESPONSE, { ...lateResponse, auctionId: 'unknown-auction' });
+      clock.tick(10000);
+      expect(server.requests.length).to.equal(0);
+    });
+
+    it('sends buffered events with sendBeacon when the page is hidden', function () {
+      const beaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+      try {
+        flushedAuction();
+        events.emit(EVENTS.NO_BID, lateNoBid);
+        window.dispatchEvent(new Event('pagehide'));
+        expect(beaconStub.calledOnce).to.be.true;
+        return beaconStub.firstCall.args[1].text().then(text => {
+          expect(JSON.parse(text).events[0].eventType).to.equal('lateNoBid');
+          clock.tick(10000);
+          expect(server.requests.length).to.equal(1);
+        });
+      } finally {
+        beaconStub.restore();
+      }
+    });
+
+    it('drops buffered events and the timer when analytics is disabled', function () {
+      flushedAuction();
+      events.emit(EVENTS.NO_BID, lateNoBid);
+      terceptAnalyticsAdapter.disableAnalytics();
+      clock.tick(10000);
+      expect(server.requests.length).to.equal(1);
+    });
+  });
+  // ─── initOptions.postAuctionEvents ────────────────────────────────────────
+
+  describe('postAuctionEvents option', function () {
+    const timedOut = [{ auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus' }];
+    const lateResponse = { ...bidResponse, timeToRespond: 1200 };
+    const renderOk = { bid: { requestId: BID_ID, auctionId: AUCTION_ID, adUnitCode: AD_UNIT_CODE, size: '300x250' } };
+    const bodies = () => server.requests.map(r => JSON.parse(r.requestBody));
+    const eventTypes = () => bodies().flatMap(b => b.events || []).map(e => e.eventType);
+
+    function enableWith(postAuctionEvents) {
+      terceptAnalyticsAdapter.disableAnalytics();
+      const options = { ...initOptions };
+      if (postAuctionEvents !== undefined) options.postAuctionEvents = postAuctionEvents;
+      adapterManager.enableAnalytics({ provider: 'tercept', options });
+    }
+
+    // a timed-out bid answers late, then a render result arrives; returns after the batch was sent
+    function lateAnswerAndRender() {
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.BID_TIMEOUT, timedOut);
+      events.emit(EVENTS.AUCTION_END, auctionEnd);
+      events.emit(EVENTS.BID_RESPONSE, lateResponse);
+      events.emit(EVENTS.AD_RENDER_SUCCEEDED, renderOk);
+      clock.tick(0);
+    }
+
+    it('is off when not set: no events, timeouts still kept', function () {
+      enableWith(undefined);
+      lateAnswerAndRender();
+      clock.tick(60000);
+      expect(server.requests.length).to.equal(1);
+      expect(bodies()[0].events).to.be.undefined;
+      expect(bodies()[0].bids[0].renderStatus).to.equal(3);
+    });
+
+    it('is off for false and for enabled: false', function () {
+      [false, { enabled: false, lateAnswers: true, renders: true }].forEach(option => {
+        server.requests.length = 0;
+        enableWith(option);
+        lateAnswerAndRender();
+        clock.tick(60000);
+        expect(eventTypes(), JSON.stringify(option)).to.deep.equal([]);
+      });
+    });
+
+    it('true turns on late answers and renders', function () {
+      enableWith(true);
+      lateAnswerAndRender();
+      expect(eventTypes()).to.deep.equal(['lateBidResponse', 'adRenderSucceeded']);
+    });
+
+    it('renders: false keeps late answers only', function () {
+      enableWith({ renders: false });
+      lateAnswerAndRender();
+      expect(eventTypes()).to.deep.equal(['lateBidResponse']);
+    });
+
+    it('lateAnswers: false keeps renders only', function () {
+      enableWith({ lateAnswers: false });
+      lateAnswerAndRender();
+      events.emit(EVENTS.NO_BID, { auctionId: AUCTION_ID, bidId: BID_ID, adUnitCode: AD_UNIT_CODE, bidder: 'appnexus' });
+      events.emit(EVENTS.BIDDER_ERROR, { bidderRequest: bidRequested, error: 'x' });
+      clock.tick(60000);
+      expect(eventTypes()).to.deep.equal(['adRenderSucceeded']);
+    });
+
+    it('maxWait sets how long events wait before they are sent on their own', function () {
+      enableWith({ maxWait: 3000 });
+      emitFullAuction();
+      clock.tick(0);
+      events.emit(EVENTS.AD_RENDER_SUCCEEDED, renderOk);
+      clock.tick(2999);
+      expect(server.requests.length).to.equal(1);
+      clock.tick(1);
+      expect(server.requests.length).to.equal(2);
+      expect(eventTypes()).to.deep.equal(['adRenderSucceeded']);
+    });
+
+    it('perRequest sets the batch size and the send threshold', function () {
+      enableWith({ perRequest: 3 });
+      emitFullAuction();
+      clock.tick(0);
+      for (let i = 0; i < 4; i++) events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'noAd', message: 'm' + i });
+      expect(server.requests.length).to.equal(2);
+      expect(bodies()[1].events).to.have.length(3);
+    });
+
+    it('caps perRequest at 100', function () {
+      enableWith({ perRequest: 500 });
+      emitFullAuction();
+      clock.tick(0);
+      for (let i = 0; i < 100; i++) events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'noAd', message: 'm' + i });
+      expect(server.requests.length).to.equal(2);
+      expect(bodies()[1].events).to.have.length(100);
+    });
+
+    it('falls back to the defaults for invalid timings', function () {
+      enableWith({ maxWait: -1, perRequest: 0 });
+      emitFullAuction();
+      clock.tick(0);
+      events.emit(EVENTS.AD_RENDER_SUCCEEDED, renderOk);
+      clock.tick(9999);
+      expect(server.requests.length).to.equal(1);
+      clock.tick(1);
+      expect(server.requests.length).to.equal(2);
     });
   });
 });
