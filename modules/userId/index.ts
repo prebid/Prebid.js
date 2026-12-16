@@ -405,16 +405,13 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     return allConsent.promise.finally(initMetrics.startTiming('userId.init.consent'));
   }
 
-  // Submodule callbacks that have been discovered but have not finished, one entry per
-  // submodule per batch (a batch can cover several submodules). A filtered refresh
-  // cancels `done`, but the submodules it did not name may still be fetching, so its
-  // replacement chain waits for them rather than releasing the auction early. Tracked
-  // from discovery rather than from the moment they start, because with
-  // `auctionDelay` = 0 callbacks are held until after the auction ends.
-  // Tracked per submodule so that a refresh can drop the work it supersedes (the
-  // callbacks of the submodules it refreshes) while still waiting for the rest.
+  // Submodule callbacks that have not finished yet. A refresh replaces `done`, but if it covers only some
+  // submodules, it must still wait for the callbacks of the others.
+  // Callbacks are added as soon as getId / extendId returns them, which can be long before they run: with
+  // `auctionDelay` = 0, they are held until after the auction.
   type PendingWork = { name: string, deferred: ReturnType<typeof defer<void>> };
   const inFlight = new Set<PendingWork>();
+  // the callbacks from one initialization, or from one refresh
   type Batch = ReturnType<typeof trackBatch>;
   const batches = new Set<Batch>();
 
@@ -423,12 +420,13 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     work.deferred.resolve();
   }
 
-  // `scope`: every submodule the batch may register work for, or null when that can grow
-  // (an unfiltered refresh also covers submodules configured before its chain runs)
+  // `names`: submodules to wait for from the start.
+  // `scope`: every submodule the batch could ever include, or null if not known yet (a refresh of all submodules
+  // also picks up those configured between the request and the time it runs).
   function trackBatch(names: string[], scope: string[] | null = names) {
     const work = new Map<string, PendingWork>();
-    // submodules whose work in this batch a later refresh has superseded (`true`: all of them);
-    // they must not be registered again when the batch's chain gets to run
+    // submodules that a later refresh has taken over (`true` means all of them). That refresh can be requested
+    // before this batch runs, so `add` must skip them.
     let superseded: Set<string> | true = new Set<string>();
     const isSuperseded = (name) => superseded === true || superseded.has(name);
     function add(name) {
@@ -440,22 +438,19 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     }
     names.forEach(add);
     const batch = {
-      // one submodule's callback has completed
       settle(name: string) {
         if (work.has(name)) settleWork(work.get(name));
       },
-      // once the batch knows which submodules it is actually waiting on
+      // called when the batch runs, with the submodules that did return a callback: wait only for those
       retain(names: string[]) {
         names.forEach(add);
         work.forEach((item, name) => {
           if (!names.includes(name)) settleWork(item);
         });
       },
-      // a later refresh replaces this batch's work for `names` (all of it if null)
+      // a later refresh has taken over `names` (null means all submodules)
       supersede(names: string[] | null) {
         if (names == null) {
-          // nothing left to wait for, and nothing it may register later: drop it from the registry,
-          // since the chain that would otherwise settle it may never finish
           batch.settleAll();
           return;
         }
@@ -463,7 +458,6 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
           names.forEach((name) => (superseded as Set<string>).add(name));
         }
         if (scope != null && scope.every(isSuperseded)) {
-          // every submodule it covers has been replaced: drop it from the registry, as above
           batch.settleAll();
           return;
         }
@@ -471,6 +465,7 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
           if (isSuperseded(name)) settleWork(item);
         });
       },
+      // `supersede` calls this too, because the batch's own promise chain never ends if a callback never completes
       settleAll() {
         batches.delete(batch);
         superseded = true;
@@ -488,10 +483,8 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     return pending.length ? PbPromise.all(pending).then(() => undefined) : null;
   }
 
-  // A refresh replaces the earlier work of the submodules it refreshes (all of them
-  // if `names` is null), including work that may never finish. Release it, or a later
-  // filtered refresh would wait on a callback nothing is going to complete. That includes
-  // work an earlier batch has yet to register, once its chain runs.
+  // Stop waiting for older callbacks of the submodules being refreshed (null means all submodules).
+  // They may never complete, and would then block every later refresh that covers only other submodules.
   function supersede(names: string[] | null, except: Batch) {
     Array.from(batches).forEach((batch) => {
       if (batch !== except) batch.supersede(names);
@@ -518,7 +511,7 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       }
     }));
 
-  // never let the marker outlive the chain that owns it
+  // on failure too: callbacks that never got to run would block later refreshes
   initChain.then(() => initialBatch?.settleAll(), () => initialBatch?.settleAll());
 
   let done = cancelAndTry(initChain);
@@ -543,17 +536,13 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       }
     }
     if (refresh && initialized) {
-      // a single name has always been accepted in place of a list
+      // the API asks for an array, but a single name has always worked
       if (typeof submoduleNames === 'string') submoduleNames = [submoduleNames];
-      // A filtered refresh waits for what it leaves running: the outstanding work of
-      // every submodule it does not name. The work of the ones it does name is
-      // superseded (their refreshed callbacks replace it), so it is not waited on, even
-      // if it never completes. An unfiltered refresh supersedes everything, so it keeps
-      // escaping a stuck initialization. Either way the superseded work is released
-      // only once the replacement is installed below.
+      // When refreshing only some submodules, also wait for callbacks still pending from the others.
+      // Refreshing all of them waits for no older callback, so it can recover from one that is stuck.
       const priorCallbacks = submoduleNames == null ? null : pendingCallbacks(submoduleNames);
-      // Registered now, not when the chain gets there: a second refresh issued
-      // before this one has run must still see this batch as outstanding.
+      // Create the batch now, not when the refresh runs: another refresh can be requested in between, and may
+      // need to wait for this one.
       const refreshBatch = trackBatch(submoduleNames ?? allModules.map((sm) => sm.submodule.name), submoduleNames);
       const settleRefresh = () => refreshBatch.settleAll();
       const chain = done
@@ -577,8 +566,8 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       done = cancelAndTry(
         priorCallbacks == null ? chain : PbPromise.all([priorCallbacks, chain]).then(() => undefined)
       );
-      // After the swap, never before: releasing these first can fulfil the chain
-      // this refresh just replaced, and a caller can take it for the current one.
+      // Only after `done` has been replaced: this can resolve the old `done`, and callers waiting on it would
+      // conclude that all IDs are ready.
       supersede(submoduleNames, refreshBatch);
     }
     return done;
@@ -933,7 +922,7 @@ function initSubmodules(priorityMaps, submodules, forceRefresh = false, forceNew
      */
     submodules = submodules.filter((submod) => {
       if (submod.config.storage && !canUseStorage(submod)) {
-        // an ID read before storage access was lost must not outlive it, nor may a callback still pending set it
+        // storage access may have been revoked after init: drop the ID, and ignore any callback still pending
         if (submod.handle) submod.handle.superseded = true;
         submod.idObj = submod.callback = submod.handle = undefined;
         return false;
@@ -1048,7 +1037,7 @@ export function generateSubmoduleContainers(options, configs, prevSubmodules = s
           advertiseKeys: false,
         }),
         store: undefined,
-        // a plain config update leaves the previous invocation running, but the next one must still supersede it
+        // a getId / extendId call from before this config update may still be pending; the next one must supersede it
         handle: previousSubmodule?.handle,
         dirty: previousSubmodule == null || !deepEqual(newConfig, previousSubmodule.config),
         new: previousSubmodule == null
@@ -1067,8 +1056,8 @@ export type SubmoduleContainer<P extends UserIdProvider> = {
   idObj;
   storageMgr: StorageManager;
   store: IdStore;
-  // the latest getId / extendId invocation, carried over from the container this one replaces;
-  // an older one completing late is ignored
+  // the latest getId / extendId invocation, possibly started by the container this one replaced;
+  // results from older invocations are ignored
   handle?: InvocationHandle;
   // true if this module was reconfigured (latest config is different from previous config)
   dirty: boolean;

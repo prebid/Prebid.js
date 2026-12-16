@@ -176,7 +176,7 @@ describe('User ID', function () {
 
   function expectImmediateBidHook(...args) {
     return runBidsHook(...args).then(() => {
-      // the auction is held for no longer than the configured `auctionDelay`, which then times out
+      // resolving `startDelay` simulates the auction delay timing out
       sinon.assert.calledWith(startDelay, auctionDelay);
       return startDelay.resolve();
     });
@@ -1862,7 +1862,7 @@ describe('User ID', function () {
       it('should ignore a callback from before a config update once a refresh supersedes it', () => {
         startInit();
         return clearStack().then(() => {
-          // recreates the submodule container; the callback still belongs to the old one
+          // this creates a new submodule container, but the pending callback belongs to the old one
           config.setConfig({
             userSync: {
               auctionDelay: 10,
@@ -2099,7 +2099,7 @@ describe('User ID', function () {
         startInit();
         startAuctionHook(() => {
           done();
-        }, { adUnits: [getAdUnitMock()] }, { mkDelay: delay() }); // never times out: only the IDs can release it
+        }, { adUnits: [getAdUnitMock()] }, { mkDelay: delay() }); // the auction delay never times out, so only the IDs can start the auction
         getGlobal().refreshUserIds();
         clearStack().then(() => {
           // simulate init complete
@@ -2244,9 +2244,9 @@ describe('User ID', function () {
         });
 
         it('should not let a superseded refresh register work for a submodule added before it ran', () => {
-          // An unfiltered refresh is queued, otherId is configured, and a second unfiltered refresh
-          // supersedes the first before either has run. When the first one's chain runs, it must not
-          // register otherId's (abandoned) callback as work a later filtered refresh waits on.
+          // Before the first refresh runs, otherId is configured and a second refresh is requested.
+          // The first refresh still runs, and gets a callback from otherId that never completes. The second
+          // refresh replaces that callback, so a later refresh of mockId alone must not wait for it.
           const callbacks = { mockId: [], otherId: [] };
           const recordCallback = (name) => sinon.stub().callsFake(() => {
             const cb = sinon.stub();
@@ -2314,7 +2314,7 @@ describe('User ID', function () {
         },
         { adUnits: [getAdUnitMock()] },
         {
-          mkDelay: delay(), // never times out: only the failed init can release it
+          mkDelay: delay(), // the auction delay never times out, so only the failed init can start the auction
           getIds: () => Promise.reject(new Error())
         }
         );

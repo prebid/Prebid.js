@@ -210,8 +210,8 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
-   * True once a newer invocation has started for the submodule, including one on the container that replaced
-   * this one's after a config update.
+   * True if this invocation's result must be ignored, because the submodule has started a newer one (possibly from
+   * a new container, after a config update) or has lost access to storage.
    */
   superseded: boolean;
   /**
