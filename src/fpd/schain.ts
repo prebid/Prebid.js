@@ -50,7 +50,8 @@ export function downgradeSchain<T extends Partial<SupplyChain>>(schain: T): T | 
 }
 
 /**
- * Make each schain in `ortb2` fit `version`: downgrade it for '1.0'; otherwise, if it uses 1.1 features, mark it as `ver: "1.1"`.
+ * Make each schain in `ortb2` fit `version`: downgrade it for '1.0'; for '1.1', if it uses 1.1 features, mark it as `ver: "1.1"`.
+ * With no `version`, the schain is left as it is.
  * Returns `ortb2` itself if nothing changes, or a copy.
  */
 export function applySchainVersion<T extends DeepPartial<ORTBRequest>>(

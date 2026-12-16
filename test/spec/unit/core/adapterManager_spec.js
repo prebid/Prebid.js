@@ -2087,9 +2087,11 @@ describe('adapterManager tests', function () {
         sinon.assert.neverCalledWithMatch(utils.logWarn, /SupplyChain 1.0/);
       });
 
-      it('should mark a chain that uses 1.1 features as ver 1.1', () => {
+      it('should mark a chain that uses 1.1 features as ver 1.1 for bidders configured with schainVersion: 1.1', () => {
+        config.setBidderConfig({ bidders: ['rubicon'], config: { schainVersion: '1.1' } });
         const requests = requestsWithSchain({ ...getSchain11(), ver: '1.0' });
         expect(requests.rubicon.ortb2.source.ext.schain).to.eql(getSchain11());
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql({ ...getSchain11(), ver: '1.0' });
       });
 
       it('should not downgrade for bidders called through Prebid Server', () => {

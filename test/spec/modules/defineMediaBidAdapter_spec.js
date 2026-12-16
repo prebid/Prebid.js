@@ -647,10 +647,12 @@ describe('interpretResponse', function () {
     ],
     "source": {
       "schain": {
+        "ver": "1.0",
         "complete": 1,
         "nodes": [
           {
-            "asi": "traffective.com"
+            "asi": "traffective.com",
+            "hp": 1
           }
         ]
       }

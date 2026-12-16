@@ -88,11 +88,16 @@ describe('schain versions', () => {
         const ortb2 = { source: { ext: { schain: getSchain11() } } };
         expect(applySchainVersion(ortb2, version)).to.equal(ortb2);
       });
+    });
 
-      it(`should set ver 1.1 on a chain that uses 1.1 features for version ${version}`, () => {
-        const result = applySchainVersion({ source: { ext: { schain: { ...getSchain11(), ver: '1.0' } } } }, version);
-        expect(result.source.ext.schain).to.eql(getSchain11());
-      });
+    it('should set ver 1.1 on a chain that uses 1.1 features for version 1.1', () => {
+      const result = applySchainVersion({ source: { ext: { schain: { ...getSchain11(), ver: '1.0' } } } }, '1.1');
+      expect(result.source.ext.schain).to.eql(getSchain11());
+    });
+
+    it('should leave a mislabelled 1.1 chain unchanged when no version is set', () => {
+      const ortb2 = { source: { ext: { schain: { ...getSchain11(), ver: '1.0' } } } };
+      expect(applySchainVersion(ortb2, undefined)).to.equal(ortb2);
     });
   });
 });
