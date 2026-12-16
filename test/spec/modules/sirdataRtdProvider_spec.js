@@ -231,6 +231,61 @@ describe('sirdataRtdProvider', function () {
       addSegmentData(firstReqBidsConfigObj, firstData, adUnits, function() { return true; });
       expect(firstReqBidsConfigObj.ortb2Fragments.global.user.data[0].ext.segtax).to.equal(4);
     });
+
+    it('routes the Xandr 27446 taxonomy to msft through the standard SDA OpenRTB path', function () {
+      const config = {
+        params: {
+          partnerId: 1,
+          key: 1,
+          bidders: []
+        }
+      };
+      sirdataSubmodule.init(config);
+
+      const adUnits = [
+        {
+          bids: [{
+            bidder: 'msft'
+          }, {
+            bidder: 'appnexus'
+          }]
+        }
+      ];
+
+      const req = {
+        adUnits: adUnits,
+        ortb2Fragments: {
+          global: {}
+        }
+      };
+
+      const data = {
+        segments: [],
+        contextual_categories: {},
+        segtaxid: null,
+        cattaxid: null,
+        shared_taxonomy: {
+          '27446': {
+            segments: [777777],
+            segtaxid: 552,
+            cattaxid: 553,
+            contextual_categories: { '999999': 100 }
+          }
+        }
+      };
+
+      addSegmentData(req, data, adUnits, function() { return true; });
+
+      const msft = req.ortb2Fragments.bidder.msft;
+      expect(msft.user.data[0].name).to.equal('sirdata.com');
+      expect(msft.user.data[0].segment).to.deep.include({ id: '777777' });
+      expect(msft.user.data[0].ext.segtax).to.equal(552);
+      expect(msft.site.content.data[0].segment).to.deep.include({ id: '999999' });
+      expect(msft.user.keywords).to.be.undefined;
+      expect(msft.site.content.keywords).to.be.undefined;
+
+      expect(req.ortb2Fragments.bidder.appnexus.user.keywords).to.be.a('string').that.includes('777777');
+    });
   });
 
   describe('Get Segments And Categories', function () {
