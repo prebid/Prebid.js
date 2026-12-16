@@ -702,16 +702,22 @@ describe('SharedId System', function () {
         });
       }
 
-      it('should delete the ID cookie and its companions, and copy the opt-out into a cookie', async function () {
-        storage.setCookie(NAME, 'stored-id');
-        storage.setCookie(`${NAME}_cst`, 'hash');
-        configure('cookie');
-        await getGlobal().refreshUserIds();
-        expect(storage.getCookie(NAME)).to.not.be.ok;
-        expect(storage.getCookie(`${NAME}_cst`)).to.not.be.ok;
-        expect(storage.getCookie(OPTOUT)).to.equal('1');
-        expect(getGlobal().getUserIds().pubcid).to.be.undefined;
-        sinon.assert.notCalled(utils.triggerPixel);
+      describe('when the ID is in a cookie', function () {
+        // in WebKit, a cookie written in the test body can reappear after the module deletes it
+        beforeEach(function () {
+          storage.setCookie(NAME, 'stored-id');
+          storage.setCookie(`${NAME}_cst`, 'hash');
+        });
+
+        it('should delete the ID cookie and its companions, and copy the opt-out into a cookie', async function () {
+          configure('cookie');
+          await getGlobal().refreshUserIds();
+          expect(storage.getCookie(NAME)).to.not.be.ok;
+          expect(storage.getCookie(`${NAME}_cst`)).to.not.be.ok;
+          expect(storage.getCookie(OPTOUT)).to.equal('1');
+          expect(getGlobal().getUserIds().pubcid).to.be.undefined;
+          sinon.assert.notCalled(utils.triggerPixel);
+        });
       });
 
       it('should delete the localStorage ID and its companions', async function () {
@@ -728,24 +734,30 @@ describe('SharedId System', function () {
         sinon.assert.notCalled(utils.triggerPixel);
       });
 
-      it('should drop the ID this page holds when another tab opts out and deletes the ID cookie', async function () {
-        localStorage.removeItem(OPTOUT);
-        storage.setCookie(NAME, 'stored-id');
-        config.setConfig({
-          userSync: {
-            auctionDelay: 50,
-            userIds: [{ name: 'sharedId', storage: { type: 'cookie', name: NAME, expires: 10 } }]
-          }
+      describe('when the page already holds an ID', function () {
+        // in WebKit, an ID cookie written in the test body (here, also by the refresh) can reappear after it is deleted
+        beforeEach(async function () {
+          localStorage.removeItem(OPTOUT);
+          storage.setCookie(NAME, 'stored-id');
+          config.setConfig({
+            userSync: {
+              auctionDelay: 50,
+              userIds: [{ name: 'sharedId', storage: { type: 'cookie', name: NAME, expires: 10 } }]
+            }
+          });
+          await getGlobal().refreshUserIds();
         });
-        await getGlobal().refreshUserIds();
-        expect(getGlobal().getUserIds().pubcid).to.equal('stored-id');
 
-        // another tab: opt out with the cookie only, and delete the ID cookie
-        storage.setCookie(OPTOUT, '1');
-        eraseCookie(NAME);
-        await getGlobal().refreshUserIds();
-        expect(getGlobal().getUserIds().pubcid).to.be.undefined;
-        expect(storage.getCookie(NAME)).to.not.be.ok;
+        it('should drop it when another tab opts out and deletes the ID cookie', async function () {
+          expect(getGlobal().getUserIds().pubcid).to.equal('stored-id');
+
+          // another tab: opt out with the cookie only, and delete the ID cookie
+          storage.setCookie(OPTOUT, '1');
+          eraseCookie(NAME);
+          await getGlobal().refreshUserIds();
+          expect(getGlobal().getUserIds().pubcid).to.be.undefined;
+          expect(storage.getCookie(NAME)).to.not.be.ok;
+        });
       });
     });
   });
