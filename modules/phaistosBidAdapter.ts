@@ -98,11 +98,12 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   interpretResponse(serverResponse, request) {
-    if (!serverResponse?.body?.seatbid) {
+    const body = serverResponse?.body;
+    if (!body || typeof body !== 'object') {
       return [];
     }
     return (converter.fromORTB({
-      response: serverResponse.body,
+      response: body,
       request: request.data,
     }) as { bids: any[] }).bids;
   },
@@ -117,8 +118,10 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       endpoint: COOKIE_SYNC_ENDPOINT,
       max_sync_count: String(MAX_SYNC_COUNT),
       bidders: BIDDER_CODE,
-      gdpr: gdprApplies ? '1' : '0',
     });
+    if (typeof gdprApplies === 'boolean') {
+      qs.set('gdpr', gdprApplies ? '1' : '0');
+    }
     if (consentString) {
       qs.set('gdpr_consent', consentString);
     }

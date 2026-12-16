@@ -151,6 +151,24 @@ describe('phaistosBidAdapter', function () {
     it('returns [] for an empty body', function () {
       expect(spec.interpretResponse({ body: {} }, buildRequestData(bannerBid))).to.deep.equal([]);
       expect(spec.interpretResponse({}, buildRequestData(bannerBid))).to.deep.equal([]);
+      expect(spec.interpretResponse({ body: '' }, buildRequestData(bannerBid))).to.deep.equal([]);
+    });
+
+    it('records PBS errors on a no-bid body without seatbid', function () {
+      const requestBidder = Object.assign({}, bidderRequest);
+      const request = spec.buildRequests([bannerBid], requestBidder)[0];
+      const bids = spec.interpretResponse({
+        body: {
+          id: 'auc-1',
+          ext: {
+            errors: { phaistos: [{ code: 1, message: 'no fill' }] },
+            responsetimemillis: { phaistos: 12 }
+          }
+        }
+      }, request);
+      expect(bids).to.deep.equal([]);
+      expect(requestBidder.serverErrors).to.deep.equal([{ code: 1, message: 'no fill' }]);
+      expect(requestBidder.serverResponseTimeMs).to.equal(12);
     });
 
     it('parses a banner seatbid into a Prebid bid', function () {
@@ -275,6 +293,16 @@ describe('phaistosBidAdapter', function () {
       expect(search.gdpr).to.equal('1');
       expect(search.gdpr_consent).to.equal('CONSENT');
       expect(search.us_privacy).to.equal('1YNY');
+    });
+
+    it('omits gdpr when applicability is unknown and sends 0 when it does not apply', function () {
+      const unknown = spec.getUserSyncs({ iframeEnabled: true }, syncResponse);
+      expect(parseUrl(unknown[0].url).search.gdpr).to.equal(undefined);
+      const request = spec.buildRequests([bannerBid], bidderRequest)[0];
+      const notApplicable = spec.getUserSyncs({ iframeEnabled: true }, [{
+        body: { id: request.data.id }
+      }], { gdprApplies: false });
+      expect(parseUrl(notApplicable[0].url).search.gdpr).to.equal('0');
     });
 
     it('uses params.accountId for the sync account when set', function () {
