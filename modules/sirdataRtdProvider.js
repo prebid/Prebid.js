@@ -44,6 +44,7 @@ const biddersId = { // Partner IDs mapping for different SSPs and DSPs
   'yahoossp': 30339,
   'rubicon': 27452,
   'appnexus': 27446,
+  'msft': 27446,
   'gourmetads': 33394,
   'mediasquare': 27878,
   'smartadserver': 27440,
