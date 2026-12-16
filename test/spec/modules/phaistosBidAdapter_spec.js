@@ -1,44 +1,16 @@
 import { expect } from 'chai';
-import { getTopDomain, spec } from 'modules/phaistosBidAdapter.js';
+import { clearSyncAccounts, spec } from 'modules/phaistosBidAdapter.js';
 import { BANNER, VIDEO } from 'src/mediaTypes.js';
-import { findRootDomain, coreStorage } from 'src/fpd/rootDomain.js';
-import { canSetCookie } from 'src/storageManager.js';
 import { parseUrl } from 'src/utils.js';
 
 describe('phaistosBidAdapter', function () {
-  let sandbox;
-  let cookies;
-  // Domains the stub treats as public suffixes (browser would reject Domain=…).
-  const publicSuffixes = new Set(['com', 'uk', 'co.uk', 'org.uk', 'com.au']);
-
   beforeEach(function () {
-    findRootDomain.clear();
-    canSetCookie.clear();
-    cookies = {};
-    sandbox = sinon.createSandbox();
-    sandbox.stub(coreStorage, 'cookiesAreEnabled').returns(true);
-    sandbox.stub(coreStorage, 'setCookie').callsFake((cookie, value, expiration, sameSite, domain) => {
-      if (publicSuffixes.has(domain)) {
-        return;
-      }
-      if (new Date(expiration) <= Date.now()) {
-        delete cookies[cookie];
-      } else {
-        cookies[cookie] = value;
-      }
-    });
-    sandbox.stub(coreStorage, 'getCookie').callsFake((cookie) => cookies[cookie]);
-  });
-
-  afterEach(function () {
-    sandbox.restore();
-    findRootDomain.clear();
-    canSetCookie.clear();
+    clearSyncAccounts();
   });
 
   const bannerBid = {
     bidder: 'phaistos',
-    params: { id: 42551, host: 'https://x.grxchange.gr' },
+    params: { id: 42551, host: 'https://x.grxchange.gr', accountId: 'test-account' },
     adUnitCode: 'div-banner',
     bidId: 'bid-1',
     transactionId: 'tx-1',
@@ -51,7 +23,7 @@ describe('phaistosBidAdapter', function () {
 
   const videoBid = {
     bidder: 'phaistos',
-    params: { id: 42552, host: 'https://x.grxchange.gr' },
+    params: { id: 42552, host: 'https://x.grxchange.gr', accountId: 'test-account' },
     adUnitCode: 'div-video',
     bidId: 'bid-video-1',
     transactionId: 'tx-video-1',
@@ -81,29 +53,6 @@ describe('phaistosBidAdapter', function () {
     }
   };
 
-  describe('getTopDomain', function () {
-    it('returns hostnames with two or fewer labels unchanged', function () {
-      expect(getTopDomain('example.com')).to.equal('example.com');
-      expect(getTopDomain('localhost')).to.equal('localhost');
-    });
-
-    it('returns eTLD+1 for longer hostnames', function () {
-      expect(getTopDomain('www.example.com')).to.equal('example.com');
-      expect(getTopDomain('a.b.example.com')).to.equal('example.com');
-    });
-
-    it('handles multi-part public suffixes', function () {
-      expect(getTopDomain('www.example.co.uk')).to.equal('example.co.uk');
-      expect(getTopDomain('a.b.example.co.uk')).to.equal('example.co.uk');
-    });
-
-    it('strips a port before deriving the domain', function () {
-      expect(getTopDomain('example.com:5555')).to.equal('example.com');
-      expect(getTopDomain('www.example.com:8080')).to.equal('example.com');
-      expect(getTopDomain('localhost:8090')).to.equal('localhost');
-    });
-  });
-
   describe('isBidRequestValid', function () {
     it('returns true when id is present', function () {
       expect(spec.isBidRequestValid(bannerBid)).to.equal(true);
@@ -114,7 +63,7 @@ describe('phaistosBidAdapter', function () {
     });
 
     it('accepts numeric ids', function () {
-      expect(spec.isBidRequestValid({ params: { id: 1 } })).to.equal(true);
+      expect(spec.isBidRequestValid({ params: { id: 1, accountId: 'test-account' } })).to.equal(true);
     });
 
     it('returns false when params missing', function () {
@@ -123,7 +72,12 @@ describe('phaistosBidAdapter', function () {
 
     it('returns false when id is missing/empty', function () {
       expect(spec.isBidRequestValid({ params: {} })).to.equal(false);
-      expect(spec.isBidRequestValid({ params: { id: '' } })).to.equal(false);
+      expect(spec.isBidRequestValid({ params: { id: '', accountId: 'test-account' } })).to.equal(false);
+    });
+
+    it('returns false when accountId is missing or blank', function () {
+      expect(spec.isBidRequestValid({ params: { id: 1 } })).to.equal(false);
+      expect(spec.isBidRequestValid({ params: { id: 1, accountId: '  ' } })).to.equal(false);
     });
   });
 
@@ -148,22 +102,18 @@ describe('phaistosBidAdapter', function () {
       const imp = spec.buildRequests([bannerBid], bidderRequest)[0].data.imp[0];
       expect(imp.ext.prebid.bidder.phaistos).to.deep.include({
         id: 42551,
-        host: 'https://x.grxchange.gr'
+        host: 'https://x.grxchange.gr',
+        accountId: 'test-account'
       });
     });
 
-    it('sets site.publisher.id from the page eTLD+1', function () {
-      const data = spec.buildRequests([bannerBid], bidderRequest)[0].data;
-      expect(data.site.publisher.id).to.equal('example.com');
-    });
-
-    it('allows params.accountId to override the derived publisher id', function () {
-      const bid = Object.assign({}, bannerBid, {
-        params: { id: 42551, accountId: 'custom-account' }
+    it('leaves a publisher-supplied site.publisher.id unchanged', function () {
+      const request = Object.assign({}, bidderRequest, {
+        ortb2: { site: { publisher: { id: 'seller-1' } } }
       });
-      const data = spec.buildRequests([bid], bidderRequest)[0].data;
-      expect(data.site.publisher.id).to.equal('custom-account');
-      expect(data.imp[0].ext.prebid.bidder.phaistos.accountId).to.equal(undefined);
+      const data = spec.buildRequests([bannerBid], request)[0].data;
+      expect(data.site.publisher.id).to.equal('seller-1');
+      expect(data.imp[0].ext.prebid.bidder.phaistos.accountId).to.equal('test-account');
     });
 
     it('includes a banner object', function () {
@@ -174,7 +124,7 @@ describe('phaistosBidAdapter', function () {
     it('batches multiple imps into one request', function () {
       const second = Object.assign({}, bannerBid, {
         bidId: 'bid-2',
-        params: { id: 42552 }
+        params: { id: 42552, accountId: 'test-account' }
       });
       const data = spec.buildRequests([bannerBid, second], bidderRequest)[0].data;
       expect(data.imp).to.have.lengthOf(2);
@@ -321,7 +271,7 @@ describe('phaistosBidAdapter', function () {
       expect(pathname).to.equal('/static/cookie_sync.html');
       expect(search.endpoint).to.equal('https://pbs.phaistos.eu/cookie_sync');
       expect(search.bidders).to.equal('phaistos');
-      expect(search.account).to.equal('example.com');
+      expect(search.account).to.equal('test-account');
       expect(search.gdpr).to.equal('1');
       expect(search.gdpr_consent).to.equal('CONSENT');
       expect(search.us_privacy).to.equal('1YNY');
@@ -354,6 +304,48 @@ describe('phaistosBidAdapter', function () {
       }]);
       expect(parseUrl(syncs[0].url).search.account).to.equal('account-a');
       expect(requestB.data.id).to.not.equal(requestA.data.id);
+    });
+
+    it('does not sync an empty body under a tracked account', function () {
+      clearSyncAccounts();
+      const bid = Object.assign({}, bannerBid, {
+        params: { id: 42551, accountId: 'custom-account' }
+      });
+      const request = spec.buildRequests([bid], bidderRequest)[0];
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [{ body: '' }])).to.deep.equal([]);
+      const syncs = spec.getUserSyncs({ iframeEnabled: true }, [{
+        body: { id: request.data.id }
+      }]);
+      expect(parseUrl(syncs[0].url).search.account).to.equal('custom-account');
+    });
+
+    it('does not attach an empty body to the other auction still in flight', function () {
+      const bidA = Object.assign({}, bannerBid, {
+        params: { id: 42551, accountId: 'account-a' }
+      });
+      const bidB = Object.assign({}, bannerBid, {
+        bidId: 'bid-b',
+        params: { id: 42552, accountId: 'account-b' }
+      });
+      const requestA = spec.buildRequests([bidA], bidderRequest)[0];
+      const requestB = spec.buildRequests([bidB], bidderRequest)[0];
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [{ body: '' }])).to.deep.equal([]);
+      const syncB = spec.getUserSyncs({ iframeEnabled: true }, [{ body: { id: requestB.data.id } }]);
+      expect(parseUrl(syncB[0].url).search.account).to.equal('account-b');
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [{ body: '' }])).to.deep.equal([]);
+      const syncA = spec.getUserSyncs({ iframeEnabled: true }, [{ body: { id: requestA.data.id } }]);
+      expect(parseUrl(syncA[0].url).search.account).to.equal('account-a');
+    });
+
+    it('skips sync when the response id does not match a tracked request', function () {
+      const request = spec.buildRequests([bannerBid], bidderRequest)[0];
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [{
+        body: { id: 'unknown-auction' }
+      }])).to.deep.equal([]);
+      const syncs = spec.getUserSyncs({ iframeEnabled: true }, [{
+        body: { id: request.data.id }
+      }]);
+      expect(parseUrl(syncs[0].url).search.account).to.equal('test-account');
     });
   });
 

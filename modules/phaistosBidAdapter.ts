@@ -1,9 +1,7 @@
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
 import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
-import { findRootDomain } from '../src/fpd/rootDomain.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { deepSetValue } from '../src/utils.js';
 
 const BIDDER_CODE = 'phaistos' as const;
 const GVLID = 47;
@@ -23,11 +21,8 @@ export type PhaistosBidParams = {
   id: string | number;
   /** Optional Grxchange origin (e.g. `https://x.grxchange.gr`). */
   host?: string;
-  /**
-   * Optional override for `site.publisher.id`. When omitted the adapter
-   * derives the account from the page domain (eTLD+1).
-   */
-  accountId?: string;
+  /** Publisher account. Sent on the bidder params. */
+  accountId: string;
 };
 
 declare module '../src/adUnits' {
@@ -36,15 +31,8 @@ declare module '../src/adUnits' {
   }
 }
 
-/**
- * Registrable domain (eTLD+1) for a hostname — matches the account id used
- * previously via s2sConfig.accountId for Phaistos expand. Uses Prebid's
- * cookie-probe findRootDomain so multi-part public suffixes (e.g. co.uk)
- * resolve correctly.
- */
-export function getTopDomain(hostname: string): string {
-  const host = String(hostname || '').split(':')[0];
-  return host ? findRootDomain(host) : '';
+export function clearSyncAccounts(): void {
+  accountByRequestId.clear();
 }
 
 function hasPlacementId(params: PhaistosBidParams | undefined): boolean {
@@ -54,15 +42,13 @@ function hasPlacementId(params: PhaistosBidParams | undefined): boolean {
   return params.id != null && params.id !== '';
 }
 
-function resolveAccountId(
-  bidRequests: { params: PhaistosBidParams }[],
-  bidderRequest: { refererInfo?: { domain?: string } },
-): string {
-  const override = bidRequests[0]?.params?.accountId;
-  if (override != null && String(override).trim() !== '') {
-    return String(override).trim();
-  }
-  return getTopDomain(bidderRequest?.refererInfo?.domain || '');
+function accountIdOf(params: PhaistosBidParams | undefined): string {
+  const accountId = params?.accountId;
+  return typeof accountId === 'string' ? accountId.trim() : '';
+}
+
+function resolveAccountId(bidRequests: { params?: PhaistosBidParams }[]): string {
+  return accountIdOf(bidRequests[0]?.params);
 }
 
 const converter = ortbConverter<typeof BIDDER_CODE>({
@@ -71,25 +57,6 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     netRevenue: true,
     ttl: DEFAULT_TTL,
     currency: DEFAULT_CURRENCY,
-  },
-  imp(buildImp, bidRequest, context) {
-    const imp = buildImp(bidRequest, context);
-    const bidderExt = (imp.ext?.prebid as { bidder?: Record<string, PhaistosBidParams> } | undefined)?.bidder;
-    const bidderParams = bidderExt?.[BIDDER_CODE];
-    if (bidderParams && Object.prototype.hasOwnProperty.call(bidderParams, 'accountId')) {
-      const cleaned = { ...bidderParams };
-      delete cleaned.accountId;
-      deepSetValue(imp, `ext.prebid.bidder.${BIDDER_CODE}`, cleaned);
-    }
-    return imp;
-  },
-  request(buildRequest, imps, bidderRequest, context) {
-    const request = buildRequest(imps, bidderRequest, context);
-    const accountId = resolveAccountId(context.bidRequests, bidderRequest);
-    if (accountId) {
-      deepSetValue(request, 'site.publisher.id', accountId);
-    }
-    return request;
   },
 });
 
@@ -101,14 +68,14 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   supportedMediaTypes: FEATURES.VIDEO ? [BANNER, VIDEO] : [BANNER],
 
   isBidRequestValid(bid) {
-    return hasPlacementId(bid?.params);
+    return hasPlacementId(bid?.params) && accountIdOf(bid?.params) !== '';
   },
 
   buildRequests(validBidRequests, bidderRequest) {
     if (!validBidRequests?.length || !bidderRequest) {
       return [];
     }
-    const account = resolveAccountId(validBidRequests, bidderRequest);
+    const account = resolveAccountId(validBidRequests);
     const data = converter.toORTB({ bidRequests: validBidRequests, bidderRequest });
     if (data?.id && account) {
       if (accountByRequestId.size >= MAX_TRACKED_ACCOUNTS) {
@@ -141,7 +108,8 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   },
 
   getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
-    if (coppa || !syncOptions.iframeEnabled || !serverResponses?.length) {
+    const account = takeSyncAccount(serverResponses);
+    if (coppa || !syncOptions.iframeEnabled || !account) {
       return [];
     }
     const { gdprApplies, consentString } = gdprConsent || {};
@@ -163,26 +131,26 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         qs.set('gpp_sid', gppConsent.applicableSections.toString());
       }
     }
-    let account = '';
-    for (const resp of serverResponses) {
-      const requestId = resp?.body?.id;
-      if (!requestId || !accountByRequestId.has(requestId)) {
-        continue;
-      }
-      account = accountByRequestId.get(requestId) || '';
-      accountByRequestId.delete(requestId);
-      break;
-    }
-    if (!account) {
-      account = getTopDomain(
-        (typeof window !== 'undefined' && window.location?.hostname) || '',
-      );
-    }
-    if (account) {
-      qs.set('account', account);
-    }
+    qs.set('account', account);
     return [{ type: 'iframe', url: `${COOKIE_SYNC_IFRAME}?${qs}` }];
   },
 };
+
+/**
+ * Account for the response whose OpenRTB id we stored at build time.
+ * A body with no id (HTTP 204) is not matched: it must not be sent under
+ * whatever other auction is still tracked.
+ */
+function takeSyncAccount(serverResponses: { body?: any }[] | undefined): string {
+  for (const resp of serverResponses || []) {
+    const requestId = resp?.body?.id;
+    if (requestId && accountByRequestId.has(requestId)) {
+      const account = accountByRequestId.get(requestId) || '';
+      accountByRequestId.delete(requestId);
+      return account;
+    }
+  }
+  return '';
+}
 
 registerBidder(spec);

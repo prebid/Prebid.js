@@ -12,9 +12,9 @@ Client-side Prebid.js adapter for the Phaistos (`https://pbs.phaistos.eu`).
 It posts one OpenRTB auction request to `/openrtb2/auction` and maps the  
 response with the shared ortbConverter and Prebid Server extensions.
 
-The adapter sets `site.publisher.id` from the page domain (eTLD+1), or from
-optional `params.accountId`. The Phaistos prebid server authenticates the publisher from that  
-account id.
+The adapter sends required `params.accountId` on `imp.ext.prebid.bidder.phaistos`.
+`accountId` identifies the publisher, so every Phaistos ad unit on the page uses the same value.
+The Phaistos prebid server authenticates the publisher from that account id, and cookie sync uses it too.
 
 Supported media types: banner and video. Bids are in EUR. GVL vendor id is
 **47** (ADMAN - Phaistos Networks, S.A.). Device-storage disclosure:
@@ -46,7 +46,7 @@ publisher `ortb2` / consent modules via ortbConverter.
 | ----------- | -------- | ------------------------------------------------------------------------------------------------ | ----------------- |
 | `id`        | required | ad unit id                                                                                       | `string`/`number` |
 | `host`      | optional | the grxchange origin. When omitted, Phaistos prebid server falls back to `https://x.grxchange.gr` | `string`          |
-| `accountId` | optional | Override for `site.publisher.id`. Defaults to eTLD+1 of the page domain.                         | `string`          |
+| `accountId` | required | Publisher identifier. The same value on every Phaistos ad unit on the page. Sent on the bidder params. | `string`          |
 
 # Test Parameters
 
@@ -60,7 +60,8 @@ var adUnits = [
     bids: [{
       bidder: 'phaistos',
       params: {
-        id: 42551, // try this on a page hosted on localhost
+        id: 42551,
+        accountId: 'test-account'
       }
     }]
   },
@@ -80,7 +81,8 @@ var adUnits = [
     bids: [{
       bidder: 'phaistos',
       params: {
-        id: 42552, // try this on a page hosted on localhost
+        id: 42552,
+        accountId: 'test-account'
       }
     }]
   }
