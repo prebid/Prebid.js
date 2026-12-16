@@ -1052,7 +1052,7 @@ addApiMethod('getEvents', getEvents);
  */
 function registerBidAdapter<B extends BidderCode>(adapter: null | undefined, bidderCode: B, spec: BidderSpec<B>): void {
   if (spec == null) {
-    logError(`registerBidAdapter('${bidderCode}'): a bidder spec is required; adapter functions are no longer supported`);
+    logError(`registerBidAdapter('${bidderCode}'): a bidder spec is required; adapter functions are not supported`);
     return;
   }
   try {
