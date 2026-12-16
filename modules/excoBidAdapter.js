@@ -147,35 +147,79 @@ export class AdapterHelpers {
     return str.replace('[TIMESTAMP]', Date.now());
   }
 
-  postToAllParentFrames = (message) => {
-    getParentWindow(window).postMessage(message, '*');
+  findFrameByHref(href) {
+    const frames = document.getElementsByTagName('iframe');
 
-    for (let i = 0; i < getParentWindow(window).frames.length; i++) {
-      getParentWindow(window).frames[i].postMessage(message, '*');
+    for (let i = 0; i < frames.length; i++) {
+      const src = frames[i].src;
+
+      if (typeof src === 'string' && src.includes(href)) {
+        return frames[i];
+      }
     }
-  };
 
-  sendMessage(eventName, data = {}) {
-    this.postToAllParentFrames({
-      type: EVENTS.TYPE,
-      eventName,
-      metadata: data
-    });
+    return null;
+  }
+
+  isWithinFrame(source, frame) {
+    try {
+      const frameWindow = frame.contentWindow;
+      let win = frameWindow ? source : null;
+
+      while (win) {
+        if (win === frameWindow) {
+          return true;
+        }
+        const parent = getParentWindow(win);
+        if (parent === win) {
+          break;
+        }
+        win = parent;
+      }
+    } catch (e) { /* not within the frame */ }
+
+    return false;
+  }
+
+  replyTo(event, frame, message) {
+    const { source, origin } = event;
+
+    try {
+      source.postMessage(message, origin && origin !== 'null' ? origin : '*');
+    } catch (e) { /* sender is gone */ }
+
+    // the frame embedding a nested sender also receives the reply
+    if (frame.contentWindow && frame.contentWindow !== source) {
+      try {
+        frame.contentWindow.postMessage(message, '*');
+      } catch (e) { /* frame is gone */ }
+    }
   }
 
   listenForMessages() {
-    window.addEventListener('message', ({ data }) => {
-      if (data && data.type === EVENTS.TYPE && data.eventName === EVENTS.PING) {
-        const { href, sid } = data.metadata;
+    window.addEventListener('message', (event) => {
+      const { data, source } = event;
 
-        if (href) {
-          const frame = document.querySelector(`iframe[src*="${href}"]`);
+      if (!data || data.type !== EVENTS.TYPE || data.eventName !== EVENTS.PING || !source) {
+        return;
+      }
 
-          if (frame) {
-            const viewPercent = percentInView(frame);
-            this.sendMessage(EVENTS.PONG, { viewPercent, sid });
-          }
-        }
+      const { href, sid } = data.metadata || {};
+
+      if (typeof href !== 'string' || href === '') {
+        return;
+      }
+
+      const frame = this.findFrameByHref(href);
+
+      if (frame && this.isWithinFrame(source, frame)) {
+        const viewPercent = percentInView(frame);
+
+        this.replyTo(event, frame, {
+          type: EVENTS.TYPE,
+          eventName: EVENTS.PONG,
+          metadata: { viewPercent, sid }
+        });
       }
     });
   }

@@ -4,6 +4,7 @@ import { BANNER, VIDEO } from '../../../src/mediaTypes.js';
 import { config } from '../../../src/config.js';
 import sinon from 'sinon';
 import { server } from 'test/mocks/xhr.js';
+import * as utils from 'src/utils.js';
 
 describe('ExcoBidAdapter', function () {
   const helpers = new AdapterHelpers();
@@ -434,5 +435,129 @@ describe('ExcoBidAdapter', function () {
 describe('excoBidAdapter consent IDs', function () {
   it('declares its GVL ID', function () {
     expect(adapter.gvlid).to.equal(444);
+  });
+});
+
+describe('excoBidAdapter postMessage handling', function () {
+  const HREF = 'exco-test-player';
+  let sandbox, helpers, handler, elements, parentWindow;
+
+  function addFrame(doc, src) {
+    const frame = doc.createElement('iframe');
+    frame.src = src;
+    doc.body.appendChild(frame);
+    elements.push(frame);
+    return frame;
+  }
+
+  function ping(source, href = HREF, origin = 'https://player.example') {
+    handler({
+      data: { type: 'exco-adapter', eventName: 'exco-adapter-ping', metadata: { href, sid: 'sid' } },
+      source,
+      origin
+    });
+  }
+
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    elements = [];
+    parentWindow = { postMessage: sinon.spy(), frames: [] };
+    const getParentWindow = utils.getParentWindow;
+    sandbox.stub(utils, 'getParentWindow').callsFake(win => win === window ? parentWindow : getParentWindow(win));
+    const addEventListener = window.addEventListener.bind(window);
+    sandbox.stub(window, 'addEventListener').callsFake((type, listener, ...rest) => {
+      if (type === 'message') {
+        handler = listener;
+      } else {
+        addEventListener(type, listener, ...rest);
+      }
+    });
+    helpers = new AdapterHelpers();
+    helpers.listenForMessages();
+  });
+
+  afterEach(function () {
+    sandbox.restore();
+    elements.forEach(el => el.remove());
+  });
+
+  it('replies to a ping from the frame named by href', function () {
+    const frame = addFrame(document, `about:blank#${HREF}`);
+    const reply = sandbox.stub(frame.contentWindow, 'postMessage');
+
+    ping(frame.contentWindow);
+
+    sinon.assert.calledOnce(reply);
+    const [message, targetOrigin] = reply.firstCall.args;
+    expect(message.type).to.equal('exco-adapter');
+    expect(message.eventName).to.equal('exco-adapter-pong');
+    expect(message.metadata.sid).to.equal('sid');
+    expect(message.metadata).to.have.property('viewPercent');
+    expect(targetOrigin).to.equal('https://player.example');
+    sinon.assert.notCalled(parentWindow.postMessage);
+  });
+
+  it('uses * as the target origin for an opaque sender origin', function () {
+    const frame = addFrame(document, `about:blank#${HREF}`);
+    const reply = sandbox.stub(frame.contentWindow, 'postMessage');
+
+    ping(frame.contentWindow, HREF, 'null');
+
+    sinon.assert.calledWith(reply, sinon.match.object, '*');
+  });
+
+  it('replies to a sender nested inside the frame and to the frame', function () {
+    const frame = addFrame(document, `about:blank#${HREF}`);
+    const inner = addFrame(frame.contentDocument, 'about:blank');
+    const innerReply = sandbox.stub(inner.contentWindow, 'postMessage');
+    const frameReply = sandbox.stub(frame.contentWindow, 'postMessage');
+
+    ping(inner.contentWindow);
+
+    sinon.assert.calledOnce(innerReply);
+    sinon.assert.calledOnce(frameReply);
+  });
+
+  it('ignores a ping from a window outside the frame', function () {
+    const frame = addFrame(document, `about:blank#${HREF}`);
+    const other = addFrame(document, 'about:blank#other');
+    const frameReply = sandbox.stub(frame.contentWindow, 'postMessage');
+    const otherReply = sandbox.stub(other.contentWindow, 'postMessage');
+
+    ping(other.contentWindow);
+
+    sinon.assert.notCalled(frameReply);
+    sinon.assert.notCalled(otherReply);
+    sinon.assert.notCalled(parentWindow.postMessage);
+  });
+
+  it('does not treat href as a selector', function () {
+    const sender = addFrame(document, 'about:blank#sender');
+    const input = document.createElement('input');
+    input.setAttribute('value', 'abc');
+    document.body.appendChild(input);
+    elements.push(input);
+    const reply = sandbox.stub(sender.contentWindow, 'postMessage');
+
+    expect(() => ping(sender.contentWindow, 'x"], input[value^="a')).to.not.throw();
+
+    sinon.assert.notCalled(reply);
+    sinon.assert.notCalled(parentWindow.postMessage);
+  });
+
+  it('ignores pings without a string href or a source', function () {
+    const frame = addFrame(document, `about:blank#${HREF}`);
+    const reply = sandbox.stub(frame.contentWindow, 'postMessage');
+
+    expect(() => {
+      handler({ data: { type: 'exco-adapter', eventName: 'exco-adapter-ping' }, source: frame.contentWindow });
+      handler({ data: null, source: frame.contentWindow });
+      ping(frame.contentWindow, { includes: () => true });
+      ping(frame.contentWindow, '');
+      ping(null);
+    }).to.not.throw();
+
+    sinon.assert.notCalled(reply);
+    sinon.assert.notCalled(parentWindow.postMessage);
   });
 });
