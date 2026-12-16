@@ -1,6 +1,9 @@
 import yuktamediaAnalyticsAdapter from 'modules/yuktamediaAnalyticsAdapter.js';
 import { expect } from 'chai';
 import { EVENTS } from 'src/constants.js';
+import { server } from 'test/mocks/xhr.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const events = require('src/events');
 
@@ -29,11 +32,6 @@ const prebidAuction = {
               ]
             ]
           }
-        },
-        'userId': {
-          'id5id': { uid: 'ID5-ZHMOxXeRXPe3inZKGD-Lj0g7y8UWdDbsYXQ_n6aWMQ' },
-          'parrableid': '01.1595590997.46d951017bdc272ca50b88dbcfb0545cfc636bec3e3d8c02091fb1b413328fb2fd3baf65cb4114b3f782895fd09f82f02c9042b85b42c4654d08ba06dc77f0ded936c8ea3fc4085b4a99',
-          'pubcid': '100a8bc9-f588-4c22-873e-a721cb68bc34'
         },
         'adUnitCode': 'div-gpt-ad-1460505748561-0',
         'sizes': [
@@ -655,6 +653,62 @@ describe('yuktamedia analytics adapter', function () {
         enableUserIdCollection: true
       });
       expect(utmTagData).deep.equal({});
+    });
+  });
+
+  describe('page URL', function () {
+    const options = {
+      pubId: '1',
+      pubKey: 'ZXlKaGJHY2lPaUpJVXpJMU5pSjkuT==',
+      enableUTMCollection: true
+    };
+    afterEach(function () {
+      yuktamediaAnalyticsAdapter.disableAnalytics();
+      config.resetConfig();
+      localStorage.clear();
+    });
+
+    function sentInitOptions() {
+      yuktamediaAnalyticsAdapter.enableAnalytics({ provider: 'yuktamedia', options });
+      yuktamediaAnalyticsAdapter.track({ eventType: EVENTS.AUCTION_INIT, args: prebidAuction[EVENTS.AUCTION_INIT] });
+      yuktamediaAnalyticsAdapter.track({ eventType: EVENTS.BID_REQUESTED, args: prebidAuction[EVENTS.BID_REQUESTED] });
+      yuktamediaAnalyticsAdapter.track({ eventType: EVENTS.AUCTION_END, args: prebidAuction[EVENTS.AUCTION_END] });
+      const request = server.requests.find(r => r.url.includes('analytics-prebid.yuktamedia.com'));
+      return JSON.parse(request.requestBody).initOptions;
+    }
+
+    it('should read host, path, search, hash and utm parameters from refererInfo', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        page: 'https://page.example/',
+        frameLocation: 'https://frame.example:8080/some/path?utm_source=src&utm_medium=med#frag'
+      });
+      try {
+        const initOptions = sentInitOptions();
+        expect(initOptions).to.include({
+          host: 'frame.example:8080',
+          path: '/some/path',
+          search: '?utm_source=src&utm_medium=med',
+          hash: '#frag',
+          referer: 'https://page.example/',
+          utm_source: 'src',
+          utm_medium: 'med'
+        });
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('should send only the origin when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const initOptions = sentInitOptions();
+      expect(initOptions).to.include({
+        host: window.location.host,
+        path: '/',
+        search: '',
+        hash: '',
+        referer: window.location.origin + '/',
+        utm_source: ''
+      });
     });
   });
 

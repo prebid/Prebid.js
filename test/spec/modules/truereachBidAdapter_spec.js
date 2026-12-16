@@ -49,6 +49,40 @@ describe('truereachBidAdapterTests', function () {
     expect(req_data.device.ua).to.equal('Mozilla/5.0 (test)');
   });
 
+  describe('site domain and page', function () {
+    const bidRequestData = [{
+      bidId: '34ce3f3b15190a',
+      mediaTypes: { banner: { sizes: [[300, 250]] } },
+      bidder: 'truereach',
+      params: { site_id: '0142010a-8400-1b01-72cb-a553b9000009' },
+      sizes: [[300, 250]]
+    }];
+
+    it('takes them from refererInfo.frameLocation, without the scheme in page', function () {
+      const request = spec.buildRequests(bidRequestData, {
+        refererInfo: {
+          domain: 'publisher.example',
+          page: 'https://publisher.example/article',
+          topmostLocation: 'https://publisher.example/top',
+          frameLocation: 'https://frame.example:8443/ad?id=1#top'
+        }
+      });
+      expect(request.data.site).to.deep.equal({ domain: 'frame.example:8443', page: 'frame.example:8443/ad?id=1#top' });
+    });
+
+    it('leaves credentials out of page, as window.location.host did', function () {
+      const request = spec.buildRequests(bidRequestData, {
+        refererInfo: { frameLocation: 'https://user:secret@frame.example/ad?id=1' }
+      });
+      expect(request.data.site).to.deep.equal({ domain: 'frame.example', page: 'frame.example/ad?id=1' });
+    });
+
+    it('does not fall back to the browser location', function () {
+      const request = spec.buildRequests(bidRequestData, { refererInfo: { domain: 'publisher.example', page: 'https://publisher.example/article', frameLocation: null } });
+      expect(request.data.site).to.deep.equal({ domain: '', page: '' });
+    });
+  });
+
   it('validate_response_params', function () {
     const serverResponse = {
       body: {

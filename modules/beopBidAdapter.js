@@ -319,7 +319,7 @@ function safeDeepAccess(obj, path) {
 
 function getPageUrl(refererInfo, window) {
   refererInfo = refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
-  let pageUrl = refererInfo.canonicalUrl || safeDeepAccess(window, 'top.location.href') || deepAccess(window, 'location.href');
+  let pageUrl = refererInfo.canonicalUrl || refererInfo.topmostLocation || refererInfo.frameLocation;
   // Ensure the protocol is present (looks like sometimes the extracted pageUrl misses it)
   if (pageUrl != null) {
     const defaultProtocol = safeDeepAccess(window, 'top.location.protocol') || deepAccess(window, 'location.protocol');

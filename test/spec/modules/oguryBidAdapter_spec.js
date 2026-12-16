@@ -3,6 +3,7 @@ import sinon from 'sinon';
 import { ortbConverterProps, spec } from 'modules/oguryBidAdapter';
 import * as utils from 'src/utils.js';
 import { getUnredactedRefererInfo } from 'src/refererDetection.js';
+import * as refererDetection from 'src/refererDetection.js';
 import { server } from '../../mocks/xhr.js';
 
 const BID_URL = 'https://mweb-hb.presage.io/api/header-bidding-request';
@@ -1114,6 +1115,33 @@ describe('OguryBidAdapter', () => {
       // request() repairs a schemeless site.page, so monitoring must report the repaired URL
       expect(JSON.parse(requests[0].requestBody).location).to.equal(getUnredactedRefererInfo().page);
       expect(JSON.parse(requests[0].requestBody).location).to.not.equal('www.publisher.com');
+    });
+
+    it('should fall back to refererInfo.frameLocation, not the browser, when refererInfo and ortb2 have no page', function() {
+      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo');
+      try {
+        getRefererInfoStub.returns({ page: null, topmostLocation: 'https://topmost.example/', frameLocation: 'https://frame.example/ad.html' });
+        spec.onTimeout([{ cpm: 3 }]);
+        getRefererInfoStub.returns({ page: null, frameLocation: null });
+        spec.onTimeout([{ cpm: 3 }]);
+      } finally {
+        getRefererInfoStub.restore();
+      }
+
+      expect(requests.length).to.equal(2);
+      expect(JSON.parse(requests[0].requestBody).location).to.equal('https://frame.example/ad.html');
+      expect(JSON.parse(requests[1].requestBody).location).to.equal(null);
+    });
+
+    it('should report the page from refererInfo', function() {
+      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://publisher.example/article.html' });
+      try {
+        spec.onTimeout([{ cpm: 3 }]);
+      } finally {
+        getRefererInfoStub.restore();
+      }
+
+      expect(JSON.parse(requests[0].requestBody).location).to.equal('https://publisher.example/article.html');
     });
   });
 
