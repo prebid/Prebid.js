@@ -5,6 +5,7 @@ import adapterManager, {
   dep,
   filterBidsForAdUnit,
   gdprDataHandler,
+  getS2SBidderOwners,
   getS2SBidderSet,
   partitionBidders,
   PARTITIONS
@@ -24,14 +25,16 @@ import { setSizeConfig } from 'modules/sizeMapping.js';
 import s2sTestingMod from 'modules/s2sTesting.js';
 import { hook } from '../../../../src/hook.js';
 import { auctionManager } from '../../../../src/auctionManager.js';
-import { GDPR_GVLIDS } from '../../../../src/consentHandler.js';
+import { getGlobal } from '../../../../src/prebidGlobal.js';
+import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../../../src/consentHandler.js';
 import { MODULE_TYPE_ANALYTICS, MODULE_TYPE_BIDDER } from '../../../../src/activities/modules.js';
 import { server } from '../../../mocks/xhr.js';
 
 import {
   ACTIVITY_ACCESS_REQUEST_CREDENTIALS,
   ACTIVITY_FETCH_BIDS,
-  ACTIVITY_REPORT_ANALYTICS
+  ACTIVITY_REPORT_ANALYTICS,
+  ACTIVITY_TRANSMIT_PAGE_DETAIL
 } from '../../../../src/activities/activities.js';
 import { reset as resetAdUnitCounters } from '../../../../src/adUnits.js';
 import {
@@ -42,6 +45,9 @@ import {
 } from '../../../../src/eventTrackers.js';
 import 'src/prebid.js';
 import { registerActivityControl } from '../../../../src/activities/rules.js';
+import { getUnredactedRefererInfo } from '../../../../src/refererDetection.js';
+import { getHomePage } from '../../../../src/activities/redactor.js';
+import 'modules/allowActivities.js';
 
 var events = require('../../../../src/events.js');
 
@@ -84,7 +90,7 @@ var rubiconAdapterMock = {
 };
 
 var pubmaticAdapterMock = {
-  bidder: 'rubicon',
+  bidder: 'pubmatic',
   callBids: sinon.stub()
 };
 
@@ -92,6 +98,16 @@ var badAdapterMock = {
   bidder: 'badBidder',
   callBids: sinon.stub().throws(Error('some fake error'))
 };
+
+/**
+ * The fixture ad units with only the given bidders' bids.
+ */
+function s2sAdUnits(bidders) {
+  return utils.deepClone(getAdUnits()).map(adUnit => {
+    adUnit.bids = adUnit.bids.filter(bid => bidders.includes(bid.bidder));
+    return adUnit;
+  });
+}
 
 describe('adapterManager tests', function () {
   let orgAppnexusAdapter;
@@ -138,7 +154,6 @@ describe('adapterManager tests', function () {
       adapterManager.bidderRegistry['appnexus'] = appnexusAdapterMock;
       adapterManager.bidderRegistry['rubicon'] = rubiconAdapterMock;
       adapterManager.bidderRegistry['badBidder'] = badAdapterMock;
-      adapterManager.bidderRegistry['badBidder'] = badAdapterMock;
     });
 
     afterEach(function () {
@@ -153,7 +168,7 @@ describe('adapterManager tests', function () {
       let unregRule;
       beforeEach(() => {
         unregRule = registerActivityControl(ACTIVITY_ACCESS_REQUEST_CREDENTIALS, 'test',
-          ({ componentName, componentTypeType }) => {
+          ({ componentName, componentType }) => {
             if (componentType === 'bidder' && componentName === 'appnexus') {
               return { allow: false };
             }
@@ -210,7 +225,8 @@ describe('adapterManager tests', function () {
       function mockDoneCB() {
         doneBidders.push(this.bidderCode);
       }
-      adapterManager.callBids(adUnits, bidRequests, () => {}, mockDoneCB);
+      const onTimelyResponse = sinon.stub();
+      adapterManager.callBids(adUnits, bidRequests, () => {}, mockDoneCB, undefined, 1000, onTimelyResponse);
       sinon.assert.calledOnce(appnexusAdapterMock.callBids);
       sinon.assert.calledOnce(badAdapterMock.callBids);
       sinon.assert.calledOnce(rubiconAdapterMock.callBids);
@@ -221,6 +237,7 @@ describe('adapterManager tests', function () {
       )).to.be.true;
       // done should be called for our bidder!
       expect(doneBidders.indexOf('badBidder') === -1).to.be.false;
+      sinon.assert.calledOnceWithExactly(onTimelyResponse, bidRequests.find(br => br.bidderCode === 'badBidder').bidderRequestId);
     });
     it('should emit BID_REQUESTED event', function () {
       // function to count BID_REQUESTED events
@@ -453,14 +470,14 @@ describe('adapterManager tests', function () {
     describe('triggerBilling', () => {
       beforeEach(() => {
         criteoSpec.onBidBillable = sinon.spy();
-        sandbox.stub(utils.internal, 'triggerPixel');
+        sandbox.stub(utils, 'politeTriggerPixel');
       });
       it('should fire impression pixels from eventtrackers', () => {
         bids[0].eventtrackers = [
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'tracker' },
         ];
         adapterManager.triggerBilling(bids[0]);
-        sinon.assert.calledWith(utils.internal.triggerPixel, 'tracker');
+        sinon.assert.calledWith(utils.politeTriggerPixel, 'tracker');
       });
 
       it('should NOT fire non-impression or non-pixel trackers', () => {
@@ -469,7 +486,7 @@ describe('adapterManager tests', function () {
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_JS, url: 'ignored' },
         ];
         adapterManager.triggerBilling(bids[0]);
-        sinon.assert.notCalled(utils.internal.triggerPixel);
+        sinon.assert.notCalled(utils.politeTriggerPixel);
       });
       describe('on client bids', () => {
         it('should call bidder\'s onBidBillable', () => {
@@ -575,147 +592,11 @@ describe('adapterManager tests', function () {
       prebidServerAdapterMock.callBids.resetBehavior();
     });
 
-    const bidRequests = [{
-      'bidderCode': 'appnexus',
-      'auctionId': '1863e370099523',
-      'bidderRequestId': '2946b569352ef2',
-      'uniquePbsTid': '34566b569352ef2',
-      'timeout': 1000,
-      'src': 's2s',
-      'adUnitsS2SCopy': [
-        {
-          'code': '/19968336/header-bid-tag1',
-          'sizes': [
-            {
-              'w': 728,
-              'h': 90
-            },
-            {
-              'w': 970,
-              'h': 90
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '543221',
-                'test': 'me'
-              },
-              'adUnitCode': '/19968336/header-bid-tag1',
-              'sizes': [
-                [
-                  728,
-                  90
-                ],
-                [
-                  970,
-                  90
-                ]
-              ],
-              'bidId': '68136e1c47023d',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220995,
-              'status': 1,
-              'bid_id': '68136e1c47023d'
-            }
-          ]
-        },
-        {
-          'code': '/19968336/header-bid-tag-0',
-          'sizes': [
-            {
-              'w': 300,
-              'h': 250
-            },
-            {
-              'w': 300,
-              'h': 600
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '5324321'
-              },
-              'adUnitCode': '/19968336/header-bid-tag-0',
-              'sizes': [
-                [
-                  300,
-                  250
-                ],
-                [
-                  300,
-                  600
-                ]
-              ],
-              'bidId': '7e5d6af25ed188',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220996,
-              'bid_id': '7e5d6af25ed188'
-            }
-          ]
-        }
-      ],
-      'bids': [
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418',
-            'test': 'me'
-          },
-          'adUnitCode': '/19968336/header-bid-tag1',
-          'sizes': [
-            [
-              728,
-              90
-            ],
-            [
-              970,
-              90
-            ]
-          ],
-          'bidId': '392b5a6b05d648',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897462,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        },
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418'
-          },
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'sizes': [
-            [
-              300,
-              250
-            ],
-            [
-              300,
-              600
-            ]
-          ],
-          'bidId': '4dccdc37746135',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897463,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        }
-      ],
-      'start': 1462918897460
-    }];
-
     it('invokes callBids on the S2S adapter', function () {
+      const adUnits = s2sAdUnits(['appnexus']);
       adapterManager.callBids(
-        getAdUnits(),
-        bidRequests,
+        adUnits,
+        adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000),
         () => {},
         () => () => {}
       );
@@ -724,7 +605,7 @@ describe('adapterManager tests', function () {
 
     // Enable this test when prebidServer adapter is made 1.0 compliant
     it('invokes callBids with only s2s bids', function () {
-      const adUnits = getAdUnits();
+      const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
       // adUnit without appnexus bidder
       adUnits.push({
         'code': '123',
@@ -742,7 +623,7 @@ describe('adapterManager tests', function () {
 
       adapterManager.callBids(
         adUnits,
-        bidRequests,
+        adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000),
         () => {},
         () => () => {}
       );
@@ -792,6 +673,82 @@ describe('adapterManager tests', function () {
         delete adapterManager.bidderRegistry['adequant'];
       });
     });
+
+    it('should catch an s2s adapter error and still call client bidders', function () {
+      prebidServerAdapterMock.callBids.throws(new Error('bad s2s config'));
+      adapterManager.bidderRegistry['rubicon'] = rubiconAdapterMock;
+      rubiconAdapterMock.callBids.resetHistory();
+      rubiconAdapterMock.callBids.resetBehavior();
+      sandbox.stub(utils, 'logError');
+
+      const adUnits = [{
+        code: 'adUnit-code',
+        sizes: [[300, 250]],
+        bids: [
+          { bidder: 'appnexus', params: { placementId: 'id' } },
+          { bidder: 'rubicon', params: { accountId: 1111, siteId: 2222, zoneId: 3333 } }
+        ]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-throw', 1000);
+      const doneBidders = [];
+      function mockDoneCB() {
+        doneBidders.push(this.bidderCode);
+      }
+
+      const onTimelyResponse = sinon.stub();
+
+      expect(() => adapterManager.callBids(adUnits, bidRequests, () => {}, mockDoneCB, undefined, 1000, onTimelyResponse)).to.not.throw();
+      sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
+      sinon.assert.calledOnce(rubiconAdapterMock.callBids);
+      expect(doneBidders).to.include('appnexus');
+      const s2sRequestIds = bidRequests.filter(br => br.src === 's2s').map(br => br.bidderRequestId);
+      expect(s2sRequestIds).to.not.be.empty;
+      expect(onTimelyResponse.args.map(([id]) => id)).to.have.members(s2sRequestIds);
+      sinon.assert.calledWithMatch(utils.logError, 'prebidServer Bid Adapter emitted an uncaught error when parsing their bidRequest');
+
+      delete adapterManager.bidderRegistry['rubicon'];
+    });
+
+    it('should call done for s2s requests whose adapter is missing', function () {
+      const adUnits = [{
+        code: 'adUnit-code',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [{ bidder: 'appnexus', params: { placementId: 'id' } }]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-missing', 1000);
+      delete adapterManager.bidderRegistry['prebidServer'];
+      sandbox.stub(utils, 'logError');
+      const sequence = [];
+      const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+      events.on(EVENTS.BID_REQUESTED, onRequested);
+      try {
+        adapterManager.callBids(adUnits, bidRequests, () => {}, function () { sequence.push(`done ${this.bidderCode}`); }, undefined, 1000, () => {});
+      } finally {
+        events.off(EVENTS.BID_REQUESTED, onRequested);
+      }
+      expect(sequence).to.eql(['requested appnexus', 'done appnexus']);
+      sinon.assert.calledWith(utils.logError, 'missing prebidServer');
+    });
+
+    it('should emit BID_REQUESTED before calling done for s2s requests without ad units', function () {
+      const adUnits = [{
+        code: 'adUnit-code',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [{ bidder: 'appnexus', params: { placementId: 'id' } }]
+      }];
+      const bidRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 's2s-no-ad-units', 1000);
+      bidRequests.forEach(bidRequest => { bidRequest.adUnitsS2SCopy = []; });
+      const sequence = [];
+      const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+      events.on(EVENTS.BID_REQUESTED, onRequested);
+      try {
+        adapterManager.callBids(adUnits, bidRequests, () => {}, function () { sequence.push(`done ${this.bidderCode}`); }, undefined, 1000, () => {});
+      } finally {
+        events.off(EVENTS.BID_REQUESTED, onRequested);
+      }
+      expect(sequence).to.eql(['requested appnexus', 'done appnexus']);
+      sinon.assert.notCalled(prebidServerAdapterMock.callBids);
+    });
   }); // end s2s tests
 
   describe('Multiple S2S tests', function () {
@@ -802,278 +759,34 @@ describe('adapterManager tests', function () {
       prebidServerAdapterMock.callBids.resetBehavior();
     });
 
-    const bidRequests = [{
-      'bidderCode': 'appnexus',
-      'auctionId': '1863e370099523',
-      'bidderRequestId': '2946b569352ef2',
-      'uniquePbsTid': '34566b569352ef2',
-      'timeout': 1000,
-      'src': 's2s',
-      'adUnitsS2SCopy': [
-        {
-          'code': '/19968336/header-bid-tag1',
-          'sizes': [
-            {
-              'w': 728,
-              'h': 90
-            },
-            {
-              'w': 970,
-              'h': 90
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '543221',
-                'test': 'me'
-              },
-              'adUnitCode': '/19968336/header-bid-tag1',
-              'sizes': [
-                [
-                  728,
-                  90
-                ],
-                [
-                  970,
-                  90
-                ]
-              ],
-              'bidId': '68136e1c47023d',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220995,
-              'status': 1,
-              'bid_id': '68136e1c47023d'
-            }
-          ]
-        },
-        {
-          'code': '/19968336/header-bid-tag-0',
-          'sizes': [
-            {
-              'w': 300,
-              'h': 250
-            },
-            {
-              'w': 300,
-              'h': 600
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'appnexus',
-              'params': {
-                'placementId': '5324321'
-              },
-              'adUnitCode': '/19968336/header-bid-tag-0',
-              'sizes': [
-                [
-                  300,
-                  250
-                ],
-                [
-                  300,
-                  600
-                ]
-              ],
-              'bidId': '7e5d6af25ed188',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220996,
-              'bid_id': '7e5d6af25ed188'
-            }
-          ]
+    it('does not send one Prebid Server the bidder requests (and bidder data) meant for another', () => {
+      const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+      const requests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000, [], {
+        global: {},
+        bidder: {
+          appnexus: { site: { keywords: 'appnexus-only' } },
+          pubmatic: { site: { keywords: 'pubmatic-only' } }
         }
-      ],
-      'bids': [
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418',
-            'test': 'me'
-          },
-          'adUnitCode': '/19968336/header-bid-tag1',
-          'sizes': [
-            [
-              728,
-              90
-            ],
-            [
-              970,
-              90
-            ]
-          ],
-          'bidId': '392b5a6b05d648',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897462,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        },
-        {
-          'bidder': 'appnexus',
-          'params': {
-            'placementId': '4799418'
-          },
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'sizes': [
-            [
-              300,
-              250
-            ],
-            [
-              300,
-              600
-            ]
-          ],
-          'bidId': '4dccdc37746135',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897463,
-          'status': 1,
-          'transactionId': 'fsafsa'
-        }
-      ],
-      'start': 1462918897460
-    },
-    {
-      'bidderCode': 'pubmatic',
-      'auctionId': '1863e370099523',
-      'bidderRequestId': '2946b569352ef2',
-      'uniquePbsTid': '2342342342lfi23',
-      'timeout': 1000,
-      'src': 's2s',
-      'adUnitsS2SCopy': [
-        {
-          'code': '/19968336/header-bid-tag1',
-          'sizes': [
-            {
-              'w': 728,
-              'h': 90
-            },
-            {
-              'w': 970,
-              'h': 90
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'pubmatic',
-              'params': {
-                'placementId': '543221',
-                'test': 'me'
-              },
-              'adUnitCode': '/19968336/header-bid-tag1',
-              'sizes': [
-                [
-                  728,
-                  90
-                ],
-                [
-                  970,
-                  90
-                ]
-              ],
-              'bidId': '68136e1c47023d',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220995,
-              'status': 1,
-              'bid_id': '68136e1c47023d'
-            }
-          ]
-        },
-        {
-          'code': '/19968336/header-bid-tag-0',
-          'sizes': [
-            {
-              'w': 300,
-              'h': 250
-            },
-            {
-              'w': 300,
-              'h': 600
-            }
-          ],
-          'bids': [
-            {
-              'bidder': 'pubmatic',
-              'params': {
-                'placementId': '5324321'
-              },
-              'adUnitCode': '/19968336/header-bid-tag-0',
-              'sizes': [
-                [
-                  300,
-                  250
-                ],
-                [
-                  300,
-                  600
-                ]
-              ],
-              'bidId': '7e5d6af25ed188',
-              'bidderRequestId': '55e24a66bed717',
-              'auctionId': '1ff753bd4ae5cb',
-              'startTime': 1463510220996,
-              'bid_id': '7e5d6af25ed188'
-            }
-          ]
-        }
-      ],
-      'bids': [
-        {
-          'bidder': 'pubmatic',
-          'params': {
-            'placementId': '4799418',
-            'test': 'me'
-          },
-          'adUnitCode': '/19968336/header-bid-tag1',
-          'sizes': [
-            [
-              728,
-              90
-            ],
-            [
-              970,
-              90
-            ]
-          ],
-          'bidId': '392b5a6b05d648',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897462,
-          'status': 1,
-          'transactionId': '4r42r23r23'
-        },
-        {
-          'bidder': 'pubmatic',
-          'params': {
-            'placementId': '4799418'
-          },
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'sizes': [
-            [
-              300,
-              250
-            ],
-            [
-              300,
-              600
-            ]
-          ],
-          'bidId': '4dccdc37746135',
-          'bidderRequestId': '2946b569352ef2',
-          'auctionId': '1863e370099523',
-          'startTime': 1462918897463,
-          'status': 1,
-          'transactionId': '4r42r23r23'
-        }
-      ],
-      'start': 1462918897460
-    }];
+      });
+
+      adapterManager.callBids(adUnits, requests, () => {}, () => {});
+      sinon.assert.calledTwice(prebidServerAdapterMock.callBids);
+
+      const sentToServer = {};
+      prebidServerAdapterMock.callBids.getCalls().forEach(call => {
+        const [{ s2sConfig }, bidderRequests] = call.args;
+        const server = s2sConfig.accountId;
+        sentToServer[server] = bidderRequests.map(request => request.bidderCode);
+        bidderRequests.forEach(request => {
+          expect(s2sConfig.bidders, `server '${server}' received the '${request.bidderCode}' bidder request`).to.include(request.bidderCode);
+        });
+        expect(
+          bidderRequests[0].ortb2.site.keywords,
+          `server '${server}' would build its request from another server's bidder data`
+        ).to.equal(`${s2sConfig.bidders[0]}-only`);
+      });
+      expect(sentToServer).to.eql({ abc: ['appnexus'], def: ['pubmatic'] });
+    });
 
     describe('invokes callBids on the S2S adapter', () => {
       let onTimelyResponse, timedOut, done;
@@ -1085,9 +798,13 @@ describe('adapterManager tests', function () {
         });
       });
 
+      let bidRequests;
+
       function runTest() {
+        const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+        bidRequests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000);
         adapterManager.callBids(
-          getAdUnits(),
+          adUnits,
           bidRequests,
           () => {},
           done,
@@ -1114,7 +831,7 @@ describe('adapterManager tests', function () {
 
     // Enable this test when prebidServer adapter is made 1.0 compliant
     it('invokes callBids with only s2s bids', function () {
-      const adUnits = getAdUnits();
+      const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
       // adUnit without appnexus bidder
       adUnits.push({
         'code': '123',
@@ -1132,7 +849,7 @@ describe('adapterManager tests', function () {
 
       adapterManager.callBids(
         adUnits,
-        bidRequests,
+        adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000),
         () => {},
         () => () => {}
       );
@@ -1195,6 +912,53 @@ describe('adapterManager tests', function () {
         sinon.assert.calledOnce(adequantAdapterMock.callBids);
         adequantAdapterMock.callBids.resetHistory();
         delete adapterManager.bidderRegistry['adequant'];
+      });
+    });
+
+    it('calls a later s2sConfig when no bidder from an earlier one is in the auction', () => {
+      const adUnits = utils.deepClone(getAdUnits()).map(adUnit => {
+        adUnit.bids = adUnit.bids.filter(bid => bid.bidder === 'pubmatic');
+        return adUnit;
+      }).filter(adUnit => adUnit.bids.length > 0);
+      const bidRequests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000);
+      adapterManager.callBids(adUnits, bidRequests, () => {}, () => {});
+      sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
+      expect(prebidServerAdapterMock.callBids.firstCall.args[0].s2sConfig.accountId).to.equal(CONFIG2.accountId);
+    });
+
+    describe('when a hook replaces a server request after makeBidRequests', () => {
+      function copyAppnexusRequest(next, bidderRequests) {
+        next.call(this, bidderRequests.map(request => request.bidderCode === 'appnexus' ? { ...request } : request));
+      }
+      beforeEach(() => {
+        adapterManager.makeBidRequests.after(copyAppnexusRequest);
+      });
+      afterEach(() => {
+        adapterManager.makeBidRequests.getHooks({ hook: copyAppnexusRequest }).remove();
+      });
+
+      it('warns, announces and finishes the replaced request without sending it', () => {
+        sandbox.stub(utils, 'logWarn');
+        const adUnits = s2sAdUnits(['appnexus', 'pubmatic']);
+        const bidRequests = adapterManager.makeBidRequests(adUnits, 1111, 2222, 1000);
+        const sequence = [];
+        const onRequested = (bidderRequest) => sequence.push(`requested ${bidderRequest.bidderCode}`);
+        const onTimelyResponse = sinon.stub();
+        events.on(EVENTS.BID_REQUESTED, onRequested);
+        try {
+          adapterManager.callBids(adUnits, bidRequests, () => {}, function (timedOut) {
+            sequence.push(`done ${this.bidderCode} ${timedOut}`);
+          }, undefined, 1000, onTimelyResponse);
+        } finally {
+          events.off(EVENTS.BID_REQUESTED, onRequested);
+        }
+        sinon.assert.calledWith(utils.logWarn, sinon.match(/"appnexus".*replaced after makeBidRequests/));
+        expect(sequence.slice(0, 2)).to.eql(['requested appnexus', 'done appnexus false']);
+        sinon.assert.calledWith(onTimelyResponse, bidRequests.find(request => request.bidderCode === 'appnexus').bidderRequestId);
+        sinon.assert.calledOnce(prebidServerAdapterMock.callBids);
+        const [{ s2sConfig }, sentRequests] = prebidServerAdapterMock.callBids.firstCall.args;
+        expect(s2sConfig.accountId).to.equal(CONFIG2.accountId);
+        expect(sentRequests.map(request => request.bidderCode)).to.eql(['pubmatic']);
       });
     });
   }); // end multiple s2s tests
@@ -1747,6 +1511,22 @@ describe('adapterManager tests', function () {
         adapterManager.aliasBidAdapter(CODE, alias, { useBaseGvlid: true });
         expect(adapterManager.bidderRegistry[alias].getSpec()?.gvlid).to.deep.eql(gvlid);
       });
+
+      it('should use acpId of original adapter when useBaseGvlid is set', () => {
+        const thisSpec = Object.assign(spec, { acpId: 123 });
+        registerBidder(thisSpec);
+        const alias = 'bidderWithAcpId';
+        adapterManager.aliasBidAdapter(CODE, alias, { useBaseGvlid: true });
+        expect(adapterManager.bidderRegistry[alias].getSpec()?.acpId).to.eql(123);
+      });
+
+      it('should use acpId from alias options', () => {
+        const thisSpec = Object.assign(spec, { acpId: 123 });
+        registerBidder(thisSpec);
+        const alias = 'bidderWithAliasAcpId';
+        adapterManager.aliasBidAdapter(CODE, alias, { acpId: 321 });
+        expect(adapterManager.bidderRegistry[alias].getSpec()?.acpId).to.eql(321);
+      });
     });
 
     describe('special case for s2s-only bidders', function () {
@@ -1868,6 +1648,30 @@ describe('adapterManager tests', function () {
       });
     });
 
+    describe('allowPriorityBids on client requests', () => {
+      let origBidderSettings;
+      beforeEach(() => {
+        origBidderSettings = getGlobal().bidderSettings;
+      });
+      afterEach(() => {
+        getGlobal().bidderSettings = origBidderSettings;
+      });
+
+      function allowedByBidder() {
+        return Object.fromEntries(makeBidRequests().map(req => [req.bidderCode, req.allowPriorityBids]));
+      }
+
+      it('is set from the adapter\'s own bidderSettings', () => {
+        getGlobal().bidderSettings = { appnexus: { allowPriorityBids: true } };
+        expect(allowedByBidder()).to.eql({ appnexus: true, rubicon: false });
+      });
+
+      it('is not taken from the standard settings', () => {
+        getGlobal().bidderSettings = { standard: { allowPriorityBids: true } };
+        expect(allowedByBidder()).to.eql({ appnexus: false, rubicon: false });
+      });
+    });
+
     it('should transfer deferBilling from ad unit', () => {
       adUnits[0].deferBilling = true;
       const requests = makeBidRequests();
@@ -1968,15 +1772,18 @@ describe('adapterManager tests', function () {
     describe('and activity controls', () => {
       let redactOrtb2;
       let redactBidRequest;
+      let redactRefererInfo;
       const MOCK_BIDDERS = ['1', '2', '3', '4', '5'].map((n) => `mockBidder${n}`);
 
       beforeEach(() => {
         sinon.stub(dep, 'isAllowed');
         redactOrtb2 = sinon.stub().callsFake(ob => ob);
         redactBidRequest = sinon.stub().callsFake(ob => ob);
+        redactRefererInfo = sinon.stub().callsFake(ob => ob);
         sinon.stub(dep, 'redact').callsFake(() => ({
           ortb2: redactOrtb2,
-          bidRequest: redactBidRequest
+          bidRequest: redactBidRequest,
+          refererInfo: redactRefererInfo
         }));
         MOCK_BIDDERS.forEach((bidder) => adapterManager.bidderRegistry[bidder] = {});
       });
@@ -2010,6 +1817,17 @@ describe('adapterManager tests', function () {
         const reqs = makeBidRequests();
         sinon.assert.calledWith(redactBidRequest, reqs[0].bids[0]);
         sinon.assert.calledWith(redactOrtb2, reqs[0].ortb2);
+        sinon.assert.calledWith(redactRefererInfo, reqs[0].refererInfo);
+      });
+
+      it('should redact a copy of refererInfo', () => {
+        dep.isAllowed.callsFake(() => true);
+        adUnits = [
+          { code: 'one', bids: [{ bidder: 'mockBidder1' }] }
+        ];
+        const reqs = makeBidRequests();
+        expect(reqs[0].refererInfo).to.not.equal(getUnredactedRefererInfo());
+        expect(reqs[0].refererInfo).to.eql(getUnredactedRefererInfo());
       });
 
       describe('with multiple s2s configs', () => {
@@ -2069,14 +1887,44 @@ describe('adapterManager tests', function () {
           ]);
         });
 
+        it('should set allowPriorityBids on requests for bidders listed in the s2s config they were routed through', () => {
+          config.setConfig({
+            s2sConfig: config.getConfig('s2sConfig').map(cfg => cfg.name === 'mock1' ? { ...cfg, allowPriorityBids: ['mockBidder2'] } : cfg)
+          });
+          adUnits = [
+            {
+              code: 'one',
+              bids: [
+                { bidder: 'mockBidder1', s2sConfigName: ['mock1', 'mock2'] },
+                { bidder: 'mockBidder2', s2sConfigName: 'mock1' },
+                { bidder: 'mockBidder3' }
+              ]
+            },
+          ];
+          dep.isAllowed.returns(true);
+          const allowed = makeBidRequests().map(request => [
+            request.adUnitsS2SCopy.flatMap(au => au.bids).map(bid => bid.bidder).join(','),
+            request.bidderCode,
+            request.allowPriorityBids
+          ]);
+          expect(allowed).to.have.deep.members([
+            ['mockBidder3', 'mockBidder3', false],
+            ['mockBidder1,mockBidder2', 'mockBidder1', false],
+            ['mockBidder1,mockBidder2', 'mockBidder2', true],
+            ['mockBidder1', 'mockBidder1', false],
+          ]);
+        });
+
         it('should keep stored impressions, even if everything else is denied', () => {
           adUnits = [
-            { code: 'one', bids: [{ bidder: null }] },
+            { code: 'one', bids: [{ bidder: null }, { bidder: 'mockBidder1' }] },
             { code: 'two', bids: [{ module: 'pbsBidAdapter', params: { configName: 'mock1' } }, { module: 'pbsBidAdapter', params: { configName: 'mock2' } }] }
           ];
-          dep.isAllowed.callsFake(({ componentType }) => componentType !== 'bidder');
+          dep.isAllowed.callsFake((activity, { componentType } = {}) => componentType !== 'bidder');
           const bidRequests = makeBidRequests();
           expect(new Set(bidRequests.map(br => br.uniquePbsTid)).size).to.equal(3);
+          expect(bidRequests.flatMap(br => br.bids).map(bid => bid.bidder)).to.not.include('mockBidder1');
+          expect(bidRequests.flatMap(br => br.adUnitsS2SCopy).flatMap(au => au.bids).map(bid => bid.bidder)).to.not.include('mockBidder1');
         });
 
         it('should check if the s2s adapter itself is allowed to fetch bids', () => {
@@ -2139,11 +1987,42 @@ describe('adapterManager tests', function () {
       requests.appnexus.bids.forEach((bid) => expect(bid.ortb2).to.eql(requests.appnexus.ortb2));
     });
 
+    describe('bidder-specific schain', () => {
+      const schain = (asi) => ({ ver: '1.0', complete: 1, nodes: [{ asi, sid: '1', hp: 1 }] });
+      function requestsWithSchains() {
+        return Object.fromEntries(
+          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], {
+            global: { source: { ext: { schain: schain('global') } } },
+            bidder: { appnexus: { source: { ext: { schain: schain('appnexus') } } } }
+          }).map((r) => [r.bidderCode, r])
+        );
+      }
+
+      afterEach(() => {
+        config.resetConfig();
+      });
+
+      it('should append the bidder schain nodes to the global ones by default', () => {
+        const requests = requestsWithSchains();
+        expect(requests.appnexus.ortb2.source.ext.schain.nodes.map(n => n.asi)).to.eql(['global', 'appnexus']);
+        expect(requests.rubicon.ortb2.source.ext.schain).to.eql(schain('global'));
+      });
+
+      it('should give bidders their own schain with firstPartyData.replaceGlobalSchain', () => {
+        config.setConfig({ firstPartyData: { replaceGlobalSchain: true } });
+        const requests = requestsWithSchains();
+        expect(requests.appnexus.ortb2.source.ext.schain).to.eql(schain('appnexus'));
+        expect(requests.rubicon.ortb2.source.ext.schain).to.eql(schain('global'));
+        requests.appnexus.bids.forEach((bid) => expect(bid.ortb2.source.ext.schain).to.eql(schain('appnexus')));
+      });
+    });
+
     describe('transaction IDs', () => {
       beforeEach(() => {
         sinon.stub(dep, 'redact').returns({
           ortb2: (o) => o,
           bidRequest: (b) => b,
+          refererInfo: (r) => r,
         });
       });
       afterEach(() => {
@@ -2342,6 +2221,25 @@ describe('adapterManager tests', function () {
       });
     });
 
+    it('gives the "module" bid\'s s2s copy the bid ID of its null bidder request', () => {
+      config.setConfig({
+        s2sConfig: [
+          {
+            enabled: true,
+            adapter: 'mockS2S1',
+          }
+        ]
+      });
+      const adUnit = {
+        code: 'mockau',
+        bids: [{ module: 'pbsBidAdapter' }]
+      };
+      const req = adapterManager.makeBidRequests([adUnit], 123, 'auction-id', 123, [], {})[0];
+      expect(req.bidderCode).to.equal(null);
+      expect(req.bids[0].bidId).to.be.a('string');
+      expect(req.adUnitsS2SCopy[0].s2sBid.bid_id).to.equal(req.bids[0].bidId);
+    });
+
     describe('with named s2s configs', () => {
       beforeEach(() => {
         config.setConfig({
@@ -2436,6 +2334,196 @@ describe('adapterManager tests', function () {
       });
     });
 
+    describe('transmitPageDetail / pageDetail', () => {
+      const VIDEO = { video: { context: 'instream', playerSize: [640, 480] } };
+      const BANNER = { banner: { sizes: [[300, 250]] } };
+      const PAGE = 'https://example.com/news/story?id=1';
+      const FULL_SITE = {
+        page: PAGE,
+        ref: 'https://referrer.example/search?q=story',
+        search: 'video=global',
+        domain: 'example.com',
+        publisher: { id: 'pub' },
+        keywords: 'news,story',
+        kwarray: ['news', 'story'],
+        content: {
+          url: 'https://example.com/videos/1',
+          title: 'Story title',
+          keywords: 'story',
+          id: 'video-1',
+          description: 'Story video',
+          data: [{ name: 'player.example', cids: ['video-1'] }],
+          kwarray: ['story'],
+          language: 'en'
+        }
+      };
+      const REDUCED_SITE = {
+        page: 'https://example.com/',
+        domain: 'example.com',
+        publisher: { id: 'pub' },
+        content: { language: 'en' }
+      };
+
+      function adUnit(code, mediaTypes, bidders) {
+        return { code, transactionId: code, mediaTypes, bids: bidders.map(bidder => ({ bidder, params: {} })) };
+      }
+
+      function fragments() {
+        return {
+          global: { site: utils.deepClone(FULL_SITE) },
+          bidder: { rubicon: { site: { search: 'video=bidder', content: { title: 'Bidder title' } } } }
+        };
+      }
+
+      function requests(adUnits, ortb2Fragments = fragments()) {
+        return Object.fromEntries(
+          adapterManager.makeBidRequests(adUnits, 123, 'auction-id', 123, [], ortb2Fragments)
+            .map(req => [`${req.bidderCode}:${req.src}`, req])
+        );
+      }
+
+      function expectReduced(req) {
+        expect(req.ortb2.site).to.eql(REDUCED_SITE);
+        expect(Object.isFrozen(req.ortb2)).to.be.true;
+        req.bids.forEach(bid => expect(bid.ortb2).to.equal(req.ortb2));
+        const home = getHomePage(getUnredactedRefererInfo().page);
+        expect(req.refererInfo).to.include({ page: home, ref: null });
+        ['topmostLocation', 'location', 'canonicalUrl', 'frameLocation'].forEach(field => {
+          expect([null, home]).to.include(req.refererInfo[field]);
+        });
+        expect(req.refererInfo.frameLocation).to.equal(getHomePage(getUnredactedRefererInfo().frameLocation));
+        req.refererInfo.stack.concat(req.refererInfo.legacy.stack).forEach(url => {
+          expect([null, home]).to.include(url);
+        });
+        expect([null, home]).to.include(req.refererInfo.legacy.referer);
+      }
+
+      function expectFull(req) {
+        expect(req.ortb2.site.page).to.equal(PAGE);
+        expect(req.ortb2.site.ref).to.equal(FULL_SITE.ref);
+        expect(req.ortb2.site.search).to.equal(req.bidderCode === 'rubicon' ? 'video=bidder' : FULL_SITE.search);
+        expect(req.ortb2.site.content.url).to.equal(FULL_SITE.content.url);
+        expect(req.refererInfo).to.eql(getUnredactedRefererInfo());
+      }
+
+      let refererInfo;
+      beforeEach(() => {
+        refererInfo = utils.deepClone(getUnredactedRefererInfo());
+      });
+
+      afterEach(() => {
+        expect(getUnredactedRefererInfo()).to.eql(refererInfo);
+        config.setConfig({ s2sConfig: { enabled: false } });
+        config.resetConfig();
+      });
+
+      it('leaves requests untouched when not configured', () => {
+        const reqs = requests([adUnit('video', VIDEO, ['appnexus', 'rubicon'])]);
+        expectFull(reqs['appnexus:client']);
+        expectFull(reqs['rubicon:client']);
+        expect(reqs['rubicon:client'].ortb2.site.content.title).to.equal('Bidder title');
+      });
+
+      it('leaves requests untouched when pageDetail.reduce is not true', () => {
+        config.setConfig({ pageDetail: { reduce: false } });
+        expectFull(requests([adUnit('video', VIDEO, ['appnexus'])])['appnexus:client']);
+      });
+
+      describe('with pageDetail.reduce', () => {
+        beforeEach(() => {
+          config.setConfig({ pageDetail: { reduce: true } });
+        });
+
+        it('reduces every request, whatever the media types of its ad units', () => {
+          const reqs = requests([
+            adUnit('video', VIDEO, ['appnexus']),
+            adUnit('banner', BANNER, ['appnexus', 'rubicon']),
+            adUnit('multi', { ...VIDEO, ...BANNER }, ['rubicon'])
+          ]);
+          expectReduced(reqs['appnexus:client']);
+          expectReduced(reqs['rubicon:client']);
+        });
+
+        it('removes content fields from bidder-specific FPD', () => {
+          expectReduced(requests([adUnit('banner', BANNER, ['rubicon'])])['rubicon:client']);
+        });
+
+        it('does not modify the auction FPD', () => {
+          const ortb2Fragments = fragments();
+          requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])], ortb2Fragments);
+          expect(ortb2Fragments).to.eql(fragments());
+        });
+
+        it('reduces Prebid Server requests', () => {
+          config.setConfig({
+            s2sConfig: {
+              enabled: true,
+              adapter: 'mockS2S',
+              bidders: ['appnexus', 'rubicon']
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:s2s']);
+          expectReduced(reqs['rubicon:s2s']);
+        });
+
+        it('can be overridden for a bidder by a higher-priority activity rule', () => {
+          const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+            if (componentName === 'rubicon') return { allow: true };
+          }, 1);
+          try {
+            const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+            expectReduced(reqs['appnexus:client']);
+            expectFull(reqs['rubicon:client']);
+          } finally {
+            unreg();
+          }
+        });
+      });
+
+      describe('with allowActivities', () => {
+        afterEach(() => {
+          config.setConfig({ allowActivities: {} });
+        });
+
+        it('denies transmitPageDetail to the bidders it lists', () => {
+          config.setConfig({
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'appnexus', allow: false }] }
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+
+        it('can allow it for a bidder when pageDetail.reduce is set', () => {
+          config.setConfig({
+            pageDetail: { reduce: true },
+            allowActivities: {
+              transmitPageDetail: { rules: [{ condition: ({ componentName }) => componentName === 'rubicon', allow: true }] }
+            }
+          });
+          const reqs = requests([adUnit('banner', BANNER, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        });
+      });
+
+      it('reduces requests for the bidders an activity rule denies transmitPageDetail to', () => {
+        const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+          if (componentName === 'appnexus') return { allow: false };
+        });
+        try {
+          const reqs = requests([adUnit('video', VIDEO, ['appnexus', 'rubicon'])]);
+          expectReduced(reqs['appnexus:client']);
+          expectFull(reqs['rubicon:client']);
+        } finally {
+          unreg();
+        }
+      });
+    });
+
     describe('when calling the s2s adapter', () => {
       beforeEach(() => {
         config.setConfig({
@@ -2456,16 +2544,8 @@ describe('adapterManager tests', function () {
 
       it('should pass FPD', () => {
         const ortb2Fragments = {};
-        const req = {
-          bidderCode: 'appnexus',
-          src: S2S.SRC,
-          adUnitsS2SCopy: adUnits,
-          bids: [{
-            bidder: 'appnexus',
-            src: S2S.SRC
-          }]
-        };
-        adapterManager.callBids(adUnits, [req], sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
+        const reqs = makeBidRequests().filter(req => req.src === S2S.SRC);
+        adapterManager.callBids(adUnits, reqs, sinon.stub(), sinon.stub(), { request: sinon.stub(), done: sinon.stub() }, 1000, sinon.stub(), ortb2Fragments);
         sinon.assert.calledWith(adapterManager.bidderRegistry.mockS2S.callBids, sinon.match({
           ortb2Fragments: sinon.match.same(ortb2Fragments)
         }));
@@ -2484,13 +2564,9 @@ describe('adapterManager tests', function () {
 
       it('setting to `random` uses shuffled order of adUnits', function () {
         config.setConfig({ bidderSequence: 'random' });
-        const bidRequests = adapterManager.makeBidRequests(
-          adUnits,
-          Date.now(),
-          utils.getUniqueIdentifierStr(),
-          function callback() {},
-          []
-        );
+
+        makeBidRequests();
+
         sinon.assert.calledOnce(utils.shuffle);
       });
     });
@@ -2642,7 +2718,7 @@ describe('adapterManager tests', function () {
         expect(bidRequests[0].bids[0].adUnitCode).to.equal(adUnits[1].code);
       });
 
-      it('should filter adUnits/bidders based on applid labels for s2s requests', function () {
+      it('should filter adUnits/bidders based on applied labels for s2s requests', function () {
         adUnits[0].labelAll = ['visitor-uk', 'mobile'];
         adUnits[1].labelAny = ['visitor-uk', 'desktop'];
         adUnits[1].bids[0].labelAny = ['mobile'];
@@ -2823,7 +2899,7 @@ describe('adapterManager tests', function () {
       });
 
       it(
-        'should surpress client side bids if no ad unit bidSources are set, ' +
+        'should suppress client side bids if no ad unit bidSources are set, ' +
         'but bidderControl resolves to server',
         () => {
           const ads = removeAdUnitsBidSource(getServerTestingsAds());
@@ -3047,6 +3123,55 @@ describe('adapterManager tests', function () {
     });
   });
 
+  describe('getS2SBidderOwners', () => {
+    beforeEach(() => {
+      adapterManager.bidderRegistry.ownerTestAdapter = { isConfigValid: (s2sConfig) => s2sConfig.valid !== false };
+      adapterManager.bidderRegistry.ownerTestAdapterNoCheck = {};
+    });
+    afterEach(() => {
+      delete adapterManager.bidderRegistry.ownerTestAdapter;
+      delete adapterManager.bidderRegistry.ownerTestAdapterNoCheck;
+    });
+
+    function cfg(name, bidders, props = {}) {
+      return { name, enabled: true, adapter: 'ownerTestAdapter', bidders, ...props };
+    }
+
+    it('gives each bidder to the first enabled config that lists it', () => {
+      const configs = [cfg('one', ['A']), cfg('two', ['A', 'B']), cfg('three', ['B', 'C'])];
+      const owners = getS2SBidderOwners(configs);
+      expect(owners.get('A')).to.equal(configs[0]);
+      expect(owners.get('B')).to.equal(configs[1]);
+      expect(owners.get('C')).to.equal(configs[2]);
+      expect(owners.has(null)).to.be.false;
+    });
+
+    it('skips disabled configs', () => {
+      const configs = [cfg('one', ['A'], { enabled: false }), cfg('two', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[1]);
+    });
+
+    it('skips configs whose adapter is missing or rejects them', () => {
+      const configs = [cfg('one', ['A'], { adapter: 'notRegistered' }), cfg('two', ['A'], { valid: false }), cfg('three', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[2]);
+    });
+
+    it('treats adapters without isConfigValid as accepting every config', () => {
+      const configs = [cfg('one', ['A'], { adapter: 'ownerTestAdapterNoCheck' }), cfg('two', ['A'])];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[0]);
+    });
+
+    it('falls back to the first enabled config when none is usable', () => {
+      const configs = [cfg('one', ['A'], { valid: false }), cfg('two', ['A'], { adapter: 'notRegistered' })];
+      expect(getS2SBidderOwners(configs).get('A')).to.equal(configs[0]);
+    });
+
+    it('accepts a single config', () => {
+      const conf = cfg('one', ['A']);
+      expect(getS2SBidderOwners(conf).get('A')).to.equal(conf);
+    });
+  });
+
   describe('separation of client and server bidders', () => {
     let s2sBidders, getS2SBidders;
     beforeEach(() => {
@@ -3123,7 +3248,7 @@ describe('adapterManager tests', function () {
       });
 
       it('should remove bids that have bidder not present in s2sConfig', () => {
-        s2sBidders = new Set('A', 'B');
+        s2sBidders = new Set(['A', 'B']);
         const s2sConfig = {};
         expect(filterBids(['A', 'C', 'D'].map((code) => ({ bidder: code })), s2sConfig)).to.eql([{ bidder: 'A' }]);
         sinon.assert.calledWith(getS2SBidders, sinon.match.same(s2sConfig));
@@ -3155,6 +3280,38 @@ describe('adapterManager tests', function () {
           it(`should remove bidders that specify a different s2sConfig name (${configName} => ${expectedBidders.join(',')})`, () => {
             expect(filterBids(bids, { name: configName }).map(bid => bid.bidder)).to.eql(expectedBidders);
           });
+        });
+      });
+
+      describe('when several configs list the same bidder', () => {
+        let configs;
+        beforeEach(() => {
+          s2sBidders = new Set(['A', 'B']);
+          configs = [{ name: 'one', enabled: true, adapter: 'notRegistered' }, { name: 'two', enabled: true, adapter: 'notRegistered' }];
+          config.setConfig({ s2sConfig: configs });
+        });
+
+        it('sends a bid without s2sConfigName only to the owning config', () => {
+          const bids = [{ bidder: 'A' }, { bidder: 'B' }, { bidder: 'A', s2sConfigName: 'two' }];
+          expect(filterBids(bids, configs[0]).map(bid => bid.bidder)).to.eql(['A', 'B']);
+          expect(filterBids(bids, configs[1]).map(bid => bid.bidder)).to.eql(['A']);
+        });
+
+        it('computes the owners once rather than for every ad unit and bid', () => {
+          const bids = [{ bidder: 'A' }, { bidder: 'B' }];
+          for (let i = 0; i < 5; i++) {
+            configs.forEach(s2sConfig => filterBids(bids, s2sConfig));
+          }
+          // one call per filterBids for its own config, plus one per config to compute the owners
+          expect(getS2SBidders.callCount).to.equal(10 + configs.length);
+        });
+
+        it('recomputes the owners when s2sConfig changes', () => {
+          filterBids([{ bidder: 'A' }], configs[0]);
+          const reordered = [configs[1], configs[0]];
+          config.setConfig({ s2sConfig: reordered });
+          expect(filterBids([{ bidder: 'A' }], configs[0])).to.eql([]);
+          expect(filterBids([{ bidder: 'A' }], configs[1])).to.eql([{ bidder: 'A' }]);
         });
       });
     });
@@ -3231,6 +3388,27 @@ describe('adapterManager tests', function () {
         adapterManager.aliasRegistry['alias2'] = 'alias2';
         expect(adapterManager.resolveAlias('alias2')).to.eql('alias2');
       });
+      it('resolves alias chains to the underlying bidder', () => {
+        adapterManager.aliasRegistry['chainAlias1'] = 'chainAlias2';
+        adapterManager.aliasRegistry['chainAlias2'] = 'chainAlias3';
+        adapterManager.aliasRegistry['chainAlias3'] = 'mockBidder';
+        try {
+          expect(adapterManager.resolveAlias('chainAlias1')).to.eql('mockBidder');
+          expect(adapterManager.resolveAlias('chainAlias2')).to.eql('mockBidder');
+        } finally {
+          ['chainAlias1', 'chainAlias2', 'chainAlias3'].forEach(alias => delete adapterManager.aliasRegistry[alias]);
+        }
+      });
+      it('terminates on multi-alias cycles', () => {
+        adapterManager.aliasRegistry['cycleAlias1'] = 'cycleAlias2';
+        adapterManager.aliasRegistry['cycleAlias2'] = 'cycleAlias3';
+        adapterManager.aliasRegistry['cycleAlias3'] = 'cycleAlias1';
+        try {
+          expect(adapterManager.resolveAlias('cycleAlias1')).to.be.oneOf(['cycleAlias1', 'cycleAlias2', 'cycleAlias3']);
+        } finally {
+          ['cycleAlias1', 'cycleAlias2', 'cycleAlias3'].forEach(alias => delete adapterManager.aliasRegistry[alias]);
+        }
+      });
       it('returns self when not an alias', () => {
         delete adapterManager.aliasRegistry['missing'];
         expect(adapterManager.resolveAlias('missing')).to.eql('missing');
@@ -3279,41 +3457,72 @@ describe('adapterManager tests', function () {
   });
 
   describe('reportAnalytics check', () => {
+    let adapters;
+    let allowed;
+    function mockAnalyticsAdapter(code) {
+      let enabled = false;
+      return {
+        get enabled() {
+          return enabled;
+        },
+        code,
+        enableAnalytics: sinon.stub().callsFake(() => { enabled = true; }),
+        disableAnalytics: sinon.stub().callsFake(() => { enabled = false; })
+      };
+    }
+
     beforeEach(() => {
-      sinon.stub(dep, 'isAllowed');
+      adapters = {
+        an1: mockAnalyticsAdapter('an1'),
+        an2: mockAnalyticsAdapter('an2')
+      };
+      Object.values(adapters).forEach(adapter => adapterManager.registerAnalyticsAdapter({ code: adapter.code, adapter }));
+      allowed = {};
+      sinon.stub(dep, 'isAllowed').callsFake((activity, { componentName, _config }) => {
+        return allowed[componentName] && _config.provider === componentName && activity === ACTIVITY_REPORT_ANALYTICS;
+      });
     });
     afterEach(() => {
       dep.isAllowed.restore();
+      Object.values(adapters).forEach(({ code }) => delete adapterManager.analyticsRegistry[code]);
     });
 
-    it('should check for reportAnalytics before registering analytics adapter', () => {
-      const enabled = {};
-      ['mockAnalytics1', 'mockAnalytics2'].forEach((code) => {
-        adapterManager.registerAnalyticsAdapter({
-          code,
-          adapter: {
-            enableAnalytics: sinon.stub().callsFake(() => { enabled[code] = true; })
-          }
-        });
-      });
-
+    it('should check for reportAnalytics before enabling analytics adapter', () => {
       const anlCfg = [
         {
-          provider: 'mockAnalytics1',
+          provider: 'an1',
           random: 'values'
         },
         {
-          provider: 'mockAnalytics2'
+          provider: 'an2'
         }
       ];
-      dep.isAllowed.callsFake((activity, { component, _config }) => {
-        return activity === ACTIVITY_REPORT_ANALYTICS &&
-          component === `${MODULE_TYPE_ANALYTICS}.${anlCfg[0].provider}` &&
-          _config === anlCfg[0];
-      });
-
+      allowed.an1 = true;
       adapterManager.enableAnalytics(anlCfg);
-      expect(enabled).to.eql({ mockAnalytics1: true });
+      expect(adapters.an1.enabled).to.be.true;
+      expect(adapters.an2.enabled).to.be.false;
+    });
+
+    it('should enable / disable again when consent changes', () => {
+      allowed.an2 = true;
+      adapterManager.enableAnalytics({ provider: 'an1' });
+      adapterManager.enableAnalytics({ provider: 'an2' });
+      expect(adapters.an1.enabled).to.be.false;
+      expect(adapters.an2.enabled).to.be.true;
+      allowed.an1 = true;
+      allowed.an2 = false;
+      adapterManager.refreshAnalytics();
+      expect(adapters.an1.enabled).to.be.true;
+      expect(adapters.an2.enabled).to.be.false;
+    });
+
+    it('should not choke if the adapter does not provide disableAnalytics', () => {
+      allowed.an1 = true;
+      delete adapters.an1.disableAnalytics;
+      adapterManager.enableAnalytics({ provider: 'an1' });
+      allowed.an1 = false;
+      adapterManager.refreshAnalytics();
+      expect(adapters.an1.enabled).to.be.true;
     });
   });
 
@@ -3333,6 +3542,25 @@ describe('adapterManager tests', function () {
     it('for analytics adapters', () => {
       adapterManager.registerAnalyticsAdapter({ adapter: { enableAnalytics: sinon.stub() }, code: 'mock', gvlid: 123 });
       sinon.assert.calledWith(GDPR_GVLIDS.register, MODULE_TYPE_ANALYTICS, 'mock', 123);
+    });
+  });
+
+  describe('registers Additional Consent provider IDs', () => {
+    beforeEach(() => {
+      sinon.stub(GDPR_ACPIDS, 'register');
+    });
+    afterEach(() => {
+      GDPR_ACPIDS.register.restore();
+    });
+
+    it('for bid adapters', () => {
+      adapterManager.registerBidAdapter({ getSpec: () => ({ acpId: 123 }), callBids: sinon.stub() }, 'mock');
+      sinon.assert.calledWith(GDPR_ACPIDS.register, MODULE_TYPE_BIDDER, 'mock', 123);
+    });
+
+    it('for analytics adapters', () => {
+      adapterManager.registerAnalyticsAdapter({ adapter: { enableAnalytics: sinon.stub() }, code: 'mock', acpId: 123 });
+      sinon.assert.calledWith(GDPR_ACPIDS.register, MODULE_TYPE_ANALYTICS, 'mock', 123);
     });
   });
 });

@@ -1,13 +1,16 @@
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
-import { _each, deepAccess, getWinDimensions, logError, logWarn, parseSizesInput } from '../src/utils.js';
+import { _each, deepAccess, getWinDimensions, getWindowTop, logError, logWarn, parseSizesInput, sizesToSizeTuples } from '../src/utils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 
-import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -16,6 +19,7 @@ import { getDNT } from '../libraries/dnt/index.js';
  * @typedef {import('../src/adapters/bidderFactory.js').SyncOptions} SyncOptions
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
  * @typedef {import('../src/adapters/bidderFactory.js').validBidRequests} validBidRequests
+ * @typedef {import('./gumgumBidAdapter.d.ts').GumgumBidParams} GumgumBidParams
  */
 
 const BIDDER_CODE = 'gumgum';
@@ -26,16 +30,16 @@ const JCSI = { t: 0, rq: 8, pbv: '$prebid.version$' };
 const SUPPORTED_MEDIA_TYPES = [BANNER, NATIVE, VIDEO];
 const TIME_TO_LIVE = 60;
 const DELAY_REQUEST_TIME = 1800000; // setting to 30 mins
-const pubProvidedIdSources = ['dac.co.jp', 'audigent.com', 'id5-sync.com', 'liveramp.com', 'intentiq.com', 'liveintent.com', 'crwdcntrl.net', 'quantcast.com', 'adserver.org', 'yahoo.com'];
+const pubProvidedIdSources = ['dac.co.jp', 'audigent.com', 'id5-sync.com', 'liveramp.com', 'intentiq.com', 'liveintent.com', 'crwdcntrl.net', 'quantcast.com', 'adserver.org', 'yahoo.com', 'growthcode.io'];
 
 const invalidRequestIds = {};
 let pageViewId = null;
 
 // TODO: potential 0 values for browserParams sent to ad server
-function _getBrowserParams(topWindowUrl, mosttopLocation) {
+function _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest) {
   const paramRegex = paramName => new RegExp(`[?#&](${paramName}=(.*?))($|&)`, 'i');
 
-  let browserParams = {};
+  let browserParams;
   let topWindow;
   let topScreen;
   let topUrl;
@@ -51,12 +55,10 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
   }
 
   function getOgURL () {
-    let ogURL = '';
     const ogURLSelector = "meta[property='og:url']";
-    const head = document && document.getElementsByTagName('head')[0];
-    const ogURLElement = head.querySelector(ogURLSelector);
-    ogURL = ogURLElement ? ogURLElement.content : null;
-    return ogURL;
+    const head = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.head;
+    const ogURLElement = head?.querySelector(ogURLSelector);
+    return ogURLElement ? ogURLElement.content : null;
   }
 
   function stripGGParams (url) {
@@ -74,14 +76,17 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
     }, url);
   }
 
+  // Always keep referer-based params even if top window/screen is inaccessible
+  topUrl = topWindowUrl || '';
+  mosttopURL = mosttopLocation || '';
+
   try {
-    topWindow = global.top;
+    topWindow = getWindowTop();
     topScreen = topWindow.screen;
-    topUrl = topWindowUrl || '';
-    mosttopURL = mosttopLocation || '';
   } catch (error) {
     logError(error);
-    return browserParams;
+    topWindow = window;
+    topScreen = window.screen || {};
   }
 
   browserParams = {
@@ -112,7 +117,9 @@ function _getBrowserParams(topWindowUrl, mosttopLocation) {
 }
 
 function getWrapperCode(wrapper, data) {
-  return wrapper.replace('AD_JSON', window.btoa(JSON.stringify(data)));
+  // btoa only takes Latin-1, and gumgum.js decodes with plain atob, so escape the rest for JSON.parse.
+  const json = JSON.stringify(data).replace(/[\u0100-\uffff]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return wrapper.replace('AD_JSON', window.btoa(json));
 }
 
 /**
@@ -149,7 +156,7 @@ function isBidRequestValid(bid) {
     adUnitCode
   } = bid;
   const legacyParamID = params.inScreen || params.inScreenPubID || params.inSlot || params.ICV || params.video || params.inVideo;
-  const id = legacyParamID || params.slot || params.native || params.zone || params.pubID;
+  const id = legacyParamID || params.slot || params.native || params.zone || params.pubId;
 
   if (invalidRequestIds[id]) {
     logWarn(`[GumGum] Please check the implementation for ${id} for the placement ${adUnitCode}`);
@@ -249,8 +256,13 @@ function _getVidParams(attributes) {
  * @param {Object} bid - The bid object which may contain a method to get dynamic floor values.
  * @returns {Object} An object containing the calculated bid floor and its currency.
  */
-function _getFloor(mediaTypes, staticBidFloor, bid) {
-  const curMediaType = Object.keys(mediaTypes)[0] || 'banner';
+function _getFloor(mediaTypes, staticBidFloor, bid, params = {}) {
+  // Multi-format units configured for in-slot display are served as banner
+  // (see buildRequests), so their floor is the banner floor regardless of
+  // the order mediaTypes happens to list its keys in.
+  const curMediaType = (mediaTypes.banner && (params.inSlot || params.slot))
+    ? 'banner'
+    : (Object.keys(mediaTypes)[0] || 'banner');
   const bidFloor = { floor: 0, currency: 'USD' };
 
   if (typeof bid.getFloor === 'function') {
@@ -466,7 +478,7 @@ function buildRequests(validBidRequests, bidderRequest) {
   const uspConsent = bidderRequest && bidderRequest.uspConsent;
   const gppConsent = bidderRequest && bidderRequest.gppConsent;
   const timeout = bidderRequest && bidderRequest.timeout;
-  const coppa = config.getConfig('coppa') === true ? 1 : 0;
+  const coppa = (bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa()) ? 1 : 0;
   const topWindowUrl = bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page;
   const mosttopLocation = bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.topmostLocation;
   _each(validBidRequests, bidRequest => {
@@ -477,11 +489,11 @@ function buildRequests(validBidRequests, bidderRequest) {
       ortb2Imp,
       adUnitCode = ''
     } = bidRequest;
-    const { currency, floor } = _getFloor(mediaTypes, params.bidfloor, bidRequest);
+    const { currency, floor } = _getFloor(mediaTypes, params.bidfloor, bidRequest, params);
     const userEids = getUserEids(bidRequest, bidderRequest);
     const eids = getEidsFromEidsArray(userEids);
     const gpid = deepAccess(ortb2Imp, 'ext.gpid');
-    let sizes = [1, 1];
+    let sizes = [[1, 1]];
     let data = {};
     data.displaymanager = 'Prebid.js - gumgum';
     data.displaymanagerver = '$prebid.version$';
@@ -524,13 +536,18 @@ function buildRequests(validBidRequests, bidderRequest) {
     // ADTS-134 Retrieve ID envelopes
     for (const eid in eids) data[eid] = eids[eid];
 
-    if (mediaTypes.native) {
-      sizes = [1, 1];
+    if (mediaTypes.banner && (params.inSlot || params.slot)) {
+      // Multi-format (banner + native) units configured for in-slot display keep
+      // their banner sizes: the inSlot/slot paths below treat `sizes` as an array
+      // of [w, h] tuples, and publishers configured these units for banner.
+      sizes = mediaTypes.banner.sizes;
+    } else if (mediaTypes.native) {
+      sizes = [[1, 1]];
     } else if (mediaTypes.banner) {
       sizes = mediaTypes.banner.sizes;
     } else if (mediaTypes.video) {
       sizes = mediaTypes.video.playerSize;
-      data = _getVidParams(mediaTypes.video);
+      Object.assign(data, _getVidParams(mediaTypes.video));
     }
 
     // ADJS-1024 & ADSS-1297 & ADTS-175
@@ -613,7 +630,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     data.tId = tId;
     Object.assign(
       data,
-      _getBrowserParams(topWindowUrl, mosttopLocation),
+      _getBrowserParams(topWindowUrl, mosttopLocation, bidderRequest),
       _getDeviceData(bidderRequest?.ortb2),
     );
 
@@ -635,7 +652,8 @@ export function getCids(site) {
   if (site.content && Array.isArray(site.content.data)) {
     for (const dataItem of site.content.data) {
       if (typeof dataItem?.name === 'string' && (dataItem.name.includes('iris.com') || dataItem.name.includes('iris.tv'))) {
-        return Array.isArray(dataItem.ext?.cids) ? dataItem.ext.cids.join(',') : '';
+        const cids = dataItem.cids ?? dataItem.ext?.cids;
+        return Array.isArray(cids) ? cids.join(',') : '';
       }
     }
   }
@@ -765,7 +783,7 @@ function interpretResponse(serverResponse, bidRequest) {
     sizes = ['1x1'];
   // added logic for in-slot multi-szie
   } else if ((product === 2 && sizes.includes('1x1')) || product === 3) {
-    const requestSizesThatMatchResponse = (bidRequest.sizes && bidRequest.sizes.reduce((result, current) => {
+    const requestSizesThatMatchResponse = (bidRequest.sizes && sizesToSizeTuples(bidRequest.sizes).reduce((result, current) => {
       const [width, height] = current;
       if (responseWidth === width && responseHeight === height) result.push(current.join('x'));
       return result;

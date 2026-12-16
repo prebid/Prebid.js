@@ -15,7 +15,7 @@ By leveraging the Intent IQ identity graph, our module helps publishers, SSPs, a
 ## Registration
 
 Navigate to [our portal](https://www.intentiq.com/) and contact our team for partner ID.
-check our [documentation](https://pbmodule.documents.intentiq.com/) to get more information about our solution and how to utilze it's full potential
+check our [documentation](https://be.documents.intentiq.com/intent-iq-prebid-module) to get more information about our solution and how to utilze it's full potential
 
 ## Integration
 
@@ -37,8 +37,11 @@ Please find below list of parameters that could be used in configuring Intent IQ
 | name                           | Required | String   | The name of this module: "intentIqId"                                                                                                                                                                                                                                                                                                     | `"intentIqId"`                                |
 | params                         | Required | Object   | Details for IntentIqId initialization.                                                                                                                                                                                                                                                                                                    |                                               |
 | params.partner                 | Required | Number   | This is the partner ID value obtained from registering with IntentIQ.                                                                                                                                                                                                                                                                     | `1177538`                                     |
-| params.partnerClientId | Optional | String | A specific user identifier that should be dynamically initialized by the partner. | `"client-id"` |
-| params.partnerClientIdType | Optional | Number | Specifies the type of the partnerClientId. Possible values: `0` – 3rd-party cookie, `1` – IDFV (Identifier for Vendor on iOS), `3` – First-party ID, `4` – MAID / AAID (Mobile Advertising ID for Android/iOS) | `0` |
+| params.partnerClientId | Optional | String | A user identifier provided by the partner. Its meaning is set by `partnerClientIdType`. | `"client-id"` |
+| params.partnerClientIdType | Optional | Number | Type of `partnerClientId`: `0` – partner's own first-party user ID (default, used when omitted); `1` – IDFV (iOS Identifier for Vendor); `3` – IDFV sent together with a MAID (IDFV in `partnerClientId`, MAID in `partnerClientMaid`); `4` – MAID / AAID. | `0` |
+| params.partnerClientMaid | Optional | String | MAID / AAID. Used only with `partnerClientIdType: 3`. Without it, the ID is sent as IDFV only (type `1`). | `"maid-value"` |
+| params.partnerClientIdSource | Optional | String | EID `source` of another User ID module whose ID is sent as `partnerClientId`, e.g. `"pubcid.org"` for SharedID. Read when the request to IntentIQ is built, so that module must be configured too; if it has no ID yet, or EIDs may not be transmitted to IntentIQ under the consent / activity controls in place, no partner client ID is sent. `partnerClientIdType` applies as usual (default `0`, first-party). Ignored when `partnerClientId` is set. | `"pubcid.org"` |
+| params.thirdPartyIds | Optional | Array | User IDs of other IntentIQ partners: `[{ "3rddpi": <partner's IntentIQ dummy ID>, "3rdpcid": "<user ID>" }]`. `3rddpi` is a number or a string of digits. Contact IntentIQ for the dummy ID. Pairs with a missing value and repeated pairs are skipped. | `[{ "3rddpi": 53, "3rdpcid": "xyz789" }]` |
 | params.pai                     | Optional | String   | This is the partner customer ID / advertiser ID, it is a dynamic value attached to the request.                                                                                                                                                                                                                                           | `"advertiser1"`                               |
 | params.callback                | Optional | Function | This is a callback which is triggered with data                                                                                                                                                                                                                                                                               | `(data) => console.log({ data })` |
 | params.timeoutInMillis         | Optional | Number   | This is the timeout in milliseconds, which defines the maximum duration before the callback is triggered. The default value is 500.                                                                                                                                                                                                       | `450`                                         |
@@ -103,6 +106,28 @@ pbjs.setConfig({
                 expires: 0,
                 refreshInSeconds: 0
             }
+        }]
+    }
+});
+```
+
+#### Using another ID module's ID as the partner client ID
+
+`partnerClientIdSource` anchors IntentIQ on an ID another User ID module already provides, such as SharedID, without reading its cookie yourself:
+
+```javascript
+pbjs.setConfig({
+    userSync: {
+        userIds: [{
+            name: "sharedId",
+            storage: { type: "cookie", name: "_pubcid", expires: 365 }
+        }, {
+            name: "intentIqId",
+            params: {
+                partner: 123456,
+                partnerClientIdSource: "pubcid.org" // sent as partnerClientId with partnerClientIdType 0 (first-party)
+            },
+            storage: { type: "html5", name: "intentIqId", expires: 0, refreshInSeconds: 0 }
         }]
     }
 });

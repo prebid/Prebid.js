@@ -1,12 +1,9 @@
 import { expect } from 'chai';
 import { spec } from 'modules/vrtcalBidAdapter';
-import { newBidder } from 'src/adapters/bidderFactory';
+
 import { config } from 'src/config.js';
-import { createEidsArray } from 'modules/userId/eids.js';
 
 describe('vrtcalBidAdapter', function () {
-  const adapter = newBidder(spec);
-
   const bidRequest = {
     bidId: 'bidID0001',
     transactionId: 'transID0001',
@@ -37,6 +34,16 @@ describe('vrtcalBidAdapter', function () {
 
       }
     ];
+
+    it('takes the page and domain from refererInfo.frameLocation', function () {
+      const info = { page: 'https://publisher.example/article', domain: 'publisher.example', topmostLocation: 'https://publisher.example/', frameLocation: 'https://frame.example:8443/ad.html' };
+      const site = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: info })[0].data).site;
+      expect(site.page).to.equal(info.frameLocation);
+      expect(site.domain).to.equal('frame.example:8443');
+      const missing = JSON.parse(spec.buildRequests(bidRequests, {})[0].data).site;
+      expect(missing).not.to.have.property('page');
+      expect(missing).not.to.have.property('domain');
+    });
 
     let request = spec.buildRequests(bidRequests);
 

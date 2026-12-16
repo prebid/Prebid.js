@@ -26,9 +26,12 @@ var RESPONSE_TTL = 300;
 var pubId = 0;
 var adunitId = 0;
 
+const GVLID = 1329;
+
 export var spec = {
 
   code: BIDDER_CODE,
+  gvlid: GVLID,
   supportedMediaTypes: [BANNER, VIDEO],
 
   /**
@@ -144,12 +147,8 @@ export var spec = {
    */
   _setRefURL: (refererInfo) => {
     var conf = {};
-    conf.pageURL = (refererInfo && refererInfo.referer) ? refererInfo.referer : window.location.href;
-    if (refererInfo && refererInfo.referer) {
-      conf.refURL = refererInfo.referer;
-    } else {
-      conf.refURL = '';
-    }
+    conf.pageURL = refererInfo?.page || refererInfo?.topmostLocation || '';
+    conf.refURL = refererInfo?.ref || '';
     return conf;
   },
 
@@ -168,7 +167,7 @@ export var spec = {
    * create IAB standard OpenRTB bid request
    */
   _createoRTBRequest: (bidRequests, conf) => {
-    var oRTBObject = {};
+    var oRTBObject;
     try {
       oRTBObject = {
         id: spec._createUUID(),
@@ -231,14 +230,13 @@ export var spec = {
    * create impression (single) object
    */
   _getImpressionObject: (bid) => {
-    var impression = {};
     var bObj;
     var vObj;
     var sizes = bid.hasOwnProperty('sizes') ? bid.sizes : [];
     var mediaTypes = '';
     var format = [];
     var params = bid && bid.params ? bid.params : null;
-    impression = {
+    const impression = {
       id: bid.bidId,
       tagid: params.adunitId ? params.adunitId.toString() : undefined,
       secure: DEFAULT_SECURE,

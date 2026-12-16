@@ -12,13 +12,10 @@ import {
 } from 'modules/imuIdSystem.js';
 
 import * as utils from 'src/utils.js';
+import { getUnredactedRefererInfo } from 'src/refererDetection.js';
 import { attachIdSystem } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
 import { expect } from 'chai/index.mjs';
-
-// TODO: this symbol was imported, but not exported, from imuIdSystem.js
-// setting it as undefined achieves the same result but clearly something's wrong here
-const apiUrl = undefined;
 
 describe('imuId module', function () {
   // let setLocalStorageStub;
@@ -85,14 +82,19 @@ describe('imuId module', function () {
   });
 
   describe('getApiUrl()', function () {
+    // the page's referrer: empty where the tests usually run, but not on every browser (a BrowserStack device)
+    const ref = () => '&ref=' + encodeURIComponent(getUnredactedRefererInfo().ref || '');
+
     it('should return default url when cid only', function () {
       const url = getApiUrl(5126);
-      expect(url).to.be.match(/^https:\/\/sync6.im-apps.net\/5126\/pid\?page=.+&ref=$/);
+      expect(url).to.be.match(/^https:\/\/ups.im-apps.net\/5126\/pid\?page=.+&ref=/);
+      expect(url.endsWith(ref())).to.equal(true);
     });
 
     it('should return param url when set url', function () {
       const url = getApiUrl(5126, 'testurl');
-      expect(url).to.be.match(/^testurl\?cid=5126&page=.+&ref=$/);
+      expect(url).to.be.match(/^testurl\?cid=5126&page=.+&ref=/);
+      expect(url.endsWith(ref())).to.equal(true);
     });
   });
 
@@ -166,7 +168,7 @@ describe('imuId module', function () {
 
   describe('callImuidApi()', function () {
     it('should return function when set url', function () {
-      const res = callImuidApi(`${apiUrl}?cid=5126`);
+      const res = callImuidApi(getApiUrl(5126));
       expect(res).to.exist.and.to.be.a('function');
     });
   });

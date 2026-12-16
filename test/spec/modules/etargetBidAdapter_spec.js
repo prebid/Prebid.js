@@ -1,10 +1,11 @@
-import { assert, expect } from 'chai';
+import { assert } from 'chai';
 import { spec } from 'modules/etargetBidAdapter.js';
 import { BANNER, VIDEO } from 'src/mediaTypes.js';
 import { deepClone } from 'src/utils.js';
+import { config } from 'src/config.js';
 
 describe('etarget adapter', function () {
-  let serverResponse, bidRequest, bidResponses;
+  let serverResponse, bidRequest;
   let bids = [];
   describe('isBidRequestValid', function () {
     const bid = {
@@ -27,6 +28,63 @@ describe('etarget adapter', function () {
       assert.lengthOf(parsedUrl.items, 7);
     });
 
+    Object.entries({
+      'the frame URL from bidderRequest.refererInfo': [{
+        page: 'https://video-publisher.example/watch/123?ep=4',
+        frameLocation: 'https://frame.example/player/1?ep=4'
+      }, 'https://frame.example/player/1?ep=4']
+    }).forEach(([t, [refererInfo, expected]]) => {
+      it(`should send ${t} in metaData`, function () {
+        const request = spec.buildRequests([bids[0]], { refererInfo });
+        assert.deepEqual(request.data.metaData.referer, [expected]);
+      });
+    });
+
+    describe('page meta tags', function () {
+      let els, originalTitle;
+      beforeEach(function () {
+        originalTitle = document.title;
+        document.title = 'A page';
+        els = [['property', 'og:url', 'https://video-publisher.example/watch/123?ep=4'], ['name', 'description', 'A description'], ['name', 'description', 'Another description']].map(([attr, name, content]) => {
+          const meta = document.createElement('meta');
+          meta.setAttribute(attr, name);
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+        const dual = document.createElement('meta');
+        dual.setAttribute('name', 'twitter:url');
+        dual.setAttribute('property', 'og:url');
+        dual.content = 'https://publisher.example/private';
+        document.head.appendChild(dual);
+        els.push(dual);
+        const base = document.createElement('base');
+        base.href = 'https://video-publisher.example/watch/123?ep=4';
+        document.head.appendChild(base);
+        els.push(base);
+      });
+      afterEach(function () {
+        els.forEach(el => el.remove());
+        document.title = originalTitle;
+        config.resetConfig();
+      });
+
+      it('should send them by default', function () {
+        const { metaData } = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } }).data;
+        assert.deepEqual(metaData['og:url'], ['https://video-publisher.example/watch/123?ep=4']);
+        assert.deepEqual(metaData.description, ['A description', 'Another description']);
+        assert.deepEqual(metaData.title, ['A page']);
+        assert.deepEqual(metaData.base, ['https://video-publisher.example/watch/123?ep=4']);
+      });
+
+      it('should not send them when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const { metaData } = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } }).data;
+        ['og:url', 'description', 'title', 'base'].forEach(key => assert.notProperty(metaData, key));
+        assert.deepEqual(metaData.referer, ['']);
+      });
+    });
+
     it('should be an object', function () {
       const request = spec.buildRequests(bids);
       assert.isNotNull(request.metaData);
@@ -44,11 +102,10 @@ describe('etarget adapter', function () {
 
     it('should attach floor param when either bid param or getFloor function exists', function () {
       // let getFloorResponse = { currency: 'EUR', floor: 5 };
-      let request = null;
       const bidRequest = deepClone(bids[0]);
 
       // floor param has to be NULL
-      request = spec.buildRequests([bidRequest]);
+      const request = spec.buildRequests([bidRequest]);
       assert.equal(typeof request.floors, 'undefined');
     });
 
@@ -105,13 +162,13 @@ describe('etarget adapter', function () {
 
     it('should not change original validBidRequests object', function () {
       var resultBids = JSON.parse(JSON.stringify(bids[0]));
-      const request = spec.buildRequests([bids[0]]);
+      spec.buildRequests([bids[0]]);
+
       assert.deepEqual(resultBids, bids[0]);
     });
 
     describe('gdpr', function () {
       it('should send GDPR Consent data to etarget if gdprApplies', function () {
-        const resultBids = JSON.parse(JSON.stringify(bids[0]));
         const request = spec.buildRequests([bids[0]], { gdprConsent: { gdprApplies: true, consentString: 'concentDataString' } });
         const parsedUrl = parseUrl(request.url).query;
 
@@ -119,17 +176,14 @@ describe('etarget adapter', function () {
         assert.equal(parsedUrl.gdpr_consent, 'concentDataString');
       });
 
-      it('should not send GDPR Consent data to etarget if gdprApplies is false or undefined', function () {
-        const resultBids = JSON.parse(JSON.stringify(bids[0]));
-        let request = spec.buildRequests([bids[0]], { gdprConsent: { gdprApplies: false, consentString: 'concentDataString' } });
-        const parsedUrl = parseUrl(request.url).query;
+      [false, undefined].forEach(value => {
+        it(`should not send GDPR Consent data to etarget if gdprApplies is ${value}`, function () {
+          const request = spec.buildRequests([bids[0]], { gdprConsent: { gdprApplies: value, consentString: 'concentDataString' } });
+          const parsedUrl = parseUrl(request.url).query;
 
-        assert.ok(!parsedUrl.gdpr);
-        assert.ok(!parsedUrl.gdpr_consent);
-
-        request = spec.buildRequests([bids[0]], { gdprConsent: { gdprApplies: undefined, consentString: 'concentDataString' } });
-        assert.ok(!parsedUrl.gdpr);
-        assert.ok(!parsedUrl.gdpr_consent);
+          assert.ok(!parsedUrl.gdpr);
+          assert.ok(!parsedUrl.gdpr_consent);
+        });
       });
 
       it('should return GDPR Consent data with request data', function () {
@@ -281,7 +335,6 @@ describe('etarget adapter', function () {
   });
 
   beforeEach(function () {
-    const sizes = [[250, 300], [300, 250], [300, 600]];
     const placementCode = ['div-01', 'div-02', 'div-03', 'div-04', 'div-05'];
     const params = [{ refid: 1, country: 1, url: 'some// there' }, { refid: 2, country: 1, someVar: 'someValue', pt: 'gross' }, { refid: 3, country: 1, pdom: 'home' }, { refid: 5, country: 1, pt: 'net' }, { refid: 6, country: 1, pt: 'gross' }];
     bids = [

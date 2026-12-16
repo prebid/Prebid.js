@@ -96,7 +96,7 @@ const storage = getStorageManager({
  * keywords -> getConfig('appnexusAuctionKeywords') (read now from ortb.site/user) -> site/user DONE
  * gdpr_consent -> set in adapter from bidderRequest.gdprConsent -> regs.ext.gdpr and user.ext.consent DONE
  * privacy -> set in adapter from bidderRequest.uspConsent -> regs.ext.privacy DONE
- * eids -> set in adapter from bidRequest.userId -> user.ext.eids DONE
+ * eids -> read from ortb2.user.ext.eids -> user.ext.eids DONE
  * dsa -> set in adapter from ortb.regs.ext.dsa -> regs.ext.dsa DONE
  * coppa -> getConfig('coppa') -> regs.coppa DONE
  * require_asset_url -> mediaTypes.video.context === 'instream' -> imp.ext.appnexus.require_asset_url DONE
@@ -205,6 +205,18 @@ const converter = ortbConverter({
       });
     }
 
+    if (bidderRequest?.gdprConsent?.addtlConsent && bidderRequest.gdprConsent.addtlConsent.indexOf('~') !== -1) {
+      const ac = bidderRequest.gdprConsent.addtlConsent;
+      const segments = ac.split('~');
+      const consentedSegment = segments[1] || '';
+      // ACv1 uses: version~vendorIds; ACv2 uses: version~consentedVendorIds~dv.disclosedVendorIds
+      // Only the consented-vendor segment should be populated into user.ext.addtl_consent.
+      const addtlConsent = consentedSegment.split('.').map(id => parseInt(id, 10)).filter(id => !isNaN(id));
+      if (addtlConsent.length > 0) {
+        deepSetValue(request, 'user.ext.addtl_consent', addtlConsent);
+      }
+    }
+
     const extANData = {
       prebid: true,
       hb_source: 1,
@@ -232,7 +244,7 @@ const converter = ortbConverter({
     return request;
   },
   bidResponse(buildBidResponse, bid, context) {
-    const { bidRequest } = context;
+    const { bidRequest, seatbid } = context;
 
     // first derive the mediaType from bid data
     let mediaType;
@@ -243,6 +255,24 @@ const converter = ortbConverter({
       context.mediaType = mediaType = RESPONSE_MEDIA_TYPE_MAP[bidAdType];
     }
     const bidResponse = buildBidResponse(bid, context);
+
+    bidResponse.msft = {
+      // ortb converter should read seatbid[].seat and assign it to context.seatbid.seat, so we can use it here
+      buyerMemberId: seatbid.seat || ''
+    };
+
+    if (bidResponse.msft.buyerMemberId) {
+      bidResponse.meta = Object.assign({}, bidResponse.meta, {
+        // temporary hardcoded dchain; remove at later date if/when adserver fully supports dchain
+        dchain: {
+          ver: '1.0',
+          complete: 0,
+          nodes: [{
+            bsid: bidResponse.msft.buyerMemberId.toString()
+          }]
+        }
+      });
+    }
 
     if (extANData.advertiser_id) {
       bidResponse.meta = Object.assign({}, bidResponse.meta, {
@@ -317,8 +347,9 @@ export const spec = {
   gvlid: GVLID,
   aliases: [
     { code: 'oftmedia', gvlid: 32 },
-    { code: 'msftstaila', gvlid: 32 }
-  ], // TODO fill in after full transition or as seperately requested
+    { code: 'msftstaila', gvlid: 32 },
+    { code: 'projectagora', gvlid: 1032 }
+  ], // TODO fill in after full transition or as separately requested
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
 
   isBidRequestValid: (bid) => {
@@ -348,9 +379,6 @@ export const spec = {
         },
         data);
     }
-
-    // TODO remove later
-    logMessage("MSFT openRTB request", data);
 
     return formatRequest(data, bidderRequest);
   },

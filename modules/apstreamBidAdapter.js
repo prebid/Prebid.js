@@ -1,4 +1,4 @@
-import { generateUUID, deepAccess, createTrackPixelHtml } from '../src/utils.js';
+import { generateUUID, createTrackPixelHtml } from '../src/utils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
@@ -305,7 +305,7 @@ function getConsentStringFromPrebid(gdprConsentConfig) {
 }
 
 function getIabConsentString(bidderRequest) {
-  if (deepAccess(bidderRequest, 'gdprConsent')) {
+  if (bidderRequest?.gdprConsent) {
     return getConsentStringFromPrebid(bidderRequest.gdprConsent);
   }
 
@@ -343,7 +343,7 @@ function getBids(bids) {
   const bidArr = bids.map(bid => {
     const bidId = bid.bidId;
 
-    let mediaType = '';
+    let mediaType;
     const mediaTypes = Object.keys(bid.mediaTypes);
     switch (mediaTypes[0]) {
       case 'video':
@@ -421,10 +421,11 @@ function buildRequests(bidRequests, bidderRequest) {
   // convert Native ORTB definition to old-style prebid native definition
   bidRequests = convertOrtbRequestToProprietaryNative(bidRequests);
   const data = {
-    med: encodeURIComponent(window.location.href),
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+    med: encodeURIComponent(bidderRequest.refererInfo?.frameLocation || ''),
     // TODO: fix auctionId leak: https://github.com/prebid/Prebid.js/issues/9781
     auid: bidderRequest.auctionId,
-    ref: document.referrer,
+    ref: bidderRequest.refererInfo?.ref || '',
     dnt: getDNT() ? 1 : 0,
     sr: getScreenParams()
   };

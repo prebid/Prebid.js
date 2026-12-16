@@ -16,6 +16,7 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
  * @typedef {import('../modules/userId/index.js').SubmoduleConfig} SubmoduleConfig
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/index.js').IdResponse} IdResponse
+ * @typedef {import('./merkleIdSystem.d.ts').MerkleIdParams} MerkleIdParams
  */
 
 const MODULE_NAME = 'merkleId';
@@ -26,7 +27,7 @@ const SESSION_COOKIE_NAME = '_svsid';
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
 function getSession(configParams) {
-  let session = null;
+  let session;
   if (typeof configParams.sv_session === 'string') {
     session = configParams.sv_session;
   } else {
@@ -191,9 +192,8 @@ export const merkleIdSubmodule = {
     }
 
     const storedDate = new Date(storedId.date);
-    let refreshNeeded = false;
     if (storedDate) {
-      refreshNeeded = storedDate && (Date.now() - storedDate.getTime() > refreshInSeconds * 1000);
+      const refreshNeeded = storedDate && (Date.now() - storedDate.getTime() > refreshInSeconds * 1000);
       if (refreshNeeded) {
         logInfo('User ID - merkleId needs refreshing id');
         const resp = generateId(configParams, configStorage);

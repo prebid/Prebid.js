@@ -6,6 +6,9 @@ import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 
 import { mergeDeep } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
@@ -20,6 +23,7 @@ const FRAUD_FIELD_NAME = 'fr';
 const SLOTS_OBJECT_FIELD_NAME = 'slots';
 const CUSTOM_FIELD_NAME = 'custom';
 const IAS_KW = 'ias-kw';
+const IAS_QC = 'ias-qc';
 const IAS_KEY_MAPPINGS = {
   adt: 'adt',
   alc: 'alc',
@@ -29,6 +33,7 @@ const IAS_KEY_MAPPINGS = {
   vio: 'vio',
   drg: 'drg',
   'ias-kw': 'ias-kw',
+  'ias-qc': 'ias-qc',
   fr: 'fr',
   vw: 'vw',
   grm: 'grm',
@@ -134,6 +139,9 @@ function formatTargetingData(adUnit) {
   }
   if (iasTargeting[CUSTOM_FIELD_NAME] && IAS_KW in iasTargeting[CUSTOM_FIELD_NAME]) {
     result[IAS_KW] = iasTargeting[CUSTOM_FIELD_NAME][IAS_KW];
+  }
+  if (iasTargeting[CUSTOM_FIELD_NAME] && IAS_QC in iasTargeting[CUSTOM_FIELD_NAME]) {
+    result[IAS_QC] = iasTargeting[CUSTOM_FIELD_NAME][IAS_QC];
   }
   if (iasTargeting[SLOTS_OBJECT_FIELD_NAME] && adUnit in iasTargeting[SLOTS_OBJECT_FIELD_NAME]) {
     utils.mergeDeep(result, iasTargeting[SLOTS_OBJECT_FIELD_NAME][adUnit]);
@@ -307,7 +315,7 @@ function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
   let { pageUrl } = config.params;
   const { adUnitPath } = config.params;
   if (!isValidHttpUrl(pageUrl)) {
-    pageUrl = document.location.href;
+    pageUrl = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
   }
   const queryString = constructQueryString(pubId, adUnits, pageUrl, adUnitPath);
   ajax(

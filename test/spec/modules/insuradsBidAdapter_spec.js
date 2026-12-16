@@ -7,32 +7,6 @@ import { getAmxId } from '../../../libraries/nexx360Utils/index.js';
 const sandbox = sinon.createSandbox();
 
 describe('InsurAds bid adapter tests', () => {
-  const DEFAULT_OPTIONS = {
-    gdprConsent: {
-      gdprApplies: true,
-      consentString: 'BOzZdA0OzZdA0AGABBENDJ-AAAAvh7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__79__3z3_9pxP78k89r7337Mw_v-_v-b7JCPN_Y3v-8Kg',
-      vendorData: {},
-    },
-    refererInfo: {
-      referer: 'https://www.prebid.org',
-      canonicalUrl: 'https://www.prebid.org/the/link/to/the/page',
-    },
-    uspConsent: '1112223334',
-    userId: { id5id: { uid: '1111' } },
-    schain: {
-      ver: '1.0',
-      complete: 1,
-      nodes: [{
-        asi: 'exchange1.com',
-        sid: '1234',
-        hp: 1,
-        rid: 'bid-request-1',
-        name: 'publisher',
-        domain: 'publisher.com',
-      }],
-    },
-  };
-
   it('We test getGzipSettings', () => {
     const output = getGzipSetting();
     expect(output).to.be.a('boolean');
@@ -288,7 +262,7 @@ describe('InsurAds bid adapter tests', () => {
             {
               id: '44a2706ac3574',
               banner: {
-                topframe: 0,
+                topframe: 1,
                 format: [
                   { w: 300, h: 250 },
                   { w: 300, h: 600 },
@@ -319,7 +293,7 @@ describe('InsurAds bid adapter tests', () => {
             {
               id: '5ba94555219a03',
               banner: {
-                topframe: 0,
+                topframe: 1,
                 format: [
                   { w: 728, h: 90 },
                   { w: 970, h: 250 },

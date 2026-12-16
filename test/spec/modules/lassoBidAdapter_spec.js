@@ -80,6 +80,12 @@ describe('lassoBidAdapter', function () {
   });
 
   describe('buildRequests with standard flow', function () {
+    it('takes the url from refererInfo.frameLocation', function () {
+      const info = { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/', frameLocation: 'https://frame.example/ad.html?a=1' };
+      expect(spec.buildRequests([bid], { ...bidderRequest, refererInfo: info })[0].data.url).to.equal(encodeURIComponent(info.frameLocation));
+      expect(spec.buildRequests([bid], { ...bidderRequest, refererInfo: { page: info.page } })[0].data.url).to.equal('');
+    });
+
     let validBidRequests, bidRequest;
     before(() => {
       validBidRequests = spec.buildRequests([bid], bidderRequest);
@@ -103,6 +109,15 @@ describe('lassoBidAdapter', function () {
       expect(bidRequest.data.test).to.equal(false);
       expect(bidRequest.method).to.equal('GET');
       expect(bidRequest.url).to.equal(GET_IUD_URL + ENDPOINT_URL + '/request');
+    });
+
+    it('uses coppa from bidderRequest ortb2 regs', () => {
+      const [request] = spec.buildRequests([bid], {
+        ...bidderRequest,
+        ortb2: { regs: { coppa: 1 } }
+      });
+
+      expect(request.data.coppa).to.equal(1);
     });
   });
 
@@ -384,6 +399,41 @@ describe('lassoBidAdapter', function () {
       };
       const result = spec.interpretResponse(serverResponse);
       expect(Object.keys(result[0])).to.deep.equal(Object.keys(expectedResponse));
+      // secondaryCatIds/advertiserDomains are carried on serverResponse.body.meta
+      // (a sibling of serverResponse.body.bid, not a property of it) -- assert the
+      // actual values, not just the response shape, so a wrong source path is caught.
+      expect(result[0]).to.deep.equal(expectedResponse);
+    });
+
+    it('should fall back to response.bid.cat/advertiserDomains when response.meta does not carry them', function () {
+      // The server may (still, or again in the future) place cat/advertiserDomains
+      // directly on the bid object instead of on the sibling meta object. The
+      // mapping should be agnostic to which location the server uses.
+      const legacyServerResponse = {
+        body: {
+          bidid: '123456789',
+          id: '33302780340222111',
+          bid: {
+            price: 1,
+            w: 728,
+            h: 90,
+            crid: 123456,
+            ad: '<script>console.log("ad");</script>',
+            mediaType: 'banner',
+            cat: ['5', '6'],
+            advertiserDomains: ['legacy-lassomarketing.io']
+          },
+          meta: {
+            advertiserName: 'Lasso'
+          },
+          cur: 'USD',
+          netRevenue: false,
+          ttl: 300,
+        }
+      };
+      const result = spec.interpretResponse(legacyServerResponse);
+      expect(result[0].meta.secondaryCatIds).to.deep.equal(['5', '6']);
+      expect(result[0].meta.advertiserDomains).to.deep.equal(['legacy-lassomarketing.io']);
     });
   });
 

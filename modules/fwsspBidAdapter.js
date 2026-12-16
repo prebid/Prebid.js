@@ -1,4 +1,4 @@
-import { logInfo, logError, logWarn, isArray, isFn, deepAccess } from '../src/utils.js';
+import { logInfo, logError, logWarn, isArray, isFn, deepAccess, getParentWindow, getWindowTop } from '../src/utils.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
@@ -106,6 +106,17 @@ export const spec = {
       keyValues._fw_bidfloor = floor;
       keyValues._fw_bidfloorcur = currency;
 
+      // Add transaction ID (TID) and transaction ID type (TIDT) with priority handling
+      const { tid, tidt } = extractTransactionIds(currentBidRequest, bidderRequest);
+      if (tid) {
+        keyValues._fw_programmatic_tid = tid;
+        if (tidt) {
+          keyValues._fw_programmatic_tidt = tidt;
+        }
+      } else {
+        delete keyValues._fw_programmatic_tid;
+      }
+
       // Add GDPR flag and consent string
       if (bidderRequest && bidderRequest.gdprConsent) {
         keyValues._fw_gdpr_consent = bidderRequest.gdprConsent.consentString;
@@ -155,7 +166,7 @@ export const spec = {
         keyValues.loc = location;
       }
 
-      let playerSize = [];
+      let playerSize;
       if (currentBidRequest.mediaTypes.video && currentBidRequest.mediaTypes.video.playerSize) {
         // If mediaTypes is video, get size from mediaTypes.video.playerSize per http://prebid.org/blog/pbjs-3
         if (isArray(currentBidRequest.mediaTypes.video.playerSize[0])) {
@@ -295,7 +306,7 @@ export const spec = {
    */
   interpretResponse: function(serverResponse, request) {
     const bidrequest = request.bidRequest;
-    let playerSize = [];
+    let playerSize;
     if (bidrequest.mediaTypes.video && bidrequest.mediaTypes.video.playerSize) {
       // If mediaTypes is video, get size from mediaTypes.video.playerSize per http://prebid.org/blog/pbjs-3
       if (isArray(bidrequest.mediaTypes.video.playerSize[0])) {
@@ -357,7 +368,7 @@ export const spec = {
       };
 
       bidResponse.vastXml = serverResponse;
-      bidResponse.ad = formatAdHTML(bidrequest, playerSize, serverResponse);
+      bidResponse.ad = formatAdHTML(bidrequest, playerSize);
       bidResponses.push(bidResponse);
     }
 
@@ -541,10 +552,6 @@ function getSdkVersionFromBidRequest(bidRequest) {
  * @returns {number} Returns 1 if versionA is greater, -1 if versionB is greater, 0 if equal
  */
 function compareVersions(versionA, versionB) {
-  if (!versionA || !versionB) {
-    return 0;
-  }
-
   const normalize = (v) => v.split('.').map(Number);
 
   const partsA = normalize(versionA);
@@ -593,6 +600,50 @@ export function getBidFloor(bid, config) {
     }
   }
   return { floor, currency };
+}
+
+/**
+ * Extracts transaction ID (TID) and transaction ID type (TIDT) from bid request
+ * Priority order for TID:
+ * 1. ortb2Imp.ext.tid from bidRequest
+ * 2. ortb2.source.tid from bidderRequest
+ *
+ * Priority order for TIDT:
+ * 1. ortb2Imp.ext.tidt from bidRequest
+ *
+ * @param {object} bidRequest - The bid request object
+ * @param {object} bidderRequest - The bidder request object
+ * @returns {object} Object containing tid and tidt values
+ */
+export function extractTransactionIds(bidRequest, bidderRequest) {
+  let tid = null;
+  let tidt = null;
+
+  // Priority 1: Check ortb2Imp.ext.tid
+  const ortb2ImpTid = deepAccess(bidRequest, 'ortb2Imp.ext.tid');
+  if (ortb2ImpTid != null) {
+    tid = ortb2ImpTid;
+  }
+
+  // Priority 2: Check ortb2.source.tid
+  if (tid == null && bidderRequest) {
+    const ortb2SourceTid = deepAccess(bidderRequest, 'ortb2.source.tid');
+    if (ortb2SourceTid != null) {
+      tid = ortb2SourceTid;
+    }
+  }
+
+  // TIDT extraction (only if TID exists)
+  if (tid != null) {
+    // Check ortb2Imp.ext.tidt
+    const ortb2Tidt = deepAccess(bidRequest, 'ortb2Imp.ext.tidt');
+    if (ortb2Tidt != null) {
+      tidt = ortb2Tidt;
+    }
+  }
+
+  logInfo('PREBID - TID DEBUG: Final TID/TIDT values - TID:', tid, 'TIDT:', tidt);
+  return { tid, tidt };
 }
 
 function isValidUrl(str) {
@@ -750,9 +801,9 @@ function getTopMostWindow() {
   let res = window;
 
   try {
-    while (top !== res) {
-      if (res.parent.location.href.length) {
-        res = res.parent;
+    while (getWindowTop() !== res) {
+      if (getParentWindow(res).location.href.length) {
+        res = getParentWindow(res);
       }
     }
   } catch (e) {}

@@ -24,6 +24,13 @@ import { INSTREAM, OUTSTREAM } from '../src/video.js';
 import { Renderer } from '../src/Renderer.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+
+/**
+ * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
+ * @typedef {import('./ixBidAdapter.d.ts').IxBidderParams} IxBidderParams
+ * @typedef {BidRequest & {params: IxBidderParams}} IxBidRequest
+ */
 
 const divIdCache = {};
 
@@ -175,7 +182,7 @@ function setDisplayManager(imp, bid) {
       imp.displaymanager = 'pbjs_wrapper';
     } else if (renderer && typeof (renderer) === 'object') {
       if (renderer.url !== undefined) {
-        let domain = '';
+        let domain;
         try {
           domain = new URL(renderer.url).hostname;
         } catch {
@@ -688,7 +695,7 @@ function buildRequest(validBidRequests, bidderRequest, impressions, version) {
   r = addRequestedFeatureToggles(r, FEATURE_TOGGLES.REQUESTED_FEATURE_TOGGLES);
 
   // getting ixdiags for adunits of the video, outstream & multi format (MF) style
-  const ixdiag = buildIXDiag(validBidRequests);
+  const ixdiag = buildIXDiag(validBidRequests, bidderRequest);
   for (const key in ixdiag) {
     r.ext.ixdiag[key] = ixdiag[key];
   }
@@ -877,8 +884,9 @@ function enrichRequest(r, bidderRequest, impressions, validBidRequests, userEids
     r.user.eids = userEids;
   }
 
-  if (document.referrer && document.referrer !== '') {
-    r.site.ref = document.referrer;
+  const ref = bidderRequest?.refererInfo?.ref;
+  if (ref) {
+    r.site.ref = ref;
   }
 
   return r;
@@ -935,7 +943,7 @@ function applyRegulations(r, bidderRequest) {
     }
   }
 
-  if (config.getConfig('coppa')) {
+  if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
     deepSetValue(r, 'regs.coppa', 1);
   }
 
@@ -1101,7 +1109,7 @@ function getIxFirstPartyDataPageUrl (bidderRequest) {
   const bidderCode = (bidderRequest && bidderRequest.bidderCode) || 'ix';
   const otherIxConfig = config.getConfig(bidderCode);
 
-  let pageUrl = '';
+  let pageUrl;
   if (deepAccess(bidderRequest, 'ortb2.site.page')) {
     pageUrl = bidderRequest.ortb2.site.page;
   } else {
@@ -1275,9 +1283,10 @@ function addIdentifiersInfo(impressions, r, impKeys, adUnitIndex, payload, baseU
  * Calculates IX diagnostics values and packages them into an object
  *
  * @param {Array} validBidRequests - The valid bid requests from prebid
+ * @param {Object} bidderRequest - The bidder request object
  * @return {Object} IX diag values for ad units
  */
-function buildIXDiag(validBidRequests) {
+function buildIXDiag(validBidRequests, bidderRequest) {
   var adUnitMap = validBidRequests
     .map(bidRequest => bidRequest.adUnitCode)
     .filter((value, index, arr) => arr.indexOf(value) === index);
@@ -1292,7 +1301,7 @@ function buildIXDiag(validBidRequests) {
     allu: 0,
     ren: false,
     version: '$prebid.version$',
-    url: window.location.href.split('?')[0],
+    url: (bidderRequest?.refererInfo?.frameLocation || '').split('?')[0],
     vpd: defaultVideoPlacement,
     eidLength: allEids.length
   };
@@ -1575,7 +1584,7 @@ export const spec = {
   /**
    * Determines whether or not the given bid request is valid.
    *
-   * @param  {object}  bid The bid to validate.
+   * @param  {IxBidRequest}  bid The bid to validate.
    * @return {boolean}     True if this is a valid bid, and false otherwise.
    */
   isBidRequestValid: function (bid) {
@@ -1748,7 +1757,7 @@ export const spec = {
    */
   interpretResponse: function (serverResponse, bidderRequest) {
     const bids = [];
-    let bid = null;
+    let bid;
 
     FEATURE_TOGGLES.setFeatureToggles(serverResponse);
 

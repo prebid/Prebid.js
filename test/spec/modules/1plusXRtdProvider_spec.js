@@ -1,10 +1,9 @@
-import assert from 'assert';
+import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config';
 import {
   buildOrtb2Updates,
   extractConfig,
   extractConsent,
-  extractFpid,
   getPapiUrl,
   onePlusXSubmodule,
   segtaxes,
@@ -466,5 +465,29 @@ describe('1plusXRtdProvider', () => {
         expect(newConfig.user, existingConfErr('user')).to.deep.include(bidderConfigInitial.user);
       }
     });
+  });
+});
+
+describe('1plusXRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    config.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  it('sends refererInfo.frameLocation', function () {
+    stubFrameLocation();
+    expect(getPapiUrl('acme')).to.contain('url=' + encodeURIComponent('https://frame.example/article?id=1'));
+  });
+
+  it('sends only the origin when transmitPageDetail is denied', function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    expect(getPapiUrl('acme')).to.match(new RegExp('url=' + encodeURIComponent(window.location.origin + '/') + '($|&)'));
   });
 });

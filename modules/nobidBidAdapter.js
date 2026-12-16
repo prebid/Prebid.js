@@ -1,9 +1,12 @@
 import { logInfo, deepAccess, logWarn, isArray, getParameterByName, getWinDimensions } from '../src/utils.js';
-import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -17,7 +20,7 @@ import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 const GVLID = 816;
 const BIDDER_CODE = 'nobid';
 const storage = getStorageManager({ bidderCode: BIDDER_CODE });
-window.nobidVersion = '1.3.4';
+window.nobidVersion = '1.4.2';
 window.nobid = window.nobid || {};
 window.nobid.bidResponses = window.nobid.bidResponses || {};
 window.nobid.timeoutTotal = 0;
@@ -39,9 +42,7 @@ function nobidBuildRequests(bids, bidderRequest) {
   var serializeState = function(divIds, siteId, adunits) {
     var filterAdUnitsByIds = function(divIds, adUnits) {
       var filtered = [];
-      if (!divIds.length) {
-        filtered = adUnits;
-      } else if (adUnits) {
+      if (adUnits) {
         var a = [];
         if (!(divIds instanceof Array)) a.push(divIds);
         else a = divIds;
@@ -92,8 +93,8 @@ function nobidBuildRequests(bids, bidderRequest) {
         return null;
       }
     };
-    var coppa = function() {
-      if (config.getConfig('coppa') === true) {
+    var coppa = function(bidderRequest) {
+      if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
         return { 'coppa': true };
       }
       if (bids && bids.length > 0) {
@@ -102,12 +103,12 @@ function nobidBuildRequests(bids, bidderRequest) {
       return null;
     };
     var topLocation = function(bidderRequest) {
-      var ret = '';
+      let ret;
       if (bidderRequest?.refererInfo?.page) {
         ret = bidderRequest.refererInfo.page;
       } else {
         // TODO: does this fallback make sense here?
-        ret = (window.context && window.context.location && window.context.location.href) ? window.context.location.href : document.location.href;
+        ret = bidderRequest?.refererInfo?.topmostLocation || '';
       }
       return encodeURIComponent(ret.replace(/%/g, ''));
     };
@@ -152,21 +153,21 @@ function nobidBuildRequests(bids, bidderRequest) {
     var state = {};
     state['sid'] = siteId;
     state['l'] = topLocation(bidderRequest);
-    state['tt'] = encodeURIComponent(document.title);
+    state['tt'] = encodeURIComponent(getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE)));
     state['tt'] = state['tt'].replace(/'|;|quot;|39;|&amp;|&|#|\r\n|\r|\n|\t|\f|%0A|"|%22|%5C|%23|%26|%26|%09/gm, '');
     state['a'] = filterAdUnitsByIds(divIds, adunits || []);
     state['t'] = timestamp();
     state['tz'] = Math.round(new Date().getTimezoneOffset());
     state['r'] = clientDim();
     state['lang'] = (navigator.languages && navigator.languages[0]) || navigator.language || navigator.userLanguage;
-    state['ref'] = document.referrer;
+    state['ref'] = bidderRequest?.refererInfo?.ref || '';
     state['gdpr'] = gdprConsent(bidderRequest);
     state['usp'] = uspConsent(bidderRequest);
     state['pjbdr'] = (bidderRequest && bidderRequest.bidderCode) ? bidderRequest.bidderCode : 'nobid';
     state['pbver'] = '$prebid.version$';
     const sch = schain(bids);
     if (sch) state['schain'] = sch;
-    const cop = coppa();
+    const cop = coppa(bidderRequest);
     if (cop) state['coppa'] = cop;
     const eids = getEIDs(deepAccess(bids, '0.userIdAsEids'));
     if (eids && eids.length > 0) state['eids'] = eids;
@@ -194,9 +195,6 @@ function nobidBuildRequests(bids, bidderRequest) {
       }
     };
     var a = getAdUnit(adunitObject.div, adunits) || {};
-    if (adunitObject.account) {
-      a.s = adunitObject.account;
-    }
     if (adunitObject.sizes) {
       a.z = adunitObject.sizes;
     }
@@ -206,16 +204,9 @@ function nobidBuildRequests(bids, bidderRequest) {
     if (adunitObject.floor) {
       a.floor = adunitObject.floor;
     }
-    if (adunitObject.targeting) {
-      a.g = adunitObject.targeting;
-    } else {
-      a.g = {};
-    }
+    a.g = {};
     if (adunitObject.div) {
       removeByAttrValue(adunits, 'd', adunitObject.div);
-    }
-    if (adunitObject.sizeMapping) {
-      a.sm = adunitObject.sizeMapping;
     }
     if (adunitObject.siteId) {
       a.sid = adunitObject.siteId;
@@ -228,6 +219,9 @@ function nobidBuildRequests(bids, bidderRequest) {
     }
     if (adunitObject.params) {
       a.params = adunitObject.params;
+    }
+    if (adunitObject.ortb2Imp) {
+      a.ortb2Imp = adunitObject.ortb2Imp;
     }
     adunits.push(a);
     return adunits;
@@ -275,6 +269,7 @@ function nobidBuildRequests(bids, bidderRequest) {
         ad_type: adType,
         params: bid.params,
         floor: floor,
+        ortb2Imp: bid.ortb2Imp,
         ctx: context
       },
       adunits);
@@ -418,7 +413,10 @@ export const spec = {
     const payload = nobidBuildRequests(validBidRequests, bidderRequest);
     if (!payload) return;
     window.nobid.refreshCount++;
-    const payloadString = JSON.stringify(payload).replace(/'|&|#/g, '');
+    const payloadString = JSON.stringify(payload)
+      .replace(/'/g, '\\u0027')
+      .replace(/&/g, '\\u0026')
+      .replace(/#/g, '\\u0023');
     const endpoint = buildEndpoint();
 
     let options = {};
@@ -473,7 +471,7 @@ export const spec = {
         if (params.length > 0) params += '&';
         else params += '?';
         params += 'gpp=' + encodeURIComponent(gppConsent.gppString);
-        params += 'gpp_sid=' + encodeURIComponent(gppConsent.applicableSections.join(','));
+        params += '&gpp_sid=' + encodeURIComponent(gppConsent.applicableSections.join(','));
       }
       return [{
         type: 'iframe',

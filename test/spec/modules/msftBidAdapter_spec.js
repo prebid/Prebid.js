@@ -12,10 +12,31 @@ import {
 import {
   deepClone
 } from '../../../src/utils.js';
+import {
+  appnexusAliases
+} from '../../../libraries/appnexusUtils/anUtils.js';
+import sinon from 'sinon';
+import * as utils from '../../../src/utils.js';
+import { Renderer } from '../../../src/Renderer.js';
 
 const ENDPOINT_URL_NORMAL = 'https://ib.adnxs.com/openrtb2/prebidjs';
 
 describe('msftBidAdapter', function () {
+  const sandbox = sinon.createSandbox();
+
+  afterEach(function () {
+    sandbox.restore();
+  });
+
+  describe('aliases', function () {
+    it('should register Project Agora with Microsoft only', function () {
+      const projectAgoraAlias = { code: 'projectagora', gvlid: 1032 };
+
+      expect(spec.aliases).to.deep.include(projectAgoraAlias);
+      expect(appnexusAliases).to.not.deep.include(projectAgoraAlias);
+    });
+  });
+
   const baseBidRequests = {
     bidder: 'msft',
     adUnitCode: 'adunit-code',
@@ -137,6 +158,33 @@ describe('msftBidAdapter', function () {
       };
       expect(spec.isBidRequestValid(bid)).to.equal(false, 'inv_code is number, should be string');
     });
+  });
+
+  describe('buildRequests', function () {
+    it('should enable debug query parameters and the test header without enabling unrelated parameters', function () {
+      sandbox.stub(document, 'cookie').get(() => '');
+      const getParam = sandbox.stub(utils, 'getParameterByName').returns('');
+      getParam.withArgs('apn_debug_dongle').returns('test-dongle');
+      getParam.withArgs('apn_debug_member_id').returns('1234');
+      getParam.withArgs('apn_debug_timeout').returns('1000');
+      getParam.withArgs('apn_test').returns('true');
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      }];
+      const bidderRequest = { ...deepClone(baseBidderRequest), bids: bidRequests };
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+
+      expect(request.url.split('?')[0]).to.equal(ENDPOINT_URL_NORMAL);
+      expect(Object.fromEntries(new URL(request.url).searchParams)).to.deep.equal({
+        dongle: 'test-dongle',
+        member_id: '1234',
+        debug_timeout: '1000',
+        debug: 'true'
+      });
+      expect(request.options.customHeaders).to.deep.equal({ 'X-Is-Test': 1 });
+    });
 
     it('should build a basic banner request', function () {
       let testBidRequest = deepClone(baseBidRequests);
@@ -193,7 +241,6 @@ describe('msftBidAdapter', function () {
 
     it('should build a banner request without eids but request.user.ext exists', function () {
       let testBidRequest = deepClone(baseBidRequests);
-      // testBidRequest.user.ext = {};
       const bidRequests = [{
         ...testBidRequest,
         mediaTypes: {
@@ -215,6 +262,99 @@ describe('msftBidAdapter', function () {
       const data = request.data;
       expect(data).to.exist;
       expect(data.user.ext).to.exist;
+    });
+
+    it('should parse addtlConsent with ~ separator and set user.ext.addtl_consent', function () {
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: {
+          banner: {
+            sizes: [[300, 250]]
+          }
+        }
+      }];
+      const bidderRequest = Object.assign({}, deepClone(baseBidderRequest), {
+        bids: bidRequests,
+        gdprConsent: {
+          ...deepClone(baseBidderRequest).gdprConsent,
+          addtlConsent: '1~7.12.35.62.66.70.89.93.108'
+        }
+      });
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+      expect(request.data.user.ext.addtl_consent).to.deep.equal([7, 12, 35, 62, 66, 70, 89, 93, 108]);
+    });
+
+    it('should ignore disclosed-vendor identifiers in v2 addtlConsent strings', function () {
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: {
+          banner: {
+            sizes: [[300, 250]]
+          }
+        }
+      }];
+      const bidderRequest = Object.assign({}, deepClone(baseBidderRequest), {
+        bids: bidRequests,
+        gdprConsent: {
+          ...deepClone(baseBidderRequest).gdprConsent,
+          addtlConsent: '2~1.35.41.101~dv.9.21.81'
+        }
+      });
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+      expect(request.data.user.ext.addtl_consent).to.deep.equal([1, 35, 41, 101]);
+    });
+
+    it('should preserve existing user.ext sibling properties when setting addtl_consent', function () {
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: {
+          banner: {
+            sizes: [[300, 250]]
+          }
+        }
+      }];
+      const bidderRequest = Object.assign({}, deepClone(baseBidderRequest), {
+        bids: bidRequests,
+        gdprConsent: {
+          ...deepClone(baseBidderRequest).gdprConsent,
+          addtlConsent: '1~7.12.35'
+        }
+      });
+      bidderRequest.ortb2.user.ext = {
+        ...bidderRequest.ortb2.user.ext,
+        custom_flag: 'keep-me',
+        consented_providers_settings: {
+          addtl_consent: 'legacy-value'
+        }
+      };
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+      expect(request.data.user.ext.custom_flag).to.equal('keep-me');
+      expect(request.data.user.ext.consented_providers_settings.addtl_consent).to.equal('legacy-value');
+      expect(request.data.user.ext.addtl_consent).to.deep.equal([7, 12, 35]);
+    });
+
+    it('should not set addtl_consent when addtlConsent has no ~ separator', function () {
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: {
+          banner: {
+            sizes: [[300, 250]]
+          }
+        }
+      }];
+      const bidderRequest = Object.assign({}, deepClone(baseBidderRequest), {
+        bids: bidRequests,
+        gdprConsent: {
+          ...deepClone(baseBidderRequest).gdprConsent,
+          addtlConsent: '7.12.35.62'
+        }
+      });
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+      expect(request.data.user.ext.addtl_consent).to.be.undefined;
     });
 
     if (FEATURES.VIDEO) {
@@ -1356,6 +1496,49 @@ describe('msftBidAdapter', function () {
       expect(bid.cpm).to.equal(1.5);
       expect(bid.ad).to.equal(bannerBidResponse.body.seatbid[0].bid[0].adm);
       expect(bid.meta.advertiser_id).to.equal(2529885);
+      expect(bid.meta.advertiserDomains).to.deep.equal(bannerBidResponse.body.seatbid[0].bid[0].adomain);
+      expect(bid.msft.buyerMemberId).to.equal('9325');
+      expect(bid.meta.dchain).to.deep.equal({
+        ver: '1.0',
+        complete: 0,
+        nodes: [{ bsid: '9325' }]
+      });
+    });
+
+    it('should use the enclosing seat for each bid buyer member ID and dchain', function () {
+      const response = deepClone(bannerBidResponse);
+      const secondSeat = deepClone(response.body.seatbid[0]);
+      secondSeat.seat = '13859';
+      response.body.seatbid.push(secondSeat);
+      const request = spec.buildRequests(bannerBidderRequest.bids, bannerBidderRequest)[0];
+
+      const bids = spec.interpretResponse(response, request);
+
+      expect(bids).to.have.lengthOf(2);
+      expect(bids.map(bid => bid.msft.buyerMemberId)).to.deep.equal(['9325', '13859']);
+      expect(bids.map(bid => bid.meta.dchain.nodes)).to.deep.equal([
+        [{ bsid: '9325' }],
+        [{ bsid: '13859' }]
+      ]);
+    });
+
+    [undefined, ''].forEach(seat => {
+      it(`should default the buyer member ID and omit dchain when seat is ${seat === undefined ? 'missing' : 'empty'}`, function () {
+        const response = deepClone(bannerBidResponse);
+        if (seat === undefined) {
+          delete response.body.seatbid[0].seat;
+        } else {
+          response.body.seatbid[0].seat = seat;
+        }
+        const request = spec.buildRequests(bannerBidderRequest.bids, bannerBidderRequest)[0];
+
+        const bids = spec.interpretResponse(response, request);
+
+        expect(bids).to.have.lengthOf(1);
+        expect(bids[0].msft.buyerMemberId).to.equal('');
+        expect(bids[0].meta).to.not.have.property('dchain');
+        expect(bids[0].meta.advertiser_id).to.equal(2529885);
+      });
     });
 
     if (FEATURES.VIDEO) {
@@ -1385,6 +1568,51 @@ describe('msftBidAdapter', function () {
         expect(bid.meta.advertiser_id).to.equal(10896419);
         expect(typeof bid.renderer.render).to.equal('function');
       });
+
+      it('should render outstream video, hide competing containers and handle playback events', function () {
+        sandbox.stub(Renderer, 'install').callsFake(options => new Renderer({
+          ...options,
+          loaded: true,
+          renderNow: true
+        }));
+        const request = spec.buildRequests(videoOutstreamBidderRequest.bids, videoOutstreamBidderRequest)[0];
+        const [bid] = spec.interpretResponse(videoOutstreamBidResponse, request);
+        bid.adUnitCode = videoOutstreamBidderRequest.bids[0].adUnitCode;
+        bid.getSize = () => '640x480';
+        const container = document.createElement('div');
+        container.id = bid.adUnitCode;
+        container.innerHTML = '<div id="google_ads_msft_test"></div><script id="sas_script_msft_test" type="text/plain"></script><iframe></iframe>';
+        const renderAd = sandbox.spy();
+        const logMessage = sandbox.stub(utils, 'logMessage');
+        const renderDocument = { defaultView: { ANOutstreamVideo: { renderAd } } };
+        document.body.appendChild(container);
+
+        try {
+          bid.renderer.render(bid, renderDocument);
+
+          expect(container.querySelector('div').style.display).to.equal('none');
+          expect(container.querySelector('iframe').style.display).to.equal('none');
+          sinon.assert.calledOnce(renderAd);
+          expect(renderAd.firstCall.args[0]).to.deep.equal({
+            tagId: bid.adResponse.tag_id,
+            sizes: [['640', '480']],
+            targetId: bid.adUnitCode,
+            uuid: bid.requestId,
+            adResponse: bid.adResponse,
+            rendererOptions: bid.renderer.getConfig()
+          });
+          const onEvent = renderAd.firstCall.args[1];
+          onEvent('video-id', 'impression');
+          sinon.assert.calledWith(logMessage, 'AppNexus outstream video impression event');
+          onEvent('video-id', 'loaded');
+          sinon.assert.calledWith(logMessage, 'AppNexus outstream video loaded event');
+          expect(container.style.display).to.equal('');
+          onEvent('video-id', 'ended');
+          expect(container.style.display).to.equal('none');
+        } finally {
+          container.remove();
+        }
+      });
     }
 
     if (FEATURES.NATIVE) {
@@ -1406,7 +1634,7 @@ describe('msftBidAdapter', function () {
         expect(bid.native.ortb.assets[2].data.value).to.equal('AST');
         expect(bid.native.ortb.eventtrackers[0].event).to.equal(1);
         expect(bid.native.ortb.eventtrackers[0].method).to.equal(1);
-        expect(bid.native.ortb.eventtrackers[0].url).to.contains(['https://nym2-ib.adnxs.com/it']);
+        expect(bid.native.ortb.eventtrackers[0].url).to.include('https://nym2-ib.adnxs.com/it');
       });
     }
   });

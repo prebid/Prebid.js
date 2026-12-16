@@ -255,11 +255,71 @@ describe('ApacdexBidAdapter', function () {
       uspConsent: 'someCCPAString'
     };
 
+    it('should read site page, hostname and referrer from bidderRequest.refererInfo', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: 'https://video-referrer.example/search?q=clip'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(bidRequests.data.site.hostname).to.equal('video-publisher.example');
+      expect(bidRequests.data.site.referrer).to.equal('https://video-referrer.example/search?q=clip');
+    });
+
+    it('should fall back to the topmost location, and send no referrer, when refererInfo has no page or ref', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: null,
+          ref: null,
+          topmostLocation: 'https://publisher.example/article',
+          frameLocation: 'https://frame.example/ad.html'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://publisher.example/article');
+      expect(bidRequests.data.site.referrer).to.equal('');
+    });
+
+    it('should send the page from refererInfo, and no referrer when refererInfo has none', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: 'https://video-publisher.example/',
+          domain: 'video-publisher.example',
+          ref: null,
+          frameLocation: 'https://frame.example/ad.html'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://video-publisher.example/');
+      expect(bidRequests.data.site.referrer).to.equal('');
+    });
+
     it('should return a properly formatted request', function () {
       const bidRequests = spec.buildRequests(bidRequest, bidderRequests);
       expect(bidRequests.url).to.equal('https://useast.quantumdex.io/auction/pbjs');
       expect(bidRequests.method).to.equal('POST');
       expect(bidRequests.bidderRequests).to.eql(bidRequest);
+    });
+
+    it('should populate device from bidderRequest.ortb2.device rather than reading navigator/window directly', function () {
+      const bidderRequestsWithDevice = Object.assign({}, bidderRequests, {
+        ortb2: {
+          device: {
+            ua: 'test-user-agent',
+            w: 1024,
+            h: 768,
+            language: 'en'
+          }
+        }
+      });
+      const bidRequests = spec.buildRequests(bidRequest, bidderRequestsWithDevice);
+      expect(bidRequests.data.device.ua).to.equal('test-user-agent');
+      expect(bidRequests.data.device.width).to.equal(1024);
+      expect(bidRequests.data.device.height).to.equal(768);
+      expect(bidRequests.data.device.language).to.equal('en');
     });
 
     it('should return a properly formatted request with GDPR applies set to true', function () {
@@ -332,7 +392,7 @@ describe('ApacdexBidAdapter', function () {
     });
     it('should attach bidFloor param when either bid param floorPrice or getFloor function exists', function () {
       const getFloorResponse = { currency: 'USD', floor: 3 };
-      let singleBidRequest; let request; let payload = null;
+      let singleBidRequest; let request; let payload;
 
       // 1 -> floorPrice not defined, getFloor not defined > empty
       singleBidRequest = deepClone(bidRequest[0]);

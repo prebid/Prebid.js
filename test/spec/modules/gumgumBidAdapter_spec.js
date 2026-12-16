@@ -4,6 +4,7 @@ import { config } from 'src/config.js';
 import { expect } from 'chai';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { spec } from 'modules/gumgumBidAdapter.js';
+import * as utils from 'src/utils.js';
 
 const ENDPOINT = 'https://g2.gumgum.com/hbid/imp';
 const JCSI = { t: 0, rq: 8, pbv: '$prebid.version$' };
@@ -34,6 +35,16 @@ describe('gumgumAdapter', function () {
       'bidderRequestId': '22edbae2733bf6',
       'auctionId': '1d1a030790a475',
     };
+
+    [['zone', 'zone-backoff', 't'], ['pubId', 98765, 'pubId']].forEach(([param, value, dataKey]) => {
+      it(`should not request a ${param} the server rejected until the retry delay passes`, function () {
+        const rejected = { ...bid, params: { [param]: value } };
+        expect(spec.isBidRequestValid(rejected)).to.equal(true);
+        // the server's error response for this placement asks to wait drt ms before requesting it again
+        spec.interpretResponse({ body: { err: { drt: 1 } } }, { data: { [dataKey]: value }, sizes: [[300, 250]] });
+        expect(spec.isBidRequestValid(rejected)).to.equal(false);
+      });
+    });
 
     it('should return true when required params found', function () {
       const zoneBid = { ...bid, params: { 'zone': '123' } };
@@ -248,6 +259,19 @@ describe('gumgumAdapter', function () {
       expect(bidRequest.data.displaymanager).to.equal('Prebid.js - gumgum');
       expect(bidRequest.data.displaymanagerver).to.equal(JCSI.pbv);
     });
+    it('should keep identity and ad unit params on video requests', function () {
+      const request = { ...bidRequests[0], params: zoneParam, mediaTypes: vidMediaTypes };
+      const { data } = spec.buildRequests([request])[0];
+      expect(data.pi).to.equal(7);
+      expect(data.viw).to.equal('640');
+      expect(data.aun).to.equal(bidRequests[0].adUnitCode);
+      expect(data.id5Id).to.equal(id5Eid.uids[0].id);
+      expect(data.id5IdLinkType).to.equal(id5Eid.uids[0].ext.linkType);
+      expect(data.pubProvidedId).to.be.a('string');
+      expect(data.displaymanager).to.equal('Prebid.js - gumgum');
+      expect(data.lt).to.be.a('number');
+      expect(data.to).to.be.a('number');
+    });
     it('should set pubProvidedId if the uid and  pubProvidedId are available', function () {
       const request = { ...bidRequests[0] };
       const bidRequest = spec.buildRequests([request])[0];
@@ -281,6 +305,30 @@ describe('gumgumAdapter', function () {
         }]
       };
       const bidRequest = spec.buildRequests([filteredRequest])[0];
+      expect(bidRequest.data.pubProvidedId).to.equal(undefined);
+    });
+    it('should include growthcode.io in pubProvidedId when stype is present', function () {
+      const request = {
+        ...bidRequests[0],
+        userIdAsEids: [{
+          source: 'growthcode.io',
+          uids: [{ id: 'gcid-1', atype: 1, ext: { stype: 'ppuid' } }]
+        }]
+      };
+      const bidRequest = spec.buildRequests([request])[0];
+      const pubProvidedIds = JSON.parse(bidRequest.data.pubProvidedId);
+      expect(pubProvidedIds.length).to.equal(1);
+      expect(pubProvidedIds[0].source).to.equal('growthcode.io');
+    });
+    it('should not include growthcode.io in pubProvidedId when stype is missing', function () {
+      const request = {
+        ...bidRequests[0],
+        userIdAsEids: [{
+          source: 'growthcode.io',
+          uids: [{ id: 'gcid-1', atype: 1 }]
+        }]
+      };
+      const bidRequest = spec.buildRequests([request])[0];
       expect(bidRequest.data.pubProvidedId).to.equal(undefined);
     });
     it('should set id5Id and id5IdLinkType if the uid and  linkType are available', function () {
@@ -442,6 +490,16 @@ describe('gumgumAdapter', function () {
       const request = { ...bidRequests[0], params: { irisid: 'abc123' } };
       const bidRequest = spec.buildRequests([request], bidderRequest)[0];
       expect(bidRequest.data).to.have.property('irisid', 'iris_c73g5jq96mwso4d8');
+    });
+    it('should read irisid from data.cids', function () {
+      const ortb2 = { site: { content: { data: [{ name: 'iris.com', cids: ['iris_top_level'] }] } } };
+      const bidRequest = spec.buildRequests([bidRequests[0]], { ortb2 })[0];
+      expect(bidRequest.data).to.have.property('irisid', 'iris_top_level');
+    });
+    it('should prefer data.cids over data.ext.cids for irisid', function () {
+      const ortb2 = { site: { content: { data: [{ name: 'iris.com', cids: ['iris_top_level'], ext: { cids: ['iris_ext'] } }] } } };
+      const bidRequest = spec.buildRequests([bidRequests[0]], { ortb2 })[0];
+      expect(bidRequest.data).to.have.property('irisid', 'iris_top_level');
     });
     it('should set the curl param if present', function() {
       const request = { ...bidRequests[0] };
@@ -789,7 +847,7 @@ describe('gumgumAdapter', function () {
         const bidRequest = spec.buildRequests([request])[0];
         expect(bidRequest.data.pi).to.equal(5);
         expect(bidRequest.data.nat).to.equal(JSON.stringify(nativeOrtb));
-        expect(bidRequest.sizes).to.deep.equal([1, 1]);
+        expect(bidRequest.sizes).to.deep.equal([[1, 1]]);
       });
       it('should send ni param alongside nat when both mediaTypes.native and params.native are present', function () {
         const nativeOrtb = {
@@ -857,6 +915,34 @@ describe('gumgumAdapter', function () {
       const bidRequest = spec.buildRequests([request])[0];
       expect(bidRequest.data.bf).to.equal('300x250,300x600');
     });
+    it('should keep banner sizes for multi-format (banner + native) units with inSlot params', function () {
+      const mediaTypes = {
+        banner: { sizes: [[300, 250], [300, 600]] },
+        native: { title: { required: true }, image: { required: true } }
+      };
+      const request = { ...bidRequests[0], mediaTypes, params: { inSlot: 12345 } };
+      let bidRequest;
+      expect(() => { bidRequest = spec.buildRequests([request])[0]; }).to.not.throw();
+      expect(bidRequest.data.pi).to.equal(3);
+      expect(bidRequest.data.bf).to.equal('300x250,300x600');
+      expect(bidRequest.data.maxw).to.equal(300);
+      expect(bidRequest.data.maxh).to.equal(600);
+      expect(bidRequest.sizes).to.deep.equal([[300, 250], [300, 600]]);
+    });
+    it('should keep banner sizes for multi-format (banner + native) units with slot params', function () {
+      const mediaTypes = {
+        banner: { sizes: [[300, 250], [300, 600]] },
+        native: { title: { required: true }, image: { required: true } }
+      };
+      const request = { ...bidRequests[0], mediaTypes, params: { ...zoneParam, slot: 12345 } };
+      let bidRequest;
+      expect(() => { bidRequest = spec.buildRequests([request])[0]; }).to.not.throw();
+      expect(bidRequest.data.pi).to.equal(3);
+      expect(bidRequest.data.bf).to.equal('300x250,300x600');
+      expect(bidRequest.data.maxw).to.equal(300);
+      expect(bidRequest.data.maxh).to.equal(600);
+      expect(bidRequest.sizes).to.deep.equal([[300, 250], [300, 600]]);
+    });
     describe('floorModule', function () {
       const floorTestData = {
         'currency': 'USD',
@@ -886,6 +972,25 @@ describe('gumgumAdapter', function () {
       it('should return a floor currency', function () {
         const request = spec.buildRequests(bidRequests)[0];
         expect(request.data.fpc).to.equal(floorTestData.currency);
+      });
+      it('should use the banner floor for multi-format in-slot units even when native is listed first', function () {
+        let seenMediaType;
+        const request = {
+          ...bidRequests[0],
+          mediaTypes: {
+            native: { title: { required: true }, image: { required: true } },
+            banner: { sizes: [[300, 250], [300, 600]] }
+          },
+          params: { inSlot: 9 },
+          getFloor: ({ mediaType }) => {
+            seenMediaType = mediaType;
+            return { currency: 'USD', floor: mediaType === 'banner' ? 2.50 : 0.50 };
+          }
+        };
+        const bidRequest = spec.buildRequests([request])[0];
+        expect(seenMediaType).to.equal('banner');
+        expect(bidRequest.data.fp).to.equal(2.50);
+        expect(bidRequest.data.pi).to.equal(3);
       });
     });
 
@@ -1299,6 +1404,63 @@ describe('gumgumAdapter', function () {
       expect(bidRequest.data.pu.includes('ggdeal')).to.be.false;
     });
 
+    describe('ogu', function () {
+      let meta;
+      beforeEach(function () {
+        meta = document.createElement('meta');
+        meta.setAttribute('property', 'og:url');
+        meta.setAttribute('content', 'https://www.prebid.org/og');
+        document.head.appendChild(meta);
+      });
+      afterEach(function () {
+        meta.remove();
+        config.resetConfig();
+      });
+
+      it('should send the og:url meta tag', function () {
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.equal('https://www.prebid.org/og');
+      });
+
+      it('should only look for the og:url meta tag in the head', function () {
+        document.body.appendChild(meta);
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+
+      it('should send null when there is no og:url meta tag', function () {
+        meta.remove();
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+
+      it('should not send the og:url meta tag when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const bidRequest = spec.buildRequests(bidRequests, { refererInfo: {} })[0];
+        expect(bidRequest.data.ogu).to.be.null;
+      });
+    });
+
+    it('should still set pu when getWindowTop throws', function () {
+      const getWindowTopStub = sinon.stub(utils, 'getWindowTop').throws(new Error('cross-origin'));
+      const pageUrl = 'https://www.prebid.org/article?param1=foo';
+      const topmostLocation = 'https://www.prebid.org/top';
+
+      try {
+        const bidRequest = spec.buildRequests(bidRequests, {
+          refererInfo: {
+            page: pageUrl,
+            topmostLocation
+          }
+        })[0];
+
+        expect(bidRequest.data.pu).to.equal(pageUrl);
+        expect(bidRequest.data.tpl).to.equal(topmostLocation);
+      } finally {
+        getWindowTopStub.restore();
+      }
+    });
+
     it('should handle ORTB2 device data', function () {
       const suaObject = {
         source: 2,
@@ -1452,6 +1614,14 @@ describe('gumgumAdapter', function () {
       expect(spec.interpretResponse({ body: serverResponse }, bidRequest)).to.deep.equal([expectedResponse]);
     });
 
+    it('should not throw for an in-slot request carrying a flat [1, 1] size', function () {
+      const flatSizeRequest = { ...bidRequest, sizes: [1, 1], data: { pi: 3 } };
+      let result;
+      expect(() => { result = spec.interpretResponse({ body: serverResponse }, flatSizeRequest); }).to.not.throw();
+      expect(result[0].width).to.equal('1');
+      expect(result[0].height).to.equal('1');
+    });
+
     it('should set a default value for advertiserDomains if adomain is not found', function () {
       const meta = { ...metaData };
       delete meta.adomain;
@@ -1600,6 +1770,14 @@ describe('gumgumAdapter', function () {
       expect(decodedResponse.jcsi).to.eql(JCSI);
     });
 
+    it('wraps ads whose JSON contains characters outside Latin-1', function () {
+      const markup = '<p>Привет 日本語 ✓ 😀 é</p>';
+      const response = { ...serverResponse, cw: 'AD_JSON', ad: { ...serverResponse.ad, markup } };
+      const [bid] = spec.interpretResponse({ body: response }, bidRequest);
+      const decodedResponse = JSON.parse(atob(bid.ad));
+      expect(decodedResponse.ad.markup).to.equal(markup);
+    });
+
     it('sets the correct mediaType depending on product', function () {
       const bannerBidResponse = spec.interpretResponse({ body: serverResponse }, bidRequest)[0];
       const invideoBidResponse = spec.interpretResponse({ body: serverResponse }, { ...bidRequest, data: { pi: 6 } })[0];
@@ -1680,7 +1858,7 @@ describe('gumgumAdapter', function () {
       expect(result.native).to.be.undefined;
     });
   });
-  describe('getUserSyncs', function () {
+  it('getUserSyncs should map pixel types to image and iframe', function () {
     const syncOptions = {
       'iframeEnabled': 'true'
     };

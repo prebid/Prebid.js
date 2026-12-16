@@ -1,5 +1,5 @@
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
-import { createTrackPixelHtml } from '../src/utils.js';
+import { createTrackPixelHtml, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 
@@ -18,16 +18,17 @@ function getPageUrl(bidRequest, bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  // TODO: does this fallback make sense?
-  const pageUrl = (isInIframe() && document.referrer)
-    ? document.referrer
-    : window.location.href;
-  return encodeURIComponent(pageUrl);
+  // in an iframe, the parent page (as document.referrer names it); else the URL of the frame Prebid runs in
+  const refererInfo = bidderRequest?.refererInfo;
+  const pageUrl = (isInIframe() && refererInfo?.topmostLocation)
+    ? refererInfo.topmostLocation
+    : refererInfo?.frameLocation;
+  return encodeURIComponent(pageUrl || '');
 }
 
 function isInIframe() {
   try {
-    var isInIframe = (window.self !== window.top);
+    var isInIframe = (window.self !== getWindowTop());
   } catch (e) {
     isInIframe = true;
   }

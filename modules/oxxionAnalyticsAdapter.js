@@ -3,6 +3,8 @@ import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { deepClone } from '../src/utils.js';
 
 const analyticsType = 'endpoint';
@@ -122,12 +124,10 @@ function addTimeout(args) {
   if (saveEvents[eventType] === undefined) { saveEvents[eventType] = []; }
   saveEvents[eventType].push(args);
   const argsCleaned = [];
-  let argsDereferenced = {};
-  const stringArgs = JSON.parse(dereferenceWithoutRenderer(args));
-  argsDereferenced = stringArgs;
-  argsDereferenced.forEach((attr) => {
-    argsCleaned.push(filterAttributes(deepClone(attr), false));
-  });
+  JSON.parse(dereferenceWithoutRenderer(args))
+    .forEach((attr) => {
+      argsCleaned.push(filterAttributes(deepClone(attr), false));
+    });
   if (auctionEnd[eventType] === undefined) { auctionEnd[eventType] = []; }
   auctionEnd[eventType].push(argsCleaned);
 }
@@ -194,7 +194,7 @@ function handleBidWon(args) {
     });
   }
   args['cpmIncrement'] = increment;
-  args['referer'] = encodeURIComponent(getRefererInfo().page || getRefererInfo().topmostLocation);
+  args['referer'] = encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'oxxion')).page || getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'oxxion')).topmostLocation);
   if (typeof saveEvents.bidRequested === 'object' && saveEvents.bidRequested.length > 0 && saveEvents.bidRequested[0].gdprConsent) { args.gdpr = saveEvents.bidRequested[0].gdprConsent; }
   ajax(endpoint + '.oxxion.io/analytics/bid_won', null, JSON.stringify(args), { method: 'POST', withCredentials: true });
 }

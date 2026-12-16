@@ -1003,10 +1003,6 @@ describe('IndexexchangeAdapter', function () {
 
   const DEFAULT_USERIDASEIDS_DATA = DEFAULT_USERID_PAYLOAD;
 
-  const DEFAULT_USERID_BID_DATA = {
-    lotamePanoramaId: 'bd738d136bdaa841117fe9b331bb4'
-  };
-
   const extractPayload = function (bidRequest) {
     return bidRequest.data;
   };
@@ -1585,15 +1581,6 @@ describe('IndexexchangeAdapter', function () {
   describe('buildRequestsUserId', function () {
     let validIdentityResponse;
     let validUserIdPayload;
-    const serverResponse = {
-      body: {
-        ext: {
-          pbjs_allow_all_eids: {
-            activated: true
-          }
-        }
-      }
-    };
 
     beforeEach(function () {
       window.headertag = {};
@@ -2241,12 +2228,25 @@ describe('IndexexchangeAdapter', function () {
       expect(deepAccess(imp, 'ext.dfp_ad_unit_code')).to.equal(AD_UNIT_CODE);
     });
 
+    it('should read site.ref and ixdiag.url from the referrer and frame location in bidderRequest.refererInfo', function () {
+      const bidderRequest = deepClone(DEFAULT_OPTION);
+      bidderRequest.refererInfo = {
+        page: 'https://video-publisher.example/watch/123?ep=4',
+        domain: 'video-publisher.example',
+        ref: 'https://referrer.example/search?q=video',
+        frameLocation: 'https://frame.example/player/1?ep=4'
+      };
+      const payload = extractPayload(spec.buildRequests(DEFAULT_BANNER_VALID_BID, bidderRequest)[0]);
+      expect(payload.site.ref).to.equal('https://referrer.example/search?q=video');
+      expect(payload.ext.ixdiag.url).to.equal('https://frame.example/player/1');
+    });
+
     it('payload should have correct format and value', function () {
       const payload = payloadData;
       expect(payload.id).to.equal(DEFAULT_BANNER_VALID_BID[0].bidderRequestId);
       expect(payload.id).to.be.a('string');
       expect(payload.site.page).to.equal(DEFAULT_OPTION.refererInfo.page);
-      expect(payload.site.ref).to.equal(document.referrer);
+      expect(payload.site.ref).to.be.undefined;
       expect(payload.ext.source).to.equal('prebid');
       expect(payload.source.ext.schain).to.deep.equal(SAMPLE_SCHAIN);
       expect(payload.imp).to.be.an('array');
@@ -2981,7 +2981,6 @@ describe('IndexexchangeAdapter', function () {
       expect(request.data.sn).to.be.undefined;
 
       impressions.forEach((impression, impressionIndex) => {
-        const firstSizeObject = bids[impressionIndex].mediaTypes.banner.sizes[0];
         const sidValue = bids[impressionIndex].params.id;
 
         expect(impression.banner.format).to.be.length(2);
@@ -3474,7 +3473,7 @@ describe('IndexexchangeAdapter', function () {
         expect(diag.mfu).to.equal(2);
         expect(diag.allu).to.equal(2);
         expect(diag.version).to.equal('$prebid.version$');
-        expect(diag.url).to.equal('http://localhost:9876/context.html');
+        expect(diag.url).to.equal('');
         expect(diag.tagid).to.equal(DEFAULT_MULTIFORMAT_VIDEO_VALID_BID[0].params.tagId);
         expect(diag.adunitcode).to.equal(DEFAULT_MULTIFORMAT_VIDEO_VALID_BID[0].adUnitCode);
       });
@@ -3796,27 +3795,7 @@ describe('IndexexchangeAdapter', function () {
     it('should set creativeId to default value if not provided', function () {
       const bidResponse = utils.deepClone(DEFAULT_BANNER_BID_RESPONSE);
       delete bidResponse.seatbid[0].bid[0].crid;
-      const expectedParse = [
-        {
-          requestId: '1a2b3c4d',
-          cpm: 1,
-          creativeId: '-',
-          width: 300,
-          height: 250,
-          mediaType: 'banner',
-          ad: '<a target="_blank" href="https://www.indexexchange.com"></a>',
-          currency: 'USD',
-          ttl: 300,
-          netRevenue: true,
-          meta: {
-            networkId: 50,
-            brandId: 303325,
-            brandName: 'OECTA',
-            advertiserDomains: ['www.abc.com']
-          }
-        }
-      ];
-      const result = spec.interpretResponse({ body: bidResponse }, bannerBidderRequest);
+      expect(spec.interpretResponse({ body: bidResponse }, bannerBidderRequest)[0].creativeId).to.equal('-');
     });
 
     it('should set Japanese price correctly', function () {
@@ -5298,7 +5277,7 @@ describe('IndexexchangeAdapter', function () {
               sinon.assert.calledOnce(ajaxStub);
               const ajaxCall = ajaxStub.returnValues[0];
               sinon.assert.calledOnce(ajaxCall);
-              const [calledUrl, callback, calledData, calledOptions] = ajaxCall.getCall(0).args;
+              const [calledUrl, , calledData, calledOptions] = ajaxCall.getCall(0).args;
 
               expect(calledUrl).to.equal(request.url);
               expect(calledData).to.equal(request.data);

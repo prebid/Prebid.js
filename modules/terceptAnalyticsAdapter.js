@@ -1,8 +1,11 @@
-import { parseSizesInput, getWindowLocation, buildUrl } from '../src/utils.js';
+import { parseSizesInput, getWindowLocation, buildUrl, parseUrl } from '../src/utils.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('./terceptAnalyticsAdapter.d.ts').TerceptAnalyticsAdapterOptions} TerceptAnalyticsAdapterOptions
@@ -10,10 +13,26 @@ import { EVENTS } from '../src/constants.js';
 
 const emptyUrl = '';
 const analyticsType = 'endpoint';
-const terceptAnalyticsVersion = 'v2.1.0';
+const terceptAnalyticsVersion = 'v2.3.1';
 const defaultHostName = 'b-s.tercept.com';
 const defaultPathName = '/prebid-analytics';
 const DEFAULT_ANALYTICS_BATCH_TIMEOUT = 0;
+const ANALYTICS_CODE = 'tercept';
+
+const getOwnRefererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
+
+/**
+ * The hostname, path and search of the window Prebid runs in (what `window.location` returns),
+ * read from this module's refererInfo so they are reduced to the origin when page detail is denied.
+ */
+function getPageLocationFields() {
+  try {
+    const { hostname, pathname, search } = new URL(getOwnRefererInfo().frameLocation);
+    return { host: hostname, path: pathname, search };
+  } catch (e) {
+    return { host: undefined, path: undefined, search: undefined };
+  }
+}
 
 /** @type {TerceptAnalyticsAdapterOptions} */
 let initOptions;
@@ -22,18 +41,25 @@ const pendingAuctions = new Map();
 
 let adUnitMap = new Map();
 
-let firstSent = false;
+let lastPageUrl = null;
+let lastPageSeq = -1;
+let auctionSeq = 0;
 
 function flush(auctionId, useBeacon = false) {
   const auction = pendingAuctions.get(auctionId);
   if (!auction) return;
   clearTimeout(auction.timer);
-  const isFirst = !firstSent;
-  firstSent = true;
+  // flush order can lag start order; ignore auctions older than the page state already applied
+  const isCurrent = auction.seq >= lastPageSeq;
+  const isFirst = isCurrent && auction.pageKey !== lastPageUrl;
+  if (isCurrent && auction.bids.length) {
+    lastPageUrl = auction.pageKey;
+    lastPageSeq = auction.seq;
+  }
   auction.bids.forEach((bid, i) => {
     bid.is_pl = isFirst && i === 0;
   });
-  send({ auctionInit: auction.auctionInit, bids: auction.bids }, useBeacon);
+  send({ auctionInit: auction.auctionInit, bids: auction.bids }, useBeacon, auction.pageUrl);
   pendingAuctions.delete(auctionId);
 }
 
@@ -56,6 +82,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
         const auctionId = args.auctionId;
         adUnitMap.set(auctionId, args.adUnits);
 
+        const refererInfo = getOwnRefererInfo();
         // only first bidderRequest needed, device/site data is identical across all
         const auctionInit = Object.assign({}, args, {
           bidderRequests: args.bidderRequests ? args.bidderRequests.slice(0, 1) : []
@@ -64,7 +91,11 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
         pendingAuctions.set(auctionId, {
           auctionInit,
           bids: [],
-          timer: null
+          timer: null,
+          pageUrl: refererInfo.frameLocation,
+          // local only (never sent): detects in-page navigations for is_pl, even when pageUrl is reduced to the origin
+          pageKey: getWindowLocation().href,
+          seq: auctionSeq++
         });
       } else if (eventType === EVENTS.BID_REQUESTED) {
         mapBidRequests(args).forEach(bid => {
@@ -90,9 +121,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
         const winFields = {
           renderStatus: 4,
           renderedSize: args.size,
-          host: window.location.hostname,
-          path: window.location.pathname,
-          search: window.location.search,
+          ...getPageLocationFields(),
           adserverAdSlot,
           pbAdSlot
         };
@@ -114,6 +143,8 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
             timeToRespond: args.timeToRespond,
             requestTimestamp: args.requestTimestamp,
             responseTimestamp: args.responseTimestamp,
+            playerWidth: args.playerWidth ?? null,
+            playerHeight: args.playerHeight ?? null,
             ...winFields
           }
         });
@@ -124,9 +155,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
           renderStatus: 7,
           renderTimestamp: Date.now(),
           renderedSize: bid.size,
-          host: window.location.hostname,
-          path: window.location.pathname,
-          search: window.location.search,
+          ...getPageLocationFields(),
           adserverAdSlot,
           pbAdSlot
         });
@@ -136,9 +165,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
           renderStatus: 8,
           reason: args.reason,
           message: args.message,
-          host: window.location.hostname,
-          path: window.location.pathname,
-          search: window.location.search
+          ...getPageLocationFields()
         });
       } else if (eventType === EVENTS.BIDDER_ERROR) {
         const { bidderRequest, error } = args;
@@ -162,13 +189,25 @@ function updateBid(auctionId, bidId, fields) {
   const auction = pendingAuctions.get(auctionId);
   if (!auction) return;
   const bid = auction.bids.find(b => b.bidId === bidId);
-  if (bid) Object.assign(bid, fields);
+  if (!bid) return;
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) bid[key] = value;
+  }
 }
 
 function mapBidRequests(params) {
   const arr = [];
   if (typeof params.bids !== 'undefined' && params.bids.length) {
     params.bids.forEach(function (bid) {
+      const mediaTypeKeys = Object.keys(bid.mediaTypes || {});
+      const mediaType = mediaTypeKeys.length === 1
+        ? (bid.mediaTypes.video ? 'video' : bid.mediaTypes.banner ? 'banner' : 'native')
+        : null;
+      const sizes = bid.mediaTypes?.banner?.sizes
+        ? parseSizesInput(bid.mediaTypes.banner.sizes).toString()
+        : bid.mediaTypes?.video?.playerSize
+          ? parseSizesInput(bid.mediaTypes.video.playerSize).toString()
+          : '';
       arr.push({
         bidderCode: bid.bidder,
         bidId: bid.bidId,
@@ -176,7 +215,9 @@ function mapBidRequests(params) {
         requestId: bid.bidderRequestId,
         auctionId: bid.auctionId,
         transactionId: bid.transactionId,
-        sizes: parseSizesInput(bid.mediaTypes.banner.sizes).toString(),
+        mediaType,
+        sizes,
+        videoContext: bid.mediaTypes?.video?.context || null,
         renderStatus: 1,
         requestTimestamp: params.auctionStart
       });
@@ -242,17 +283,20 @@ function mapBidResponse(bidResponse, status) {
     adId: bidResponse.adId,
     adserverTargeting: bidResponse.adserverTargeting,
     videoCacheKey: bidResponse.videoCacheKey,
+    playerWidth: bidResponse.playerWidth ?? null,
+    playerHeight: bidResponse.playerHeight ?? null,
     meta: bidResponse.meta || {}
   };
 }
 
-function send(data, useBeacon = false) {
-  const location = getWindowLocation();
-  if (data.auctionInit) {
+function send(data, useBeacon = false, pageUrl) {
+  if (data.auctionInit && pageUrl) {
+    // use the URL captured at auction start, not the live window location
+    const { hostname, pathname, search } = parseUrl(pageUrl, { decodeSearchAsString: true });
     Object.assign(data.auctionInit, {
-      host: location.host,
-      path: location.pathname,
-      search: location.search
+      host: hostname,
+      path: pathname,
+      search
     });
   }
   data.initOptions = initOptions;
@@ -286,13 +330,15 @@ terceptAnalyticsAdapter.disableAnalytics = function () {
   pendingAuctions.forEach(auction => clearTimeout(auction.timer));
   pendingAuctions.clear();
   adUnitMap.clear();
-  firstSent = false;
+  lastPageUrl = null;
+  lastPageSeq = -1;
+  auctionSeq = 0;
   terceptAnalyticsAdapter.originDisableAnalytics();
 };
 
 adapterManager.registerAnalyticsAdapter({
   adapter: terceptAnalyticsAdapter,
-  code: 'tercept'
+  code: ANALYTICS_CODE
 });
 
 export default terceptAnalyticsAdapter;

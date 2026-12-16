@@ -1,8 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/codefuelBidAdapter.js';
 import { config } from 'src/config.js';
-import * as utils from 'src/utils.js';
-import { server } from 'test/mocks/xhr';
+import 'src/utils.js';
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/92.0.4515.159 Safari/537.36';
 const DEFAULT_USER_AGENT = window.navigator.userAgent;
@@ -150,6 +149,11 @@ describe('Codefuel Adapter', function () {
         refererInfo: {
           page: 'https://example.com/',
           domain: 'example.com'
+        },
+        ortb2: {
+          device: {
+            ua: USER_AGENT
+          }
         }
       };
 
@@ -269,12 +273,17 @@ describe('Codefuel Adapter', function () {
             ad: '<div>ad</div>',
             width: 300,
             height: 250,
-            meta: { 'advertiserDomains': [] }
+            meta: { 'advertiserDomains': ['example.com'] }
           }
         ];
 
         const res = spec.interpretResponse(serverResponse, request);
         expect(res).to.deep.equal(expectedRes);
+      });
+
+      it('should return empty array for a no-bid response without seatbid', function () {
+        const request = { bids: [{ ...commonBidRequest, ...displayBidRequestParams }] };
+        expect(spec.interpretResponse({ body: { id: 'abc', cur: 'USD' } }, request)).to.deep.equal([]);
       });
     });
   });

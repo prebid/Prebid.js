@@ -6,7 +6,6 @@ import { config } from 'src/config.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 
 describe('SeedingAlliance adapter', function () {
-  let serverResponse, bidRequest, bidResponses;
   const bid = {
     'bidder': 'seedingAlliance',
     'params': {
@@ -93,13 +92,12 @@ describe('SeedingAlliance adapter', function () {
       assert.deepEqual(request.cur, ['EUR']);
     });
 
-    it('should use currency from config when adServerCurrency is set', function () {
-      config.setConfig({ currency: { adServerCurrency: 'USD' } });
+    it('should use the ad server currency from the bidder request', function () {
       const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
-      const request = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } }).data);
+      const bidderRequest = { refererInfo: { page: 'page' }, ortb2: { ext: { prebid: { adServerCurrency: 'USD' } } } };
+      const request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
 
       assert.deepEqual(request.cur, ['USD']);
-      config.resetConfig();
     });
 
     it('should use custom endpoint from config when seedingAlliance.endpoint is set', function () {
@@ -331,7 +329,7 @@ describe('SeedingAlliance adapter', function () {
       delete badResponse.body;
 
       const result1 = spec.interpretResponse(badResponse, bidNativeRequest);
-      assert.equal(result.length, 0);
+      assert.equal(result1.length, 0);
     });
 
     it('should return the correct params', function () {

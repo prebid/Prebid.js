@@ -3,7 +3,7 @@ import { spec } from 'modules/bucksenseBidAdapter.js';
 
 describe('Bucksense Adapter', function() {
   const BIDDER_CODE = 'bucksense';
-  const BID_ID = '12345';
+
   const PLACE_ID = '1000';
 
   function getValidBidObject() {
@@ -86,9 +86,30 @@ describe('Bucksense Adapter', function() {
       expect(request[0].method).to.equal('POST');
     });
 
+    it('takes pub_id from the frame location in refererInfo', function () {
+      const data = (req) => (typeof req[0].data === 'string' ? JSON.parse(req[0].data) : req[0].data);
+      const withFrame = { ...bidRequestObj, refererInfo: { ...bidRequestObj.refererInfo, frameLocation: 'https://frame.example:8080/ad' } };
+      expect(data(spec.buildRequests([bid], withFrame)).pub_id).to.equal('frame.example:8080');
+      expect(data(spec.buildRequests([bid], bidRequestObj)).pub_id).to.be.undefined;
+    });
+
     it('bidRequest data', function () {
       var request = spec.buildRequests([bid], bidRequestObj);
       expect(request[0].data).to.exist;
+    });
+
+    it('takes href from refererInfo.frameLocation', function () {
+      bidRequestObj.refererInfo.page = 'https://publisher.example/article';
+      bidRequestObj.refererInfo.topmostLocation = 'https://publisher.example/top';
+      bidRequestObj.refererInfo.frameLocation = 'https://frame.example/a b';
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('https://frame.example/a%20b');
+    });
+
+    it('does not fall back to the browser location for href', function () {
+      bidRequestObj.refererInfo.frameLocation = null;
+      var request = spec.buildRequests([bid], bidRequestObj);
+      expect(request[0].data.href).to.equal('');
     });
   });
 

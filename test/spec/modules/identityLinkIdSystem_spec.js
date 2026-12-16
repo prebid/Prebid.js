@@ -23,7 +23,6 @@ function setTestEnvelopeCookie () {
 
 describe('IdentityLinkId tests', function () {
   let logErrorStub;
-  let gppConsentDataStub;
 
   beforeEach(function () {
     defaultConfigParams = { params: { pid: pid } };
@@ -54,7 +53,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
     request.respond(
       200,
       responseHeader,
@@ -90,7 +89,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams, { gdpr: consentData }).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14&ct=4&cv=CO4VThZO4VTiuADABBENAzCgAP_AAEOAAAAAAwwAgAEABhAAgAgAAA.YAAAAAAAAAA');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14&ct=4&cv=CO4VThZO4VTiuADABBENAzCgAP_AAEOAAAAAAwwAgAEABhAAgAgAAA.YAAAAAAAAAA');
     request.respond(
       200,
       responseHeader,
@@ -109,7 +108,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams, { gpp: gppData }).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14&gpp=DBABLA~BVVqAAAACqA.QA&gpp_sid=7');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14&gpp=DBABLA~BVVqAAAACqA.QA&gpp_sid=7');
     request.respond(
       200,
       responseHeader,
@@ -128,7 +127,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams, { gpp: gppData }).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
     request.respond(
       200,
       responseHeader,
@@ -142,7 +141,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
     request.respond(
       204,
       responseHeader,
@@ -156,13 +155,87 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
     request.respond(
       503,
       responseHeader,
       'Unavailable'
     );
     expect(callBackSpy.calledOnce).to.be.true;
+  });
+
+  it('should continue to callback immediately if the LiveRamp request is blocked', function () {
+    const callBackSpy = sinon.spy();
+    const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
+    submoduleCallback(callBackSpy);
+    const request = server.requests[0];
+
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
+    expect(() => request.error()).to.not.throw();
+    expect(callBackSpy.calledOnce).to.be.true;
+    expect(callBackSpy.calledWithExactly()).to.be.true;
+  });
+
+  it('should pass the type 19 envelope value to the callback', function () {
+    const callBackSpy = sinon.spy();
+    const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
+    submoduleCallback(callBackSpy);
+    const request = server.requests[0];
+    request.respond(
+      200,
+      responseHeader,
+      JSON.stringify({
+        envelopes: [
+          { type: 24, source: 'envelopeFacebook', value: 'fb-only' },
+          { type: 19, source: 'envelopeLiveramp', value: 'rtis-env-token' }
+        ]
+      })
+    );
+    expect(callBackSpy.calledOnce).to.be.true;
+    expect(callBackSpy.calledWithExactly('rtis-env-token')).to.be.true;
+  });
+
+  it('should resolve with no id when the v2 response has no type 19 envelope', function () {
+    const logInfoStub = sinon.stub(utils, 'logInfo');
+    const callBackSpy = sinon.spy();
+    const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
+    submoduleCallback(callBackSpy);
+    const request = server.requests[0];
+    request.respond(
+      200,
+      responseHeader,
+      JSON.stringify({
+        envelopes: [{ type: 24, source: 'envelopeFacebook', value: 'fb-only' }]
+      })
+    );
+    expect(callBackSpy.calledOnce).to.be.true;
+    expect(callBackSpy.calledWithExactly('')).to.be.true;
+    expect(logInfoStub.calledWith('identityLink: RTIS response has no liveRamp envelope')).to.be.true;
+    logInfoStub.restore();
+  });
+
+  it('should resolve with no id for an empty envelopes array', function () {
+    const callBackSpy = sinon.spy();
+    const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
+    submoduleCallback(callBackSpy);
+    server.requests[0].respond(
+      200,
+      responseHeader,
+      JSON.stringify({ envelopes: [] })
+    );
+    expect(callBackSpy.calledWithExactly('')).to.be.true;
+  });
+
+  it('should resolve with no id for a v1 envelope field', function () {
+    const callBackSpy = sinon.spy();
+    const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
+    submoduleCallback(callBackSpy);
+    server.requests[0].respond(
+      200,
+      responseHeader,
+      JSON.stringify({ envelope: 'v1-should-be-ignored' })
+    );
+    expect(callBackSpy.calledWithExactly('')).to.be.true;
   });
 
   it('should not call the LiveRamp envelope endpoint if cookie _lr_retry_request exist', function () {
@@ -181,7 +254,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
     request.respond(
       200,
       responseHeader,
@@ -227,7 +300,7 @@ describe('IdentityLinkId tests', function () {
     const submoduleCallback = identityLinkSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = server.requests[0];
-    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/envelope?pid=14');
+    expect(request.url).to.be.eq('https://api.rlcdn.com/api/identity/v2/envelope?pid=14');
     request.respond(
       204,
       responseHeader,

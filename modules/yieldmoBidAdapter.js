@@ -18,7 +18,11 @@ import {
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { Renderer } from '../src/Renderer.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getDocumentTitle, getPageDocument, getMeta } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -26,6 +30,8 @@ import { getDNT } from '../libraries/dnt/index.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidderRequest} BidderRequest
  * @typedef {import('../src/adapters/bidderFactory.js').ServerResponse} ServerResponse
  * @typedef {import('../src/adapters/bidderFactory.js').ServerRequest} ServerRequest
+ * @typedef {import('./yieldmoBidAdapter.d.ts').YieldmoBidderParams} YieldmoBidderParams
+ * @typedef {BidRequest & {params: YieldmoBidderParams}} YieldmoBidRequest
  */
 
 const BIDDER_CODE = 'yieldmo';
@@ -42,7 +48,6 @@ const OUTSTREAM_VIDEO_PLAYER_URL = 'https://prebid-outstream.yieldmo.com/bundle.
 const OPENRTB_VIDEO_BIDPARAMS = ['mimes', 'startdelay', 'placement', 'plcmt', 'skipafter', 'protocols', 'api',
   'playbackmethod', 'maxduration', 'minduration', 'pos', 'skip', 'skippable'];
 const OPENRTB_VIDEO_SITEPARAMS = ['name', 'domain', 'cat', 'keywords'];
-const LOCAL_WINDOW = getWindowTop();
 const VAST_TIMEOUT = 15000;
 const MAX_BANNER_REQUEST_URL_LENGTH = 8000;
 const BANNER_REQUEST_PROPERTIES_TO_REDUCE = ['description', 'title', 'pr', 'page_url'];
@@ -53,7 +58,7 @@ export const spec = {
   gvlid: GVLID,
   /**
    * Determines whether or not the given bid request is valid.
-   * @param {object} bid bid to validate
+   * @param {YieldmoBidRequest} bid bid to validate
    * @return {boolean} true if valid, otherwise false
    */
   isBidRequestValid: function (bid) {
@@ -69,6 +74,12 @@ export const spec = {
    * @return ServerRequest Info describing the request to the server.
    */
   buildRequests: function (bidRequests, bidderRequest) {
+    // COPPA: Yieldmo does not serve child-directed inventory. When COPPA is
+    // enabled, discard the request at the adapter — send nothing so we never bid
+    // on it. Use coppaDataHandler so the numeric core flag (coppa: 1) counts too.
+    if (coppaDataHandler.getCoppa()) {
+      return [];
+    }
     const stage = isStage(bidderRequest);
     const bannerUrl = getAdserverUrl(BANNER_PATH, stage);
     const videoUrl = getAdserverUrl(VIDEO_PATH, stage);
@@ -76,7 +87,6 @@ export const spec = {
     const videoBidRequests = bidRequests.filter(request => hasVideoMediaType(request));
     const serverRequests = [];
     const eids = getEids(bidRequests[0]) || [];
-    const topicsData = getTopics(bidderRequest);
     if (bannerBidRequests.length > 0) {
       const serverRequest = {
         pbav: '$prebid.version$',
@@ -85,7 +95,7 @@ export const spec = {
         page_url: bidderRequest.refererInfo.page,
         bust: new Date().getTime().toString(),
         dnt: getDNT(),
-        description: getPageDescription(),
+        description: getPageDescription(bidderRequest),
         tmax: bidderRequest.timeout || 400,
         userConsent: JSON.stringify({
           // case of undefined, stringify will remove param
@@ -98,16 +108,13 @@ export const spec = {
         }),
         us_privacy: deepAccess(bidderRequest, 'uspConsent') || '',
       };
-      if (topicsData) {
-        serverRequest.topics = JSON.stringify(topicsData);
-      }
       const gpc = getGPCSignal(bidderRequest);
       if (gpc) {
         serverRequest.gpc = gpc;
       }
       if (canAccessTopWindow()) {
-        serverRequest.pr = (LOCAL_WINDOW.document && LOCAL_WINDOW.document.referrer) || '';
-        serverRequest.title = LOCAL_WINDOW.document.title || '';
+        serverRequest.pr = bidderRequest?.refererInfo?.ref || '';
+        serverRequest.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), getWindowTop());
         serverRequest.w = getWinDimensions().innerWidth;
         serverRequest.h = getWinDimensions().innerHeight;
       }
@@ -119,19 +126,8 @@ export const spec = {
 
       bannerBidRequests.forEach(request => {
         serverRequest.p.push(addPlacement(request));
-        const pubcid = getId(request, 'pubcid');
-        if (pubcid) {
-          serverRequest.pubcid = pubcid;
-        } else if (request.crumbs && request.crumbs.pubcid) {
+        if (request.crumbs && request.crumbs.pubcid) {
           serverRequest.pubcid = request.crumbs.pubcid;
-        }
-        const tdid = getId(request, 'tdid');
-        if (tdid) {
-          serverRequest.tdid = (typeof tdid === 'object') ? tdid.id : tdid;
-        }
-        const criteoId = getId(request, 'criteoId');
-        if (criteoId) {
-          serverRequest.cri_prebid = criteoId;
         }
         const schain = deepAccess(request, 'ortb2.source.ext.schain');
         if (schain) {
@@ -147,15 +143,11 @@ export const spec = {
         serverRequest.eids = JSON.stringify(eids);
       };
 
-      // Blocklists (request-level): merge ortb2 + params, send as comma-delimited
-      // params per the ad server's prebid-js endpoint (AS-5349). Omitted when empty.
+      // bcat (request-level): merge ortb2 + params, send as comma-delimited
+      // param per the ad server's prebid-js endpoint (AS-5349). Omitted when empty.
       const bcat = getBlocklist(bidderRequest, bannerBidRequests[0], 'bcat');
       if (bcat.length) {
         serverRequest.bcat = bcat.join(',');
-      }
-      const badv = getBlocklist(bidderRequest, bannerBidRequests[0], 'badv');
-      if (badv.length) {
-        serverRequest.badv = badv.join(',');
       }
 
       // check if url exceeded max length
@@ -180,9 +172,6 @@ export const spec = {
 
     if (videoBidRequests.length > 0) {
       const serverRequest = openRtbRequest(videoBidRequests, bidderRequest);
-      if (topicsData) {
-        serverRequest.topics = topicsData;
-      }
       if (eids.length) {
         deepSetValue(serverRequest, 'user.ext.eids', eids);
       };
@@ -203,7 +192,10 @@ export const spec = {
    */
   interpretResponse: function (serverResponse, bidRequest) {
     const bids = [];
-    const data = serverResponse.body;
+    const data = serverResponse && serverResponse.body;
+    if (!data) {
+      return bids;
+    }
     if (data.length > 0) {
       data.forEach(response => {
         if (response.cpm > 0) {
@@ -213,12 +205,22 @@ export const spec = {
     }
     if (data.seatbid) {
       const seatbids = data.seatbid.reduce((acc, seatBid) => acc.concat(seatBid.bid), []);
-      seatbids.forEach(bid => bids.push(createNewVideoBid(bid, bidRequest)));
+      seatbids.forEach(bid => {
+        const videoBid = createNewVideoBid(bid, bidRequest);
+        if (videoBid) {
+          bids.push(videoBid);
+        }
+      });
     }
     return bids;
   },
 
-  getUserSyncs: function (syncOptions, serverResponses, gdprConsent = {}, uspConsent = '') {
+  getUserSyncs: function (syncOptions, serverResponses, gdprConsent = {}, uspConsent = '', gppConsent, coppa) {
+    // COPPA: Yieldmo does not serve or track child-directed inventory —
+    // suppress cookie-sync pixels on COPPA traffic, mirroring the bid discard.
+    if (coppa) {
+      return [];
+    }
     const syncs = [];
     const gdprFlag = `&gdpr=${gdprConsent.gdprApplies ? 1 : 0}`;
     const gdprString = `&gdpr_consent=${encodeURIComponent((gdprConsent.consentString || ''))}`;
@@ -335,6 +337,14 @@ function createNewBannerBid(response) {
 function createNewVideoBid(response, bidRequest) {
   const imp = (deepAccess(bidRequest, 'data.imp') || []).find(imp => imp.id === response.impid);
 
+  // A response bid whose impid doesn't match a requested imp can't be built
+  // (imp.id / imp.video.* would throw). Skip it so one malformed bid doesn't
+  // abort interpretResponse and drop every other bid in the response; the
+  // caller filters out this null.
+  if (!imp) {
+    return null;
+  }
+
   const result = {
     dealId: response.dealid,
     requestId: imp.id,
@@ -385,24 +395,9 @@ function createNewVideoBid(response, bidRequest) {
 /**
  * get page description
  */
-function getPageDescription() {
-  if (document.querySelector('meta[name="description"]')) {
-    return document
-      .querySelector('meta[name="description"]')
-      .getAttribute('content') || ''; // Value of the description metadata from the publisher's page.
-  } else {
-    return '';
-  }
-}
-
-/**
- * Gets an id from the userId object if it exists
- * @param {*} request
- * @param {*} idType
- * @returns an id if there is one, or undefined
- */
-function getId(request, idType) {
-  return (typeof deepAccess(request, 'userId') === 'object') ? request.userId[idType] : undefined;
+function getPageDescription(bidderRequest) {
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+  return doc ? getMeta(doc, { name: 'description' }) : ''; // Value of the description metadata from the publisher's page.
 }
 
 /**
@@ -453,7 +448,7 @@ function openRtbRequest(bidRequests, bidderRequest) {
     imp: bidRequests.map(bidRequest => openRtbImpression(bidRequest)),
     site: openRtbSite(bidRequests[0], bidderRequest),
     device: deepAccess(bidderRequest, 'ortb2.device'),
-    badv: getBlocklist(bidderRequest, bidRequests[0], 'badv'),
+    badv: bidRequests[0].params.badv || [],
     bcat: getBlocklist(bidderRequest, bidRequests[0], 'bcat'),
     ext: {
       prebid: '$prebid.version$',
@@ -478,25 +473,6 @@ function openRtbRequest(bidRequests, bidderRequest) {
 function getGPCSignal(bidderRequest) {
   const gpc = deepAccess(bidderRequest, 'ortb2.regs.ext.gpc');
   return gpc;
-}
-
-function getTopics(bidderRequest) {
-  const userData = deepAccess(bidderRequest, 'ortb2.user.data') || [];
-  const topicsData = userData.filter((dataObj) => {
-    const segtax = dataObj.ext?.segtax;
-    return segtax >= 600 && segtax <= 609;
-  })[0];
-
-  if (topicsData) {
-    const topicsObject = {
-      taxonomy: topicsData.ext.segtax,
-      classifier: topicsData.ext.segclass,
-      // topics needs to be array of numbers
-      topics: Object.values(topicsData.segment).map(i => Number(i)),
-    };
-    return topicsObject;
-  }
-  return null;
 }
 
 /**
@@ -557,7 +533,13 @@ function getBidFloor(bidRequest, mediaType) {
   let floorInfo = {};
 
   if (typeof bidRequest.getFloor === 'function') {
-    floorInfo = bidRequest.getFloor({ currency: CURRENCY, mediaType, size: '*' });
+    // getFloor can throw or return undefined/null (e.g. no matching floor rule);
+    // guard both so a floors misconfig can't drop the bid.
+    try {
+      floorInfo = bidRequest.getFloor({ currency: CURRENCY, mediaType, size: '*' }) || {};
+    } catch (e) {
+      logError('yieldmo: getFloor threw; falling back to params bidfloor', e);
+    }
   }
 
   return floorInfo.floor || bidRequest.params.bidfloor || bidRequest.params.bidFloor || 0;
@@ -594,7 +576,7 @@ function openRtbSite(bidRequest, bidderRequest) {
     result.ref = bidderRequest.refererInfo.ref;
   }
 
-  const keywords = document.getElementsByTagName('meta')['keywords'];
+  const keywords = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE))?.getElementsByTagName('meta')['keywords'];
   if (keywords && keywords.content) {
     result.keywords = keywords.content;
   }
@@ -699,7 +681,7 @@ function validateVideoParams(bid) {
     validate('params.placementId', val => !isEmpty(val), paramRequired);
 
     validate('video.playerSize',
-      val => isArrayOfNums(val, 2) || (isArray(val) && val.every(v => isArrayOfNums(v, 2))),
+      val => isArrayOfNums(val, 2) || (isArray(val) && val.length > 0 && val.every(v => isArrayOfNums(v, 2))),
       paramInvalid, 'array of 2 integers, ex: [640,480] or [[640,480]]');
 
     validate('video.mimes', val => isDefined(val), paramRequired);
@@ -721,6 +703,8 @@ function validateVideoParams(bid) {
     validate('video.skippable', val => !isDefined(val) || isBoolean(val), paramInvalid);
     validate('video.skipafter', val => !isDefined(val) || isNumber(val), paramInvalid);
     validate('video.pos', val => !isDefined(val) || isNumber(val), paramInvalid);
+    validate('params.badv', val => !isDefined(val) || isArray(val), paramInvalid,
+      'array of strings, ex: ["ford.com","pepsi.com"]');
     return true;
   } catch (e) {
     logError(e.message);
@@ -729,10 +713,10 @@ function validateVideoParams(bid) {
 }
 
 /**
- * Validate the publisher-set blocklist params (`bcat`/`badv`) for all media types
- * (banner and video). A missing value is allowed; a value that is present but is
- * not an array is rejected (drops the bid) — the agreed middle ground between
- * dropping nothing and dropping over an absent optional field. See FS-12403.
+ * Validate the publisher-set `bcat` param for all media types (banner and video).
+ * A missing value is allowed; a value that is present but is not an array is
+ * rejected (drops the bid) — the agreed middle ground between dropping nothing and
+ * dropping over an absent optional field. See FS-12403.
  * @param {BidRequest} bid bid request
  * @return {boolean} true if valid (or absent), false if present but malformed
  */
@@ -741,8 +725,6 @@ function validateBlocklistParams(bid) {
   try {
     validate('params.bcat', val => !isDefined(val) || isArray(val), paramInvalid,
       'array of strings, ex: ["IAB1-5","IAB1-6"]');
-    validate('params.badv', val => !isDefined(val) || isArray(val), paramInvalid,
-      'array of strings, ex: ["ford.com","pepsi.com"]');
     return true;
   } catch (e) {
     logError(e.message);

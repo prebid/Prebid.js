@@ -138,7 +138,7 @@ describe('33acrossAnalyticsAdapter:', function () {
           performStandardAuction();
           sandbox.clock.tick(this.defaultTimeout + 1000);
 
-          const [url, jsonString] = navigator.sendBeacon.firstCall.args;
+          const [, jsonString] = navigator.sendBeacon.firstCall.args;
           const { auctions } = JSON.parse(jsonString);
 
           assert.lengthOf(mapToBids(auctions).filter(bid => bid.hasWon), 3);
@@ -395,7 +395,7 @@ describe('33acrossAnalyticsAdapter:', function () {
         };
 
         // Reject first bid
-        const bidToReject = auction.BID_REQUESTED[0].bids[0];
+
         events.emit(EVENTS.BID_REJECTED, auction.BID_REJECTED[0]);
 
         // Accept remaining bids
@@ -698,7 +698,7 @@ function getLocalAssert() {
   function isValidAnalyticsReport(report) {
     assert.containsAllKeys(report, ['analyticsVersion', 'pid', 'src', 'pbjsVersion', 'auctions']);
     if ('usPrivacy' in report) {
-      assert.match(report.usPrivacy, /[0|1][Y|N|-]{3}/);
+      assert.match(report.usPrivacy, /[01][YN-]{3}/);
     }
     if ('gdpr' in report) {
       assert.oneOf(report.gdpr, [0, 1]);
@@ -869,18 +869,13 @@ function createReportWithThreeBidWonEvents() {
         }]
       }],
       auctionId: 'auction-000',
-      userIds: ['33acrossId']
+      userIds: []
     }],
   };
 }
 
 function getMockEvents() {
   const auctionId = 'auction-000';
-  const userId = {
-    '33acrossId': {
-      envelope: 'v1.0014',
-    },
-  };
 
   return {
     gam: {
@@ -950,7 +945,6 @@ function getMockEvents() {
             bids: [
               {
                 bidder: 'bidder0',
-                userId,
               },
             ],
             sizes: [
@@ -977,7 +971,6 @@ function getMockEvents() {
             bids: [
               {
                 bidder: 'bidder0',
-                userId,
               },
             ],
             sizes: [
@@ -1001,11 +994,9 @@ function getMockEvents() {
             bids: [
               {
                 bidder: '33across',
-                userId,
               },
               {
                 bidder: 'bidder0',
-                userId,
               },
             ],
             sizes: [[300, 250]],
@@ -1020,7 +1011,7 @@ function getMockEvents() {
         bidderRequests: [
           {
             bids: [
-              { userId },
+              {},
             ],
           }
         ],

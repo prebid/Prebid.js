@@ -1,5 +1,4 @@
 import { expect } from 'chai';
-import { config } from 'src/config.js';
 import { spec } from 'modules/datawrkzBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 
@@ -168,6 +167,20 @@ describe('datawrkzAdapterTests', function () {
       'auctionId': 'auctionId',
     }];
 
+    it('reads site.page from bidderRequest.refererInfo', function () {
+      const requests = spec.buildRequests(outstreamVideoBidRequestsSingleArraySlotAndDeals, {
+        ...bidderRequest,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          domain: 'video-publisher.example',
+          ref: 'https://referrer.example/search'
+        }
+      });
+      const payload = JSON.parse(requests[0].data);
+      expect(payload.site.page).to.equal('video-publisher.example/watch/123?ep=4');
+      expect(payload.site.domain).to.equal('video-publisher.example');
+    });
+
     it('empty bid requests', function () {
       const requests = spec.buildRequests([], bidderRequest);
       assert.lengthOf(requests, 0);
@@ -198,9 +211,7 @@ describe('datawrkzAdapterTests', function () {
     });
 
     it('banner bidRequest with slot size as 2 dimensional array', function () {
-      sinon.stub(config, 'getConfig').withArgs('coppa').returns(true);
-      const requests = spec.buildRequests(bannerBidRequests, bidderRequest);
-      config.getConfig.restore();
+      const requests = spec.buildRequests(bannerBidRequests, { ...bidderRequest, ortb2: { regs: { coppa: 1 } } });
       const payload = JSON.parse(requests[0].data);
       expect(requests[0].method).to.equal('POST');
       expect(requests[0].url).to.equal(FINAL_URL);
@@ -229,9 +240,7 @@ describe('datawrkzAdapterTests', function () {
     });
 
     it('native bidRequest fields with slot size as 2 dimensional array', function () {
-      sinon.stub(config, 'getConfig').withArgs('coppa').returns(true);
-      const requests = spec.buildRequests(nativeBidRequests, bidderRequest);
-      config.getConfig.restore();
+      const requests = spec.buildRequests(nativeBidRequests, { ...bidderRequest, ortb2: { regs: { coppa: 1 } } });
       const payload = JSON.parse(requests[0].data);
       expect(requests[0].method).to.equal('POST');
       expect(requests[0].url).to.equal(FINAL_URL);
@@ -257,9 +266,7 @@ describe('datawrkzAdapterTests', function () {
     });
 
     it('instream video bidRequest fields with slot size as 2 dimensional array', function () {
-      sinon.stub(config, 'getConfig').withArgs('coppa').returns(true);
-      const requests = spec.buildRequests(instreamVideoBidRequests, bidderRequest);
-      config.getConfig.restore();
+      const requests = spec.buildRequests(instreamVideoBidRequests, { ...bidderRequest, ortb2: { regs: { coppa: 1 } } });
       const payload = JSON.parse(requests[0].data);
       expect(requests[0].method).to.equal('POST');
       expect(requests[0].url).to.equal(FINAL_URL);
@@ -272,7 +279,7 @@ describe('datawrkzAdapterTests', function () {
 
     it('instream video bidRequest with deals and slot size as 1 dimensional array', function () {
       const requests = spec.buildRequests(instreamVideoBidRequestsSingleArraySlotAndDeals, bidderRequest);
-      const payload = JSON.parse(requests[0].data);
+
       expect(requests[0].method).to.equal('POST');
       expect(requests[0].url).to.equal(FINAL_URL);
       expect(requests[0].bidRequest).to.exist;
@@ -280,9 +287,7 @@ describe('datawrkzAdapterTests', function () {
     });
 
     it('outstream video bidRequest fields with slot size as 2 dimensional array', function () {
-      sinon.stub(config, 'getConfig').withArgs('coppa').returns(true);
-      const requests = spec.buildRequests(outstreamVideoBidRequests, bidderRequest);
-      config.getConfig.restore();
+      const requests = spec.buildRequests(outstreamVideoBidRequests, { ...bidderRequest, ortb2: { regs: { coppa: 1 } } });
       const payload = JSON.parse(requests[0].data);
       expect(requests[0].method).to.equal('POST');
       expect(requests[0].url).to.equal(FINAL_URL);

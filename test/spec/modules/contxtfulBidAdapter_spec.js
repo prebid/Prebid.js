@@ -357,9 +357,6 @@ describe('contxtful bid adapter', function () {
         testObj.textNode = document.createTextNode('test'); // Text -> Node
       }
 
-      // Add objects that should be caught by duck typing (constructor name patterns)
-      const mockObjects = [];
-
       // Mock HTMLCanvasElement (constructor name contains 'HTML' and 'Canvas')
       function HTMLCanvasElement() {}
       const mockCanvas = Object.create(HTMLCanvasElement.prototype);
@@ -865,6 +862,20 @@ describe('contxtful bid adapter', function () {
       ]);
     });
 
+    it('will preserve COPPA in wrapped user sync urls', () => {
+      const syncOptions = {
+        pixelEnabled: true
+      };
+
+      const userSyncs = spec.getUserSyncs(syncOptions, [{ body: bidResponse }], undefined, undefined, undefined, true);
+      expect(userSyncs).to.deep.equal([
+        {
+          'url': 'mysyncurl.com/image?pbjs=1&coppa=1&qparam1=qparamv1&qparam2=qparamv2',
+          'type': 'image'
+        }
+      ]);
+    });
+
     it('will trigger user sync if enable iframe mode', () => {
       const syncOptions = {
         iframeEnabled: true
@@ -1003,5 +1014,12 @@ describe('contxtful bid adapter', function () {
         expect(beaconStub.returned(false)).to.be.true;
       });
     });
+  });
+});
+
+describe('contxtfulBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(2963);
+    expect(spec.gvlid).to.be.undefined;
   });
 });

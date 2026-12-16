@@ -13,6 +13,7 @@ import { convertCurrency } from '../libraries/currencyUtils/currency.js';
  * @typedef {import('../src/adapters/bidderFactory.js').ServerResponse} ServerResponse
  * @typedef {import('../src/adapters/bidderFactory.js').SyncOptions} SyncOptions
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
+ * @typedef {import('./improvedigitalBidAdapter.d.ts').ImprovedigitalBidParams} ImprovedigitalBidParams
  */
 
 const BIDDER_CODE = 'improvedigital';
@@ -77,8 +78,8 @@ export const spec = {
    * @param {ServerResponse[]} serverResponses List of server's responses.
    * @return {UserSync[]} The user syncs which should be dropped.
    */
-  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent) {
-    if (config.getConfig('coppa') === true || !hasPurpose1Consent(gdprConsent)) {
+  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
+    if (coppa === true || !hasPurpose1Consent(gdprConsent)) {
       return [];
     }
 

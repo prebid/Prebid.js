@@ -53,7 +53,8 @@ export const spec = {
         publisher: {
           id: anyValidBidRequest.params.rid
         },
-        page: window.location.href,
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+        page: bidderRequest?.refererInfo?.frameLocation,
         domain: anyValidBidRequest.params.rid
       },
       ext: {
@@ -127,9 +128,7 @@ export const spec = {
   getUserSyncs: function (syncOptions, serverResponses, gdprConsent, uspConsent) {
     const syncs = [];
 
-    let gdprParams = '';
-    gdprParams = `gdpr=${Number(gdprConsent?.gdprApplies)}&`;
-    gdprParams += `gdpr_consent=${gdprConsent?.consentString || ''}`;
+    const gdprParams = `gdpr=${Number(gdprConsent?.gdprApplies)}&gdpr_consent=${gdprConsent?.consentString || ''}`;
 
     let bidderParams = '';
     if (participatedBidders.length > 0) {

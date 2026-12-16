@@ -12,8 +12,11 @@ import {
   logError,
   mergeDeep,
   sizeTupleToRtbSize,
-  sizesToSizeTuples
+  sizesToSizeTuples,
+  getParentWindow,
+  getWindowTop,
 } from '../src/utils.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
 
 const { getConfig } = config;
 
@@ -65,7 +68,7 @@ export const spec = {
     if (schain) {
       request.schain = schain;
     }
-    if (config.getConfig('coppa')) {
+    if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
       deepSetValue(request, 'privacy.coppa', 1);
     }
     if (deepAccess(bidderRequest, 'gdprConsent.gdprApplies') !== undefined) {
@@ -145,8 +148,8 @@ function getFirstWithKey (collection, key) {
 function getTopUsableWindow () {
   let res = window;
   try {
-    while (window.top !== res && res.parent.location.href.length) {
-      res = res.parent;
+    while (getWindowTop() !== res && getParentWindow(res).location.href.length) {
+      res = getParentWindow(res);
     }
   } catch (e) {}
   return res;

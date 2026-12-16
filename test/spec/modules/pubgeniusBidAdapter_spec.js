@@ -5,7 +5,6 @@ import { config } from 'src/config.js';
 import { VIDEO } from 'src/mediaTypes.js';
 import { deepClone, parseQueryStringParameters } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
-import * as utils from 'src/utils.js';
 
 const {
   code,
@@ -182,7 +181,7 @@ describe('pubGENIUS adapter', () => {
               id: 'fakebidid',
               banner: {
                 format: [{ w: 300, h: 600 }, { w: 300, h: 250 }],
-                topframe: 0,
+                topframe: 1,
               },
               tagid: '1112',
             },
@@ -218,7 +217,7 @@ describe('pubGENIUS adapter', () => {
         id: 'fakebidid1',
         banner: {
           format: [{ w: 728, h: 90 }],
-          topframe: 0,
+          topframe: 1,
         },
         tagid: '1111',
       });

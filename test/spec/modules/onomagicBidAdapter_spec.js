@@ -1,14 +1,13 @@
 import { expect } from 'chai';
 import * as utils from 'src/utils.js';
 import { spec } from 'modules/onomagicBidAdapter.js';
-import { newBidder } from 'src/adapters/bidderFactory.js';
+
 import * as winDimensions from 'src/utils/winDimensions.js';
 import * as adUnits from 'src/utils/adUnits';
 
 const URL = 'https://bidder.onomagic.com/hb';
 
 describe('onomagicBidAdapter', function() {
-  const adapter = newBidder(spec);
   let element, win;
   let bidRequests;
   let sandbox;
@@ -145,6 +144,22 @@ describe('onomagicBidAdapter', function() {
       const request = spec.buildRequests(bidRequests);
       const payload = JSON.parse(request.data);
       expect(payload.site.publisher.id).to.equal(1234567);
+    });
+
+    it('takes site.domain from refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://publisher.example/article.html', domain: 'publisher.example' }
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.site.domain).to.equal('publisher.example');
+    });
+
+    it('falls back to the frame host from refererInfo, not the browser, for site.domain', function () {
+      let request = spec.buildRequests(bidRequests, { refererInfo: { domain: null, frameLocation: 'https://frame.example:8443/ad.html' } });
+      expect(JSON.parse(request.data).site.domain).to.equal('frame.example:8443');
+
+      request = spec.buildRequests(bidRequests, { refererInfo: { domain: null, frameLocation: null } });
+      expect(JSON.parse(request.data).site.domain).to.equal(undefined);
     });
 
     context('when element is fully in view', function() {

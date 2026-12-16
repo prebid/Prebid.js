@@ -1,8 +1,20 @@
-import { _each, isEmpty, buildUrl, deepAccess, pick, logError, isPlainObject, generateUUID, deepClone } from '../src/utils.js';
+import { _each, isEmpty, buildUrl, pick, logError, isPlainObject, generateUUID, deepClone } from '../src/utils.js';
 import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { fetch } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getHomePage } from '../src/activities/redactor.js';
+
+/**
+ * @typedef {import('../src/adapterManager.js').BidRequest} BidRequest
+ * @typedef {import('./kargoBidAdapter.d.ts').KargoBidderParams} KargoBidderParams
+ * @typedef {BidRequest & {params: KargoBidderParams}} KargoBidRequest
+ */
 
 const PREBID_VERSION = '$prebid.version$';
 
@@ -21,13 +33,6 @@ const STORAGE = getStorageManager({ bidderCode: BIDDER.CODE });
 const CURRENCY = Object.freeze({
   KEY: 'currency',
   US_DOLLAR: 'USD',
-});
-
-const REQUEST_KEYS = Object.freeze({
-  USER_DATA: 'ortb2.user.data',
-  SOCIAL_CANVAS: 'params.socialCanvas',
-  SUA: 'ortb2.device.sua',
-  TDID_ADAPTER: 'userId.tdid',
 });
 
 const SUA = Object.freeze({
@@ -59,6 +64,10 @@ let sessionId,
   lastPageUrl,
   requestCounter;
 
+/**
+ * @param {KargoBidRequest} bid
+ * @returns {boolean}
+ */
 function isBidRequestValid(bid) {
   if (!bid || !bid.params) {
     return false;
@@ -77,7 +86,6 @@ function buildRequests(validBidRequests, bidderRequest) {
   });
 
   const firstBidRequest = validBidRequests[0];
-  const tdidAdapter = deepAccess(firstBidRequest, REQUEST_KEYS.TDID_ADAPTER);
 
   const metadata = getAllMetadata(bidderRequest);
 
@@ -95,7 +103,7 @@ function buildRequests(validBidRequests, bidderRequest) {
       ]
     },
     imp: impressions,
-    user: getUserIds(tdidAdapter, bidderRequest.uspConsent, bidderRequest.gdprConsent, firstBidRequest.userIdAsEids, bidderRequest.gppConsent),
+    user: getUserIds(bidderRequest.uspConsent, bidderRequest.gdprConsent, firstBidRequest.userIdAsEids, bidderRequest.gppConsent),
     ext: getExtensions(firstBidRequest.ortb2, bidderRequest?.refererInfo)
   });
 
@@ -111,12 +119,9 @@ function buildRequests(validBidRequests, bidderRequest) {
   }
 
   // Add user data object if available
-  krakenParams.user.data = deepAccess(firstBidRequest, REQUEST_KEYS.USER_DATA) || [];
+  krakenParams.user.data = firstBidRequest?.ortb2?.user?.data || [];
 
-  const reqCount = getRequestCount();
-  if (reqCount !== null && reqCount !== undefined) {
-    krakenParams.requestCount = reqCount;
-  }
+  krakenParams.requestCount = getRequestCount();
 
   // Add currency if not USD
   if ((currency !== null && currency !== undefined) && currency !== CURRENCY.US_DOLLAR) {
@@ -132,14 +137,14 @@ function buildRequests(validBidRequests, bidderRequest) {
   }
 
   // Pull Social Canvas segments and embed URL
-  const socialCanvas = deepAccess(firstBidRequest, REQUEST_KEYS.SOCIAL_CANVAS);
+  const socialCanvas = firstBidRequest?.params?.socialCanvas;
 
   if (socialCanvas !== null && socialCanvas !== undefined) {
     krakenParams.socan = socialCanvas;
   }
 
   // User Agent Client Hints / SUA
-  const uaClientHints = deepAccess(firstBidRequest, REQUEST_KEYS.SUA);
+  const uaClientHints = firstBidRequest?.ortb2?.device?.sua;
   if (uaClientHints) {
     const suaValidAttributes = [];
 
@@ -179,7 +184,14 @@ function buildRequests(validBidRequests, bidderRequest) {
     page.timestamp = Number(getLocalStorageSafely(CERBERUS.PAGE_VIEW_TIMESTAMP));
   }
   if (validPageUrl) {
-    page.url = getLocalStorageSafely(CERBERUS.PAGE_VIEW_URL);
+    const pageUrl = getLocalStorageSafely(CERBERUS.PAGE_VIEW_URL);
+    // The stored page view URL is page detail: when transmitPageDetail is denied, send only the site's home page.
+    const url = isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER.CODE))
+      ? pageUrl
+      : getHomePage(pageUrl);
+    if (url) {
+      page.url = url;
+    }
   }
   if (!isEmpty(page)) {
     krakenParams.page = page;
@@ -349,17 +361,15 @@ function getLocalStorageSafely(key) {
   }
 }
 
-function getUserIds(tdidAdapter, usp, gdpr, eids, gpp) {
+function getUserIds(usp, gdpr, eids, gpp) {
   const crb = spec._getCrb();
   const userIds = {
     crbIDs: crb.syncIds || {}
   };
 
   // Pull Trade Desk ID
-  if (!tdidAdapter && crb.tdID) {
+  if (crb.tdID) {
     userIds.tdID = crb.tdID;
-  } else if (tdidAdapter) {
-    userIds.tdID = tdidAdapter;
   }
 
   // USP
@@ -471,7 +481,7 @@ function getImpression(bid) {
     imp.bidderWinCount = bid.bidderWinsCount;
   }
 
-  const gpid = deepAccess(bid, 'ortb2Imp.ext.gpid');
+  const gpid = bid?.ortb2Imp?.ext?.gpid;
   if (gpid) {
     imp.fpd = {
       gpid: gpid

@@ -33,8 +33,6 @@ const UID2_CLIENT_ID = `PrebidJS-${PREBID_VERSION}-UID2Module-${MODULE_REVISION}
 const LOG_PRE_FIX = 'UID2: ';
 const ADVERTISING_COOKIE = '__uid2_advertising_token';
 
-// eslint-disable-next-line no-unused-vars
-const UID2_TEST_URL = 'https://operator-integ.uidapi.com';
 const UID2_PROD_URL = 'https://prod.uidapi.com';
 const UID2_BASE_URL = UID2_PROD_URL;
 
@@ -56,6 +54,8 @@ export const uid2IdSubmodule = {
    * @type {Uid2IdSystemModuleName}
    */
   name: MODULE_NAME,
+
+  disclosureURL: 'local://modules/uid2IdSystemDisclosure.json',
 
   /**
    * decode the stored id value for passing to bid requests
@@ -88,6 +88,7 @@ export const uid2IdSubmodule = {
       serverCookieName: config?.params?.uid2Cookie ?? config?.params?.uid2ServerCookie,
       storage: config?.params?.storage ?? 'localStorage',
       clientId: UID2_CLIENT_ID,
+      moduleName: MODULE_NAME,
       internalStorage: ADVERTISING_COOKIE
     };
 

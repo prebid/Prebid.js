@@ -4,6 +4,10 @@ import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 
+/**
+ * @typedef {import('./nativoBidAdapter.d.ts').NativoBidParams} NativoBidParams
+ */
+
 const BIDDER_CODE = 'nativo';
 const BIDDER_ALIASES = ['ntv'];
 const BIDDER_ENDPOINT = 'https://exchange.postrelease.com/esi.json?ntv_epid=39';

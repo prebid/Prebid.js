@@ -4,10 +4,12 @@ import { BANNER } from '../src/mediaTypes.js';
 
 const SUPPORTED_AD_TYPES = [BANNER];
 const BIDDER_CODE = 'truereach';
+const ACP_ID = 3196; // Google Additional Consent provider ID
 const BIDDER_URL = 'https://ads-sg.momagic.com/exchange/openrtb25/';
 
 export const spec = {
   code: BIDDER_CODE,
+  acpId: ACP_ID,
   supportedMediaTypes: SUPPORTED_AD_TYPES,
 
   isBidRequestValid: function (bidRequest) {
@@ -104,8 +106,8 @@ export const spec = {
 };
 
 function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
-  let adW = 0;
-  let adH = 0;
+  let adW;
+  let adH;
   const adSizes = Array.isArray(validBidRequests[0].params.sizes) ? validBidRequests[0].params.sizes : validBidRequests[0].sizes;
   const sizeArrayLength = adSizes.length;
   if (sizeArrayLength === 2 && typeof adSizes[0] === 'number' && typeof adSizes[1] === 'number') {
@@ -116,8 +118,15 @@ function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
     adH = adSizes[0][1];
   }
 
-  const domain = window.location.host;
-  const page = window.location.host + window.location.pathname + location.search + location.hash;
+  // the host, and host + pathname + search + hash, of the frame Prebid runs in;
+  // you may prefer refererInfo.domain and refererInfo.page (the page)
+  let domain = '';
+  let page = '';
+  try {
+    const frameLocation = new URL(bidderRequest?.refererInfo?.frameLocation);
+    domain = frameLocation.host;
+    page = frameLocation.host + frameLocation.pathname + frameLocation.search + frameLocation.hash;
+  } catch (e) {}
 
   const defaultParams = {
     id: getUniqueIdentifierStr(),
@@ -135,7 +144,7 @@ function buildCommonQueryParamsFromBids(validBidRequests, bidderRequest) {
       page: page
     },
     device: {
-      ua: window.navigator.userAgent
+      ua: bidderRequest.ortb2?.device?.ua
     },
     tmax: bidderRequest.timeout
   };

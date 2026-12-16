@@ -4,6 +4,7 @@ import { isArray, isFn, deepAccess, deepSetValue, logError, logWarn } from '../s
 import { config } from '../src/config.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { parseDomain } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'jwplayer';
 const BASE_URL = 'https://vpb-server.jwplayer.com/';
@@ -169,7 +170,7 @@ function getBidAdapter() {
   function buildRequest(bidRequest, bidderRequest) {
     const openrtbRequest = {
       id: bidRequest.bidId,
-      imp: getRequestImpressions(bidRequest, bidderRequest),
+      imp: getRequestImpressions(bidRequest),
       site: getRequestSite(bidRequest, bidderRequest),
       device: getRequestDevice(bidderRequest.ortb2),
       user: getRequestUser(bidderRequest.ortb2),
@@ -304,12 +305,12 @@ function getBidAdapter() {
   function getRequestSite(bidRequest, bidderRequest) {
     const site = bidderRequest.ortb2.site || {};
 
-    site.domain = site.domain || config.publisherDomain || window.location.hostname;
-    site.page = site.page || config.pageUrl || window.location.href;
+    const refererInfo = bidderRequest.refererInfo;
+    site.domain = site.domain || config.publisherDomain || refererInfo?.domain || parseDomain(refererInfo?.topmostLocation) || '';
+    site.page = site.page || config.pageUrl || refererInfo?.page || refererInfo?.topmostLocation || '';
 
-    const referer = bidderRequest.refererInfo && bidderRequest.refererInfo.referer;
-    if (!site.ref && referer) {
-      site.ref = referer;
+    if (!site.ref && refererInfo?.ref) {
+      site.ref = refererInfo.ref;
     }
 
     const jwplayerPublisherExtChain = 'publisher.ext.jwplayer.';
@@ -353,7 +354,7 @@ function getBidAdapter() {
 
   function getRequestUser(ortb2) {
     const user = ortb2.user || {};
-    if (config.getConfig('coppa') === true) {
+    if (ortb2?.regs?.coppa === 1) {
       user.coppa = true;
     }
 

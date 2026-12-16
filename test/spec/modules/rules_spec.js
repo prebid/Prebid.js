@@ -3,30 +3,28 @@ import * as rulesModule from 'modules/rules/index.ts';
 import * as utils from 'src/utils.js';
 import * as storageManager from 'src/storageManager.js';
 import * as analyticsAdapter from 'libraries/analyticsAdapter/AnalyticsAdapter.ts';
-import { isActivityAllowed } from 'src/activities/rules.js';
+import { isActivityAllowed, registerActivityControl } from 'src/activities/rules.js';
 import { activityParams } from 'src/activities/activityParams.js';
-import { ACTIVITY_FETCH_BIDS, ACTIVITY_ADD_BID_RESPONSE } from 'src/activities/activities.js';
+import { ACTIVITY_FETCH_BIDS, ACTIVITY_ADD_BID_RESPONSE, ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { MODULE_TYPE_BIDDER } from 'src/activities/modules.ts';
 import { config } from 'src/config.js';
+import { server } from '../../mocks/xhr.js';
 
 describe('Rules Module', function() {
   let sandbox;
-  let logWarnStub;
-  let logInfoStub;
-  let newStorageManagerStub;
 
   beforeEach(function() {
     sandbox = sinon.createSandbox();
 
-    logWarnStub = sandbox.stub(utils, 'logWarn');
-    logInfoStub = sandbox.stub(utils, 'logInfo');
+    sandbox.stub(utils, 'logWarn');
+    sandbox.stub(utils, 'logInfo');
 
     const mockStorageManager = {
       localStorageIsEnabled: sandbox.stub().returns(true),
       getDataFromLocalStorage: sandbox.stub().returns(null),
       setDataInLocalStorage: sandbox.stub()
     };
-    newStorageManagerStub = sandbox.stub(storageManager, 'newStorageManager').returns(mockStorageManager);
+    sandbox.stub(storageManager, 'newStorageManager').returns(mockStorageManager);
   });
 
   afterEach(function() {
@@ -851,6 +849,23 @@ describe('Rules Module', function() {
         const func2 = rulesModule.evaluateSchema('browser', [], context2);
         expect(func2()).to.equal('Firefox');
       });
+    });
+  });
+
+  [false, true].forEach(deny => {
+    it(`should request the rules without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+        if (deny && component === 'prebid.shapingRules') return { allow: false };
+      });
+      try {
+        rulesModule.fetchRules({ url: 'https://example.com/rules.json', method: 'GET' });
+        const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+        expect(credentials).to.equal('same-origin');
+        expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+      } finally {
+        server.requests[0]?.respond(500);
+        unregister();
+      }
     });
   });
 });

@@ -90,7 +90,10 @@ export const spec = {
     { code: 'oveeo' },
     { code: 'embimedia' },
     { code: 'pgamrtb' },
-    { code: 'nuclion' }
+    { code: 'nuclion' },
+    { code: 'datafusion' },
+    { code: 'nasrev' },
+    { code: 'balancex' }
   ],
   supportedMediaTypes: [BANNER, VIDEO],
 

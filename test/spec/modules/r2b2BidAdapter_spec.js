@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { spec, internal as r2b2, internal } from 'modules/r2b2BidAdapter.js';
+import { spec, internal as r2b2 } from 'modules/r2b2BidAdapter.js';
 import * as utils from '../../../src/utils.js';
 import 'modules/userId/index.js';
 
@@ -288,7 +288,7 @@ describe('R2B2 adapter', function () {
       expect(imp[0]).to.be.an('object');
       const bid = imp[0];
       expect(bid.id).to.equal('20917a54ee9858');
-      expect(bid.banner).to.deep.equal({ topframe: 0, format: [{ w: 300, h: 250 }] });
+      expect(bid.banner).to.deep.equal({ topframe: 1, format: [{ w: 300, h: 250 }] });
       expect(bid.ext).to.be.an('object');
       expect(bid.ext.r2b2).to.deep.equal({ d: 'example.com', g: 'generic', p: '300x250', m: 1 });
     });
@@ -354,7 +354,7 @@ describe('R2B2 adapter', function () {
     });
 
     it('should set up internal variables', function () {
-      const requests = spec.buildRequests(bids, bidderRequest);
+      spec.buildRequests(bids, bidderRequest);
       const bid1Id = bids[0].bidId;
       const bid2Id = bids[1].bidId;
       expect(r2b2.placementsToSync).to.be.an('array').that.has.lengthOf(2);

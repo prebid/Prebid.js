@@ -112,6 +112,30 @@ describe('distroscaleBidAdapter', function() {
       expect(request.data.user).to.exist;
       expect(request.data.user.consent).to.equal(CONSENT_STRING);
     });
+
+    it('takes the page URL and domain from refererInfo', function() {
+      const request = spec.buildRequests(BID_REQUESTS, {
+        ...BIDDER_REQUEST,
+        refererInfo: { page: 'https://publisher.example/article.html' }
+      });
+      expect(request.data.site.page).to.equal('https://publisher.example/article.html');
+      expect(request.data.site.domain).to.equal('publisher.example');
+    });
+
+    it('falls back to refererInfo.frameLocation, not the browser', function() {
+      const request = spec.buildRequests(BID_REQUESTS, {
+        ...BIDDER_REQUEST,
+        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
+      });
+      expect(request.data.site.page).to.equal('https://frame.example/ad.html');
+      expect(request.data.site.domain).to.equal('frame.example');
+    });
+
+    it('sends no page URL or domain when refererInfo has none', function() {
+      const request = spec.buildRequests(BID_REQUESTS, { ...BIDDER_REQUEST, refererInfo: {} });
+      expect(request.data.site.page).to.equal(undefined);
+      expect(request.data.site.domain).to.equal(undefined);
+    });
   });
 
   describe('interpretResponse', function() {
@@ -170,20 +194,6 @@ describe('distroscaleBidAdapter', function() {
       },
       'headers': {}
     };
-    const SAMPLE_PARSED = [{
-      'requestId': '20b96f0310083c',
-      'cpm': 0.1,
-      'currency': 'USD',
-      'width': 970,
-      'height': 250,
-      'creativeId': 'bbbbbbbb-648d-4e03-a5e2-7198bcd07cfe',
-      'netRevenue': true,
-      'ttl': 300,
-      'ad': "<div class='dsunit-test' id='2f0dfc70a1c251' style='width:970px;height:250px;background-image:url(https://dummyimage.com/970x250/444444/ffffff?text=Test%20Ad);background-size:cover'></div>",
-      'meta': {
-        'advertiserDomains': []
-      }
-    }];
 
     it('valid bid response for banner ad', function() {
       const result = spec.interpretResponse(RESPONSE, REQUEST);
@@ -209,5 +219,16 @@ describe('distroscaleBidAdapter', function() {
       const result = spec.interpretResponse(RESPONSE_CLONE, REQUEST);
       expect(result[0].meta.advertiserDomains).to.deep.equal(ADOMAIN);
     });
+  });
+});
+
+describe('distroscaleBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(2262);
+    expect(spec.gvlid).to.be.undefined;
+  });
+
+  it('declares the same Additional Consent provider ID on its aliases', function () {
+    expect(spec.aliases.find(alias => alias.code === 'ds')).to.have.property('acpId', 2262);
   });
 });

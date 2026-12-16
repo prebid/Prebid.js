@@ -1,8 +1,6 @@
 import {
   _each,
-  contains,
   createTrackPixelHtml,
-  deepAccess,
   deepSetValue,
   getDefinedParams,
   isArray,
@@ -18,8 +16,10 @@ import {
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
+import { userSync } from '../src/userSync.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { getBidFloor } from '../libraries/adkernelUtils/adkernelUtils.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
 
 /**
  * In case you're AdKernel whitelable platform's client who needs branded adapter to
@@ -29,6 +29,7 @@ import { getBidFloor } from '../libraries/adkernelUtils/adkernelUtils.js';
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  * @typedef {import('../src/adapters/bidderFactory.js').ServerRequest} ServerRequest
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
+ * @typedef {import('../src/types/ortb/ext/dsa.d.ts').DSARequest} DSARequest
  */
 
 const VIDEO_PARAMS = ['pos', 'context', 'placement', 'plcmt', 'api', 'mimes', 'protocols', 'playbackmethod', 'minduration', 'maxduration',
@@ -69,35 +70,24 @@ export const spec = {
     { code: 'oftmediahb' },
     { code: 'audiencemedia' },
     { code: 'waardex_ak' },
-    { code: 'roqoon' },
     { code: 'adbite' },
-    { code: 'houseofpubs' },
-    { code: 'torchad' },
-    { code: 'stringads' },
     { code: 'bcm' },
     { code: 'engageadx' },
     { code: 'converge', gvlid: 248 },
-    { code: 'adomega' },
     { code: 'denakop' },
-    { code: 'rtbanalytica' },
     { code: 'unibots' },
     { code: 'ergadx' },
     { code: 'turktelekom' },
     { code: 'motionspots' },
-    { code: 'sonic_twist' },
     { code: 'displayioads' },
     { code: 'rtbdemand_com' },
-    { code: 'bidbuddy' },
     { code: 'didnadisplay' },
     { code: 'qortex' },
     { code: 'adpluto' },
     { code: 'headbidder' },
     { code: 'digiad' },
-    { code: 'monetix' },
-    { code: 'hyperbrainz' },
     { code: 'voisetech' },
     { code: 'global_sun' },
-    { code: 'rxnetwork' },
     { code: 'revbid' },
     { code: 'spinx', gvlid: 1308 },
     { code: 'oppamedia' },
@@ -124,9 +114,10 @@ export const spec = {
       'zoneId' in bidRequest.params &&
       !isNaN(Number(bidRequest.params.zoneId)) &&
       bidRequest.params.zoneId > 0 &&
-      bidRequest.mediaTypes &&
-      (bidRequest.mediaTypes.banner || bidRequest.mediaTypes.video ||
-        (bidRequest.mediaTypes.native && validateNativeAdUnit(bidRequest.mediaTypes.native))
+      (
+        isPlainObject(bidRequest?.mediaTypes?.banner) ||
+        isPlainObject(bidRequest?.mediaTypes?.video) ||
+        (isPlainObject(bidRequest?.mediaTypes?.native) && validateNativeAdUnit(bidRequest.mediaTypes.native))
       );
   },
 
@@ -223,6 +214,9 @@ export const spec = {
         }
         if (isStr(rtbBid.ext.agency_name)) {
           deepSetValue(prBid, 'meta.agencyName', rtbBid.ext.agency_name);
+        }
+        if (isPlainObject(rtbBid.ext.dsa)) {
+          deepSetValue(prBid, 'meta.dsa', rtbBid.ext.dsa);
         }
       }
 
@@ -372,21 +366,6 @@ function getDefinedParamsOrEmpty(object, params) {
 }
 
 /**
- * Checks if configuration allows specified sync method
- * @param syncRule {Object}
- * @param bidderCode {string}
- * @returns {boolean}
- */
-function isSyncMethodAllowed(syncRule, bidderCode) {
-  if (!syncRule) {
-    return false;
-  }
-  const bidders = isArray(syncRule.bidders) ? syncRule.bidders : [bidderCode];
-  const rule = syncRule.filter === 'include';
-  return contains(bidders, bidderCode) === rule;
-}
-
-/**
  * Get preferred user-sync method based on publisher configuration
  * @param bidderCode {string}
  * @returns {number|undefined}
@@ -395,10 +374,10 @@ function getAllowedSyncMethod(bidderCode) {
   if (!config.getConfig('userSync.syncEnabled')) {
     return;
   }
-  const filterConfig = config.getConfig('userSync.filterSettings');
-  if (isSyncMethodAllowed(filterConfig.all, bidderCode) || isSyncMethodAllowed(filterConfig.iframe, bidderCode)) {
+  // core applies the publisher's userSync.filterSettings, as it does for the syncOptions of getUserSyncs
+  if (userSync.canBidderRegisterSync('iframe', bidderCode)) {
     return SYNC_IFRAME;
-  } else if (isSyncMethodAllowed(filterConfig.image, bidderCode)) {
+  } else if (userSync.canBidderRegisterSync('image', bidderCode)) {
     return SYNC_IMAGE;
   }
 }
@@ -476,7 +455,7 @@ function makeRegulations(bidderRequest) {
   if (uspConsent) {
     deepSetValue(regs, 'regs.ext.us_privacy', uspConsent);
   }
-  if (config.getConfig('coppa')) {
+  if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
     deepSetValue(regs, 'regs.coppa', 1);
   }
   if (!isEmpty(regs)) {
@@ -522,6 +501,42 @@ function makeSyncInfo(bidderRequest) {
 }
 
 /**
+ * Initialize DSA request
+ * @param fpd {Object}
+ */
+function makeDSARequest(fpd) {
+  /**
+   * @type {DSARequest}
+   */
+  const pubDsa = fpd?.regs?.ext?.dsa;
+  if (!isPlainObject(pubDsa)) {
+    return;
+  }
+  const dsaObj = {};
+  ['dsarequired', 'pubrender', 'datatopub'].forEach((dsaKey) => {
+    if (isNumber(pubDsa[dsaKey])) {
+      dsaObj[dsaKey] = pubDsa[dsaKey];
+    }
+  });
+  if (isArray(pubDsa.transparency) && pubDsa.transparency.every((v) => isPlainObject(v))) {
+    const tpData = [];
+    pubDsa.transparency.forEach((tpObj) => {
+      if (isStr(tpObj.domain) && tpObj.domain !== '' && isArray(tpObj.dsaparams) && tpObj.dsaparams.every((v) => isNumber(v))) {
+        tpData.push(tpObj);
+      }
+    });
+    if (tpData.length > 0) {
+      dsaObj.transparency = tpData;
+    }
+  }
+  if (!isEmpty(dsaObj)) {
+    let res = {};
+    deepSetValue(res, 'regs.ext.dsa', dsaObj);
+    return res;
+  }
+}
+
+/**
  * Builds complete rtb request
  * @param imps {Object} Collection of rtb impressions
  * @param bidderRequest {BidderRequest}
@@ -537,7 +552,8 @@ function buildRtbRequest(imps, bidderRequest, schain) {
     makeSiteOrApp(bidderRequest, fpd),
     makeUser(bidderRequest, fpd),
     makeRegulations(bidderRequest),
-    makeSyncInfo(bidderRequest)
+    makeSyncInfo(bidderRequest),
+    makeDSARequest(fpd)
   );
   if (schain) {
     deepSetValue(req, 'source.ext.schain', schain);
@@ -572,7 +588,7 @@ function createSite(refInfo, fpd) {
 }
 
 function getExtendedUserIds(bidderRequest) {
-  const eids = deepAccess(bidderRequest, 'bids.0.userIdAsEids');
+  const eids = bidderRequest?.bids?.[0]?.userIdAsEids;
   if (isArray(eids)) {
     return eids;
   }
@@ -595,8 +611,8 @@ function formatAdMarkup(bid) {
  */
 function validateNativeAdUnit(adUnit) {
   return validateNativeImageSize(adUnit.image) && validateNativeImageSize(adUnit.icon) &&
-    !deepAccess(adUnit, 'privacyLink.required') && // not supported yet
-    !deepAccess(adUnit, 'privacyIcon.required'); // not supported yet
+    !adUnit?.privacyLink?.required && // not supported yet
+    !adUnit?.privacyIcon?.required; // not supported yet
 }
 
 /**

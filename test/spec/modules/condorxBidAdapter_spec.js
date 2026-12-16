@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { bidderSpec as adapterSpec } from 'modules/condorxBidAdapter.js';
 import * as utils from 'src/utils.js';
+import sinon from 'sinon';
 
 describe('CondorX Bid Adapter Tests', function () {
   let basicBidRequests;
@@ -203,6 +204,39 @@ describe('CondorX Bid Adapter Tests', function () {
       expect(request.data).to.equal('');
     });
 
+    it('should take the legacy url from refererInfo.page', function () {
+      bidderRequest.refererInfo = { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' };
+      const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=https://publisher.example/article&');
+      expect(request.url).to.include('&s=publisher.example&');
+    });
+
+    it('should fall back to refererInfo.topmostLocation in an iframe, else refererInfo.frameLocation, for the legacy url', function () {
+      const inIframe = sinon.stub(utils, 'inIframe');
+      try {
+        bidderRequest.refererInfo = { page: null, topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' };
+        inIframe.returns(true);
+        let request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+        expect(request.url).to.include('&u=' + encodeURIComponent('https://publisher.example/top') + '&');
+        inIframe.returns(false);
+        request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+        expect(request.url).to.include('&u=' + encodeURIComponent('https://frame.example/ad') + '&');
+        inIframe.returns(true);
+        bidderRequest.refererInfo = { page: null, topmostLocation: null, frameLocation: 'https://frame.example/ad', ref: 'https://search.example/' };
+        request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+        expect(request.url).to.include('&u=' + encodeURIComponent('https://frame.example/ad') + '&');
+      } finally {
+        inIframe.restore();
+      }
+    });
+
+    it('should not fall back to the browser location for the legacy url', function () {
+      bidderRequest.refererInfo = { page: null, topmostLocation: null, frameLocation: null, ref: null };
+      const request = adapterSpec.buildRequests(basicBidRequests, bidderRequest)[0];
+      expect(request.url).to.include('&u=&');
+      expect(request.url).to.not.include(encodeURIComponent(window.location.href));
+    });
+
     it('should return OpenRTB request format when useOpenRTB is true', function () {
       const request = adapterSpec.buildRequests(ortbBidRequests, bidderRequest)[0];
       expect(request.method).to.equal('POST');
@@ -387,13 +421,17 @@ describe('CondorX Bid Adapter Tests', function () {
 
     it('should not mutate the original bid object', function () {
       const originalBidRequests = utils.deepClone(basicBidRequests);
-      const request = adapterSpec.buildRequests(basicBidRequests);
+
+      adapterSpec.buildRequests(basicBidRequests);
+
       expect(basicBidRequests).to.deep.equal(originalBidRequests);
     });
 
     it('should maintain the integrity of the native bid object', function () {
       const originalBidRequests = utils.deepClone(nativeBidData);
-      const request = adapterSpec.buildRequests(nativeBidData);
+
+      adapterSpec.buildRequests(nativeBidData);
+
       expect(nativeBidData).to.deep.equal(originalBidRequests);
     });
 
@@ -416,7 +454,6 @@ describe('CondorX Bid Adapter Tests', function () {
   describe('Response Validation', function () {
     let nativeResponseData;
     let bannerResponseData;
-    let ortbResponseData;
 
     beforeEach(() => {
       const baseResponse = {
@@ -453,23 +490,6 @@ describe('CondorX Bid Adapter Tests', function () {
         widget: {
           config: '{"css":".__condorx_banner_title{display:block!important;}"}'
         },
-      };
-
-      ortbResponseData = {
-        id: 'response-123',
-        seatbid: [{
-          bid: [{
-            id: 'bid-123',
-            impid: 'condorx121212',
-            price: 0.5,
-            adm: '<div>Test Banner Ad</div>',
-            w: 300,
-            h: 250,
-            crid: '12345',
-            adomain: ['condorx.test']
-          }]
-        }],
-        cur: 'USD'
       };
     });
 

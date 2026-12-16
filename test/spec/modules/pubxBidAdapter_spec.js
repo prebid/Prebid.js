@@ -2,6 +2,9 @@ import { expect } from 'chai';
 import { spec } from 'modules/pubxBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
+import * as pageDetail from 'src/activities/pageDetail.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 describe('pubxAdapter', function () {
   const adapter = newBidder(spec);
@@ -75,23 +78,21 @@ describe('pubxAdapter', function () {
     const keywordsText = 'meta1,meta2,meta3,meta4,meta5';
     const descriptionText = 'description1description2description3description4description5description';
 
-    let documentStubMeta;
+    let metaEls;
 
     beforeEach(function () {
-      documentStubMeta = sandbox.stub(document, 'getElementsByName');
-      const metaElKeywords = document.createElement('meta');
-      metaElKeywords.setAttribute('name', 'keywords');
-      metaElKeywords.setAttribute('content', keywordsText);
-      documentStubMeta.withArgs('keywords').returns([metaElKeywords]);
-
-      const metaElDescription = document.createElement('meta');
-      metaElDescription.setAttribute('name', 'description');
-      metaElDescription.setAttribute('content', descriptionText);
-      documentStubMeta.withArgs('description').returns([metaElDescription]);
+      metaEls = [['keywords', keywordsText], ['description', descriptionText]].map(([name, content]) => {
+        const el = document.createElement('meta');
+        el.setAttribute('name', name);
+        el.setAttribute('content', content);
+        document.head.appendChild(el);
+        return el;
+      });
     });
 
     afterEach(function () {
-      documentStubMeta.restore();
+      metaEls.forEach(el => el.remove());
+      sandbox.restore();
     });
 
     let kwString = '';
@@ -122,14 +123,59 @@ describe('pubxAdapter', function () {
 
     it('returns titleEnc when there is titleContent with more than 30 length', function () {
       let titleText = 'title1title2title3title4title5title';
-      const documentStubTitle = sandbox.stub(document, 'title').value(titleText);
 
       if (titleText.length > 30) {
         titleText = titleText.substr(0, 30);
       }
 
+      sandbox.stub(document, 'title').value('title1title2title3title4title5title');
+
       const syncs = spec.getUserSyncs({ iframeEnabled: true });
       expect(syncs[0].url).to.include(`pt=${encodeURIComponent(titleText)}`);
+    });
+
+    it('returns pd with the description truncated to 60 characters', function () {
+      const syncs = spec.getUserSyncs({ iframeEnabled: true });
+      expect(syncs[0].url).to.include(`pd=${encodeURIComponent(descriptionText.substr(0, 60))}&`);
+    });
+
+    it('checks transmitPageDetail for the alias that registers the syncs', function () {
+      const docStub = sandbox.stub(pageDetail, 'getPageDocument').returns(null);
+      spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true });
+      spec.getUserSyncs({ iframeEnabled: true });
+      expect(docStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
+      expect(docStub.secondCall.args[0]).to.include({ componentName: 'pubx' });
+    });
+
+    it('takes the page URL and referrer from refererInfo, without the query string', function () {
+      const refStub = sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        page: 'https://page.example/',
+        topmostLocation: 'https://top.example/',
+        frameLocation: 'https://page.example/article?a=1',
+        ref: 'https://referrer.example/from?b=2'
+      });
+      const url = spec.getUserSyncs.call({ ...spec, code: 'pubxAlias' }, { iframeEnabled: true })[0].url;
+      expect(url).to.include(`&pu=${encodeURIComponent('https://page.example/article')}&`);
+      expect(url).to.include(`&pref=${encodeURIComponent('https://referrer.example/from')}&`);
+      expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'pubxAlias' });
+    });
+
+    it('never falls back to the browser location or referrer', function () {
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null, ref: null });
+      const url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+      expect(url).to.include('&pu=&pref=&');
+    });
+
+    it('does not send keywords, description or title when transmitPageDetail is denied', function () {
+      sandbox.stub(document, 'title').value('a title');
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const url = spec.getUserSyncs({ iframeEnabled: true })[0].url;
+        expect(url).to.include('?pkw=&pd=&');
+        expect(url).to.match(/&pt=$/);
+      } finally {
+        config.resetConfig();
+      }
     });
   });
 

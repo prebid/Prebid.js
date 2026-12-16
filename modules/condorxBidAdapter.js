@@ -65,8 +65,10 @@ function getBidderRequestUrl(bidderRequest) {
   if (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.page) {
     return bidderRequest.refererInfo.page;
   }
-  const pageUrl = inIframe() && document.referrer ? document.referrer : window.location.href;
-  return encodeURIComponent(pageUrl);
+  // in an iframe, the parent page (as document.referrer names it); else the URL of the frame Prebid runs in
+  const refererInfo = bidderRequest?.refererInfo;
+  const pageUrl = inIframe() && refererInfo?.topmostLocation ? refererInfo.topmostLocation : refererInfo?.frameLocation;
+  return encodeURIComponent(pageUrl || '');
 }
 
 function getTileImageUrl(tile) {
@@ -106,7 +108,7 @@ function parseBannerAdResponse(tile, response) {
   if (tile.tag) {
     return tile.tag;
   }
-  let style = '';
+  let style;
   try {
     const config = JSON.parse(response.widget.config);
     const css = config.css || '';

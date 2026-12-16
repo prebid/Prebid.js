@@ -1,6 +1,5 @@
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER } from '../src/mediaTypes.js';
 import {
   _each,
@@ -52,24 +51,6 @@ function getBidFloor(bid) {
   } catch (_) {
     return 0;
   }
-}
-
-/**
- * Returns the most top page referer.
- *
- * @returns {string}
- */
-function getPageReferer() {
-  let t, e;
-  do {
-    t = t ? t.parent : window;
-    try {
-      e = t.document.referrer;
-    } catch (_) {
-      break;
-    }
-  } while (t !== window.top);
-  return e;
 }
 
 /**
@@ -133,12 +114,12 @@ export const spec = {
       libVersion: this.version,
       pageUrl: bidderRequest?.refererInfo?.page,
       // TODO: does it make sense to find a half-way referer? what should these parameters pick
-      pageReferer: getPageReferer(),
+      pageReferer: bidderRequest?.refererInfo?.ref || '',
       referer: deepAccess(bidderRequest, 'refererInfo.topmostLocation'),
       // TODO: please do not send internal data structures over the network
       refererInfo: deepAccess(bidderRequest, 'refererInfo.legacy'),
       currencyCode: getCurrencyFromBidderRequest(bidderRequest),
-      timeout: config.getConfig('bidderTimeout'),
+      timeout: bidderRequest?.timeout,
       bids,
     };
 

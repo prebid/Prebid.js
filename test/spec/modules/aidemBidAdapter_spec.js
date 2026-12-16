@@ -328,22 +328,6 @@ const WIN_NOTICE = {
   burl: 'burl'
 };
 
-const ERROR_NOTICE = {
-  'message': 'Prebid.js: Server call for aidem failed.',
-  'url': 'http%3A%2F%2Flocalhost%3A9999%2FintegrationExamples%2Fgpt%2Fhello_world.html%3Fpbjs_debug%3Dtrue',
-  'auctionId': 'b57faab7-23f7-4b63-90db-67b259d20db7',
-  'bidderRequestId': '1c53857d1ce616',
-  'timeout': 1000,
-  'bidderCode': 'aidem',
-  metrics: {
-    getMetrics() {
-      return {
-
-      };
-    }
-  }
-};
-
 describe('Aidem adapter', () => {
   describe('isBidRequestValid', () => {
     it('should return true for each valid bid requests', function () {
@@ -478,6 +462,22 @@ describe('Aidem adapter', () => {
         );
       });
     }
+
+    it('should send the bidder request refererInfo as environment.ri', () => {
+      const refererInfo = {
+        reachedTop: true,
+        page: 'https://video-publisher.example/watch/123',
+        domain: 'video-publisher.example',
+        ref: 'https://video-referrer.example/search?q=clip'
+      };
+      const { data } = spec.buildRequests(DEFAULT_VALID_VIDEO_REQUESTS, { ...VALID_BIDDER_REQUEST, refererInfo });
+      expect(data.environment.ri).to.deep.equal(refererInfo);
+    });
+
+    it('should leave navigator environment data empty', () => {
+      const { data } = spec.buildRequests(DEFAULT_VALID_BANNER_REQUESTS, VALID_BIDDER_REQUEST);
+      expect(data.environment.nav).to.deep.equal({});
+    });
 
     it('should hav wpar keys in environment object', function () {
       const { data } = spec.buildRequests(DEFAULT_VALID_VIDEO_REQUESTS, VALID_BIDDER_REQUEST);

@@ -1,12 +1,13 @@
 import { setLabels } from "../../libraries/analyticsAdapter/AnalyticsAdapter.ts";
 import { timeoutQueue } from "../../libraries/timeoutQueue/timeoutQueue.ts";
 import { ACTIVITY_ADD_BID_RESPONSE, ACTIVITY_FETCH_BIDS } from "../../src/activities/activities.js";
-import { MODULE_TYPE_BIDDER } from "../../src/activities/modules.ts";
+import { MODULE_TYPE_BIDDER, MODULE_TYPE_PREBID } from "../../src/activities/modules.ts";
 import { ACTIVITY_PARAM_COMPONENT_NAME, ACTIVITY_PARAM_COMPONENT_TYPE } from "../../src/activities/params.js";
 import { registerActivityControl } from "../../src/activities/rules.js";
-import { noCredsAjax as ajax } from "../../src/ajax.ts";
+import { qualifiedAjaxBuilder } from "../../src/ajax.ts";
 import { AuctionIndex } from "../../src/auctionIndex.js";
 import { auctionManager } from "../../src/auctionManager.js";
+import type { Bid } from "../../src/bidfactory.ts";
 import { config } from "../../src/config.ts";
 import { getHook } from "../../src/hook.ts";
 import { generateUUID, logInfo, logWarn } from "../../src/utils.ts";
@@ -151,7 +152,7 @@ declare module '../../src/config' {
 
 const MODULE_NAME = 'shapingRules';
 
-const globalRandomStore = new WeakMap<{ auctionId: string }, number>();
+const globalRandomStore = new WeakMap<object, number>();
 
 let auctionConfigStore = new Map<string, any>();
 
@@ -377,7 +378,7 @@ export function fetchRules(endpoint = moduleConfig.endpoint) {
   if (!endpoint?.url || endpoint?.method !== 'GET') return;
 
   fetching = true;
-  ajax(endpoint.url, {
+  qualifiedAjaxBuilder(MODULE_TYPE_PREBID, MODULE_NAME)(endpoint.url, {
     success: (response: any) => {
       fetching = false;
       rulesLoaded = true;
@@ -388,7 +389,7 @@ export function fetchRules(endpoint = moduleConfig.endpoint) {
     error: () => {
       fetching = false;
     }
-  }, null, { method: 'GET' });
+  }, null, { method: 'GET', withCredentials: false });
 }
 
 export function registerActivities() {
@@ -397,10 +398,11 @@ export function registerActivities() {
     [ACTIVITY_ADD_BID_RESPONSE]: 'processed-auction',
   };
 
-  [ACTIVITY_FETCH_BIDS, ACTIVITY_ADD_BID_RESPONSE].forEach(activity => {
+  ([ACTIVITY_FETCH_BIDS, ACTIVITY_ADD_BID_RESPONSE] as const).forEach(activity => {
     unregisterFunctions.push(
       registerActivityControl(activity, MODULE_NAME, (params) => {
-        const auctionId = params.auctionId || params.bid?.auctionId;
+        // fetchBids passes auctionId; acceptBid only has it on the bid response
+        const auctionId = params.auctionId || (params.bid as Partial<Bid>)?.auctionId;
         if (params[ACTIVITY_PARAM_COMPONENT_TYPE] !== MODULE_TYPE_BIDDER) return;
         if (!auctionId) return;
 

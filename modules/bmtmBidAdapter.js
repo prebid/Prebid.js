@@ -1,8 +1,9 @@
-import { generateUUID, deepAccess, logWarn, deepSetValue, isPlainObject } from '../src/utils.js';
+import { generateUUID, deepAccess, logWarn, deepSetValue, isPlainObject, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const BIDDER_CODE = 'bmtm';
 const AD_URL = 'https://one.elitebidder.com/api/hb?sid=';
@@ -153,9 +154,10 @@ registerBidder(spec);
 function buildSite(bidderRequest) {
   // TODO: should name/domain be the domain?
   const site = {
-    name: window.location.hostname,
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+    name: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     publisher: {
-      domain: window.location.hostname,
+      domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     }
   };
 
@@ -177,8 +179,8 @@ function buildSite(bidderRequest) {
 function buildDevice() {
   return {
     ua: navigator.userAgent,
-    w: window.top.screen.width,
-    h: window.top.screen.height,
+    w: getWindowTop().screen.width,
+    h: getWindowTop().screen.height,
     js: 1,
     language: navigator.language,
     dnt: getDNT() ? 1 : 0,
@@ -187,7 +189,7 @@ function buildDevice() {
 
 function buildRegs(bidderRequest) {
   const regs = {
-    coppa: config.getConfig('coppa') === true ? 1 : 0,
+    coppa: (bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa()) ? 1 : 0,
   };
 
   if (bidderRequest && bidderRequest.gdprConsent) {
@@ -218,7 +220,7 @@ function replaceAuctionPrice(str, cpm) {
 
 function getFloor(bid, size) {
   if (typeof bid.getFloor === 'function') {
-    let floorInfo = {};
+    let floorInfo;
     floorInfo = bid.getFloor({
       currency: 'USD',
       mediaType: 'banner',

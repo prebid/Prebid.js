@@ -1,12 +1,17 @@
-import { logMessage, deepAccess } from '../src/utils.js';
+import { logMessage } from '../src/utils.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager, { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { sendBeacon } from '../src/ajax.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const DEFAULT_BID_WON_TIMEOUT = 1500; // 1.5 second for initial batch
 const DEFAULT_CID = 5126;
+const DEFAULT_CACHE_TTL = 30 * 1000; // 30 seconds
 const API_BASE_URL = 'https://b6.im-apps.net/bid';
+const ANALYTICS_CODE = 'imAnalytics';
 
 const cache = {
   auctions: {}
@@ -31,6 +36,16 @@ function getWaitTimeout(options) {
   return (typeof waitTimeout === 'number' && waitTimeout >= 0)
     ? waitTimeout
     : DEFAULT_BID_WON_TIMEOUT;
+}
+
+/**
+ * Get cache TTL from adapter options
+ * @param {Object} options - Adapter options
+ * @returns {number} TTL in ms
+ */
+function getTtl(options) {
+  const ttl = options && options.cacheTtl;
+  return (typeof ttl === 'number' && ttl > 0) ? ttl : DEFAULT_CACHE_TTL;
 }
 
 /**
@@ -105,7 +120,8 @@ function extractMetaFields(meta) {
 
 // IM Analytics Adapter implementation
 const imAnalyticsAdapter = Object.assign(
-  adapter({ analyticsType: 'endpoint' }),
+  // track only updates the cache, or sends with sendBeacon
+  adapter({ analyticsType: 'endpoint', flushOnPageHide: true }),
   {
     /**
      * Track Prebid.js events
@@ -151,8 +167,22 @@ const imAnalyticsAdapter = Object.assign(
      * @param {Object} args - Auction arguments
      */
     handleAuctionInit(args) {
+      const now = Date.now();
+      const ttl = getTtl(this.options);
+      Object.keys(cache.auctions).forEach(id => {
+        const entry = cache.auctions[id];
+        if (now - (entry.auctionInitTimestamp || 0) > ttl) {
+          clearTimer(entry.wonBidsTimer);
+          delete cache.auctions[id];
+        }
+      });
+
       const consentData = getConsentData();
-      const imUid = deepAccess(args.bidderRequests, '0.bids.0.userId.imuid') ?? '';
+      // Since Prebid 10, user IDs are not set on bids (only as EIDs in ortb2.user.ext.eids)
+      const imUid = '';
+      if (cache.auctions[args.auctionId]) {
+        clearTimer(cache.auctions[args.auctionId].wonBidsTimer);
+      }
       cache.auctions[args.auctionId] = {
         imUid,
         consentData,
@@ -170,9 +200,10 @@ const imAnalyticsAdapter = Object.assign(
      * @param {Object} consent - Consent data
      */
     handleAucInitData(args, uid, consent) {
+      const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
       const payload = {
-        url: window.location.href,
-        ref: document.referrer || '',
+        url: refererInfo.frameLocation || '',
+        ref: refererInfo.ref || '',
         ...this.transformAucInitData(args),
         uid,
         consent
@@ -256,7 +287,6 @@ const imAnalyticsAdapter = Object.assign(
       auction.wonBidsTimer = null;
 
       if (auction.wonBids.length === 0) {
-        delete cache.auctions[auctionId];
         return;
       }
 
@@ -264,7 +294,7 @@ const imAnalyticsAdapter = Object.assign(
       const ts = auction.auctionInitTimestamp || Date.now();
       const bids = auction.wonBids;
       const uid = auction.imUid;
-      delete cache.auctions[auctionId];
+      auction.wonBids = [];
       sendToApi(buildApiUrlWithOptions(this.options, 'won', auctionId), {
         bids,
         ts,
@@ -291,7 +321,8 @@ imAnalyticsAdapter.disableAnalytics = function() {
 
 adapterManager.registerAnalyticsAdapter({
   adapter: imAnalyticsAdapter,
-  code: 'imAnalytics'
+  code: ANALYTICS_CODE,
+  acpId: 2279 // Google Additional Consent provider ID
 });
 
 export default imAnalyticsAdapter;
