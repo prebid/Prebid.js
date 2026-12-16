@@ -1,4 +1,4 @@
-import { parseSizesInput, getWindowLocation, buildUrl, parseUrl } from '../src/utils.js';
+import { parseSizesInput, getWindowLocation, buildUrl, parseUrl, runBackgroundTask } from '../src/utils.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
@@ -21,6 +21,7 @@ const ANALYTICS_CODE = 'tercept';
 // late answers and render results are sent as events, riding on requests the adapter sends anyway
 // (initOptions.postAuctionEvents, off unless set)
 const DEFAULT_EVENTS_PER_REQUEST = 25;
+const MIN_EVENTS_PER_REQUEST = 10; // events are never sent in bursts of one request each
 const MAX_EVENTS_PER_REQUEST = 100;
 const DEFAULT_EVENTS_MAX_WAIT_MS = 10000; // longer than Prebid's 3 s bidder fetch limit, so late answers are in by then
 const MAX_ENDED_AUCTIONS = 100;
@@ -55,6 +56,7 @@ let auctionSeq = 0;
 const endedAuctions = new Set();
 let postEvents = [];
 let postEventsTimer = null;
+let eventsSendScheduled = false;
 let eventsConfig = resolveEventsConfig();
 
 /**
@@ -70,7 +72,7 @@ function resolveEventsConfig(option) {
     renders: on && settings.renders !== false,
     maxWait: Number.isFinite(maxWait) && maxWait >= 0 ? maxWait : DEFAULT_EVENTS_MAX_WAIT_MS,
     perRequest: Number.isInteger(perRequest) && perRequest >= 1
-      ? Math.min(perRequest, MAX_EVENTS_PER_REQUEST)
+      ? Math.min(Math.max(perRequest, MIN_EVENTS_PER_REQUEST), MAX_EVENTS_PER_REQUEST)
       : DEFAULT_EVENTS_PER_REQUEST
   };
 }
@@ -188,9 +190,29 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
           }
         });
       } else if (eventType === EVENTS.AD_RENDER_SUCCEEDED || eventType === EVENTS.AD_RENDER_FAILED) {
-        // a render result is its own event: it no longer replaces the bid's status (2 or 4) in the batch
         if (eventsConfig.renders) {
+          // with render events on, a render result is its own event and the bid keeps its auction status (2 or 4)
           recordEvent(renderEvent(eventType === EVENTS.AD_RENDER_SUCCEEDED ? 'adRenderSucceeded' : 'adRenderFailed', args));
+        } else if (eventType === EVENTS.AD_RENDER_SUCCEEDED) {
+          // otherwise the result is recorded on the bid, as before postAuctionEvents existed
+          const bid = args.bid || {};
+          const { adserverAdSlot, pbAdSlot } = getAdSlotData(bid.auctionId, bid.adUnitCode);
+          updateBid(bid.auctionId, bid.requestId, {
+            renderStatus: 7,
+            renderTimestamp: Date.now(),
+            renderedSize: bid.size,
+            ...getPageLocationFields(),
+            adserverAdSlot,
+            pbAdSlot
+          });
+        } else {
+          const bid = args.bid || {};
+          updateBid(bid.auctionId, bid.requestId, {
+            renderStatus: 8,
+            reason: args.reason,
+            message: args.message,
+            ...getPageLocationFields()
+          });
         }
       } else if (eventType === EVENTS.BIDDER_ERROR) {
         const { bidderRequest, error } = args;
@@ -220,7 +242,7 @@ var terceptAnalyticsAdapter = Object.assign(adapter(
   onPageHide() {
     // send what is still pending while the page can still send it; buffered events ride on these beacons
     pendingAuctions.forEach((_, auctionId) => flush(auctionId, true));
-    sendBufferedEvents(true);
+    sendBufferedEvents();
   }
 });
 
@@ -297,13 +319,26 @@ function renderEvent(eventType, args) {
 }
 
 function recordEvent(event) {
-  // sent as soon as perRequest are waiting, so the buffer stays small
+  // events ride on the next auction batch; they are sent on their own once perRequest are waiting or after maxWait
   postEvents.push(event);
   if (postEvents.length >= eventsConfig.perRequest) {
-    sendBufferedEvents();
+    scheduleEventsSend();
   } else if (postEventsTimer == null) {
-    postEventsTimer = setTimeout(() => sendBufferedEvents(), eventsConfig.maxWait);
+    postEventsTimer = setTimeout(() => {
+      postEventsTimer = null;
+      scheduleEventsSend();
+    }, eventsConfig.maxWait);
   }
+}
+
+// telemetry stays off the critical path: one background task sends whatever is buffered when it runs
+function scheduleEventsSend() {
+  if (eventsSendScheduled) return;
+  eventsSendScheduled = true;
+  runBackgroundTask(() => {
+    eventsSendScheduled = false;
+    sendBufferedEvents();
+  });
 }
 
 // up to perRequest buffered events, for the request being sent
@@ -316,14 +351,15 @@ function takeEvents() {
   return taken;
 }
 
-// events that found no request to ride on
-function sendBufferedEvents(useBeacon = false) {
+// events that found no batch to ride on, sent with sendBeacon (which accounts for keepalive bytes already in flight);
+// called from a background task, and synchronously on page hide
+function sendBufferedEvents() {
   if (postEventsTimer != null) {
     clearTimeout(postEventsTimer);
     postEventsTimer = null;
   }
   while (postEvents.length) {
-    send({}, useBeacon);
+    send({ events: takeEvents() }, true);
   }
 }
 
@@ -431,10 +467,12 @@ function send(data, useBeacon = false, pageUrl) {
       search
     });
   }
-  if (postEvents.length) {
+  // buffered events ride on an auction batch sent by ajax (no size limit); page-hide beacons and the small win
+  // request stay small, so they are left out of those
+  if (data.auctionInit && !useBeacon && postEvents.length) {
     data.events = takeEvents();
   }
-  if (!data.auctionInit && !data.bidWon && !data.events) return;
+  if (!data.auctionInit && !data.bidWon && !data.events?.length) return;
   data.initOptions = initOptions;
 
   const terceptAnalyticsRequestUrl = buildUrl({
@@ -451,8 +489,10 @@ function send(data, useBeacon = false, pageUrl) {
   if (useBeacon) {
     sendBeacon(terceptAnalyticsRequestUrl, new Blob([body], { type: 'text/plain' }));
   } else {
-    // keepalive lets the request survive a navigation (ajax drops it for bodies over 64 KB)
-    ajax(terceptAnalyticsRequestUrl, undefined, body, { method: 'POST', contentType: 'text/plain', keepalive: true });
+    // only the small win request uses keepalive, so concurrent keepalive bodies stay well under the browser's 64 KB budget
+    ajax(terceptAnalyticsRequestUrl, undefined, body, data.bidWon
+      ? { method: 'POST', contentType: 'text/plain', keepalive: true }
+      : { method: 'POST', contentType: 'text/plain' });
   }
 }
 
@@ -475,6 +515,7 @@ terceptAnalyticsAdapter.disableAnalytics = function () {
   postEvents = [];
   clearTimeout(postEventsTimer);
   postEventsTimer = null;
+  eventsSendScheduled = false;
   eventsConfig = resolveEventsConfig();
   terceptAnalyticsAdapter.originDisableAnalytics();
 };

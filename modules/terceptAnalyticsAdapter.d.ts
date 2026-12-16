@@ -45,7 +45,8 @@ export interface TerceptPostAuctionEventsOptions {
   lateAnswers?: boolean;
 
   /**
-   * Send `adRenderSucceeded` and `adRenderFailed` events. Defaults to true.
+   * Send `adRenderSucceeded` and `adRenderFailed` events. Defaults to true. When render events are off, render
+   * results are recorded on the bid in the auction batch, as before this option existed.
    */
   renders?: boolean;
 
@@ -56,8 +57,8 @@ export interface TerceptPostAuctionEventsOptions {
   maxWait?: number;
 
   /**
-   * Events per request, and the number of waiting events that triggers a send on its own. Defaults to 25,
-   * at most 100.
+   * Events per request, and the number of waiting events that triggers a send on its own. Defaults to 25;
+   * values are kept between 10 and 100.
    */
   perRequest?: number;
 }
