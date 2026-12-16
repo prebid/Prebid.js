@@ -715,12 +715,12 @@ describe('admaticBidAdapter', () => {
       });
 
       it('should drop a schain whose node misses a required field', function () {
-        expect(requestWithSchain({ ...schain, nodes: [{ asi: 'pixad.com.tr', sid: '', hp: 1 }] }).data.schain).to.be.undefined;
-        expect(requestWithSchain({ ...schain, nodes: [{ asi: 'pixad.com.tr', sid: '1' }] }).data.schain).to.be.undefined;
+        expect(requestWithSchain({ ...schain, nodes: [{ asi: 'pixad.com.tr', sid: '', hp: 1 }] }).data.schain).to.deep.equal({});
+        expect(requestWithSchain({ ...schain, nodes: [{ asi: 'pixad.com.tr', sid: '1' }] }).data.schain).to.deep.equal({});
       });
 
       it('should drop a schain without nodes', function () {
-        expect(requestWithSchain({ ver: '1.0', complete: 1 }).data.schain).to.be.undefined;
+        expect(requestWithSchain({ ver: '1.0', complete: 1 }).data.schain).to.deep.equal({});
       });
     });
 

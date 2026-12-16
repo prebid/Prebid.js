@@ -394,7 +394,7 @@ describe('Define Media Bid Adapter', function () {
       assert.equal(request.url, 'https://rtb-dev.conative.network/openrtb2/auction');
       assert.equal(request.converter.fromORTB({
         request: request.data,
-        response: { id: request.data.id, seatbid: [{ bid: [{ impid: request.data.imp[0].id, price: 1, adm: '<div></div>', w: 300, h: 250, crid: 'c' }] }] }
+        response: { id: request.data.id, seatbid: [{ bid: [{ impid: request.data.imp[0].id, price: 1, adm: '<div></div>', w: 300, h: 250, crid: 'c', mtype: 1 }] }] }
       }).bids[0].ttl, 60);
     });
 
