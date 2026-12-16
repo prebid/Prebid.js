@@ -750,6 +750,22 @@ describe('IntentIQ tests', function () {
         expect(secondSpy.args[0][0]).to.deep.equal(['new-iiq-id']);
         expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).isOptedOut).to.be.false;
       });
+
+      it('does not refresh when the opt-out cannot be stored', async function () {
+        sinon.stub(storage, 'hasLocalStorage').returns(false);
+        try {
+          const first = intentIqIdSubmodule.getId(defaultConfigParams);
+          const second = intentIqIdSubmodule.getId(defaultConfigParams);
+          first.callback(sinon.spy());
+          second.callback(sinon.spy());
+          await waitForClientHints();
+          expect(server.requests.length).to.equal(2);
+          server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+          expect(refreshUserIds.called).to.be.false;
+        } finally {
+          storage.hasLocalStorage.restore();
+        }
+      });
     });
   });
 

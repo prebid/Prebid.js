@@ -863,8 +863,9 @@ export const intentIqIdSubmodule = {
                 firePartnerCallback();
                 callback([]);
                 // Prebid ignores the callback of a getId a later one superseded, and that one may still serve the
-                // cached eids: run getId again so it sees the opt-out.
-                if (invocation !== getIdInvocation) {
+                // cached eids: run getId again so it sees the opt-out. Only when stored: otherwise the new getId
+                // calls the server again and supersedes the next lookup, without end.
+                if (invocation !== getIdInvocation && readStoredFirstPartyData()?.isOptedOut === true) {
                   (getGlobal() as any).refreshUserIds?.({ submoduleNames: [MODULE_NAME] });
                 }
                 return;
