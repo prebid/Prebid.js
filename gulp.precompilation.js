@@ -6,8 +6,8 @@
  * earlier run can hold any: within one process no source disappears. Several steps here derive
  * from other files in `dist/src` rather than from sources, so there is no provenance rule that
  * would let orphans be pruned individually instead. What can be told is whether there could be
- * any: a tree left by a precompile that completed over the same set of input files has none, and
- * is kept and brought up to date instead. See `cleanPrecompiled`.
+ * any: a tree left by a precompile that completed over the same set of input files, with the same
+ * build scripts, has none, and is kept and brought up to date instead. See `cleanPrecompiled`.
  *
  * Later precompiles in the same process therefore build on what is already there, which is what
  * one invocation precompiling two configurations needs - `gulp test` does exactly that. Wiping per
@@ -71,7 +71,9 @@ function sinceLastRun(task) {
 const babelPrecomp = _.memoize(
   function ({distUrlBase = null, disableFeatures = null, dev = false} = {}) {
     const options = getDefaults({distUrlBase, disableFeatures, dev});
-    const babelConfig = require('./babelConfig.js')(options);
+    const getBabelConfig = require('./babelConfig.js');
+    const babelConfig = getBabelConfig(options);
+    const needsAllFiles = getBabelConfig.needsAllFiles(options);
     const key = precompilationKey({distUrlBase, disableFeatures, dev});
     return function precompileBabel() {
       forgetPrecompiled();
@@ -79,11 +81,9 @@ const babelPrecomp = _.memoize(
       const relativeSourceRoot = path.relative(helpers.getPrecompiledPath(), sourceRoot);
       // All configurations share one output tree. A -> B -> A must restore every file,
       // even though A still has a lastRun timestamp from before B overwrote its output.
-      // a polyfill report covers only the files transpiled in this process, so it never starts
-      // from a kept tree
-      const since = activePrecompilationKey !== key
-        ? undefined
-        : options.polyfills ? gulp.lastRun(precompileBabel) : sinceLastRun(precompileBabel);
+      const since = !needsAllFiles && activePrecompilationKey === key
+        ? sinceLastRun(precompileBabel)
+        : undefined;
       // A failed pipeline may leave a mixture of configurations in the output tree.
       activePrecompilationKey = null;
       const src = gulp.src(helpers.getSourcePatterns(), {
@@ -103,10 +103,8 @@ const babelPrecomp = _.memoize(
       const dest = gulp.dest(helpers.getPrecompiledPath(), {
         sourcemaps: '.'
       });
-      // No cache for a polyfill report. `plugins/polyfills.js` accumulates across every file it
-      // visits and writes a summary of the lot, so only passing cache misses would omit hits.
       let failed = false;
-      const output = options.polyfills
+      const output = needsAllFiles
         ? pipeline(src, ...transform(), dest, err => {
           if (err) failed = true;
         })
@@ -131,9 +129,20 @@ function precompiledState() {
   return helpers.getPrecompiledPath('.precompilation-state');
 }
 
+// Taken on load, so that it describes the scripts this process runs even if they change on disk
+// while it does.
+const buildScriptsDigest = (() => {
+  const digest = createHash('sha256');
+  helpers.getBuildScripts().forEach(file => {
+    digest.update(`${path.relative(__dirname, file)}\0`);
+    digest.update(createHash('sha256').update(fs.readFileSync(file)).digest());
+  });
+  return digest.digest('hex');
+})();
+
 /**
- * Digest of which files exist in the inputs to `dist/src`, and of the one input whose contents
- * decide which outputs exist.
+ * Digest of which files exist in the inputs to `dist/src`, of the one input whose contents
+ * decide which outputs exist, and of the build scripts.
  *
  * Every output path in the tree is a function of these. Babel, `copyVerbatim` and
  * `copyDeclarations` map each source file to one output by its path alone; metadata modules
@@ -143,11 +152,14 @@ function precompiledState() {
  * precompile. So the same digest means the same set of outputs: nothing an earlier precompile
  * wrote that the current one would not also write.
  *
+ * The build scripts are included because they decide what is written for an unchanged source, which
+ * the steps that skip unchanged sources would otherwise miss.
+ *
  * Directories are listed whole, not just the files the build picks up: anything else that comes
  * or goes costs a full precompile, never a wrong one.
  */
 function inputsDigest() {
-  const digest = createHash('sha256');
+  const digest = createHash('sha256').update(buildScriptsDigest);
   const list = dir => {
     let entries;
     try {
@@ -200,12 +212,12 @@ let wiped = false;
  * The wipe exists to remove orphans - output whose source is gone - which is only possible in a
  * tree left behind by an earlier run. Once this process has precompiled anything, the tree is its
  * own and there is nothing to sweep. A tree whose last precompile completed (`recordPrecompiled`)
- * over the same input files as now holds none either; see `inputsDigest`. That tree is kept, and
- * the steps that only process what changed since their last run treat the earlier precompile as
- * that run, so a precompile after editing one source transpiles and writes that one file instead
- * of re-emitting the whole tree from the cache. "Changed" is a newer mtime or ctime - the test
- * `since` applies within a process too - so a restore that backdates the mtime is still caught by
- * the ctime.
+ * over the same input files as now, with the same build scripts, holds none either; see
+ * `inputsDigest`. That tree is kept, and the steps that only process what changed since their last
+ * run treat the earlier precompile as that run, so a precompile after editing one source transpiles
+ * and writes that one file instead of re-emitting the whole tree from the cache. "Changed" is a
+ * newer mtime or ctime - the test `since` applies within a process too - so a restore that
+ * backdates the mtime is still caught by the ctime.
  *
  * The record is removed before anything is written, whether the tree is kept or not, so that a
  * precompile that fails or is interrupted leaves a tree the next one wipes. Later precompiles in

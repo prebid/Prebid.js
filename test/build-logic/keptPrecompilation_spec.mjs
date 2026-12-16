@@ -20,7 +20,7 @@ const MODULE = require.resolve('../../gulp.precompilation.js');
 describe('keeping dist/src across processes', function () {
   this.timeout(15000);
 
-  let root, sources, sandbox, sourceReader, options;
+  let root, sources, buildScript, sandbox, sourceReader, options;
 
   function newProcess() {
     delete require.cache[MODULE];
@@ -62,7 +62,10 @@ describe('keeping dist/src across processes', function () {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'pbjs-kept-precompilation-'));
     sources = fs.mkdtempSync(path.join(os.tmpdir(), 'pbjs-kept-precompilation-src-'));
     fs.writeFileSync(path.join(sources, 'a.js'), 'export const a = 1;');
+    buildScript = `${root}-script.js`;
+    fs.writeFileSync(buildScript, 'v1');
     sandbox = sinon.createSandbox();
+    sandbox.stub(helpers, 'getBuildScripts').returns([buildScript]);
     sandbox.stub(helpers, 'getPrecompiledPath').callsFake((...parts) => path.join(root, ...parts.filter(Boolean)));
     sandbox.stub(helpers, 'getSourceFolders').returns([sources]);
     sandbox.stub(helpers, 'getSourcePatterns').returns([path.join(sources, '*.js')]);
@@ -76,6 +79,7 @@ describe('keeping dist/src across processes', function () {
     delete require.cache[MODULE];
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(sources, { recursive: true, force: true });
+    fs.rmSync(buildScript, { force: true });
   });
 
   it('wipes a tree with no record of a completed precompile', async () => {
@@ -105,6 +109,7 @@ describe('keeping dist/src across processes', function () {
     'a source was added': () => fs.writeFileSync(path.join(sources, 'b.js'), ''),
     'a source was removed': () => fs.rmSync(path.join(sources, 'a.js')),
     'a source was renamed': () => fs.renameSync(path.join(sources, 'a.js'), path.join(sources, 'a.ts')),
+    'a build script was changed': () => fs.writeFileSync(buildScript, 'v2'),
   }).forEach(([change, makeChange]) => {
     it(`wipes the tree when ${change}`, async () => {
       await completedPrecompile();
@@ -123,6 +128,29 @@ describe('keeping dist/src across processes', function () {
     await finish(precompilation, options);
     await run(newProcess().cleanPrecompiled(options));
     expect(outputExists()).to.equal(false);
+  });
+
+  it('wipes a tree built by scripts that changed while the process was running', async () => {
+    const precompilation = newProcess();
+    fs.writeFileSync(buildScript, 'v2');
+    await run(precompilation.cleanPrecompiled(options));
+    writeOutput();
+    await finish(precompilation);
+    await run(newProcess().cleanPrecompiled(options));
+    expect(outputExists()).to.equal(false);
+  });
+
+  it('transpiles everything when a babel plugin needs all files', async () => {
+    if (Object.hasOwn(helpers.argv, 'polyfills')) {
+      sandbox.stub(helpers.argv, 'polyfills').value(true);
+    } else {
+      sandbox.define(helpers.argv, 'polyfills', true);
+    }
+    await completedPrecompile();
+    const precompilation = newProcess();
+    await run(precompilation.cleanPrecompiled(options));
+    expect(outputExists()).to.equal(true);
+    expect(await sinceOfBabel(precompilation)).to.equal(undefined);
   });
 
   it('records nothing after a precompile that saw a source that is gone again', async () => {
