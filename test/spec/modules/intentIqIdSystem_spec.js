@@ -722,6 +722,33 @@ describe('IntentIQ tests', function () {
           expect(secondSpy.calledOnce).to.be.true;
           expect(secondSpy.args[0][0]).to.deep.equal([]);
         });
+
+        it(`keeps the stored opt-out and drops the cache on ${what} after the other call opted out`, async function () {
+          await twoOverlappingCalls();
+          server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+          answer(server.requests[1]);
+          const storedFpd = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY));
+          expect(storedFpd.isOptedOut).to.be.true;
+          expect(storedFpd).to.not.have.property('pcid');
+          expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner))).to.not.have.property('data');
+          expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal([]);
+        });
+      });
+
+      it('passes an empty array, not new eids, when the other call opted out first', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        expect(secondSpy.args[0][0]).to.deep.equal([]);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).isOptedOut).to.be.true;
+      });
+
+      it('keeps an explicit isOptedOut=false answer over the other call\'s opt-out', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ isOptedOut: false, ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        expect(secondSpy.args[0][0]).to.deep.equal(['new-iiq-id']);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).isOptedOut).to.be.false;
       });
     });
   });

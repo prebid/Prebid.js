@@ -661,7 +661,20 @@ export const intentIqIdSubmodule = {
     if (typeof partnerData.failCount === 'number') counters.failCount = partnerData.failCount;
     if (typeof partnerData.noDataCounter === 'number') counters.noDataCount = partnerData.noDataCounter;
 
+    let answeredOptOut: boolean | undefined;
+    const readStoredFirstPartyData = (): any => tryParse(readData(firstPartyKey, allowedStorage) as string);
+    // An overlapping lookup with the same storage key may have stored an opt-out since this one read it;
+    // writing this lookup's stale copy would undo it.
+    const adoptStoredOptOut = (): boolean => {
+      if (answeredOptOut !== undefined || firstPartyData.isOptedOut === true) return false;
+      if (readStoredFirstPartyData()?.isOptedOut !== true) return false;
+      firstPartyData.isOptedOut = true;
+      partnerData.data = runtimeEids = { eids: [] };
+      return true;
+    };
+
     const storeCounters = (): void => {
+      adoptStoredOptOut();
       partnerData.callCount = counters.callCount;
       partnerData.failCount = counters.failCount;
       partnerData.noDataCounter = counters.noDataCount;
@@ -784,16 +797,16 @@ export const intentIqIdSubmodule = {
     url = appendVrrefAndFui(url, configParams.domainName, activityParams(MODULE_TYPE_UID, MODULE_NAME));
 
     const storeFirstPartyData = (): void => {
+      adoptStoredOptOut();
       (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
       storeData(firstPartyKey, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
       storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
     };
 
-    let answeredOptOut: boolean | undefined;
     // An overlapping lookup's opt-out only reaches this one through storage.
     const isOptedOut = (): boolean => {
       if (answeredOptOut !== undefined) return answeredOptOut;
-      const stored = tryParse(readData(firstPartyKey, allowedStorage) as string) as any;
+      const stored = readStoredFirstPartyData();
       return stored && 'isOptedOut' in stored ? !!stored.isOptedOut : !!firstPartyData?.isOptedOut;
     };
 
@@ -832,6 +845,7 @@ export const intentIqIdSubmodule = {
               if (gamObjectReference) setGamGroup(actualABGroup);
               if (groupChanged) groupChanged(actualABGroup, partnerData?.terminationCause);
             }
+            if (!('isOptedOut' in respJson) && adoptStoredOptOut()) respJson.isOptedOut = true;
             if ('isOptedOut' in respJson) {
               answeredOptOut = respJson.isOptedOut === true;
               if (respJson.isOptedOut !== firstPartyData.isOptedOut) {
