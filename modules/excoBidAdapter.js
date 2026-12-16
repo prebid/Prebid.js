@@ -147,13 +147,13 @@ export class AdapterHelpers {
     return str.replace('[TIMESTAMP]', Date.now());
   }
 
-  findFrameByHref(href) {
+  findSenderFrame(href, source) {
     const frames = document.getElementsByTagName('iframe');
 
     for (let i = 0; i < frames.length; i++) {
       const src = frames[i].src;
 
-      if (typeof src === 'string' && src.includes(href)) {
+      if (typeof src === 'string' && src.includes(href) && this.isWithinFrame(source, frames[i])) {
         return frames[i];
       }
     }
@@ -210,9 +210,9 @@ export class AdapterHelpers {
         return;
       }
 
-      const frame = this.findFrameByHref(href);
+      const frame = this.findSenderFrame(href, source);
 
-      if (frame && this.isWithinFrame(source, frame)) {
+      if (frame) {
         const viewPercent = percentInView(frame);
 
         this.replyTo(event, frame, {

@@ -497,6 +497,18 @@ describe('excoBidAdapter postMessage handling', function () {
     sinon.assert.notCalled(parentWindow.postMessage);
   });
 
+  it('replies to the sending frame when several frames match href', function () {
+    const first = addFrame(document, `about:blank#${HREF}`);
+    const second = addFrame(document, `about:blank#${HREF}`);
+    const firstReply = sandbox.stub(first.contentWindow, 'postMessage');
+    const secondReply = sandbox.stub(second.contentWindow, 'postMessage');
+
+    ping(second.contentWindow);
+
+    sinon.assert.notCalled(firstReply);
+    sinon.assert.calledOnce(secondReply);
+  });
+
   it('uses * as the target origin for an opaque sender origin', function () {
     const frame = addFrame(document, `about:blank#${HREF}`);
     const reply = sandbox.stub(frame.contentWindow, 'postMessage');
