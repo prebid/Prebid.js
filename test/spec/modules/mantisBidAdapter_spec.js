@@ -565,6 +565,14 @@ describe('MantisAdapter iframe messages', function () {
     expect(requests[0].url).to.equal('https://custom.example/viewed');
   });
 
+  it('accepts pixels on the host of a scheme-relative mantis_domain', function () {
+    window.mantis_domain = '//custom.example';
+
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https://custom.example/viewed' } }, frameEl.contentWindow);
+
+    expect(pixelRequests()).to.have.length(1);
+  });
+
   it('checks the pixel in the safeframe path', function () {
     window.$sf = { ext: { register: (w, h, callback) => callback(), inViewPercentage: () => 100 } };
 
