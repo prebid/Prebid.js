@@ -301,6 +301,39 @@ describe('CriteoId module', function () {
     expect(setLocalStorageStub.calledWith('cto_pixel_test', 'ok')).to.be.true;
   });
 
+  ['', 'not json', '"a string"', 'null'].forEach(body => it(`should not throw on a sync response that is not a JSON object (${JSON.stringify(body)})`, function () {
+    const callback = sinon.spy();
+    criteoIdSubmodule.getId().callback(callback);
+
+    expect(() => server.requests[0].respond(200, { 'Content-Type': 'application/json' }, body)).to.not.throw();
+
+    expect(callback.calledOnce).to.be.true;
+    expect(callback.firstCall.args[0]).to.be.undefined;
+    expect(setCookieStub.calledWith('cto_bidid')).to.be.false;
+    expect(removeFromLocalStorageStub.calledWith('cto_bidid')).to.be.false;
+    expect(triggerPixelStub.called).to.be.false;
+  }));
+
+  ['not json', '"a string"', 'null'].forEach(body => it(`should log and store nothing on a sync pixel response that is not a JSON object (${JSON.stringify(body)})`, function () {
+    const logErrorStub = sinon.stub(utils, 'logError');
+    try {
+      criteoIdSubmodule.getId().callback(() => {});
+
+      server.requests[0].respond(
+        200,
+        { 'Content-Type': 'application/json' },
+        JSON.stringify({ pixels: [{ pixelUrl: 'pixelUrlWithBundle', writeBundleInStorage: true, bundlePropertyName: 'abc', storageKeyName: 'cto_pixel_test' }] })
+      );
+      server.requests[1].respond(200, { 'Content-Type': 'application/json' }, body);
+
+      expect(logErrorStub.calledWithMatch(/sync pixel response, it is not a JSON object/)).to.be.true;
+      expect(setCookieStub.calledWith('cto_pixel_test')).to.be.false;
+      expect(setLocalStorageStub.calledWith('cto_pixel_test')).to.be.false;
+    } finally {
+      logErrorStub.restore();
+    }
+  }));
+
   it('should call sync pixels and use error handler', function () {
     const result = criteoIdSubmodule.getId();
     result.callback((id) => {
