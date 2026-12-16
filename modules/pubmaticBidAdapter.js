@@ -10,6 +10,7 @@ import { NATIVE_ASSET_TYPES, NATIVE_IMAGE_TYPES, PREBID_NATIVE_DATA_KEYS_TO_ORTB
 import { addDealCustomTargetings, addPMPDeals } from '../libraries/dealUtils/dealUtils.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { getMinSize } from '../libraries/sizeUtils/sizeUtils.js';
 import { parseNativeAdm } from '../libraries/parseNativeAdm/parseNativeAdm.js';
 
 /**
@@ -705,7 +706,7 @@ const _handleCustomParams = (params, conf) => {
  */
 function _getMinSize(sizes) {
   const boxes = (isArray(sizes) ? sizes : []).filter(isArray).map(([w, h]) => ({ w, h }));
-  return (!boxes.length ? { w: 0, h: 0 } : boxes.reduce((min, size) => size.h * size.w < min.h * min.w ? size : min, boxes[0]));
+  return boxes.length ? getMinSize(boxes) : { w: 0, h: 0 };
 }
 
 /**
