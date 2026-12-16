@@ -1,14 +1,15 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { ajax } from '../src/ajax.js';
+import { noCredsAjax } from '../src/ajax.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
-import { getWinDimensions, getWindowTop } from '../src/utils.js';
+import { getParentWindow, getWinDimensions, getWindowTop } from '../src/utils.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'mantis';
+const DEFAULT_HOST = 'mantodea.mantisadnetwork.com';
 
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 
@@ -102,11 +103,55 @@ function storeUuid(uuid) {
 
 function onMessage(type, callback) {
   window.addEventListener('message', function (event) {
-    if (event.data.mantis && event.data.type === type) {
-      callback(event.data.data);
+    var data = event.data;
+    if (data && typeof data === 'object' && data.mantis && data.type === type) {
+      callback(data.data, event.source);
     }
   }, false);
 }
+
+function mantisHost() {
+  if (window.mantis_domain === undefined) {
+    return DEFAULT_HOST;
+  }
+  try {
+    return new URL(window.mantis_domain).host;
+  } catch (e) {
+    return null;
+  }
+}
+
+function isMantisPixel(url) {
+  if (typeof url !== 'string') {
+    return false;
+  }
+  try {
+    var parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.host === mantisHost();
+  } catch (e) {
+    return false;
+  }
+}
+
+function isWithinFrame(source, frame) {
+  try {
+    var frameWindow = frame.contentWindow;
+    var win = frameWindow ? source : null;
+    while (win) {
+      if (win === frameWindow) {
+        return true;
+      }
+      var parent = getParentWindow(win);
+      if (parent === win) {
+        break;
+      }
+      win = parent;
+    }
+  } catch (e) {
+  }
+  return false;
+}
+
 function isSendable(val) {
   if (val === null || val === undefined) {
     return false;
@@ -287,11 +332,11 @@ export function sfPostMessage ($sf, width, height, callback) {
   });
 };
 
-export function iframePostMessage (win, name, callback) {
+export function iframePostMessage (win, name, callback, source) {
   var frames = document.getElementsByTagName('iframe');
   for (var i = 0; i < frames.length; i++) {
     var frame = frames[i];
-    if (frame.name === name) {
+    if (frame.name === name && (source === undefined || isWithinFrame(source, frame))) {
       onVisible(win, frame, function (stop) {
         callback();
         stop();
@@ -300,12 +345,18 @@ export function iframePostMessage (win, name, callback) {
   }
 }
 
-onMessage('iframe', function (data) {
-  if (window.$sf) {
-    sfPostMessage(window.$sf, data.width, data.height, () => ajax(data.pixel));
-  } else {
-    iframePostMessage(window, data.frame, () => ajax(data.pixel));
+function onIframeMessage(data, source) {
+  if (!data || typeof data !== 'object' || !isMantisPixel(data.pixel)) {
+    return;
   }
-});
+  const firePixel = () => noCredsAjax(data.pixel);
+  if (window.$sf) {
+    sfPostMessage(window.$sf, data.width, data.height, firePixel);
+  } else if (source) {
+    iframePostMessage(window, data.frame, firePixel, source);
+  }
+}
+
+onMessage('iframe', onIframeMessage);
 
 registerBidder(spec);
