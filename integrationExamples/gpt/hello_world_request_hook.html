@@ -6,6 +6,8 @@
   adapter to load an ad.
   NOTE that many ad servers won't send back an ad if the URL is localhost... so you might need to
   set an alias in your /etc/hosts file so that you can load this page from a different domain.
+  The docs:html and docs:js comments mark the markup and script that docs.prebid.org publishes from
+  this page; the docs site answers the bids with a test creative. Keep each start/end pair in place.
 -->
 
 <html>
@@ -14,6 +16,7 @@
     <script async src="../../build/dev/prebid.js"></script>
     <script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js"></script>
     <script>
+        // docs:js:start
         const PREBID_TIMEOUT = 1000;
         const TIMEOUT_BUFFER_MS = 100;
 
@@ -84,17 +87,20 @@
 
             googletag.enableServices();
         });
+        // docs:js:end
     </script>
 </head>
 
 <body>
     <h2>Prebid.js Test</h2>
+    <!-- docs:html:start -->
     <h5>Div-1</h5>
     <div id='div-gpt-ad-1460505748561-0'>
         <script type='text/javascript'>
             googletag.cmd.push(function () { googletag.display('div-gpt-ad-1460505748561-0'); });
         </script>
     </div>
+    <!-- docs:html:end -->
 </body>
 
 </html>

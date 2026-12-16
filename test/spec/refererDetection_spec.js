@@ -11,7 +11,7 @@ import { registerActivityControl } from 'src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { activityParams } from 'src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from 'src/activities/modules.js';
-import { getHomePage } from 'src/activities/redactor.js';
+import { getHomePage, redactor } from 'src/activities/redactor.js';
 import { config } from 'src/config.js';
 import { expect } from 'chai';
 
@@ -323,6 +323,80 @@ describe('Referer detection', () => {
         canonicalUrl: 'should-be-overridden'
       };
       expect(detectReferer(w)().canonicalUrl).to.equal('pub-defined');
+    });
+
+    describe('ref', () => {
+      function ampAdWindow(referrer) {
+        const testWindow = buildWindowTree(['https://example.com/some/page/amp/', 'https://ad-iframe.ampproject.org/ad']);
+        testWindow.context = {
+          sourceUrl: 'https://example.com/some/page/amp/',
+          canonicalUrl: 'https://example.com/some/page/',
+          ...(referrer === undefined ? {} : { referrer })
+        };
+        return testWindow;
+      }
+
+      it('should be the AMP context referrer when the top document cannot be read', () => {
+        expect(detectReferer(ampAdWindow('https://news.example/'))().ref).to.equal('https://news.example/');
+      });
+
+      [undefined, ''].forEach(referrer => {
+        it(`should be null when the AMP context referrer is ${JSON.stringify(referrer)}`, () => {
+          expect(detectReferer(ampAdWindow(referrer))().ref).to.equal(null);
+        });
+      });
+
+      it('should be the AMP context referrer in a cached AMP page in an iframed search result', () => {
+        const testWindow = buildWindowTree(['https://google.com/amp/example-com/some/page/amp/', 'https://example-com.amp-cache.example.com/some/page/amp/', 'https://ad-iframe.ampproject.org/ad']);
+        testWindow.context = {
+          sourceUrl: 'https://example.com/some/page/amp/',
+          referrer: 'https://google.com/'
+        };
+        expect(detectReferer(testWindow)().ref).to.equal('https://google.com/');
+      });
+
+      it('should be the top document referrer when it can be read', () => {
+        const top = {
+          get location() {
+            throw new Error('cross-origin access');
+          },
+          document: { referrer: 'https://search.example/' }
+        };
+        top.top = top;
+        top.parent = top;
+        const testWindow = buildWindowTree(['https://ad-iframe.ampproject.org/ad']);
+        testWindow.top = top;
+        testWindow.parent = top;
+        testWindow.context = {
+          sourceUrl: 'https://example.com/some/page/amp/',
+          referrer: 'https://news.example/'
+        };
+        sinon.assert.match(detectReferer(testWindow)(), {
+          isAmp: true,
+          page: 'https://example.com/some/page/amp/',
+          ref: 'https://search.example/'
+        });
+      });
+
+      it('should not be the AMP context referrer outside of an AMP frame', () => {
+        const testWindow = buildWindowTree(['https://example.com/some/page', 'https://safe.frame/ad'], 'https://othersite.com/');
+        testWindow.context = { referrer: 'https://news.example/' };
+        expect(detectReferer(testWindow)().ref).to.equal(null);
+      });
+
+      it('should be hidden when transmitPageDetail is denied', () => {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', () => ({ allow: false }));
+        try {
+          const refererInfo = redactor(activityParams(MODULE_TYPE_ANALYTICS, 'someAnalytics'))
+            .refererInfo(detectReferer(ampAdWindow('https://news.example/'))());
+          sinon.assert.match(refererInfo, {
+            ref: null,
+            page: 'https://example.com/'
+          });
+        } finally {
+          unregister();
+        }
+      });
     });
 
     describe('Cached AMP page in iframed search result', () => {

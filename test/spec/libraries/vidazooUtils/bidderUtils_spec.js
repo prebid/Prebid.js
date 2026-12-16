@@ -429,6 +429,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
   describe('onBidWon', function () {
     it('should send keepalive ajax GET with nurl', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -454,6 +455,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should append ? when nurl has no existing query string', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -480,6 +482,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
     it('should not send ping when nurl not passed in bid', function () {
       const beforeCount = server.requests.length;
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -506,6 +509,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
   describe('onBidBillable', function () {
     it('should send keepalive ajax GET with burl', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -531,6 +535,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should append ? when burl has no existing query string', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -557,6 +562,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
     it('should not send ping when burl not passed in bid', function () {
       const beforeCount = server.requests.length;
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -583,6 +589,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
   describe('onBidViewable', function () {
     it('should append ? when viewableUrl has no existing query string', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -609,6 +616,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
     it('should not send ping when viewableUrl not passed in bid', function () {
       const beforeCount = server.requests.length;
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -635,6 +643,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
   describe('onAdRenderSucceeded', function () {
     it('should append ? when renderSuccessUrl has no existing query string', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -661,6 +670,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
     it('should not send ping when renderSuccessUrl not passed in bid', function () {
       const beforeCount = server.requests.length;
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',

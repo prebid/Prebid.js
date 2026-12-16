@@ -258,9 +258,9 @@ describe('byData Analytics Adapter ', () => {
     });
   });
 
-  describe('visitor data page id', function () {
-    // crypto.subtle needs a secure context, which BrowserStack's http://bs-local.com page is not
-    const secureIt = window.isSecureContext ? it : () => {};
+  // crypto.subtle needs a secure context, which BrowserStack's http://bs-local.com page is not
+  const describeSecure = window.isSecureContext ? describe : () => {};
+  describeSecure('visitor data page id', function () {
     function decodePayload(token) {
       const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
       return JSON.parse(atob(part + '='.repeat((4 - part.length % 4) % 4)));
@@ -269,7 +269,7 @@ describe('byData Analytics Adapter ', () => {
       config.resetConfig();
     });
 
-    secureIt('reads pid from the hostname of refererInfo.frameLocation', async function () {
+    it('reads pid from the hostname of refererInfo.frameLocation', async function () {
       const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
         frameLocation: 'https://frame.example/path?q=1',
         topmostLocation: 'https://top.example/page',
@@ -284,7 +284,7 @@ describe('byData Analytics Adapter ', () => {
       expect(decodePayload(token).pid).to.equal('frame.example');
     });
 
-    secureIt('still sends the hostname as pid when transmitPageDetail is denied', async function () {
+    it('still sends the hostname as pid when transmitPageDetail is denied', async function () {
       config.setConfig({ pageDetail: { reduce: true } });
       const token = await ascAdapter.getVisitorData({});
       expect(decodePayload(token).pid).to.equal(window.location.hostname);
