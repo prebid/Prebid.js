@@ -92,13 +92,12 @@ describe('SeedingAlliance adapter', function () {
       assert.deepEqual(request.cur, ['EUR']);
     });
 
-    it('should use currency from config when adServerCurrency is set', function () {
-      config.setConfig({ currency: { adServerCurrency: 'USD' } });
+    it('should use the ad server currency from the bidder request', function () {
       const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
-      const request = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } }).data);
+      const bidderRequest = { refererInfo: { page: 'page' }, ortb2: { ext: { prebid: { adServerCurrency: 'USD' } } } };
+      const request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
 
       assert.deepEqual(request.cur, ['USD']);
-      config.resetConfig();
     });
 
     it('should use custom endpoint from config when seedingAlliance.endpoint is set', function () {

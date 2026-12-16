@@ -2,6 +2,7 @@ import { mgidSubmodule, storage } from '../../../modules/mgidRtdProvider.js';
 import { expect } from 'chai';
 import * as refererDetection from '../../../src/refererDetection.js';
 import { server } from '../../mocks/xhr.js';
+import { config } from 'src/config.js';
 
 describe('Mgid RTD submodule', () => {
   let clock;
@@ -228,6 +229,27 @@ describe('Mgid RTD submodule', () => {
     expect(onDone.calledOnce).to.be.true;
 
     metaStub.restore();
+  });
+
+  it('getBidRequestData does not read og:url when transmitPageDetail is denied', () => {
+    const metaStub = sinon.stub(document, 'getElementsByTagName').returns([
+      { getAttribute: () => 'og:url', content: 'https://realOgUrl.com/' }
+    ]);
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      mgidSubmodule.getBidRequestData(
+        { ortb2Fragments: { global: {} } },
+        sinon.stub(),
+        { params: { clientSiteId: 123 } },
+        {}
+      );
+      const requestUrl = new URL(server.requests[0].url);
+      expect(requestUrl.searchParams.get('cxurl')).to.be.eq('https://www.test.com/abc');
+      expect(metaStub.called).to.be.false;
+    } finally {
+      config.resetConfig();
+      metaStub.restore();
+    }
   });
 
   it('getBidRequestData use topMostLocation for cxurl, if nothing else left', () => {

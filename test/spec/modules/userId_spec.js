@@ -23,6 +23,7 @@ import { UID1_EIDS } from 'libraries/uid1Eids/uid1Eids.js';
 import { createEidsArray, EID_CONFIG } from 'modules/userId/eids.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
+import * as promises from 'src/utils/promise.js';
 import * as events from 'src/events.js';
 import { EVENTS } from 'src/constants.js';
 import { getGlobal } from 'src/prebidGlobal.js';
@@ -2696,6 +2697,33 @@ describe('User ID', function () {
 
           // no sync after auction ends
           events.on.called.should.equal(false);
+        });
+      });
+
+      [
+        ['by default', {}, 'delay'],
+        ['with timer scheduling', { auctionDelayScheduling: 'timer' }, 'delay'],
+        ['with urgent scheduling', { auctionDelayScheduling: 'urgent' }, 'urgentDelay']
+      ].forEach(([scenario, settings, expected]) => {
+        it(`uses ${expected} for auctionDelay ${scenario}`, async function () {
+          config.setConfig({
+            userSync: {
+              ...settings,
+              auctionDelay: 33,
+              userIds: [{
+                name: 'mockId', storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          const timer = sandbox.stub(promises, 'delay').resolves();
+          const urgent = sandbox.stub(promises, 'urgentDelay').resolves();
+
+          startAuctionHook(auctionSpy, { adUnits }, { getIds: () => new Promise(() => {}) });
+          await clearStack();
+
+          sinon.assert.calledOnceWithExactly(promises[expected], 33);
+          sinon.assert.notCalled(expected === 'delay' ? urgent : timer);
+          sinon.assert.calledOnce(auctionSpy);
         });
       });
 

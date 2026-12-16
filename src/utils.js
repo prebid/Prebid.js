@@ -365,9 +365,11 @@ export function waitForElementToLoad(element, timeout) {
  * @param {string} url URL string to request
  * @param {string} [credentials='include'] fetch credentials mode (e.g. `'include'`, `'omit'`); pass
  *   `'omit'` for a cookieless request — the image fallback (which cannot omit cookies) is then skipped.
+ * @param {boolean} [immediate=false] fire now instead of on the background task queue
+ * @param {string} [referrerPolicy] referrer policy for the request; if omitted, the page's applies
  */
 
-export function politeTriggerPixel(url, credentials = 'include', immediate = false) {
+export function politeTriggerPixel(url, credentials = 'include', immediate = false, referrerPolicy = undefined) {
   const triggerSync = () => {
     // eslint-disable-next-line no-restricted-properties
     if (window.fetch && window.Request) {
@@ -376,14 +378,15 @@ export function politeTriggerPixel(url, credentials = 'include', immediate = fal
           method: 'GET',
           mode: 'no-cors',
           credentials,
-          keepalive: true
+          keepalive: true,
+          ...(referrerPolicy ? { referrerPolicy } : {})
         });
         // eslint-disable-next-line no-restricted-properties
-        window.fetch(request).catch(() => { if (credentials !== 'omit') triggerPixel(url); });
+        window.fetch(request).catch(() => { if (credentials !== 'omit') triggerPixel(url, undefined, undefined, referrerPolicy); });
         return;
       } catch (e) {}
     }
-    if (credentials !== 'omit') triggerPixel(url);
+    if (credentials !== 'omit') triggerPixel(url, undefined, undefined, referrerPolicy);
   };
 
   if (immediate) {
@@ -393,8 +396,18 @@ export function politeTriggerPixel(url, credentials = 'include', immediate = fal
   }
 }
 
-export function triggerPixel(url, done, timeout) {
+/**
+ * Request `url` as an image.
+ * @param {string} url URL to request
+ * @param {function} [done] called once the image loads or fails, or after `timeout`
+ * @param {number} [timeout] maximum time in milliseconds to wait before calling `done`
+ * @param {string} [referrerPolicy] referrer policy for the request; if omitted, the page's applies
+ */
+export function triggerPixel(url, done, timeout, referrerPolicy) {
   const img = new Image();
+  if (referrerPolicy) {
+    img.referrerPolicy = referrerPolicy;
+  }
   if (done && isFn(done)) {
     waitForElementToLoad(img, timeout).then(done);
   }
