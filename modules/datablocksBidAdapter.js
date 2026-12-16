@@ -18,6 +18,21 @@ export const storage = getStorageManager({ bidderCode: 'datablocks' });
 
 const ACP_ID = 3172; // Google Additional Consent provider ID
 
+// ORIGINS OF THE IFRAME USER SYNCS RETURNED BY getUserSyncs
+const syncFrameOrigins = new Set();
+let syncListenerAdded = false;
+
+// STORE SYNC DATA POSTED BY THE IFRAME USER SYNCS
+function receiveSyncData(event) {
+  const data = event.data;
+  if (!data || typeof data !== 'object' || !syncFrameOrigins.has(event.origin)) {
+    return;
+  }
+  if (data.sentinel === 'dblks_syncData' && data.syncs) {
+    spec.store_syncs(data.syncs);
+  }
+}
+
 // DEFINE THE PREBID BIDDER SPEC
 export const spec = {
   supportedMediaTypes: [BANNER, NATIVE],
@@ -307,17 +322,12 @@ export const spec = {
   getUserSyncs: function(options, rtbResponse, gdprConsent) {
     const syncs = [];
     const bidResponse = rtbResponse?.[0]?.body ?? null;
-    const scope = this;
 
     // LISTEN FOR SYNC DATA FROM IFRAME TYPE SYNC
-    window.addEventListener('message', function (event) {
-      if (event.data.sentinel && event.data.sentinel === 'dblks_syncData') {
-        // STORE FOUND SYNCS
-        if (event.data.syncs) {
-          scope.store_syncs(event.data.syncs);
-        }
-      }
-    });
+    if (!syncListenerAdded) {
+      window.addEventListener('message', receiveSyncData);
+      syncListenerAdded = true;
+    }
 
     // POPULATE GDPR INFORMATION
     const gdprData = {
@@ -345,6 +355,14 @@ export const spec = {
       bidResponse.ext.syncs.forEach(sync => {
         if (checkValid(sync)) {
           syncs.push(addParams(sync));
+          if (sync.type === 'iframe') {
+            try {
+              const origin = new URL(sync.url).origin;
+              if (origin !== 'null') {
+                syncFrameOrigins.add(origin);
+              }
+            } catch (e) {}
+          }
         }
       });
     }

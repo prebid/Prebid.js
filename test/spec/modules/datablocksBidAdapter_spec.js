@@ -428,6 +428,54 @@ describe('DatablocksAdapter', function() {
     it('Should return array of syncs', function() {
       expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [res_object], { gdprApplies: true, gdpr: 1, gdpr_consent: 'consent_string' }, {})).to.be.an('array');
     });
+
+    describe('sync data messages', function () {
+      const syncOrigin = 'https://sync-frame.example';
+      let storeSpy;
+
+      function postSyncData(data, origin) {
+        window.dispatchEvent(new MessageEvent('message', { data, origin }));
+      }
+
+      beforeEach(function () {
+        const response = deepClone(res_object);
+        response.body.ext.syncs = [{ type: 'iframe', url: `${syncOrigin}/sync?a=1` }];
+        spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response], { gdprApplies: true, consentString: 'consent_string' });
+        storeSpy = sinon.spy(spec, 'store_syncs');
+      });
+
+      afterEach(function () {
+        storeSpy.restore();
+      });
+
+      it('stores syncs posted from the origin of a returned iframe sync', function () {
+        postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'frame', uid: 'abc' }] }, syncOrigin);
+        expect(storeSpy.calledOnce).to.be.true;
+        expect(storeSpy.firstCall.args[0]).to.deep.equal([{ id: 'frame', uid: 'abc' }]);
+      });
+
+      it('ignores sync data posted from any other origin', function () {
+        postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'other', uid: 'xyz' }] }, 'https://other.example');
+        expect(storeSpy.called).to.be.false;
+      });
+
+      it('ignores messages without object data', function () {
+        const listenerErrors = [];
+        const onError = (event) => {
+          listenerErrors.push(event.error);
+          event.preventDefault();
+        };
+        window.addEventListener('error', onError);
+        try {
+          postSyncData(null, syncOrigin);
+          postSyncData('dblks_syncData', syncOrigin);
+        } finally {
+          window.removeEventListener('error', onError);
+        }
+        expect(listenerErrors).to.deep.equal([]);
+        expect(storeSpy.called).to.be.false;
+      });
+    });
   });
 
   describe('onSetTargeting', function() {
