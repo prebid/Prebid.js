@@ -9,6 +9,9 @@ import { deepSetValue, isPlainObject, safeJSONParse, logMessage as _logMessage }
 import { updateSlotTargetingFromMap } from '../src/utils/gptTargeting.js';
 import { getGptSlotInfoForAdUnitCode, isSlotMatchingAdUnitCode, registerRequestHook, setKeyValue } from '../libraries/gptUtils/gptUtils.js';
 import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -18,6 +21,7 @@ import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
  * @typedef {import('./mobianRtdProvider.d.ts').MobianContextData} MobianContextData
  */
 
+const SUBMODULE_NAME = 'mobianBrandSafety';
 export const MOBIAN_URL = 'https://prebid.outcomes.net/api/prebid/v1/assessment/async';
 export const MOBIAN_QUALITY_URL = 'https://quality.outcomes.net/api/prebid/v1/ivt';
 export const MOBIAN_VIEWABILITY_URL = 'https://vp-data.themobianprebid.ai';
@@ -75,7 +79,8 @@ function setViewabilityTargetingData(key, value) {
 }
 
 export function getPageUrl() {
-  return window.location.href;
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  return getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation || '';
 }
 
 // eslint-disable-next-line no-restricted-syntax
@@ -583,7 +588,7 @@ function getBidRequestData(bidReqConfig, callback, rawConfig) {
 
 /** @type {RtdSubmodule} */
 export const mobianBrandSafetySubmodule = {
-  name: 'mobianBrandSafety',
+  name: SUBMODULE_NAME,
   init: init,
   getBidRequestData: getBidRequestData,
   getTargetingData: getTargetingData,

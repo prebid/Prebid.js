@@ -17,6 +17,7 @@ import {
 } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
 import { config } from 'src/config.js';
+import { findRootDomain } from 'src/fpd/rootDomain.js';
 import { hook } from 'src/hook.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { allConsent } from 'src/consentHandler.js';
@@ -1176,11 +1177,17 @@ describe('LotameId through the User ID module with storage configured', function
   const LOTAME_KEYS = ['panoramaId_expiry', 'panoramaId_expiry_1234', '_cc_id'];
   let sandbox;
 
+  // Lotame writes its cookies on the root domain, the User ID module host-only ones
+  function expireCookie(name) {
+    coreStorage.setCookie(name, '', EXPIRED);
+    coreStorage.setCookie(name, '', EXPIRED, undefined, findRootDomain());
+  }
+
   function clearStorage() {
-    COOKIE_SUFFIXES.forEach(suffix => coreStorage.setCookie(STORAGE_NAME + suffix, '', EXPIRED));
+    COOKIE_SUFFIXES.forEach(suffix => expireCookie(STORAGE_NAME + suffix));
     HTML5_SUFFIXES.forEach(suffix => coreStorage.removeDataFromLocalStorage(STORAGE_NAME + suffix));
     LOTAME_KEYS.forEach(key => {
-      coreStorage.setCookie(key, '', EXPIRED);
+      expireCookie(key);
       coreStorage.removeDataFromLocalStorage(key);
     });
   }
