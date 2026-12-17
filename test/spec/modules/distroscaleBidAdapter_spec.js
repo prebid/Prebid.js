@@ -112,6 +112,30 @@ describe('distroscaleBidAdapter', function() {
       expect(request.data.user).to.exist;
       expect(request.data.user.consent).to.equal(CONSENT_STRING);
     });
+
+    it('takes the page URL and domain from refererInfo', function() {
+      const request = spec.buildRequests(BID_REQUESTS, {
+        ...BIDDER_REQUEST,
+        refererInfo: { page: 'https://publisher.example/article.html' }
+      });
+      expect(request.data.site.page).to.equal('https://publisher.example/article.html');
+      expect(request.data.site.domain).to.equal('publisher.example');
+    });
+
+    it('falls back to refererInfo.frameLocation, not the browser', function() {
+      const request = spec.buildRequests(BID_REQUESTS, {
+        ...BIDDER_REQUEST,
+        refererInfo: { page: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
+      });
+      expect(request.data.site.page).to.equal('https://frame.example/ad.html');
+      expect(request.data.site.domain).to.equal('frame.example');
+    });
+
+    it('sends no page URL or domain when refererInfo has none', function() {
+      const request = spec.buildRequests(BID_REQUESTS, { ...BIDDER_REQUEST, refererInfo: {} });
+      expect(request.data.site.page).to.equal(undefined);
+      expect(request.data.site.domain).to.equal(undefined);
+    });
   });
 
   describe('interpretResponse', function() {
@@ -195,5 +219,16 @@ describe('distroscaleBidAdapter', function() {
       const result = spec.interpretResponse(RESPONSE_CLONE, REQUEST);
       expect(result[0].meta.advertiserDomains).to.deep.equal(ADOMAIN);
     });
+  });
+});
+
+describe('distroscaleBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(2262);
+    expect(spec.gvlid).to.be.undefined;
+  });
+
+  it('declares the same Additional Consent provider ID on its aliases', function () {
+    expect(spec.aliases.find(alias => alias.code === 'ds')).to.have.property('acpId', 2262);
   });
 });

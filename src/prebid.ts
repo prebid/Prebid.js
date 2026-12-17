@@ -33,7 +33,7 @@ import { targeting } from './targeting.js';
 import { hook, wrapHook } from './hook.js';
 import { loadSession } from './debugging.js';
 import { initDevtoolsMcp } from './devtoolsMcp.js';
-import { storageCallbacks } from './storageManager.js';
+import { enableStorage, storageCallbacks } from './storageManager.js';
 import adapterManager, { type AliasBidderOptions, type BidRequest, getS2SBidderSet } from './adapterManager.js';
 import { BID_STATUS, EVENTS, NATIVE_KEYS } from './constants.js';
 import type { Event, EventHandler, EventIDs } from "./events.js";
@@ -47,7 +47,8 @@ import {
   markBidAsRendered,
   markWinningBid,
   renderAdDirect,
-  renderIfDeferred
+  renderIfDeferred,
+  getBidToRender
 } from './adRendering.js';
 import { getHighestCpm, getHighestDesirability } from './utils/reducers.js';
 import { fillVideoDefaults, ORTB_VIDEO_PARAMS } from './video.js';
@@ -57,12 +58,12 @@ import { delayIfPrerendering } from './utils/prerendering.js';
 import { type BidAdapter, type BidderSpec, newBidder } from './adapters/bidderFactory.js';
 import { normalizeFPD } from './fpd/normalize.js';
 import type { Bid } from "./bidfactory.ts";
-import type { AdUnit, AdUnitDefinition, BidderParams } from "./adUnits.ts";
+import type { AdUnit, AdUnitDefinition } from "./adUnits.ts";
 import type { AdUnitCode, BidderCode, ByAdUnit, Identifier, ORTBFragments } from "./types/common.d.ts";
 import type { ORTBRequest } from "./types/ortb/request.d.ts";
 import type { DeepPartial } from "./types/objects.d.ts";
 import type { AnyFunction, Wraps } from "./types/functions.d.ts";
-import type { BidderScopedSettings, BidderSettings } from "./bidderSettings.ts";
+import type { BidderSettingsMap } from "./bidderSettings.ts";
 import { fillAudioDefaults, ORTB_AUDIO_PARAMS } from './audio.ts';
 import { type WrapsInBids, wrapInBids } from "./utils/wrapsInBids.ts";
 
@@ -83,13 +84,7 @@ initDevtoolsMcp();
 
 declare module './prebidGlobal' {
   interface PrebidJS {
-    bidderSettings: {
-      standard?: BidderSettings<BidderCode>
-    } & {
-      [B in BidderCode]?: BidderScopedSettings<B>
-    } & {
-      [B in keyof BidderParams]?: BidderScopedSettings<B>
-    };
+    bidderSettings: BidderSettingsMap;
     /**
      * True once Prebid is loaded.
      */
@@ -384,29 +379,28 @@ export const checkAdUnitSetup = hook('sync', function (adUnits: AdUnitDefinition
     if (adUnit == null) return;
 
     const mediaTypes = adUnit.mediaTypes;
-    let validatedBanner, validatedVideo, validatedNative, validatedAudio;
+    // each media type is validated on the result of the previous one, so the last result carries all of them
+    let validatedAdUnit;
 
     if (mediaTypes.banner) {
-      validatedBanner = validateBannerMediaType(adUnit);
-      if (mediaTypes.banner.hasOwnProperty('pos')) validatedBanner = validateAdUnitPos(validatedBanner, 'banner');
+      validatedAdUnit = validateBannerMediaType(adUnit);
+      if (mediaTypes.banner.hasOwnProperty('pos')) validatedAdUnit = validateAdUnitPos(validatedAdUnit, 'banner');
     }
 
     if (FEATURES.VIDEO && mediaTypes.video) {
-      validatedVideo = validatedBanner ? validateVideoMediaType(validatedBanner) : validateVideoMediaType(adUnit);
-      if (mediaTypes.video.hasOwnProperty('pos')) validatedVideo = validateAdUnitPos(validatedVideo, 'video');
+      validatedAdUnit = validateVideoMediaType(validatedAdUnit ?? adUnit);
+      if (mediaTypes.video.hasOwnProperty('pos')) validatedAdUnit = validateAdUnitPos(validatedAdUnit, 'video');
     }
 
     if (FEATURES.NATIVE && mediaTypes.native) {
-      validatedNative = validatedVideo ? validateNativeMediaType(validatedVideo) : validatedBanner ? validateNativeMediaType(validatedBanner) : validateNativeMediaType(adUnit);
+      validatedAdUnit = validateNativeMediaType(validatedAdUnit ?? adUnit);
     }
 
     if (FEATURES.AUDIO && mediaTypes.audio) {
-      validatedAudio = validatedNative ? validateAudioMediaType(validatedNative) : validateAudioMediaType(adUnit);
+      validatedAdUnit = validateAudioMediaType(validatedAdUnit ?? adUnit);
     }
 
-    if (!validatedBanner && !validatedVideo && !validatedNative && !validatedAudio) return;
-
-    const validatedAdUnit = Object.assign({}, validatedBanner, validatedVideo, validatedNative, validatedAudio);
+    if (!validatedAdUnit) return;
 
     validatedAdUnits.push(validatedAdUnit);
   });
@@ -637,7 +631,7 @@ function setTargetingForAst(adUnitCodes?: AdUnitCode | AdUnitCode[]) {
 
 addApiMethod('setTargetingForAst', setTargetingForAst);
 
-type RenderAdOptions = {
+export type RenderAdOptions = {
   /**
    * Click through URL. Used to replace ${CLICKTHROUGH} macro in ad markup.
    */
@@ -664,7 +658,7 @@ addApiMethod('renderAd', renderAd);
  * @param adUnitCode the adUnitCode(s) to remove
  * @alias module:pbjs.removeAdUnit
  */
-function removeAdUnit(adUnitCode?: AdUnitCode) {
+const removeAdUnit = hook('sync', function removeAdUnit(adUnitCode?: AdUnitCode) {
   if (!adUnitCode) {
     pbjsInstance.adUnits = [];
     return;
@@ -685,10 +679,10 @@ function removeAdUnit(adUnitCode?: AdUnitCode) {
       }
     }
   });
-}
+}, 'removeAdUnit');
 addApiMethod('removeAdUnit', removeAdUnit);
 
-export type RequestBidsOptions = {
+export type RequestBidsOptions<B extends BidderCode = BidderCode> = {
   /**
    * Callback to execute when all the bid responses are back or the timeout hits. Parameters may be undefined
    * in situations where the auction is canceled prematurely (e.g. CMP errors)
@@ -705,7 +699,7 @@ export type RequestBidsOptions = {
   /**
    * AdUnit definitions to request. Use this or adUnitCodes. Default to all adUnits if empty.
    */
-  adUnits?: AdUnitDefinition[];
+  adUnits?: AdUnitDefinition<B>[];
   /**
    * adUnit codes to request. Use this or adUnits. Default to all adUnits if empty.
    */
@@ -763,7 +757,7 @@ declare module './hook' {
 }
 
 interface RequestBids {
-  (options?: RequestBidsOptions): Promise<RequestBidsResult>;
+  <const B extends BidderCode>(options?: RequestBidsOptions<B>): Promise<RequestBidsResult>;
 }
 
 declare module './events' {
@@ -797,13 +791,40 @@ export const requestBids = (function() {
     }
   }
 
+  /**
+   * Map a `currency.adServerCurrency` setting to `ext.prebid.adServerCurrency`, unless the `ortb2` already sets it.
+   * The currency module also writes the global value (in `enrichFPD`); this keeps it on the request without the module.
+   */
+  function mapAdServerCurrency(fpd, adServerCurrency) {
+    if (typeof adServerCurrency === 'string' && adServerCurrency !== '' && fpd.ext?.prebid?.adServerCurrency == null) {
+      deepSetValue(fpd, 'ext.prebid.adServerCurrency', adServerCurrency);
+    }
+    return fpd;
+  }
+
+  /**
+   * A bidder's first party data from its `setBidderConfig`: its `ortb2`, plus the settings core maps onto the
+   * request for the global config (`coppa: true` to `regs.coppa: 1`, `currency.adServerCurrency` to
+   * `ext.prebid.adServerCurrency`), so an adapter reading the request sees the values `getConfig` returns in
+   * that bidder's context. As globally, values the bidder's own `ortb2` sets win.
+   * A bidder-level `coppa: false` is not mapped: it must not clear a child-directed flag set globally.
+   */
+  function bidderOrtb2(cfg) {
+    const bidderFpd = cfg.ortb2 != null ? deepClone(cfg.ortb2) : {};
+    if (cfg.coppa === true && bidderFpd.regs?.coppa == null) {
+      deepSetValue(bidderFpd, 'regs.coppa', 1);
+    }
+    mapAdServerCurrency(bidderFpd, cfg.currency?.adServerCurrency);
+    return cfg.ortb2 != null || Object.keys(bidderFpd).length > 0 ? bidderFpd : null;
+  }
+
   const delegate = hook('async', function (reqBidOptions: PrivRequestBidsOptions): void {
     let { bidsBackHandler, timeout, adUnits, adUnitCodes, labels, auctionId, ttlBuffer, ortb2, metrics, defer } = reqBidOptions ?? {};
     const cbTimeout = timeout || config.getConfig('bidderTimeout');
     ({ included: adUnits, adUnitCodes } = filterAdUnits(adUnits, adUnitCodes));
     let ortb2Fragments = {
-      global: mergeDeep({}, config.getAnyConfig('ortb2') || {}, ortb2 || {}),
-      bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, deepClone(cfg.ortb2)]).filter(([_, ortb2]) => ortb2 != null))
+      global: mapAdServerCurrency(mergeDeep({}, config.getConfig('ortb2') || {}, ortb2 || {}), config.getConfig('currency.adServerCurrency')),
+      bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, bidderOrtb2(cfg)]).filter(([_, ortb2]) => ortb2 != null))
     };
     ortb2Fragments = normalizeFPD(ortb2Fragments);
 
@@ -829,7 +850,7 @@ export const requestBids = (function() {
     const metrics = newMetrics();
     metrics.checkpoint('requestBids');
 
-    const { included, excluded, adUnitCodes } = filterAdUnits(adUnits, options.adUnitCodes);
+    const { included, excluded, adUnitCodes } = filterAdUnits(options.adUnits, options.adUnitCodes);
 
     events.emit(REQUEST_BIDS, Object.assign(options, {
       adUnits: included,
@@ -975,7 +996,7 @@ requestBids.before(executeCallbacks, 49);
  * Add ad unit(s)
  * @param adUnits
  */
-function addAdUnits(adUnits: AdUnitDefinition | AdUnitDefinition[]) {
+function addAdUnits<const B extends BidderCode>(adUnits: AdUnitDefinition<B> | AdUnitDefinition<B>[]) {
   pbjsInstance.adUnits.push(...(Array.isArray(adUnits) ? adUnits : [adUnits]));
 }
 
@@ -1240,8 +1261,8 @@ if (FEATURES.VIDEO) {
   addApiMethod('markWinningBidAsUsed', markWinningBidAsUsed);
 }
 
-addApiMethod('getConfig', config.getAnyConfig);
-addApiMethod('readConfig', config.readAnyConfig);
+addApiMethod('getConfig', config.getConfig);
+addApiMethod('readConfig', config.readConfig);
 addApiMethod('mergeConfig', config.mergeConfig);
 addApiMethod('mergeBidderConfig', config.mergeBidderConfig);
 addApiMethod('setConfig', config.setConfig);
@@ -1315,6 +1336,8 @@ function _processQueue(queue, cb?) {
  */
 const processQueue = delayIfPrerendering(() => pbjsInstance.delayPrerendering, async function () {
   pbjsInstance.que.push = pbjsInstance.cmd.push = quePush;
+  // not when the queue is done: it typically contains the first requestBids, which needs storage
+  enableStorage();
   insertLocatorFrame();
   hook.ready();
   _processQueue(pbjsInstance.que, () => {
@@ -1333,12 +1356,20 @@ function triggerBilling({ adId, adUnitCode }: {
   adId?: string;
   adUnitCode?: AdUnitCode
 }) {
-  auctionManager.getAllWinningBids()
-    .filter((bid) => bid.adId === adId || (adId == null && bid.adUnitCode === adUnitCode))
-    .forEach((bid) => {
-      adapterManager.triggerBilling(bid);
-      renderIfDeferred(bid);
-    });
+  function bill(adId) {
+    auctionManager.getAllWinningBids()
+      .filter((bid) => bid.adId === adId || (adId == null && bid.adUnitCode === adUnitCode))
+      .forEach((bid) => {
+        adapterManager.triggerBilling(bid);
+        renderIfDeferred(bid);
+      });
+  }
+  if (adId == null) {
+    bill(adId);
+  } else {
+    // the publisher knows only the ad ID of an expired bid that was replaced (see `auctionOptions.replaceExpiredBid`)
+    getBidToRender(auctionManager.findBidByAdId(adId), false, (bid) => bill(bid?.adId ?? adId));
+  }
 }
 addApiMethod('triggerBilling', triggerBilling);
 

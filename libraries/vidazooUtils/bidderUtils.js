@@ -6,9 +6,10 @@ import {
   parseSizesInput,
   parseUrl,
   uniques,
-  getWinDimensions, deepClone
+  getWinDimensions, deepClone,
 } from '../../src/utils.js';
-import { noCredsAjax as ajax } from '../../src/ajax.js';
+import { qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 import { chunk } from '../chunk/chunk.js';
 import {
   CURRENCY,
@@ -22,17 +23,18 @@ import { bidderSettings } from '../../src/bidderSettings.js';
 import { config } from '../../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
 
-function sendTrackingPing(url) {
-  ajax(url, null, undefined, { method: 'GET', keepalive: true });
+function sendTrackingPing(bid, url) {
+  qualifiedAjaxBuilder(MODULE_TYPE_BIDDER, bid.adapterCode || bid.bidder)(url, null, undefined, { method: 'GET', keepalive: true, withCredentials: false });
 }
 
 export function createSessionId() {
   return 'wsid_' + parseInt(Date.now() * Math.random());
 }
 
-export function getTopWindowQueryParams() {
+export function getTopWindowQueryParams(pageUrl) {
+  if (!pageUrl) return '';
   try {
-    const parsedUrl = parseUrl(window.top.document.URL, { decodeSearchAsString: true });
+    const parsedUrl = parseUrl(pageUrl, { decodeSearchAsString: true });
     return parsedUrl.search;
   } catch (e) {
     return '';
@@ -165,7 +167,7 @@ export function onBidWon(bid) {
   };
   const qs = formatQS(wonBid);
   const url = bid.nurl + (bid.nurl.indexOf('?') === -1 ? '?' : '&') + qs;
-  sendTrackingPing(url);
+  sendTrackingPing(bid, url);
 }
 
 export function onBidBillable(bid) {
@@ -189,7 +191,7 @@ export function onBidBillable(bid) {
   };
   const qs = formatQS(billBid);
   const url = bid.burl + (bid.burl.indexOf('?') === -1 ? '?' : '&') + qs;
-  sendTrackingPing(url);
+  sendTrackingPing(bid, url);
 }
 
 export function onBidViewable(bid) {
@@ -213,7 +215,7 @@ export function onBidViewable(bid) {
   };
   const qs = formatQS(viewablePayload);
   const url = bid.viewableUrl + (bid.viewableUrl.indexOf('?') === -1 ? '?' : '&') + qs;
-  sendTrackingPing(url);
+  sendTrackingPing(bid, url);
 }
 
 export function onAdRenderSucceeded(bid) {
@@ -237,7 +239,7 @@ export function onAdRenderSucceeded(bid) {
   };
   const qs = formatQS(renderSuccessPayload);
   const url = bid.renderSuccessUrl + (bid.renderSuccessUrl.indexOf('?') === -1 ? '?' : '&') + qs;
-  sendTrackingPing(url);
+  sendTrackingPing(bid, url);
 }
 
 /**
@@ -373,7 +375,7 @@ export function buildRequestData(bid, topWindowUrl, sizes, bidderRequest, bidder
 
   const data = {
     url: encodeURIComponent(topWindowUrl),
-    uqs: getTopWindowQueryParams(),
+    uqs: getTopWindowQueryParams(bidderRequest.refererInfo?.topmostLocation),
     cb: Date.now(),
     bidId: bidId,
     referrer: bidderRequest.refererInfo.ref,

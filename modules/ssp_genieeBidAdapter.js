@@ -1,8 +1,12 @@
 import * as utils from '../src/utils.js';
-import { isPlainObject } from '../src/utils.js';
+import { isPlainObject, getWindowTop, getParentWindow } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -157,8 +161,7 @@ export const getUidFromEids = (eids, source) => {
  * location `user.ext.eids`. Read them from `bid.ortb2` (where core FPD and the
  * userId module write eids) so ids still come through even when the userId
  * module is not in the build, or when an RTD module / the publisher injects
- * eids straight into ortb2. Fall back to the `bid.userIdAsEids` alias, then to
- * the legacy `bid.userId` shape for Prebid <= 9 builds.
+ * eids straight into ortb2. Fall back to the `bid.userIdAsEids` alias.
  * @param {Object} bid
  * @returns {Array|undefined}
  */
@@ -171,8 +174,8 @@ const getBidEids = (bid) => utils.deepAccess(bid, 'ortb2.user.ext.eids') || bid.
 export const getExtuidIds = (bid) => {
   const eids = getBidEids(bid);
   return {
-    id5: getUidFromEids(eids, EID_SOURCE_ID5) || utils.deepAccess(bid, 'userId.id5id.uid'),
-    imuId: getUidFromEids(eids, EID_SOURCE_IMUID) || utils.deepAccess(bid, 'userId.imuid'),
+    id5: getUidFromEids(eids, EID_SOURCE_ID5),
+    imuId: getUidFromEids(eids, EID_SOURCE_IMUID),
   };
 };
 
@@ -197,7 +200,7 @@ function getFloorPrice(bid, currency) {
  * making request data be used commonly banner and native
  * @see https://docs.prebid.org/dev-docs/bidder-adaptor.html#location-and-referrers
  */
-function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
+function makeCommonRequestData(bid, geparameter, refererInfo, sua, bidderCode) {
   const gpid = utils.deepAccess(bid, 'ortb2Imp.ext.gpid');
   const schain = utils.deepAccess(bid, 'ortb2.source.ext.schain');
   const currency = bid.params.hasOwnProperty('currency') ? bid.params.currency : DEFAULT_CURRENCY;
@@ -211,7 +214,7 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
       ? encodeURIComponentIncludeSingleQuotation(geparameter[GEPARAMS_KEY.GENIEE_CT0])
       : '',
     referer: refererInfo?.ref || encodeURIComponentIncludeSingleQuotation(geparameter[GEPARAMS_KEY.REFERRER]) || '',
-    topframe: window.parent === window.self ? 1 : 0,
+    topframe: getParentWindow(window) === window.self ? 1 : 0,
     cur: currency,
     requestid: bid.bidId,
     ua: navigator.userAgent,
@@ -222,13 +225,13 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
     ...(floorPrice !== undefined && floorPrice !== null ? { fl_pr: floorPrice } : {}),
   };
 
-  const pageTitle = document.title;
+  const pageTitle = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE));
   if (pageTitle) {
     data.title = encodeURIComponentIncludeSingleQuotation(pageTitle);
   }
 
   try {
-    if (window.self.toString() !== '[object Window]' || window.parent.toString() !== '[object Window]') {
+    if (window.self.toString() !== '[object Window]' || getParentWindow(window).toString() !== '[object Window]') {
       data.err = '1';
     }
   } catch (e) {}
@@ -320,8 +323,8 @@ function makeCommonRequestData(bid, geparameter, refererInfo, sua) {
 /**
  * making request data for banner
  */
-function makeBannerRequestData(bid, geparameter, refererInfo, sua) {
-  const data = makeCommonRequestData(bid, geparameter, refererInfo, sua);
+function makeBannerRequestData(bid, geparameter, refererInfo, sua, bidderCode) {
+  const data = makeCommonRequestData(bid, geparameter, refererInfo, sua, bidderCode);
 
   // this query is not used in nad endpoint but used in ad_call endpoint
   if (hasParamsNotBlankString(geparameter, GEPARAMS_KEY.BUNDLE)) {
@@ -352,8 +355,10 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
+  const refererInfo = request?.refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, request?.bid?.bidder || BIDDER_CODE));
   const loc = encodeURIComponentIncludeSingleQuotation(
-    window.top === window.self ? location.href : window.top.document.referrer
+    // this window's URL when it is the top, else the top window's referrer
+    (getWindowTop() === window.self ? refererInfo.frameLocation : refererInfo.ref) || ''
   );
   const beacon = !bid.ib
     ? ''
@@ -406,7 +411,7 @@ export const spec = {
         return false;
       }
     } else {
-      const adServerCurrency = config.getConfig('currency.adServerCurrency');
+      const adServerCurrency = getCurrencyFromBidderRequest(bidRequest);
       if (typeof adServerCurrency === 'string' && !ALLOWED_CURRENCIES.includes(adServerCurrency)) {
         utils.logError(`[${BIDDER_CODE}] adServerCurrency "${adServerCurrency}" is not supported. Supported are: ${ALLOWED_CURRENCIES.join(', ')}.`);
         return false;
@@ -432,8 +437,10 @@ export const spec = {
       serverRequests.push({
         method: 'GET',
         url: BANNER_ENDPOINT,
-        data: makeBannerRequestData(bid, geparameter, bidderRequest?.refererInfo, sua),
+        data: makeBannerRequestData(bid, geparameter, bidderRequest?.refererInfo, sua, bidderRequest?.bidderCode),
         bid: bid,
+        // the request's (redacted) refererInfo, for the impression beacon in interpretResponse
+        refererInfo: bidderRequest?.refererInfo,
       });
     });
 

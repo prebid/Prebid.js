@@ -8,7 +8,7 @@
 import { registerBidder, type BidderSpec } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
-import { deepAccess, isArray, logError, logWarn, isFn } from '../src/utils.js';
+import { isArray, logError, logWarn, isFn } from '../src/utils.js';
 import { config } from '../src/config.js';
 
 const BIDDER_CODE = 'advergic';
@@ -191,7 +191,7 @@ function getCoppa(bidderRequest: any): number {
   if (typeof ortbCoppa === 'number') {
     return ortbCoppa;
   }
-  return config.getConfig('coppa') === true ? 1 : 0;
+  return 0;
 }
 /**
  * Read normalized ORTB2 data provided by Prebid core.
@@ -453,12 +453,12 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       ortbRequest.regs.ext.gpp_sid = bidderRequest.gppConsent.applicableSections;
     }
 
-    const schain = deepAccess(validBidRequests[0], 'schain');
+    const schain = asRecord(validBidRequests[0]).schain;
     if (schain) {
       ortbRequest.source.ext.schain = schain;
     }
 
-    const eids = deepAccess(validBidRequests[0], 'userIdAsEids');
+    const eids = validBidRequests[0]?.userIdAsEids;
     if (eids && eids.length) {
       ortbRequest.user.ext = {
         ...asRecord(ortbRequest.user.ext),
@@ -583,7 +583,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       url: string;
     }> = [];
     // Do not establish or refresh identifiers for child-directed traffic.
-    if (coppa || config.getConfig('coppa') === true) {
+    if (coppa) {
       return syncs;
     }
     // Build query parameters for consent

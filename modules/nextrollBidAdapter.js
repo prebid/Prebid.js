@@ -5,13 +5,12 @@ import {
   isNumber,
   isPlainObject,
   isStr,
-  parseUrl,
   replaceAuctionPrice
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
-import { getOsVersion } from '../libraries/advangUtils/index.js';
+import { getOsVersion, parsePageUrl } from '../libraries/advangUtils/index.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -50,7 +49,7 @@ export const spec = {
     // convert Native ORTB definition to old-style prebid native definition
     validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
     // TODO: is 'page' the right value here?
-    const topLocation = parseUrl(deepAccess(bidderRequest, 'refererInfo.page'));
+    const topLocation = parsePageUrl(bidderRequest?.refererInfo);
 
     return validBidRequests.map((bidRequest) => {
       return {

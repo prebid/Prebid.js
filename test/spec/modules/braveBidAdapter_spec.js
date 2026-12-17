@@ -246,6 +246,58 @@ describe('BraveBidAdapter', function() {
     });
   });
 
+  describe('bidfloor', function () {
+    const floorCalls = [];
+    const withFloor = (request, getFloor) => ({ ...request, getFloor: (params) => { floorCalls.push(params); return getFloor(params); } });
+    const flatFloor = () => ({ floor: 1.5, currency: 'USD' });
+
+    beforeEach(function () {
+      floorCalls.length = 0;
+    });
+
+    it('asks for the floor in the request currency', function () {
+      const request = spec.buildRequests([withFloor(request_banner, flatFloor)], bidRequest);
+      expect(floorCalls).to.deep.equal([{ currency: 'USD', mediaType: 'banner', size: '*' }]);
+      expect(request.data.cur).to.deep.equal(['USD']);
+      expect(request.data.imp[0].bidfloor).to.equal(1.5);
+    });
+
+    it('asks for the floor of the format the imp carries on a multi format ad unit', function () {
+      const multiFormat = { ...request_banner, mediaTypes: { video: request_video.mediaTypes.video, banner: request_banner.mediaTypes.banner } };
+      const floors = { banner: 1, video: 3 };
+      const request = spec.buildRequests([withFloor(multiFormat, ({ mediaType }) => ({ floor: floors[mediaType], currency: 'USD' }))], bidRequest);
+      expect(floorCalls[0].mediaType).to.equal('banner');
+      expect(request.data.imp[0]).to.have.property('banner');
+      expect(request.data.imp[0]).to.not.have.property('video');
+      expect(request.data.imp[0].bidfloor).to.equal(1);
+    });
+
+    it('asks for the video floor on a video only ad unit', function () {
+      const request = spec.buildRequests([withFloor(request_video, flatFloor)], bidRequest);
+      expect(floorCalls[0].mediaType).to.equal('video');
+      expect(request.data.imp[0]).to.have.property('video');
+    });
+
+    it('asks for the native floor on a native only ad unit', function () {
+      const request = spec.buildRequests([withFloor(request_native, flatFloor)], bidRequest);
+      expect(floorCalls[0].mediaType).to.equal('native');
+      expect(request.data.imp[0]).to.have.property('native');
+    });
+
+    it('falls back to the default floor when getFloor is missing or returns no floor', function () {
+      expect(spec.buildRequests([request_banner], bidRequest).data.imp[0].bidfloor).to.equal(0.05);
+      expect(spec.buildRequests([withFloor(request_banner, () => ({}))], bidRequest).data.imp[0].bidfloor).to.equal(0.05);
+      expect(spec.buildRequests([withFloor(request_banner, () => undefined)], bidRequest).data.imp[0].bidfloor).to.equal(0.05);
+    });
+
+    it('builds an imp without a format when the ad unit has no media types', function () {
+      const { mediaTypes, ...noMediaTypes } = request_banner;
+      const request = spec.buildRequests([withFloor(noMediaTypes, flatFloor)], bidRequest);
+      expect(floorCalls[0]).to.deep.equal({ currency: 'USD', mediaType: undefined, size: '*' });
+      expect(request.data.imp[0]).to.not.have.any.keys('banner', 'video', 'native');
+    });
+  });
+
   describe('interpretResponse', function () {
     it('Empty response must return empty array', function() {
       const emptyResponse = null;
@@ -361,5 +413,11 @@ describe('BraveBidAdapter', function() {
       expect(dataItem.width).to.equal(expectedBidResponse.width);
       expect(dataItem.height).to.equal(expectedBidResponse.height);
     });
+  });
+});
+
+describe('braveBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(869);
   });
 });

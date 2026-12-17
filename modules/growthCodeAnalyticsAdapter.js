@@ -8,6 +8,7 @@ import * as utils from '../src/utils.js';
 import { EVENTS } from '../src/constants.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { logError, logInfo } from '../src/utils.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
@@ -136,14 +137,15 @@ function logToServer() {
   if (eventQueue.length >= 1) {
     // Get the correct GCID
     const gcid = storage.getDataFromLocalStorage('gcid');
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'growthCodeAnalytics'));
 
     const data = {
       session: sessionId,
       pid: pid,
       gcid: gcid,
       timestamp: Date.now(),
-      url: getRefererInfo().page,
-      referer: document.referrer,
+      url: refererInfo.page,
+      referer: refererInfo.ref || '',
       events: eventQueue
     };
 

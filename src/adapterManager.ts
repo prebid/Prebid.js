@@ -40,7 +40,7 @@ import {
   incrementBidderWinsCounter,
   incrementRequestsCounter
 } from './adUnits.js';
-import { getRefererInfo, type RefererInfo } from './refererDetection.js';
+import { getUnredactedRefererInfo, type RefererInfo } from './refererDetection.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS, gdprDataHandler, gppDataHandler, uspDataHandler, type GVLIDs } from './consentHandler.js';
 import * as events from './events.js';
 import { EVENTS, S2S } from './constants.js';
@@ -73,8 +73,10 @@ import type {
 } from "../libraries/analyticsAdapter/AnalyticsAdapter.ts";
 import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
+import { type MediaType } from "./mediaTypes.ts";
+import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
 
-export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler } from './consentHandler.js';
+export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
 export const PBS_ADAPTER_NAME = 'pbsBidAdapter';
 export const PARTITIONS = {
@@ -97,6 +99,50 @@ config.getConfig('s2sConfig', config => {
     _s2sConfigs = isArray(config.s2sConfig) ? config.s2sConfig : [config.s2sConfig];
   }
 });
+// the s2sConfig each S2S bidder request was built for, so that callBids sends it to that server
+const s2sConfigForRequest = new WeakMap<BidderRequest<any>, any>();
+
+function isS2SConfigUsable(s2sConfig): boolean {
+  const s2sAdapter = _bidderRegistry[s2sConfig.adapter];
+  return s2sAdapter != null && (s2sAdapter.isConfigValid?.(s2sConfig) ?? true);
+}
+
+/**
+ * Several s2sConfigs may list the same bidder, so that `s2sConfigName` can choose between them.
+ * A bid that does not set `s2sConfigName` goes only to its bidder's owning config: the first enabled config
+ * listing the bidder whose adapter is registered and accepts the config, or, if there is none,
+ * the first enabled config listing the bidder.
+ *
+ * @returns a map from bidder code to its owning s2sConfig
+ */
+export function getS2SBidderOwners(s2sConfigs, { getS2SBidders = getS2SBidderSet } = {}): Map<BidderCode, any> {
+  const firstListed = new Map<BidderCode, any>();
+  const owners = new Map<BidderCode, any>();
+  (isArray(s2sConfigs) ? s2sConfigs : [s2sConfigs])
+    .filter(s2sConfig => s2sConfig?.enabled)
+    .forEach(s2sConfig => {
+      const usable = isS2SConfigUsable(s2sConfig);
+      getS2SBidders(s2sConfig).forEach(bidder => {
+        if (bidder == null) return;
+        if (!firstListed.has(bidder)) firstListed.set(bidder, s2sConfig);
+        if (usable && !owners.has(bidder)) owners.set(bidder, s2sConfig);
+      });
+    });
+  firstListed.forEach((s2sConfig, bidder) => {
+    if (!owners.has(bidder)) owners.set(bidder, s2sConfig);
+  });
+  return owners;
+}
+
+// bidder owners for the current `s2sConfig` setting; makeBidRequests clears it so each call computes it once
+let s2sBidderOwnersCache: { s2sConfigs: any; getS2SBidders: any; owners: Map<BidderCode, any> } | null = null;
+
+function getCachedS2SBidderOwners(s2sConfigs, getS2SBidders) {
+  if (s2sBidderOwnersCache?.s2sConfigs !== s2sConfigs || s2sBidderOwnersCache.getS2SBidders !== getS2SBidders) {
+    s2sBidderOwnersCache = { s2sConfigs, getS2SBidders, owners: getS2SBidderOwners(s2sConfigs, { getS2SBidders }) };
+  }
+  return s2sBidderOwnersCache.owners;
+}
 
 export const activityParams = activityParamsBuilder((alias) => adapterManager.resolveAlias(alias));
 
@@ -114,7 +160,7 @@ export function s2sActivityParams(s2sConfig) {
   });
 }
 
-export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | typeof RENDERER_PROPERTIES[number] | 'mediaTypes' | 'ortb2Imp'> {
+export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof ADUNIT_BID_PROPERTIES[number] | typeof RENDERER_TYPES[number] | 'mediaTypes' | 'ortb2Imp'> {
   /**
    * Unique ID for this request.
    */
@@ -158,6 +204,22 @@ export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof 
    * FPD is in `ortb2Imp`.
    */
   ortb2: DeepPartial<ORTBRequest>;
+  /**
+   * Flags indicating whether a bidder-provided renderer will be used for this request.
+   *
+   * A bid response may set `.renderer` and/or `.safeRenderer`, but whether they will
+   * be used to render the bid depends on publisher configuration.
+   *
+   * For any `mediaType` in this request, `rendererSupport[mediaType].renderer` is true
+   * when core will use a matching response's `.renderer`, false otherwise; likewise for `.safeRenderer`
+   * (but note that when both are provided, `.safeRenderer` is preferred).
+   */
+  rendererSupport: {
+    [K in MediaType]?: {
+      renderer: boolean,
+      safeRenderer: boolean,
+    }
+  }
 }
 
 export interface StoredBidRequest extends BaseBidRequest, Omit<{ [K in keyof AdUnitBidderBid<BidderCode>]?: undefined | null }, keyof BaseBidRequest> {
@@ -227,11 +289,6 @@ const ADUNIT_BID_PROPERTIES = [
   'element',
 ] as const;
 
-const RENDERER_PROPERTIES = [
-  'renderer',
-  'safeRenderer',
-] as const;
-
 type GetBidsOptions<SRC extends BidSource, BIDDER extends BidderCode | null> = {
   bidderCode: BIDDER;
   auctionId: Identifier;
@@ -272,13 +329,13 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
   return adUnits.reduce((result, adUnit) => {
     const bids = adUnit.bids.filter(bid => bid.bidder === bidderCode);
     if (bidderCode == null && bids.length === 0 && (adUnit as PBSAdUnit).s2sBid != null) {
-      bids.push({ bidder: null });
+      bids.push({ bidder: null, bid_id: (adUnit as PBSAdUnit).s2sBid.bid_id } as PBSAdUnitBid);
     }
     result.push(
       bids.reduce((bids: BidRequest<BIDDER>[], bid: BidRequest<BIDDER>) => {
         const [tid, tidSource] = getTid(bid.bidder, adUnit.transactionId, bid.ortb2Imp?.ext?.tid ?? adUnit.ortb2Imp?.ext?.tid);
         bid = Object.assign({},
-          getDefinedParams(adUnit, RENDERER_PROPERTIES),
+          getDefinedParams(adUnit, RENDERER_TYPES),
           bid,
           {
             ortb2Imp: mergeDeep(
@@ -320,7 +377,24 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           bidRequestsCount: getRequestsCounter(adUnit.code),
           bidderRequestsCount: getBidderRequestsCounter(adUnit.code, bid.bidder),
           bidderWinsCount: getBidderWinsCounter(adUnit.code, bid.bidder),
-          deferBilling: !!adUnit.deferBilling
+          deferBilling: !!adUnit.deferBilling,
+          rendererSupport: Object.fromEntries(
+            Object.entries(mediaTypes).map(([mediaType, mediaTypeDef]) => {
+              const rendererAllowed = isRendererAllowed('renderer', bid.bidder, mediaType as MediaType, adUnit);
+              const safeRendererAllowed = isRendererAllowed('safeRenderer', bid.bidder, mediaType as MediaType, adUnit);
+              return [
+                mediaType,
+                {
+                  renderer: rendererAllowed &&
+                    getRendererDef('renderer', false, bid, mediaTypeDef, adUnit) == null &&
+                    // any safeRenderer will be used over a bidder-provided renderer
+                    !(safeRendererAllowed && getRendererDef('safeRenderer', true, bid, mediaTypeDef, adUnit) != null),
+                  safeRenderer: safeRendererAllowed &&
+                    getRendererDef('safeRenderer', false, bid, mediaTypeDef, adUnit) == null,
+                }
+              ];
+            })
+          )
         }));
         return bids;
       }, [])
@@ -341,9 +415,16 @@ export const filterBidsForAdUnit = hook('sync', function(bids, s2sConfig, { getS
     return bids;
   } else {
     const serverBidders = getS2SBidders(s2sConfig);
+    const s2sConfigs = isArray(_s2sConfigs) ? _s2sConfigs : [_s2sConfigs];
+    const isConfigured = s2sConfigs.includes(s2sConfig);
     return bids.filter((bid: BidRequest<any>) => {
       if (!serverBidders.has(bid.bidder)) return false;
-      if (bid.s2sConfigName == null) return true;
+      if (bid.s2sConfigName == null) {
+        // a bid that does not choose a config goes only to its bidder's owner (see getS2SBidderOwners)
+        // stored impressions (`bidder: null`) are not deduplicated: every server gets them
+        if (bid.bidder == null || !isConfigured) return true;
+        return getCachedS2SBidderOwners(_s2sConfigs, getS2SBidders).get(bid.bidder) === s2sConfig;
+      }
       const configName = getConfigName(s2sConfig);
       const allowedS2SConfigs = Array.isArray(bid.s2sConfigName) ? bid.s2sConfigName : [bid.s2sConfigName];
       return allowedS2SConfigs.includes(configName);
@@ -371,6 +452,8 @@ function getAdUnitCopyForPrebidServer(adUnits: AdUnit[], s2sConfig) {
     ));
     if (s2sBids.length === 1) {
       adUnit.s2sBid = s2sBids[0];
+      // ties the stored-impression (null bidder) request to Prebid Server's responses for this ad unit
+      adUnit.s2sBid.bid_id = getUniqueIdentifierStr();
       hasModuleBids = true;
       adUnit.ortb2Imp = mergeDeep({}, adUnit.s2sBid.ortb2Imp, adUnit.ortb2Imp);
     } else if (s2sBids.length > 1) {
@@ -520,6 +603,8 @@ const adapterManager = {
     auctionMetrics: Metrics
   ): BidderRequest<BidderCode>[] {
     auctionMetrics = useMetrics(auctionMetrics);
+    // configs, their bidders and the adapter registry may have changed since the last auction
+    s2sBidderOwnersCache = null;
     /**
      * emit and pass adunits for external modification
      * @see {@link https://github.com/prebid/Prebid.js/issues/4149|Issue}
@@ -607,13 +692,15 @@ const adapterManager = {
     if (config.getConfig('bidderSequence') === RANDOM) {
       clientBidders = shuffle(clientBidders);
     }
-    const refererInfo = getRefererInfo();
+    const refererInfo = getUnredactedRefererInfo();
 
     const bidRequests: BidderRequest<any>[] = [];
 
     function addOrtb2<T extends BidderRequest<any>>(bidderRequest: Partial<T>, s2sActivityParams?): T {
       const [fpd, redact] = mergeBidderFpd(bidderRequest.auctionId, bidderRequest.bidderCode, s2sActivityParams);
       bidderRequest.ortb2 = fpd;
+      // redaction is in place, and `refererInfo` is shared with the other requests
+      bidderRequest.refererInfo = redact.refererInfo(deepClone(bidderRequest.refererInfo));
       bidderRequest.bids = bidderRequest.bids.map((bid) => {
         bid.ortb2 = fpd;
         return redact.bidRequest(bid);
@@ -638,7 +725,8 @@ const adapterManager = {
         // uniquePbsTid is so we know which server to send which bids to during the callBids function
         const uniquePbsTid = generateUUID();
 
-        (serverBidders.length === 0 && hasModuleBids ? [null] : serverBidders).forEach(bidderCode => {
+        const requestCount = bidRequests.length;
+        const addS2SRequest = (bidderCode: BidderCode | null) => {
           const bidderRequestId = generateUUID();
           const pageViewId = getPageViewIdForBidder(bidderCode);
           const metrics = auctionMetrics.fork();
@@ -666,9 +754,15 @@ const adapterManager = {
             allowPriorityBids: bidderCode != null && Array.isArray(s2sConfig.allowPriorityBids) && s2sConfig.allowPriorityBids.includes(bidderCode),
           }, s2sParams);
           if (bidderRequest.bids.length !== 0) {
+            s2sConfigForRequest.set(bidderRequest, s2sConfig);
             bidRequests.push(bidderRequest);
           }
-        });
+        };
+        serverBidders.forEach(addS2SRequest);
+        // stored impressions travel with the bidders' requests; only a server none of them reached needs its own
+        if (hasModuleBids && bidRequests.length === requestCount) {
+          addS2SRequest(null);
+        }
 
         // update the s2sAdUnits object and remove all bids that didn't pass sizeConfig/label checks from getBids()
         // this is to keep consistency and only allow bids/adunits that passed the checks to go to pbs
@@ -703,7 +797,11 @@ const adapterManager = {
           bidderCode,
           auctionId,
           bidderRequestId,
-          'adUnits': deepClone(adUnitsClientCopy),
+          'adUnits': adUnitsClientCopy
+            .filter(adUnit => adUnit.bids.some(bid => bid.bidder === bidderCode))
+            .map(({ bids, ...adUnit }) => Object.assign(deepClone(adUnit), {
+              bids: deepClone(bids.filter(bid => bid.bidder === bidderCode))
+            })),
           src: 'client',
           metrics,
           getTid,
@@ -745,10 +843,22 @@ const adapterManager = {
       return;
     }
 
-    const [clientBidderRequests, serverBidderRequests] = bidRequests.reduce((partitions, bidRequest) => {
+    const [clientBidderRequests, allServerBidderRequests] = bidRequests.reduce((partitions, bidRequest) => {
       partitions[Number(typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC)].push(bidRequest);
       return partitions;
     }, [[], []]);
+    const serverBidderRequests = allServerBidderRequests.filter(request => s2sConfigForRequest.has(request));
+
+    // a server request copied or replaced after makeBidRequests has no known server; fail it now rather than let it time out
+    allServerBidderRequests
+      .filter(request => !s2sConfigForRequest.has(request))
+      .forEach(bidRequest => {
+        logWarn(`Not sending the Prebid Server request for bidder "${bidRequest.bidderCode}": it was replaced after makeBidRequests, so its server is unknown`);
+        bidRequest.start = timestamp();
+        events.emit(EVENTS.BID_REQUESTED, { ...bidRequest, tid: bidRequest.auctionId });
+        onTimelyResponse(bidRequest.bidderRequestId);
+        doneCb.call(bidRequest, false);
+      });
 
     var uniqueServerBidRequests = [];
     serverBidderRequests.forEach(serverBidRequest => {
@@ -764,56 +874,61 @@ const adapterManager = {
       }
     });
 
-    let counter = 0;
-    const s2sAdapterCalls = _s2sConfigs.map((s2sConfig) => () => {
-      if (s2sConfig && uniqueServerBidRequests[counter] && getS2SBidderSet(s2sConfig).has(uniqueServerBidRequests[counter].bidderCode)) {
-        // s2s should get the same client side timeout as other client side requests.
-        const s2sAjax = qualifiedAjaxBuilder(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, requestBidsTimeout, requestCallbacks ? {
-          request: requestCallbacks.request.bind(null, 's2s'),
-          done: requestCallbacks.done
-        } : undefined);
-        const adaptersServerSide = s2sConfig.bidders;
-        const s2sAdapter = _bidderRegistry[s2sConfig.adapter];
-        const uniquePbsTid = uniqueServerBidRequests[counter].uniquePbsTid;
-        const adUnitsS2SCopy = uniqueServerBidRequests[counter].adUnitsS2SCopy;
+    const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
+      .map((request): [any, S2SBidderRequest<any>] => [s2sConfigForRequest.get(request), request]);
+    const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => () => {
+      // s2s should get the same client side timeout as other client side requests.
+      const s2sAjax = qualifiedAjaxBuilder(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, requestBidsTimeout, requestCallbacks ? {
+        request: requestCallbacks.request.bind(null, 's2s'),
+        done: requestCallbacks.done
+      } : undefined);
+      const adaptersServerSide = s2sConfig.bidders;
+      const s2sAdapter = _bidderRegistry[s2sConfig.adapter];
+      const uniquePbsTid = serverRequest.uniquePbsTid;
+      const adUnitsS2SCopy = serverRequest.adUnitsS2SCopy;
 
-        const uniqueServerRequests = serverBidderRequests.filter(serverBidRequest => serverBidRequest.uniquePbsTid === uniquePbsTid);
-
-        if (s2sAdapter) {
-          const s2sBidRequest = { 'ad_units': adUnitsS2SCopy, s2sConfig, ortb2Fragments, requestBidsTimeout };
-          if (s2sBidRequest.ad_units.length) {
-            const doneCbs = uniqueServerRequests.map(bidRequest => {
-              bidRequest.start = timestamp();
-              return function (timedOut, ...args) {
-                if (!timedOut) {
-                  onTimelyResponse(bidRequest.bidderRequestId);
-                }
-                doneCb.apply(bidRequest, [timedOut, ...args]);
-              };
-            });
-
-            const bidders = getBidderCodes(s2sBidRequest.ad_units).filter((bidder) => adaptersServerSide.includes(bidder));
-            logMessage(`CALLING S2S HEADER BIDDERS ==== ${bidders.length > 0 ? bidders.join(', ') : 'No bidder specified, using "ortb2Imp" definition(s) only'}`);
-
-            // fire BID_REQUESTED event for each s2s bidRequest
-            uniqueServerRequests.forEach(bidRequest => {
-              // add the new sourceTid
-              events.emit(EVENTS.BID_REQUESTED, { ...bidRequest, tid: bidRequest.auctionId });
-            });
-
-            // make bid requests
-            s2sAdapter.callBids(
-              s2sBidRequest,
-              uniqueServerRequests,
-              addBidResponse,
-              (timedOut) => doneCbs.forEach(done => done(timedOut)),
-              s2sAjax
-            );
+      const uniqueServerRequests = serverBidderRequests.filter(serverBidRequest => serverBidRequest.uniquePbsTid === uniquePbsTid);
+      const doneCbs = uniqueServerRequests.map(bidRequest => {
+        bidRequest.start = timestamp();
+        return function (timedOut, ...args) {
+          if (!timedOut) {
+            onTimelyResponse(bidRequest.bidderRequestId);
           }
-        } else {
-          logError('missing ' + s2sConfig.adapter);
+          doneCb.apply(bidRequest, [timedOut, ...args]);
+        };
+      });
+
+      // every request is announced before its `done`, including those that cannot be sent
+      uniqueServerRequests.forEach(bidRequest => {
+        events.emit(EVENTS.BID_REQUESTED, { ...bidRequest, tid: bidRequest.auctionId });
+      });
+
+      const s2sBidRequest = { 'ad_units': adUnitsS2SCopy, s2sConfig, ortb2Fragments, requestBidsTimeout };
+      if (!s2sAdapter) {
+        logError('missing ' + s2sConfig.adapter);
+        doneCbs.forEach(done => done(false));
+      } else if (!s2sBidRequest.ad_units?.length) {
+        doneCbs.forEach(done => done(false));
+      } else {
+        const bidders = getBidderCodes(s2sBidRequest.ad_units).filter((bidder) => adaptersServerSide.includes(bidder));
+        logMessage(`CALLING S2S HEADER BIDDERS ==== ${bidders.length > 0 ? bidders.join(', ') : 'No bidder specified, using "ortb2Imp" definition(s) only'}`);
+
+        // make bid requests
+        try {
+          s2sAdapter.callBids(
+            s2sBidRequest,
+            uniqueServerRequests,
+            addBidResponse,
+            (timedOut) => doneCbs.forEach(done => done(timedOut)),
+            s2sAjax
+          );
+        } catch (e) {
+          // Client adapters already isolate a throw so the next bidder still runs.
+          // yieldAll stops the queue when this call throws, which drops every later bidder.
+          logError(`${s2sConfig.adapter} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: s2sBidRequest });
+          // A synchronous throw means no request went out: an error, not a timeout.
+          doneCbs.forEach(done => done(false));
         }
-        counter++;
       }
     });
 
@@ -844,6 +959,8 @@ const adapterManager = {
         );
       } catch (e) {
         logError(`${bidderRequest.bidderCode} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: bidderRequest });
+        // A synchronous throw means no request went out: an error, not a timeout.
+        onTimelyResponse(bidderRequest.bidderRequestId);
         adapterDone();
       }
     });
@@ -930,13 +1047,7 @@ const adapterManager = {
     }
   },
   resolveAlias(alias) {
-    let code = alias;
-    let visited;
-    while (_aliasRegistry[code] && (!visited || !visited.has(code))) {
-      code = _aliasRegistry[code];
-      (visited = visited || new Set()).add(code);
-    }
-    return code;
+    return resolveAlias(alias);
   },
   registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid, acpId }: {
     adapter: AnalyticsAdapter<P>,

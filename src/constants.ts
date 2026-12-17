@@ -47,7 +47,8 @@ export const EVENTS = {
   BEFORE_PBS_HTTP: 'beforePBSHttp',
   BROWSI_INIT: 'browsiInit',
   BROWSI_DATA: 'browsiData',
-  BROWSER_INTERVENTION: 'browserIntervention'
+  BROWSER_INTERVENTION: 'browserIntervention',
+  UNAUTHORIZED_VIDEO: 'unauthorizedVideo'
 } as const;
 
 export const AD_RENDER_FAILED_REASON = {
@@ -55,7 +56,8 @@ export const AD_RENDER_FAILED_REASON = {
   NO_AD: 'noAd',
   EXCEPTION: 'exception',
   CANNOT_FIND_AD: 'cannotFindAd',
-  MISSING_DOC_OR_ADID: 'missingDocOrAdid'
+  MISSING_DOC_OR_ADID: 'missingDocOrAdid',
+  INVALID_ELEMENT: 'invalidElement',
 } as const;
 
 export const EVENT_ID_PATHS = {
