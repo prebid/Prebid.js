@@ -5,6 +5,7 @@ import { config } from 'src/config.js';
 import * as pageDetail from 'src/activities/pageDetail.js';
 import * as refererDetection from 'src/refererDetection.js';
 import { buildWindowTree } from '../../helpers/refererDetectionHelper.js';
+import { server } from 'test/mocks/xhr.js';
 
 describe('MantisAdapter', function () {
   const sandbox = sinon.createSandbox();
@@ -466,5 +467,158 @@ describe('MantisAdapter', function () {
       const result = spec.interpretResponse(response, { bidderRequest });
       expect(result.length).to.equal(0);
     });
+  });
+});
+
+describe('MantisAdapter iframe messages', function () {
+  const PIXEL = 'https://mantodea.mantisadnetwork.com/viewed?view=1';
+  let sandbox, frameEl, innerEl, otherEl, frames;
+
+  function addFrame(doc) {
+    const el = doc.createElement('iframe');
+    el.src = 'about:blank';
+    doc.body.appendChild(el);
+    return el;
+  }
+
+  function fakeFrame(name, contentWindow) {
+    return {
+      name,
+      contentWindow,
+      getBoundingClientRect: () => ({ top: 10, bottom: 260, left: 10, right: 190, width: 300, height: 250 })
+    };
+  }
+
+  function post(data, source) {
+    window.dispatchEvent(new MessageEvent('message', { data, source }));
+    sandbox.clock.tick(2000);
+  }
+
+  function pixelRequests() {
+    return server.requests.filter(rq => rq.url.includes('/viewed'));
+  }
+
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    frameEl = addFrame(document);
+    innerEl = addFrame(frameEl.contentDocument);
+    otherEl = addFrame(document);
+    frames = [fakeFrame('mantis-ad', frameEl.contentWindow), fakeFrame('other-ad', otherEl.contentWindow)];
+    sandbox.stub(document, 'getElementsByTagName').withArgs('iframe').callsFake(() => frames);
+    sandbox.useFakeTimers();
+    delete window.$sf;
+    delete window.mantis_domain;
+  });
+
+  afterEach(function () {
+    sandbox.restore();
+    frameEl.remove();
+    otherEl.remove();
+    delete window.$sf;
+    delete window.mantis_domain;
+  });
+
+  it('fires the pixel without credentials for a message from the named frame', function () {
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: PIXEL } }, frameEl.contentWindow);
+
+    const requests = pixelRequests();
+    expect(requests).to.have.length(1);
+    expect(requests[0].url).to.equal(PIXEL);
+    expect(requests[0].withCredentials).to.equal(false);
+  });
+
+  it('fires the pixel for a message from a window nested in the named frame', function () {
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: PIXEL } }, innerEl.contentWindow);
+
+    expect(pixelRequests()).to.have.length(1);
+  });
+
+  it('ignores a message from a window outside the named frame', function () {
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: PIXEL } }, otherEl.contentWindow);
+
+    expect(pixelRequests()).to.have.length(0);
+  });
+
+  it('only fires https pixels on the Mantis host', function () {
+    [
+      'http://mantodea.mantisadnetwork.com/viewed',
+      'https://example.com/viewed',
+      'https://mantodea.mantisadnetwork.com.example.com/viewed',
+      'javascript:alert(1)//viewed',
+      '/viewed',
+      42
+    ].forEach(pixel => {
+      post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel } }, frameEl.contentWindow);
+    });
+
+    expect(pixelRequests()).to.have.length(0);
+  });
+
+  it('fires the parsed absolute pixel URL', function () {
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https:/mantodea.mantisadnetwork.com/../viewed' } }, frameEl.contentWindow);
+
+    const requests = pixelRequests();
+    expect(requests).to.have.length(1);
+    expect(requests[0].url).to.equal('https://mantodea.mantisadnetwork.com/viewed');
+  });
+
+  it('accepts pixels on the host of mantis_domain', function () {
+    window.mantis_domain = 'https://custom.example';
+
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: PIXEL } }, frameEl.contentWindow);
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https://custom.example/viewed' } }, frameEl.contentWindow);
+
+    const requests = pixelRequests();
+    expect(requests).to.have.length(1);
+    expect(requests[0].url).to.equal('https://custom.example/viewed');
+  });
+
+  it('accepts pixels on the host of a scheme-relative mantis_domain', function () {
+    window.mantis_domain = '//custom.example';
+
+    post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https://custom.example/viewed' } }, frameEl.contentWindow);
+
+    expect(pixelRequests()).to.have.length(1);
+  });
+
+  it('resolves a relative mantis_domain against the document base', function () {
+    const base = document.createElement('base');
+    base.href = 'https://proxy.example/';
+    document.head.appendChild(base);
+    try {
+      window.mantis_domain = '/mantis';
+
+      post({ mantis: true, type: 'iframe', data: { frame: 'mantis-ad', pixel: 'https://proxy.example/mantis/viewed' } }, frameEl.contentWindow);
+    } finally {
+      base.remove();
+    }
+
+    expect(pixelRequests()).to.have.length(1);
+  });
+
+  it('checks the pixel in the safeframe path', function () {
+    window.$sf = { ext: { register: (w, h, callback) => callback(), inViewPercentage: () => 100 } };
+
+    post({ mantis: true, type: 'iframe', data: { pixel: 'https://example.com/viewed' } }, null);
+    expect(pixelRequests()).to.have.length(0);
+
+    post({ mantis: true, type: 'iframe', data: { pixel: PIXEL } }, null);
+    expect(pixelRequests()).to.have.length(1);
+  });
+
+  it('ignores messages without object data', function () {
+    const errors = [];
+    const onError = (e) => { errors.push(e); e.preventDefault(); };
+    window.addEventListener('error', onError);
+    try {
+      [null, undefined, 'mantis', { mantis: true, type: 'iframe', data: null }].forEach(data => {
+        post(data, frameEl.contentWindow);
+      });
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+
+    expect(errors).to.have.length(0);
+    expect(pixelRequests()).to.have.length(0);
   });
 });
