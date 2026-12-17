@@ -47,6 +47,9 @@ const converter = ortbConverter({
   bidResponse(buildBidResponse, bid, context) {
     const bidResponse = buildBidResponse(bid, context);
     if (bid.nurl) bidResponse.nurl = bid.nurl;
+    // Creatives carry billable pixels (banner nurl, VAST impressions, native trackers): with deferBilling, hold the render until pbjs.triggerBilling
+    // (core would otherwise render at once because this adapter has onBidBillable)
+    bidResponse.deferRendering = true;
     // Core points vastUrl at the nurl pixel even when the VAST is inline; a player preferring vastUrl would fetch (and so fire) it
     if (bidResponse.mediaType === VIDEO && bid.adm && bidResponse.vastUrl === bid.nurl) delete bidResponse.vastUrl;
     return bidResponse;

@@ -930,6 +930,11 @@ describe('nurl / burl firing', function () {
       expect(bids[0].burl).to.equal(BURL);
     });
 
+    it('holds rendering when billing is deferred, as the creatives carry billable pixels', function () {
+      const bids = spec.interpretResponse(makeResponse(2, '<VAST version="3.0"></VAST>'), makeRequest());
+      expect(bids[0].deferRendering).to.equal(true);
+    });
+
     it('does not expose the nurl pixel as vastUrl when the VAST is inline', function () {
       const bids = spec.interpretResponse(makeResponse(2, '<VAST version="3.0"></VAST>'), makeRequest());
       expect(bids[0].vastXml).to.exist;
