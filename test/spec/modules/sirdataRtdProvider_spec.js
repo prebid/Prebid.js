@@ -255,7 +255,8 @@ describe('sirdataRtdProvider', function () {
       const req = {
         adUnits: adUnits,
         ortb2Fragments: {
-          global: {}
+          global: {},
+          bidder: {}
         }
       };
 
