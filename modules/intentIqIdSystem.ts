@@ -14,10 +14,10 @@ import { activityParams } from '../src/activities/activityParams.js';
 import { ACTIVITY_TRANSMIT_EIDS } from '../src/activities/activities.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { detectBrowser } from '../libraries/intentIqUtils/detectBrowserUtils.ts';
-import { appendSPData } from '../libraries/intentIqUtils/urlUtils.ts';
+import { appendSPData, appendCMPData, appendFirstPartyData } from '../libraries/intentIqUtils/urlUtils.ts';
 import { getHighEntropyValues } from '../src/fpd/sua.js';
 import { appendVrrefAndFui } from '../libraries/intentIqUtils/getRefferer.ts';
-import { getCmpData, areCmpValuesEqual, isValidValue } from '../libraries/intentIqUtils/getCmpData.ts';
+import { getCmpData, isCMPStringTheSame } from '../libraries/intentIqUtils/getCmpData.ts';
 import {
   AllowedStorageType,
   defineStorageType,
@@ -44,6 +44,8 @@ import { setKeyValueOn } from '../libraries/gptUtils/gptUtils.js';
 // the augmentation below only applies where the spec is part of the program; naming a type from it
 // in this module's public interface puts it there for anyone who imports this module
 import type { UserIdConfig } from './userId/spec.ts';
+
+export { isCMPStringTheSame };
 
 export type IntentIqIdSystemModuleName = 'intentIqId';
 
@@ -247,13 +249,6 @@ function addUniquenessToUrl(url: string): string {
   return url;
 }
 
-function appendFirstPartyData(url: string, firstPartyData: any, partnerData: any): string {
-  url += firstPartyData.pid ? '&pid=' + encodeURIComponent(firstPartyData.pid) : '';
-  url += firstPartyData.pcid ? '&iiqidtype=2&iiqpcid=' + encodeURIComponent(firstPartyData.pcid) : '';
-  url += firstPartyData.pcidDate ? '&iiqpciddate=' + encodeURIComponent(firstPartyData.pcidDate) : '';
-  return url;
-}
-
 const SUPPORTED_ID_TYPES = new Set<unknown>(Object.values(PARTNER_CLIENT_ID_TYPE));
 
 function toIdString(value: unknown): string {
@@ -315,19 +310,6 @@ function appendThirdPartyIds(url: string, thirdPartyIds: unknown): string {
   return pairs.length ? url + '&3rdpartyPairs=' + encodeURIComponent(JSON.stringify(pairs)) : url;
 }
 
-function appendCMPData(url: string, cmpData: any): string {
-  url += isValidValue(cmpData.uspString) ? '&us_privacy=' + encodeURIComponent(cmpData.uspString) : '';
-  url += isValidValue(cmpData.gppString) ? '&gpp=' + encodeURIComponent(cmpData.gppString) : '';
-  if (cmpData.gdprApplies) {
-    url += isValidValue(cmpData.gdprString) ? '&gdpr_consent=' + encodeURIComponent(cmpData.gdprString) : '';
-    url += '&gdpr=1';
-    url += isValidValue(cmpData.tcfApiVersion) ? '&tcfv=' + encodeURIComponent(cmpData.tcfApiVersion) : '';
-  } else {
-    url += '&gdpr=0';
-  }
-  return url;
-}
-
 function appendCounters(url: string): string {
   url += '&jaesc=' + encodeURIComponent(callCount);
   url += '&jafc=' + encodeURIComponent(failCount);
@@ -375,7 +357,7 @@ export function createPixelUrl(firstPartyData: any, clientHints: string, configP
   let url = iiqPixelServerAddress(configParams);
   url += '/profiles_engine/ProfilesEngineServlet?at=20&mi=10&secure=1';
   url += '&dpi=' + configParams.partner;
-  url = appendFirstPartyData(url, firstPartyData, partnerData);
+  url = appendFirstPartyData(url, firstPartyData);
   url = appendPartnersFirstParty(url, configParams);
   url = appendThirdPartyIds(url, configParams.thirdPartyIds);
   url = addUniquenessToUrl(url);
@@ -454,12 +436,6 @@ export function handleClientHints(clientHints: any): string {
     }
   }
   return Object.keys(chParams).length ? JSON.stringify(chParams) : '';
-}
-
-export function isCMPStringTheSame(fpData: any, cmpData: any): boolean {
-  return ['gdprString', 'gppString', 'uspString'].every((field: string) =>
-    areCmpValuesEqual(fpData[field], cmpData[field])
-  );
 }
 
 // eidt is the first time eids became available on the page - later calls are ignored
@@ -732,7 +708,7 @@ export const intentIqIdSubmodule = {
     // use protocol relative urls for http or https
     let url = `${getIiqServerAddress(configParams as any)}/profiles_engine/ProfilesEngineServlet?at=39&mi=10&dpi=${configParams.partner}&pt=17&dpn=1`;
     url += configParams.pai ? '&pai=' + encodeURIComponent(configParams.pai) : '';
-    url = appendFirstPartyData(url, firstPartyData, partnerData);
+    url = appendFirstPartyData(url, firstPartyData);
     url = appendThirdPartyIds(url, configParams.thirdPartyIds);
     url += (partnerData.cttl) ? '&cttl=' + encodeURIComponent(partnerData.cttl) : '';
     url += (partnerData.rrtt) ? '&rrtt=' + encodeURIComponent(partnerData.rrtt) : '';

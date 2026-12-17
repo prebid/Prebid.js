@@ -4,9 +4,9 @@ import adapterManager from '../src/adapterManager.js';
 import { ajax } from '../src/ajax.js';
 import { EVENTS } from '../src/constants.js';
 import { detectBrowser } from '../libraries/intentIqUtils/detectBrowserUtils.ts';
-import { appendSPData } from '../libraries/intentIqUtils/urlUtils.ts';
+import { appendSPData, appendCMPData, appendFirstPartyData } from '../libraries/intentIqUtils/urlUtils.ts';
 import { appendVrrefAndFui, getCurrentUrl, getRelevantRefferer } from '../libraries/intentIqUtils/getRefferer.ts';
-import { getCmpData, areCmpValuesEqual, isValidValue } from '../libraries/intentIqUtils/getCmpData.ts';
+import { getCmpData, areCmpValuesEqual, isValidValue, isCMPStringTheSame } from '../libraries/intentIqUtils/getCmpData.ts';
 import { getUnitPosition } from '../libraries/intentIqUtils/getUnitPosition.ts';
 import {
   VERSION,
@@ -14,13 +14,15 @@ import {
   WITH_IIQ,
   GVLID
 } from '../libraries/intentIqConstants/intentIqConstants.ts';
-import { reportingServerAddress } from '../libraries/intentIqUtils/intentIqConfig.ts';
+import { reportingServerAddress, getIiqServerAddress } from '../libraries/intentIqUtils/intentIqConfig.ts';
 import { handleAdditionalParams } from '../libraries/intentIqUtils/handleAdditionalParams.ts';
 import { gamPredictionReport } from '../libraries/intentIqUtils/gamPredictionReport.ts';
 import { defineABTestingGroup, IntentIqABConfigSource } from '../libraries/intentIqUtils/defineABTestingGroupUtils.ts';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { auctionManager } from '../src/auctionManager.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { allConsent } from '../src/consentHandler.js';
+import { config } from '../src/config.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import {
   AllowedStorageType,
@@ -287,7 +289,7 @@ const getDefaultInitOptions = () => {
     domainName: null,
     siloEnabled: false,
     allowedStorage: ['html5'] as AllowedStorageType[],
-    localFpid: undefined as any,
+    localFpd: undefined as any,
     reportMethod: null,
     abPercentage: null,
     userPercentage: null,
@@ -361,6 +363,7 @@ function initAdapterConfig(config: any): void {
   } else iiqAnalyticsAnalyticsAdapter.initOptions.partner = partner;
   defineGlobalVariableName();
   iiqAnalyticsAnalyticsAdapter.initOptions.adapterConfigInitialized = true;
+  allConsent.promise.then(() => getLocalFirstPartyData(), () => {});
 }
 
 function receivePartnerData(): boolean | void {
@@ -368,8 +371,8 @@ function receivePartnerData(): boolean | void {
     iiqAnalyticsAnalyticsAdapter.initOptions.dataInLs = null;
     const FPD = (window as any)[identityGlobalName as string]?.firstPartyData;
     if (!(window as any)[identityGlobalName as string] || !FPD) {
-      const localFpid = getLocalFirstPartyData();
-      if (localFpid) iiqAnalyticsAnalyticsAdapter.initOptions.fpid = localFpid;
+      const localFpd = getLocalFirstPartyData();
+      if (localFpd?.pcid) iiqAnalyticsAnalyticsAdapter.initOptions.fpid = localFpd;
       return false;
     }
     iiqAnalyticsAnalyticsAdapter.initOptions.fpid = FPD;
@@ -409,39 +412,82 @@ function canUseStorage(allowedStorage: AllowedStorageType[]): boolean {
     (allowedStorage.includes('cookie') && storage.cookiesAreEnabled());
 }
 
+// Listing intentIqId in userSync.userIds is not enough: the config can name it in a build without the module.
+function isIdModuleConfigured(): boolean {
+  if (!pbjs.installedModules?.includes('intentIqIdSystem')) return false;
+  const userIds = config.getConfig('userSync.userIds');
+  return Array.isArray(userIds) && userIds.some((userId: any) => userId?.name === 'intentIqId');
+}
+
 /**
- * Fallback for when the intentIqId submodule has not run: reads the first-party ID from the
- * submodule's key, or creates and persists one there. Never calls the IIQ server.
- * Returns undefined when storage is unavailable or the user is opted out.
+ * Fallback for when the intentIqId submodule is not used: reads the first-party data from the
+ * submodule's key, or creates it. A new GDPR user's pcid stays in memory until AT46 says they
+ * are not opted out. Returns undefined when the ID module is used or storage is unavailable.
  */
-function getLocalFirstPartyData(): { pcid: string; pcidDate?: number } | undefined {
+function getLocalFirstPartyData(): any {
   const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
-  if (opts.localFpid !== undefined) return opts.localFpid || undefined;
+  if (opts.localFpd !== undefined) return opts.localFpd || undefined;
   try {
+    if ((window as any)[identityGlobalName as string] || isIdModuleConfigured()) return;
     const { allowedStorage, siloEnabled, partner } = opts;
     if (!canUseStorage(allowedStorage)) return;
-    opts.localFpid = null;
 
     const key = getFirstPartyKey(partner, siloEnabled);
-    const stored: any = tryParse(readData(key, allowedStorage, storage) as string) || {};
+    const fpd: any = tryParse(readData(key, allowedStorage, storage) as string) || {};
     const cmpData = getCmpData();
-    const gdprDetected = cmpData.gdprApplies || cmpData.gdprString;
-    // Same rule as the ID module: a GDPR user with no known status is treated as opted out
-    // until the IIQ server says otherwise.
-    if (stored.isOptedOut || (gdprDetected && !('isOptedOut' in stored))) return;
+    let needsStore = false;
 
-    if (stored.pcid) {
-      opts.localFpid = { pcid: stored.pcid, pcidDate: stored.pcidDate };
-      return opts.localFpid;
+    if (!fpd.pcid) {
+      fpd.pcid = generateGUID();
+      fpd.pcidDate = Date.now();
+      needsStore = true;
     }
+    if ((cmpData.gdprApplies || cmpData.gdprString) && !('isOptedOut' in fpd)) {
+      fpd.isOptedOut = true;
+      needsStore = true;
+    }
+    const cmpChanged = !isCMPStringTheSame(fpd, cmpData);
+    if (cmpChanged) {
+      fpd.gdprString = cmpData.gdprString;
+      fpd.gppString = cmpData.gppString;
+      fpd.uspString = cmpData.uspString;
+      needsStore = true;
+    }
+    // storeData drops pcid/pcidDate while isOptedOut is true
+    if (needsStore) storeData(key, JSON.stringify(fpd), allowedStorage, fpd, storage);
 
-    const created = { ...stored, pcid: generateGUID(), pcidDate: Date.now() };
-    storeData(key, JSON.stringify(created), allowedStorage, created, storage);
-    opts.localFpid = { pcid: created.pcid, pcidDate: created.pcidDate };
-    return opts.localFpid;
+    opts.localFpd = fpd;
+    // !sCal: a pending opt-out the server never answered (e.g. a failed AT46) is retried on the next page
+    if (cmpChanged || (fpd.isOptedOut && !fpd.sCal)) requestConsentStatus(fpd, key);
+    return fpd;
   } catch (e) {
     logError(e);
   }
+}
+
+/**
+ * AT46: asks the IIQ server only for the user's opt-out status, and persists the answer.
+ */
+function requestConsentStatus(fpd: any, key: string): void {
+  const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
+  let url = `${getIiqServerAddress({ region: opts.region })}/profiles_engine/ProfilesEngineServlet?at=46&mi=10&dpi=${opts.partner}&pt=17&dpn=1`;
+  url = appendFirstPartyData(url, fpd);
+  url = appendCMPData(url, getCmpData());
+  url += '&japs=' + encodeURIComponent(opts.siloEnabled === true);
+  url += '&jsver=' + VERSION;
+  url += '&source=' + PREBID;
+  url = appendVrrefAndFui(url, opts.domainName);
+
+  ajax(url, {
+    success: (response: string) => {
+      const respJson: any = tryParse(response);
+      if (iiqAnalyticsAnalyticsAdapter.initOptions.localFpd !== fpd || !respJson || !('isOptedOut' in respJson)) return;
+      fpd.isOptedOut = respJson.isOptedOut;
+      fpd.sCal = Date.now();
+      storeData(key, JSON.stringify(fpd), iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage, fpd, storage);
+    },
+    error: (error: unknown) => logError('IIQ ANALYTICS -> AT46 request failed', error)
+  }, undefined, { method: 'GET', withCredentials: true });
 }
 
 function shouldSubscribeOnGAM(): boolean {
