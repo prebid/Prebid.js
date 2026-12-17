@@ -2327,6 +2327,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "smxsp",
+      "aliasOf": null,
+      "gvlid": 1338,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "sparteo",
       "aliasOf": null,
       "gvlid": 1028,
@@ -5091,6 +5098,20 @@
       "componentName": "big-richmedia",
       "aliasOf": null,
       "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "azberry",
+      "aliasOf": null,
+      "gvlid": 1548,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "tunnl",
+      "aliasOf": null,
+      "gvlid": 540,
       "disclosureURL": null
     },
     {
