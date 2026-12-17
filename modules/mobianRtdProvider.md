@@ -219,6 +219,15 @@ Targeting keys: `mobian_vp_likely_viewable`, `mobian_vp_probability`, `mobian_vp
 
 Description: Viewability prediction for ad units on the page.
 
+`mobian_vp_result` is set on every ad unit, even without a prediction. Its values:
+
+- `1`: viewability data not loaded yet
+- `2`: prediction from the ad unit path row
+- `3`: prediction from the ad slot row
+- `4`: prediction from the ad unit path row due to no ad slot row for the particular device
+- `5`: no prediction available
+- `6`: GAM ad unit path not found
+
 ------------------
 
 Additional Results Fields (API response)

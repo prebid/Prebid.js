@@ -5,9 +5,9 @@
 import { submodule } from '../src/hook.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { getGlobal } from '../src/prebidGlobal.js';
-import { deepSetValue, isGptPubadsDefined, isPlainObject, safeJSONParse, logMessage as _logMessage } from '../src/utils.js';
+import { deepSetValue, isPlainObject, safeJSONParse, logMessage as _logMessage } from '../src/utils.js';
 import { updateSlotTargetingFromMap } from '../src/utils/gptTargeting.js';
-import { getGptSlotForAdUnitCode, isSlotMatchingAdUnitCode, setKeyValue, subscribeToGamEvent } from '../libraries/gptUtils/gptUtils.js';
+import { getGptSlotInfoForAdUnitCode, isSlotMatchingAdUnitCode, registerRequestHook, setKeyValue } from '../libraries/gptUtils/gptUtils.js';
 import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
 
 /**
@@ -59,7 +59,7 @@ const DEVICE_CODES = { 2: 'd', 4: 'm', 5: 't' };
 const VP_PREDICTION_KEYS = ['likely_viewable', 'probability', 'bucket_percent', 'confidence'];
 // Latest vp targeting per ad unit code that hasn't been written to a GPT slot yet
 export const pendingVpTargeting = new Map();
-let slotRequestedListenerAdded = false;
+let requestHookRegistered = false;
 export const viewabilityTargetingData = new Map();
 
 export const MAX_CACHE_SIZE = 10;
@@ -215,13 +215,13 @@ export async function fetchViewabilityData(fileUrl) {
  * @returns {{fileUrl: string, path: string}|undefined}
  */
 export function getViewabilitySlotInfo(adUnitCode, adUnit) {
-  const path = (adUnit?.ortb2Imp?.ext?.data?.adserver?.adslot || getGptSlotForAdUnitCode(adUnitCode)?.getAdUnitPath())?.replace(/\/$/, '');
+  const path = (adUnit?.ortb2Imp?.ext?.data?.adserver?.adslot || getGptSlotInfoForAdUnitCode(adUnitCode).gptSlot)?.replace(/\/$/, '');
   const [network, site] = path?.replace(/^\//, '').split('/') || [];
   if (!network || !site) {
     return undefined;
   }
   return {
-    fileUrl: `${MOBIAN_VIEWABILITY_URL}/${encodeURIComponent(network)}/${encodeURIComponent(site)}.json`,
+    fileUrl: `${MOBIAN_VIEWABILITY_URL}/${encodeURIComponent(toViewabilityName(network))}/${encodeURIComponent(toViewabilityName(site))}.json`,
     path
   };
 }
@@ -304,9 +304,14 @@ export function makeTrafficQualityDataFromResponse(trafficQualityData) {
   return trafficQuality == null ? {} : { [TQ]: trafficQuality };
 }
 
+// GAM ignores case, so the page can spell network, site, path or code differently from the file
+function toViewabilityName(value) {
+  return String(value).toLowerCase();
+}
+
 /**
  * @param {Object|string} viewabilityData
- * @returns {Object<string, Object<string, Array>>} the file's rows: path or path/code → device → [probability, bucket percent, confidence]
+ * @returns {Object<string, Object<string, Array>>} the file's rows, keys lower case: path or path/code → device → [probability, bucket percent, confidence]
  */
 export function makeViewabilityDataFromResponse(viewabilityData) {
   const data = typeof viewabilityData === 'string' ? safeJSONParse(viewabilityData) : viewabilityData;
@@ -314,7 +319,9 @@ export function makeViewabilityDataFromResponse(viewabilityData) {
   if (!isPlainObject(data?.rows)) {
     throw new Error('viewability response has no rows');
   }
-  return data.rows;
+  return Object.fromEntries(
+    Object.entries(data.rows).map(([key, devices]) => [toViewabilityName(key), devices])
+  );
 }
 
 /**
@@ -365,7 +372,7 @@ function isValidTuple(tuple) {
 
 /**
  * Pick the prediction for an ad unit code: the `<ad unit path>/<ad unit code>`
- * row first, then the `<ad unit path>` row, for the same device only.
+ * row first, then the `<ad unit path>` row, for the same device only. Case is ignored.
  *
  * @param {string} adUnitCode
  * @param {string} device
@@ -381,10 +388,11 @@ function getViewabilityPrediction(adUnitCode, device, adUnit) {
   if (!rows) {
     return ['1'];
   }
-  const slotRow = rows[`${slotInfo.path}/${adUnitCode}`];
+  const pathKey = toViewabilityName(slotInfo.path);
+  const slotRow = rows[`${pathKey}/${toViewabilityName(adUnitCode)}`];
   const [result, tuple] = slotRow?.[device] != null
     ? ['3', slotRow[device]]
-    : [slotRow ? '4' : '2', rows[slotInfo.path]?.[device]];
+    : [slotRow ? '4' : '2', rows[pathKey]?.[device]];
   return isValidTuple(tuple) ? [result, tuple] : ['5'];
 }
 
@@ -437,18 +445,19 @@ export function getTargetingData(adUnitCodes, rawConfig, userConsent, auction) {
     return byCode;
   }, {});
   if (rawConfig?.params?.viewabilityGptTargeting === true) {
-    writeVpTargetingToSlots(targeting, prefix);
+    queueVpTargetingForSlots(targeting, prefix);
   }
   return targeting;
 }
 
 /**
- * Write stored vp targeting to every GPT slot that matches its ad unit code.
- * A code is dropped once a matching slot exists, so each value is written once.
+ * GPT request hook: write each pending ad unit code's vp targeting to the requested slots for that code,
+ * then drop the code so each value is written once.
+ *
+ * @param {{slots: Object[]}} request
+ * @returns {Promise<void>}
  */
-function writePendingVpTargeting() {
-  if (!isGptPubadsDefined() || !pendingVpTargeting.size) return;
-  const slots = window.googletag.pubads().getSlots();
+async function writePendingVpTargeting({ slots }) {
   pendingVpTargeting.forEach((targeting, code) => {
     const matching = slots.filter(isSlotMatchingAdUnitCode(code));
     if (!matching.length) return;
@@ -458,28 +467,26 @@ function writePendingVpTargeting() {
 }
 
 /**
- * Write viewability targeting straight to the GPT slots
+ * Store viewability targeting to write to GPT slots at their next ad request
  *
  * @param {Object<string, Object<string, string>>} targetingByCode
  * @param {string} prefix
  */
-function writeVpTargetingToSlots(targetingByCode, prefix) {
+function queueVpTargetingForSlots(targetingByCode, prefix) {
   const resetMap = Object.fromEntries(VP_PREDICTION_KEYS.map((key) => [`${prefix}_vp_${key}`, null]));
   Object.entries(targetingByCode).forEach(([code, kv]) => pendingVpTargeting.set(code, { ...resetMap, ...kv }));
-  writePendingVpTargeting();
-  if (!slotRequestedListenerAdded) {
-    slotRequestedListenerAdded = true;
-    // the page's first GAM request comes before any lazy slot's request
-    subscribeToGamEvent('slotRequested', writePendingVpTargeting);
+  if (!requestHookRegistered) {
+    requestHookRegistered = true;
+    registerRequestHook(writePendingVpTargeting, 'mobian-rtd-vp-targeting');
   }
 }
 
 /**
- * Clear stored vp targeting and the slotRequested listener flag.
+ * Clear stored vp targeting and the request hook flag.
  */
 export function resetVpGptTargeting() {
   pendingVpTargeting.clear();
-  slotRequestedListenerAdded = false;
+  requestHookRegistered = false;
 }
 
 /**

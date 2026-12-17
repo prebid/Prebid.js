@@ -217,6 +217,11 @@ describe('Mobian RTD Submodule', function () {
       });
     });
 
+    it('should lower-case the row keys', function () {
+      expect(makeViewabilityDataFromResponse({ rows: { '/1/Site/ATF/Gpt_X': rows['/1/site/atf'] } }))
+        .to.deep.equal({ '/1/site/atf/gpt_x': rows['/1/site/atf'] });
+    });
+
     [
       { response: '{invalid', description: 'invalid JSON' },
       { response: {}, description: 'a response without rows' },
@@ -851,6 +856,7 @@ describe('Mobian RTD Submodule', function () {
 
     beforeEach(function () {
       originalGoogletag = window.googletag;
+      gptUtils.clearSlotInfoCache();
       window.googletag = { pubads: () => ({ getSlots: () => slots }) };
       setSlots([ATF, 'gpt_lb_a'], [ATF, 'gpt_gal_a'], ['/36117602/hnp-seattlepi.com/news/atf', 'gpt_x']);
       responses = {
@@ -876,6 +882,7 @@ describe('Mobian RTD Submodule', function () {
 
     afterEach(function () {
       window.googletag = originalGoogletag;
+      gptUtils.clearSlotInfoCache();
       detectDeviceTypeStub.restore();
       getViewabilityDataStub.restore();
       viewabilityTargetingData.clear();
@@ -916,6 +923,19 @@ describe('Mobian RTD Submodule', function () {
         await runAuction([code]);
 
         expect(mobianBrandSafetySubmodule.getTargetingData([code], rawConfig)).to.deep.equal({ [code]: expected });
+      });
+    });
+
+    it('should request the file in lower case and match rows whatever the case', async function () {
+      const path = '/36117602/HDM-Cosmopolitan/Homepage/ATF';
+      setSlots([path, 'GPT_LB_A'], [path, 'gpt_gal_a']);
+      responses[COSMO_URL] = JSON.stringify({ rows: { [ATF.toUpperCase()]: COSMO_ROWS[ATF], [`${ATF}/Gpt_Lb_A`]: COSMO_ROWS[`${ATF}/gpt_lb_a`] } });
+      await runAuction(['GPT_LB_A', 'gpt_gal_a']);
+
+      expect(requestedUrls).to.deep.equal([COSMO_URL]);
+      expect(mobianBrandSafetySubmodule.getTargetingData(['GPT_LB_A', 'gpt_gal_a'], rawConfig)).to.deep.equal({
+        GPT_LB_A: prediction('3', [0.4291, 40, 'high']),
+        gpt_gal_a: prediction('2', [0.3041, 30, 'high']),
       });
     });
 
@@ -1123,14 +1143,14 @@ describe('Mobian RTD Submodule', function () {
       });
     });
 
-    it('should look up slots at targeting time when a code moves or is added', async function () {
+    it('should look up slots at targeting time when a code is added', async function () {
       setSlots([ATF, 'gpt_lb_a']);
       await runAuction(['gpt_lb_a']);
 
-      setSlots(['/36117602/hdm-cosmopolitan/article/atf', 'gpt_lb_a'], [ATF, 'gpt_gal_a']);
+      setSlots([ATF, 'gpt_lb_a'], [ATF, 'gpt_gal_a']);
 
       expect(mobianBrandSafetySubmodule.getTargetingData(['gpt_lb_a', 'gpt_gal_a'], rawConfig)).to.deep.equal({
-        gpt_lb_a: { mobian_vp_result: '5' },
+        gpt_lb_a: prediction('3', [0.4291, 40, 'high']),
         gpt_gal_a: prediction('2', [0.3041, 30, 'high']),
       });
       expect(requestedUrls).to.deep.equal([COSMO_URL]);
@@ -1257,8 +1277,8 @@ describe('Mobian RTD Submodule', function () {
     };
 
     let originalGoogletag;
-    let slots;
-    let listeners;
+    let hooks;
+    let getSlots;
     let detectDeviceTypeStub;
 
     function makeSlot(elementId, path = ATF) {
@@ -1274,17 +1294,16 @@ describe('Mobian RTD Submodule', function () {
 
     // GPT after it has loaded: cmd.push runs the function straight away
     function loadedGpt() {
-      return {
-        cmd: { push: (fn) => fn() },
-        pubads: () => ({
-          getSlots: () => slots,
-          addEventListener: (name, fn) => listeners.push([name, fn]),
-        }),
+      const pubads = {
+        // isGptPubadsDefined() needs getSlots to be a function
+        getSlots,
+        registerRequestHook: (fn) => hooks.push(fn),
       };
+      return { cmd: { push: (fn) => fn() }, pubads: () => pubads };
     }
 
-    function fire(name) {
-      listeners.filter(([n]) => n === name).forEach(([, fn]) => fn({}));
+    function request(...requestedSlots) {
+      return Promise.all(hooks.map((fn) => fn({ slots: requestedSlots })));
     }
 
     function auctionFor(...codes) {
@@ -1297,8 +1316,8 @@ describe('Mobian RTD Submodule', function () {
 
     beforeEach(function () {
       originalGoogletag = window.googletag;
-      slots = [];
-      listeners = [];
+      hooks = [];
+      getSlots = sinon.spy(() => []);
       window.googletag = loadedGpt();
       detectDeviceTypeStub = sinon.stub(dep, 'detectDeviceType').returns(2);
       viewabilityTargetingData.clear();
@@ -1311,117 +1330,116 @@ describe('Mobian RTD Submodule', function () {
       detectDeviceTypeStub.restore();
       viewabilityTargetingData.clear();
       resetVpGptTargeting();
+      expect(getSlots.called).to.equal(false);
     });
 
     it('should not touch GPT when the flag is off', function () {
-      const slot = makeSlot('gpt_lb_a');
-      slots = [slot];
-
       expect(getTargeting(['gpt_lb_a'], { params: { advertiserTargeting: [VP] } })).to.deep.equal({ gpt_lb_a: LB_PREDICTION });
-      expect(slot.setConfig.called).to.equal(false);
-      expect(listeners).to.deep.equal([]);
+      expect(hooks).to.deep.equal([]);
       expect(pendingVpTargeting.size).to.equal(0);
     });
 
-    it('should write the returned keys to the matching slot only', function () {
+    it('should write the returned keys to the matching requested slot only', async function () {
       const lb = makeSlot('gpt_lb_a');
       const other = makeSlot('gpt_other');
-      slots = [lb, other];
 
       expect(getTargeting(['gpt_lb_a'])).to.deep.equal({ gpt_lb_a: LB_PREDICTION });
+      expect(lb.setConfig.called).to.equal(false);
+
+      await request(lb, other);
       expect(lb.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
       expect(other.setConfig.called).to.equal(false);
     });
 
-    it('should set the prediction keys to null when a new result has none', function () {
+    it('should set the prediction keys to null when a new result has none', async function () {
       const slot = makeSlot('gpt_lb_a');
-      slots = [slot];
       getTargeting(['gpt_lb_a']);
+      await request(slot);
       viewabilityTargetingData.clear();
 
       expect(getTargeting(['gpt_lb_a'])).to.deep.equal({ gpt_lb_a: { mobian_vp_result: '1' } });
+      await request(slot);
       expect(slot.setConfig.secondCall.args[0]).to.deep.equal({ targeting: { ...NULL_PREDICTION, mobian_vp_result: '1' } });
     });
 
-    it('should write at slotRequested when GPT loads after the auction', function () {
+    it('should register the hook once GPT loads after the auction', async function () {
       window.googletag = undefined;
 
       getTargeting(['gpt_lb_a', 'gpt_gal_a']);
       const queue = window.googletag.cmd;
       expect(queue).to.have.length(1);
 
-      // GPT loads and runs its queue, then the wrapper defines the slots
       window.googletag = loadedGpt();
       queue.forEach((fn) => fn());
       const lb = makeSlot('gpt_lb_a');
       const gal = makeSlot('gpt_gal_a');
-      slots = [lb, gal];
-      expect(lb.setConfig.called).to.equal(false);
 
-      fire('slotRequested');
+      await request(lb, gal);
       expect(lb.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
       expect(gal.setConfig.calledOnceWith({ targeting: GAL_PREDICTION })).to.equal(true);
       expect(pendingVpTargeting.size).to.equal(0);
     });
 
-    it('should write a slot defined after the auction at the next slotRequested', function () {
-      getTargeting(['gpt_lb_a']);
-      expect(pendingVpTargeting.has('gpt_lb_a')).to.equal(true);
+    it('should keep codes that are not in the request pending', async function () {
+      const lb = makeSlot('gpt_lb_a');
+      const gal = makeSlot('gpt_gal_a');
+      getTargeting(['gpt_lb_a', 'gpt_gal_a']);
 
-      const slot = makeSlot('gpt_lb_a');
-      slots = [slot];
-      fire('slotRequested');
+      await request(lb);
+      expect(lb.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
+      expect(gal.setConfig.called).to.equal(false);
+      expect([...pendingVpTargeting.keys()]).to.deep.equal(['gpt_gal_a']);
 
-      expect(slot.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
+      await request(gal);
+      expect(gal.setConfig.calledOnceWith({ targeting: GAL_PREDICTION })).to.equal(true);
+      expect(pendingVpTargeting.size).to.equal(0);
     });
 
-    it('should write each value once', function () {
+    it('should write each value once', async function () {
       const slot = makeSlot('gpt_lb_a');
-      slots = [slot];
       getTargeting(['gpt_lb_a']);
 
-      fire('slotRequested');
-      fire('slotRequested');
+      await request(slot);
+      await request(slot);
 
       expect(slot.setConfig.callCount).to.equal(1);
     });
 
-    it('should write only the newest value when a newer auction comes first', function () {
+    it('should write only the newest value when a newer auction comes first', async function () {
       getTargeting(['gpt_lb_a']);
       viewabilityTargetingData.clear();
       getTargeting(['gpt_lb_a']);
 
       const slot = makeSlot('gpt_lb_a');
-      slots = [slot];
-      fire('slotRequested');
+      await request(slot);
 
       expect(slot.setConfig.callCount).to.equal(1);
       expect(slot.setConfig.firstCall.args[0]).to.deep.equal({ targeting: { ...NULL_PREDICTION, mobian_vp_result: '1' } });
     });
 
-    it('should write every slot that matches the code', function () {
+    it('should write every requested slot that matches the code', async function () {
       const first = makeSlot('gpt_lb_a');
       const second = makeSlot('gpt_lb_a');
-      slots = [first, second];
-
       getTargeting(['gpt_lb_a']);
+
+      await request(first, second);
 
       expect(first.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
       expect(second.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
     });
 
-    it('should register the slotRequested listener once', function () {
+    it('should register the request hook once', function () {
       getTargeting(['gpt_lb_a']);
       getTargeting(['gpt_gal_a']);
       getTargeting(['gpt_lb_a']);
 
-      expect(listeners.filter(([name]) => name === 'slotRequested')).to.have.length(1);
+      expect(hooks).to.have.length(1);
     });
 
-    it('should use setConfig when the slot has the GPT config API', function () {
+    it('should use setConfig when the slot has the GPT config API', async function () {
       const slot = makeSlot('gpt_lb_a');
-      slots = [slot];
       getTargeting(['gpt_lb_a']);
+      await request(slot);
 
       expect(slot.setConfig.called).to.equal(true);
       expect(slot.setTargeting.called).to.equal(false);
