@@ -277,6 +277,34 @@ describe('H12 Media Adapter', function () {
       expect(requests[0].method).to.equal('POST');
       expect(requests[1].method).to.equal('POST');
     });
+
+    it('should take the page URL and referrer from refererInfo', function () {
+      createElementVisible(validBid.adUnitCode);
+      const requests = spec.buildRequests([validBid], {
+        ...bidderRequest,
+        refererInfo: {
+          page: 'https://publisher.example/article.html',
+          ref: 'https://search.example/'
+        }
+      });
+
+      expect(requests[0].data.topLevelUrl).to.equal('https://publisher.example/article.html');
+      expect(requests[0].data.refererUrl).to.equal('https://search.example/');
+    });
+
+    it('should not fall back to the browser when refererInfo lacks the page or referrer', function () {
+      createElementVisible(validBid.adUnitCode);
+      const requests = spec.buildRequests([validBid], {
+        ...bidderRequest,
+        refererInfo: {
+          topmostLocation: 'https://topmost.example/article.html',
+          frameLocation: 'https://frame.example/ad.html'
+        }
+      });
+
+      expect(requests[0].data.topLevelUrl).to.equal('');
+      expect(requests[0].data.refererUrl).to.equal('');
+    });
   });
 
   describe('creative viewability', function () {

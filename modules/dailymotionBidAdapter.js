@@ -4,6 +4,10 @@ import { VIDEO } from '../src/mediaTypes.js';
 import { deepAccess } from '../src/utils.js';
 import { config } from '../src/config.js';
 import { userSync } from '../src/userSync.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -11,6 +15,7 @@ import { userSync } from '../src/userSync.js';
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  */
 
+const BIDDER_CODE = 'dailymotion';
 const DAILYMOTION_VENDOR_ID = 573;
 
 const dailymotionOrtbConverter = ortbConverter({
@@ -52,6 +57,12 @@ function isArrayFilled (_array) {
  */
 function getVideoMetadata(bidRequest, bidderRequest) {
   const videoParams = deepAccess(bidRequest, 'params.video', {});
+  // Title, description, URL, ID and tags identify the video (and so the page): when
+  // transmitPageDetail is denied, ignore them and use the (already redacted) ortb2 values.
+  const videoDetailParams = isActivityAllowed(
+    ACTIVITY_TRANSMIT_PAGE_DETAIL,
+    activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || bidRequest?.bidder || BIDDER_CODE)
+  ) ? videoParams : {};
 
   // As per oRTB 2.5 spec, "A bid request must not contain both an App and a Site object."
   // See section 3.2.14
@@ -89,7 +100,7 @@ function getVideoMetadata(bidRequest, bidderRequest) {
   });
 
   const videoMetadata = {
-    description: videoParams.description || '',
+    description: videoDetailParams.description || '',
     duration: videoParams.duration || deepAccess(contentObj, 'len', 0),
     iabcat1: isArrayFilled(videoParams.iabcat1)
       ? videoParams.iabcat1
@@ -101,15 +112,15 @@ function getVideoMetadata(bidRequest, bidderRequest) {
       : (isArrayFilled(deepAccess(contentObj, 'cat')) && isContentCattaxV2)
           ? contentObj.cat
           : Object.keys(parsedContentData.iabcat2),
-    id: videoParams.id || deepAccess(contentObj, 'id', ''),
+    id: videoDetailParams.id || deepAccess(contentObj, 'id', ''),
     lang: videoParams.lang || deepAccess(contentObj, 'language', ''),
     livestream: typeof videoParams.livestream === 'number'
       ? !!videoParams.livestream
       : !!deepAccess(contentObj, 'livestream', 0),
     private: videoParams.private || false,
-    tags: videoParams.tags || deepAccess(contentObj, 'keywords', ''),
-    title: videoParams.title || deepAccess(contentObj, 'title', ''),
-    url: videoParams.url || deepAccess(contentObj, 'url', ''),
+    tags: videoDetailParams.tags || deepAccess(contentObj, 'keywords', ''),
+    title: videoDetailParams.title || deepAccess(contentObj, 'title', ''),
+    url: videoDetailParams.url || deepAccess(contentObj, 'url', ''),
     topics: videoParams.topics || '',
     isCreatedForKids: typeof videoParams.isCreatedForKids === 'boolean'
       ? videoParams.isCreatedForKids
@@ -157,7 +168,7 @@ function isUserSyncEnabled() {
 }
 
 export const spec = {
-  code: 'dailymotion',
+  code: BIDDER_CODE,
   gvlid: DAILYMOTION_VENDOR_ID,
   supportedMediaTypes: [VIDEO],
 

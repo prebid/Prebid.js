@@ -151,7 +151,7 @@ export const cadentAdapter = {
     return {
       domain: refInfo.domain || parseDomain(refInfo.topmostLocation),
       page: refInfo.page || refInfo.topmostLocation,
-      ref: refInfo.ref || window.document.referrer
+      ref: refInfo.ref || ''
     };
   },
   getGdpr: (bidRequests, cadentData) => {
