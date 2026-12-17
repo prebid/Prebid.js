@@ -23,7 +23,8 @@ Supported media types: banner and video. Bids are in EUR. GVL vendor id is
 User sync runs through Prebid `getUserSyncs` when
 `userSync.iframeEnabled` is true: the adapter returns an iframe to
 `https://pbs.phaistos.eu/static/cookie_sync.html`, which POSTs
-`/cookie_sync` and drops the returned pixels. Publishers should  
+`/cookie_sync` and fires the returned syncs. When image sync is disabled
+for this bidder, the loader is told to skip image pixels. Publishers should
 enable iframe user sync:
 
 ```js

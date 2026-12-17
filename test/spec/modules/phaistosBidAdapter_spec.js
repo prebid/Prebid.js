@@ -293,6 +293,13 @@ describe('phaistosBidAdapter', function () {
       expect(search.gdpr).to.equal('1');
       expect(search.gdpr_consent).to.equal('CONSENT');
       expect(search.us_privacy).to.equal('1YNY');
+      expect(search.pixel_enabled).to.equal(undefined);
+    });
+
+    it('tells the loader to skip image syncs when pixels are disabled', function () {
+      const syncs = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, syncResponse);
+      expect(syncs).to.have.lengthOf(1);
+      expect(parseUrl(syncs[0].url).search.pixel_enabled).to.equal('0');
     });
 
     it('omits gdpr when applicability is unknown and sends 0 when it does not apply', function () {

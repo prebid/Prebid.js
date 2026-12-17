@@ -134,6 +134,11 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         qs.set('gpp_sid', gppConsent.applicableSections.toString());
       }
     }
+    // Core only checks this outer iframe. The loader fires PBS's returned
+    // pixels itself, so an image-sync ban has to travel with the URL.
+    if (syncOptions.pixelEnabled === false) {
+      qs.set('pixel_enabled', '0');
+    }
     qs.set('account', account);
     return [{ type: 'iframe', url: `${COOKIE_SYNC_IFRAME}?${qs}` }];
   },
