@@ -54,6 +54,14 @@ describe('findRootDomain', function () {
     sinon.assert.notCalled(coreStorage.setCookie);
   });
 
+  it('should default to the page hostname, without the port', () => {
+    // the test runner page is served from a port (e.g. localhost:<port>)
+    coreStorage.cookiesAreEnabled.returns(false);
+    const domain = findRootDomain();
+    expect(domain).to.eql(window.location.hostname);
+    expect(domain).to.not.include(':');
+  });
+
   it('should not memoize results from before storage was enabled', () => {
     enableStorage(false);
     try {

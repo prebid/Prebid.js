@@ -4,6 +4,11 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { fetch } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getHomePage } from '../src/activities/redactor.js';
 
 /**
  * @typedef {import('../src/adapterManager.js').BidRequest} BidRequest
@@ -179,7 +184,14 @@ function buildRequests(validBidRequests, bidderRequest) {
     page.timestamp = Number(getLocalStorageSafely(CERBERUS.PAGE_VIEW_TIMESTAMP));
   }
   if (validPageUrl) {
-    page.url = getLocalStorageSafely(CERBERUS.PAGE_VIEW_URL);
+    const pageUrl = getLocalStorageSafely(CERBERUS.PAGE_VIEW_URL);
+    // The stored page view URL is page detail: when transmitPageDetail is denied, send only the site's home page.
+    const url = isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER.CODE))
+      ? pageUrl
+      : getHomePage(pageUrl);
+    if (url) {
+      page.url = url;
+    }
   }
   if (!isEmpty(page)) {
     krakenParams.page = page;

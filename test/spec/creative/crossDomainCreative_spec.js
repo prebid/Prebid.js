@@ -9,10 +9,18 @@ import {
 
 describe('cross-domain creative', () => {
   const ORIGIN = 'https://example.com';
-  let win, top, renderAd, messages, channelMessages, mkIframe, consoleErrorStub;
+  let win, top, renderAd, messages, channelMessages, mkIframe, consoleErrorStub, appendedFrames;
+
+  function appendToBody(el) {
+    if (el.tagName === 'IFRAME') {
+      appendedFrames.push(el);
+    }
+    return document.body.appendChild(el);
+  }
 
   beforeEach(() => {
     consoleErrorStub = sinon.stub(console, 'error');
+    appendedFrames = [];
     messages = [];
     channelMessages = [];
     mkIframe = sinon.stub();
@@ -55,24 +63,38 @@ describe('cross-domain creative', () => {
 
   afterEach(() => {
     consoleErrorStub.restore();
+    appendedFrames.forEach(frame => frame.remove());
   });
 
   function waitFor(predicate, timeout = 1000) {
-    let timedOut = false;
     return new Promise((resolve, reject) => {
+      let settled = false;
       const to = setTimeout(() => {
-        timedOut = true;
-        reject(new Error('timeout'));
-      }, timeout);
-      resolve = (orig => () => { clearTimeout(to); orig(); })(resolve);
-      function check() {
-        if (!timedOut) {
-          setTimeout(() => {
-            if (predicate()) {
-              resolve();
-            } else check();
-          }, 50);
+        if (!settled) {
+          settle(reject, new Error('timeout'));
         }
+      }, timeout);
+      function settle(fn, arg) {
+        settled = true;
+        clearTimeout(to);
+        fn(arg);
+      }
+      function check() {
+        setTimeout(() => {
+          if (settled) return;
+          let done;
+          try {
+            done = predicate();
+          } catch (e) {
+            settle(reject, e);
+            return;
+          }
+          if (done) {
+            settle(resolve);
+          } else {
+            check();
+          }
+        }, 50);
       }
       check();
     });
@@ -228,6 +250,7 @@ describe('cross-domain creative', () => {
 
   it('runs scripts inserted through iframe srcdoc', (done) => {
     const iframe = document.createElement('iframe');
+    appendedFrames.push(iframe);
     iframe.setAttribute('srcdoc', '<script>window.ran = true;</script>');
     iframe.onload = function () {
       expect(iframe.contentWindow.ran).to.be.true;
@@ -391,19 +414,9 @@ describe('cross-domain creative', () => {
         });
 
         describe('renderer', () => {
-          let frames;
-
           beforeEach(() => {
-            frames = [];
             win.document.createElement.callsFake(document.createElement.bind(document));
-            win.document.body.appendChild.callsFake(frame => {
-              frames.push(frame);
-              return document.body.appendChild(frame);
-            });
-          });
-
-          afterEach(() => {
-            frames.forEach(frame => frame.remove());
+            win.document.body.appendChild.callsFake(appendToBody);
           });
 
           function replyWithInvalidMessages() {
@@ -465,7 +478,7 @@ describe('cross-domain creative', () => {
               return waitFor(() => getMessage(1)?.payload).then(() => {
                 sinon.assert.calledOnceWithExactly(renderSpy, text);
                 expect(getMessage(1).payload.event).to.equal(EVENT_AD_RENDER_SUCCEEDED);
-                const rendererWindow = frames[0].contentWindow;
+                const rendererWindow = appendedFrames[0].contentWindow;
                 expect(rendererWindow.unexpected).to.be.undefined;
                 expect(rendererWindow.document.scripts).to.have.length(1);
               }).finally(() => {
@@ -484,7 +497,7 @@ describe('cross-domain creative', () => {
             });
             return waitFor(() => window._render.called).then(() => {
               // creative/renderers/native/renderer.js finds its own frame with this selector
-              expect(frames[0].matches('iframe[srcdoc*="render"]')).to.be.true;
+              expect(appendedFrames[0].matches('iframe[srcdoc*="render"]')).to.be.true;
             }).finally(() => {
               delete window._render;
             });
@@ -643,7 +656,7 @@ describe('cross-domain creative', () => {
   describe('message routing', () => {
     beforeEach(() => {
       win.document.createElement.callsFake(document.createElement.bind(document));
-      win.document.body.appendChild.callsFake(document.body.appendChild.bind(document.body));
+      win.document.body.appendChild.callsFake(appendToBody);
     });
 
     function renderAndSend(token) {
@@ -736,7 +749,18 @@ describe('cross-domain creative', () => {
 
         beforeEach(() => {
           render = sinon.stub();
-          const frame = { setAttribute: sinon.stub(), contentWindow: { Promise, render } };
+          const frame = {
+            setAttribute: sinon.stub(),
+            contentWindow: {
+              // the renderer source is injected as a script element into the frame's document
+              document: {
+                createElement: sinon.stub().returns({}),
+                body: { appendChild: sinon.stub() }
+              },
+              Promise,
+              render
+            }
+          };
           win.document.createElement.callsFake(() => frame);
           win.document.body.appendChild.callsFake(() => frame.onload());
         });

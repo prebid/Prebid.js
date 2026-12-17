@@ -6,6 +6,7 @@ import { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } fro
 import sinon from 'sinon';
 import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
+import { server } from 'test/mocks/xhr.js';
 
 describe('imAnalyticsAdapter', function() {
   let sandbox;
@@ -322,7 +323,11 @@ describe('imAnalyticsAdapter', function() {
       it('should send only the origin when transmitPageDetail is denied', async function() {
         config.setConfig({ pageDetail: { reduce: true } });
         imAnalyticsAdapter.track({ eventType: EVENTS.AUCTION_INIT, args });
-        const payload = JSON.parse(await requests[0].data.text());
+        // a component denied transmitPageDetail beacons through a keepalive fetch with no Referer
+        expect(requests.length).to.equal(0);
+        expect(server.requests.length).to.equal(1);
+        expect(server.requests[0].fetch.request.referrerPolicy).to.equal('no-referrer');
+        const payload = JSON.parse(await new Blob([server.requests[0].requestBody]).text());
         expect(payload.url).to.equal(window.location.origin + '/');
         expect(payload.ref).to.equal('');
       });

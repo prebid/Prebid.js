@@ -88,6 +88,7 @@ export const uid2IdSubmodule = {
       serverCookieName: config?.params?.uid2Cookie ?? config?.params?.uid2ServerCookie,
       storage: config?.params?.storage ?? 'localStorage',
       clientId: UID2_CLIENT_ID,
+      moduleName: MODULE_NAME,
       internalStorage: ADVERTISING_COOKIE
     };
 

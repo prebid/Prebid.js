@@ -334,6 +334,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(refreshedToken);
               expectModuleStorageToContain(initialToken, refreshedToken);
             } else {
               expectModuleStorageEmptyOrMissing();
@@ -531,6 +532,7 @@ describe(`UID2 module`, function () {
 
                 await runAuction();
                 if (apiSucceeds) {
+                  await waitForStoredToken(clientSideGeneratedToken);
                   expectModuleStorageToContain(undefined, clientSideGeneratedToken, scenario.identity);
                 } else {
                   expectModuleStorageEmptyOrMissing();
@@ -541,7 +543,7 @@ describe(`UID2 module`, function () {
         });
       });
       const expectRefreshRejection = async (responseBody) => {
-        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com' }, 'test-client', () => {}, () => {});
+        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com', moduleName: 'uid2' }, 'test-client', () => {}, () => {});
         configureUid2Response(refreshApiUrl, 200, responseBody);
         const response = respondWhenRequested(refreshApiUrl);
         const promise = client.callRefreshApi(apiHelpers.makeTokenResponse(initialToken, true, true));
@@ -715,6 +717,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(clientSideGeneratedToken);
               expectModuleStorageToContain(undefined, clientSideGeneratedToken, { email: testCase.normalizedEmail });
             } else {
               expectModuleStorageEmptyOrMissing();

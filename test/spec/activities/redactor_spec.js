@@ -519,4 +519,32 @@ describe('pageDetail config', () => {
       expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, p)).to.be.false;
     });
   });
+
+  describe('gamVideo', () => {
+    const gamVideo = () => activityParams('prebid', 'gamAdServerVideo');
+
+    [
+      [undefined, undefined, true],
+      [undefined, true, false],
+      [undefined, false, true],
+      [false, true, false],
+      [false, false, true],
+      [true, undefined, false],
+      [true, true, false],
+      [true, false, true],
+      [true, 'false', false],
+    ].forEach(([reduce, gamVideoSetting, allowed]) => {
+      it(`${allowed ? 'allows' : 'denies'} transmitPageDetail to the GAM video module with reduce: ${reduce}, gamVideo: ${JSON.stringify(gamVideoSetting)}`, () => {
+        config.setConfig({ pageDetail: { reduce, gamVideo: gamVideoSetting } });
+        expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, gamVideo())).to.equal(allowed);
+      });
+    });
+
+    it('does not change other components', () => {
+      config.setConfig({ pageDetail: { gamVideo: true } });
+      expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params())).to.be.true;
+      config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+      expect(isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, params())).to.be.false;
+    });
+  });
 });
