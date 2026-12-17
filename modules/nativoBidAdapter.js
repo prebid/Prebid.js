@@ -390,11 +390,13 @@ registerBidder(spec);
  * @param {String} url - Macro-resolved tracker URL
  * @returns {Boolean}
  */
-function isTrackedByCore(bid, url) {
+function isTrackedByCore(bid, url, rawUrl = url) {
   const isImpressionImg = (t) => t?.event === EVENT_TYPE_IMPRESSION && t?.method === TRACKER_METHOD_IMG && t.url === url;
   if ((bid.eventtrackers || []).some(isImpressionImg)) return true;
   if ((bid.native?.ortb?.eventtrackers || []).some(isImpressionImg)) return true;
   if ((bid.native?.ortb?.imptrackers || []).includes(url)) return true;
+  // With no inline VAST the nurl is the ad tag the player fetches
+  if (bid.vastUrl && (bid.vastUrl === url || bid.vastUrl === rawUrl)) return true;
   return typeof bid.vastXml === 'string' && bid.vastXml.includes(url);
 }
 
@@ -406,7 +408,7 @@ function isTrackedByCore(bid, url) {
 function fireTracker(bid, rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return;
   const url = replaceAuctionPrice(rawUrl, bid.originalCpm ?? bid.cpm);
-  if (isTrackedByCore(bid, url) || isTrackedByCore(bid, rawUrl)) return;
+  if (isTrackedByCore(bid, url, rawUrl) || isTrackedByCore(bid, rawUrl)) return;
   politeTriggerPixel(url);
 }
 

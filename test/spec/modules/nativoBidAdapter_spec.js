@@ -964,6 +964,12 @@ describe('nurl / burl firing', function () {
       expect(fired()).to.deep.equal([]);
     });
 
+    it('does not fire the nurl when it is the vastUrl the player fetches', function () {
+      spec.onBidWon(bid({ mediaType: 'video', vastUrl: NURL }));
+      spec.onBidWon(bid({ mediaType: 'video', vastUrl: 'https://exchange.postrelease.com/trk.gif?ntv_at=2038&p=2' }));
+      expect(fired()).to.deep.equal([]);
+    });
+
     it('does not fire the nurl when the VAST already contains it', function () {
       spec.onBidWon(bid({ mediaType: 'video', vastXml: '<VAST><Impression>' + NURL + '</Impression></VAST>' }));
       expect(fired()).to.deep.equal([]);
