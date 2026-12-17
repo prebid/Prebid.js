@@ -3,7 +3,7 @@
 ```
 Module Name: nbads(NexBids) Bidder Adapter
 Module Type: Bidder Adapter
-Maintainer: tangyongchun@tingxue.net
+Maintainer: contact@nexbids.com
 ```
 
 # Description

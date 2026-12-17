@@ -9,8 +9,8 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
 
 | To… | Run | Notes |
 |---|---|---|
-| run one spec while iterating | `npx gulp test-only --file test/spec/modules/xBidAdapter_spec.js` | pass the source-relative path; it is resolved under `dist/src` for you |
-| re-run a spec without rebuilding | `npx gulp test-only-nobuild --file <spec>` | skips the precompile, so only correct if you have not edited sources since the last one |
+| run one spec while iterating | `npx gulp test-only --file test/spec/modules/xBidAdapter_spec.js` | pass the source-relative path; it is resolved under `dist/src` for you. About 15–20 s after an edit, whatever the spec's size: gulp startup, a precompile that rewrites only what changed and skips the type checks, then Vitest, roughly a third each. `test-only` never collects coverage, so `--no-coverage` changes nothing here |
+| re-run a spec without rebuilding | `npx gulp test-only-nobuild --file <spec> --no-coverage` | about 8 s. Skips the precompile, so only correct if you have not edited sources since the last one |
 | validate before you finish | `npx gulp test-only` | the whole suite, one feature variant. `--file` cannot validate — see below |
 | vary a feature flag | add `--disable VIDEO,GREEDY` to a task that precompiles | your list *replaces* the default, which is `GREEDY` — include it, or you have also switched it on |
 | check your change is covered | `npx gulp test-only-nobuild --file <spec>`, then read `build/coverage/chunks/1/lcov.info` | coverage is on by default; the paths in it are source-relative, so they match the files you edited |
@@ -29,14 +29,20 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
   alone does not mean the suite passes. Finish with a full `npx gulp test-only`.
 - **`gulp serve-and-test`, and every other `gulp serve*` task, never exit.** They keep a server
   running, and most also watch for changes (Vitest runs in watch mode in `serve-and-test`). Do not
-  reach for one as a one-shot check; it will hang until you kill it.
+  reach for one as a one-shot check; it will hang until you kill it. Nor is `serve-and-test` a
+  faster loop than `test-only --file`: it takes about a minute to start, rebuilds the dev bundle
+  alongside the tests, can crash when two bundle builds overlap, and on Windows leaves Vitest and
+  Chromium running and holding the port unless you `taskkill /T /F` the gulp and Vitest processes.
 - **`--watch` on a gulp command line never reaches the task.** gulp passes it to Node, which then
   re-runs gulp on file changes. To watch the tests, use `npx gulp serve-and-test` or
-  `npm run test:vitest:watch`.
+  `npm run test:vitest:watch`. Paired with `npx gulp precompile` after each edit, the latter re-runs
+  only the specs that import what changed - until you add, delete or rename a source: the next
+  precompile then empties and rebuilds `dist/src`, and the watcher sees every file change.
 - **`gulp test` is not your gate.** On top of `test-only` it runs `clean`, a repo-wide auto-fixing
   lint, and a second feature variant, and runs the suite twice. Use `test-only`.
-- **`--file` does not narrow the Babel/precompile step.** It selects which specs run. Only
-  `test-only-nobuild` skips compilation.
+- **`--file` does not narrow the Babel/precompile step.** It selects which specs run, and drops the
+  type checks (`ts-strict`, `check-declarations`, `ts-consumer`) that a plain `test-only` or
+  `precompile` runs. Only `test-only-nobuild` skips compilation.
 - **`--nolint` only does something for `gulp test` and `gulp serve`.** Every `test-only*` task, and
   `test-coverage`, already skip linting.
 - **Use `--no-coverage`, never `--coverage=false`.** The latter parses to the string `"false"`, which
@@ -144,7 +150,7 @@ Anything you post to GitHub may run under a person's account, so readers will as
 - Bidders asking for storage access and setting an id in local storage redundant with the shared id is discouraged; they should document why they need to do this odious behavior.
 - A submodule of `userId`, `rtdModule`, `fpdModule` or `videoModule` must be registered under the matching key in `modules/.submodules.json`.
 - Modules that send a page title read it with `getDocumentTitle(params, win)` from `src/activities/pageDetail.ts`, passing their own activity params (for a bid adapter, `activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode)`); it is empty when the publisher withholds page detail (`transmitPageDetail`). The title is not on the bid request, so that an adapter forwarding the whole request never starts sending it. Flag any direct `document.title` access in a module, and any adapter that starts sending a title it did not send before.
-- Page detail a module sends beyond the title (meta tags such as `description`, `keywords`, `og:*`, or anything else in the document) is read from `getPageDocument(params, win, { fallbackWin })` in `src/activities/pageDetail.ts`, with the module's own activity params; it returns `null` when `transmitPageDetail` is denied, and handles cross-origin windows through `fallbackWin`. Prefer its helpers for common lookups: `getTitle(doc, { ogTitle })` and `getMeta(doc, ...selectors)`, where each selector names its attribute (`{ name: 'description' }`, `{ property: 'og:description' }`). Flag `<meta>`, `<title>` or `document.title` reads on the global `document` (or `window.top.document`, `getWindowTop().document`) in code that builds requests, pixels or other data sent off the page; reads that stay on the page (local classification) are fine. Use `getPageDocument` only for reading. A module moved onto it must send the same values as before when the activity is allowed: no new fields, tags or fallbacks.
+- Page detail a module sends beyond the title (meta tags such as `description`, `keywords`, `og:*`, or anything else in the document) is read from `getPageDocument(params, win, { fallbackWin })` in `src/activities/pageDetail.ts`, with the module's own activity params; it returns `null` when `transmitPageDetail` is denied, and handles cross-origin windows through `fallbackWin`. Prefer its helpers for common lookups: `getTitle(doc, { ogTitle })` and `getMeta(doc, ...selectors)`, where each selector names its attribute (`{ name: 'description' }`, `{ property: 'og:description' }`). Flag `<meta>`, `<title>` or `document.title` reads on the global `document` (or `window.top.document`, `getWindowTop().document`) in code that builds requests, pixels or other data sent off the page; reads that stay on the page (local classification) are fine. The `prebid/no-direct-page-detail-read` lint rule flags these reads in `modules/` and `libraries/`; a read that stays on the page disables it inline, saying why. Use `getPageDocument` only for reading. A module moved onto it must send the same values as before when the activity is allowed: no new fields, tags or fallbacks.
 - No one should be accessing navigator from vendor modules; if navigator needs to be accessed, it should be in a common method or library.
 - Low priority calls should import the ajax method and use fetch keepalive; they shouldn't use `triggerPixel` when it can be avoided or fail to specify keepalive.
 - Telemetry that doesn't affect the auction or rendering (timeout, error, win/loss, latency or debug beacons) must stay off the critical path: send it with `politeTriggerPixel` (a keepalive fetch on the background task queue) or schedule it with `runBackgroundTask`, not immediately with `fetch`, `ajax` or `triggerPixel`, and never one request per bid or seat in a burst. Flag PRs that move such beacons from deferred to immediate, for example "so they aren't lost on busy pages": a page that times out usually has a busy main thread, and reporting the timeout is the least urgent work on it. If delivery on unload matters, queue the unsent beacons and flush them on `visibilitychange` to `hidden` or `pagehide` with `sendBeacon` or a keepalive fetch, removing each from the queue once sent so none goes twice.
