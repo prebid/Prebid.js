@@ -3619,13 +3619,23 @@ describe('User ID', function () {
           expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
         });
 
-        it('still rewrites the ID that extendId returns, renewing its expiry', async () => {
+        it('does not rewrite the cookie when extendId returns the stored ID', async () => {
           storeCookies('stored-id', getConsentHash());
           mockIdSystem.extendId.returns({ id: 'stored-id' });
           await run({ type: 'cookie', serverSet: true });
           sinon.assert.notCalled(mockIdSystem.getId);
           sinon.assert.calledOnce(mockIdSystem.extendId);
+          expect(writesOf('')).to.eql([]);
+          expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        });
+
+        it('writes a changed ID that extendId returns', async () => {
+          storeCookies('stored-id', getConsentHash());
+          mockIdSystem.extendId.returns({ id: 'new-id' });
+          await run({ type: 'cookie', serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.extendId);
           expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
         });
 
         it('leaves html5 storage as without it', async () => {

@@ -214,14 +214,9 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
-   * True for an extendId invocation.
-   */
-  extend: boolean;
-  /**
    * Store ID data on the submodule's behalf, without it counting as the submodule managing storage.
-   * With `storage.serverSet`, a getId result equal to the value cookie is not written to it again, only to its
-   * bookkeeping cookies, so that the server's expiry stands. An extendId result is always written: returning the
-   * stored ID from extendId is how a submodule renews it.
+   * With `storage.serverSet`, a getId or extendId result equal to the value cookie is not written to it again, only to
+   * its bookkeeping cookies, so that the server's expiry stands.
    */
   store(value: SerializableId): void;
   /**
@@ -290,9 +285,8 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
         },
         managed: false,
         closed: false,
-        extend: false,
         store(value) {
-          if (!isStale() && hasStorage()) writeStorage(submodule, value, { keepUnchangedCookie: submodule.config.storage.serverSet === true && !handle.extend });
+          if (!isStale() && hasStorage()) writeStorage(submodule, value, { keepUnchangedCookie: submodule.config.storage.serverSet === true });
         },
         setId(id?) {
           // callbacks often complete asynchronously: never let an error here leave the batch (and with it the
