@@ -78,7 +78,14 @@ describe('Azberry bid adapter', () => {
   });
 
   it('builds an OpenRTB 2.5 request with the sid in imp.ext.bidder', () => {
-    const [request] = build([makeBidRequest()]);
+    // banner.topframe depends on whether the page is framed; pin it so the test does not depend on the runner
+    const inIframe = sinon.stub(utils, 'inIframe').returns(true);
+    let request;
+    try {
+      [request] = build([makeBidRequest()]);
+    } finally {
+      inIframe.restore();
+    }
     expect(request.method).to.equal('POST');
     expect(request.data.imp).to.deep.equal([{
       id: 'bid-1',
