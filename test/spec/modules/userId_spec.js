@@ -1081,6 +1081,37 @@ describe('User ID', function () {
         expect(getGlobal().getUserIdsAsEids().map(eid => eid.source)).to.deep.equal(['keptIdSource']);
         expect(coreStorage.getDataFromLocalStorage('removedId')).to.not.exist;
       });
+
+      it('releases an auction waiting on a removed module only with the IDs of the config that replaced it', async function () {
+        const removedSubmodule = pendingSubmodule('removedId');
+        init(config);
+        setSubmoduleRegistry([
+          removedSubmodule,
+          createMockIdSubmodule('replacementId', { id: { replacementId: 'replacement' } }, undefined, createMockEid('replacementId'))
+        ]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'removedId' }]
+          }
+        });
+        await removedSubmodule.started;
+
+        const next = sinon.stub();
+        const ortb2Fragments = { global: {}, bidder: {} };
+        startAuctionHook(next, { ortb2Fragments }, { mkDelay: () => new Promise(() => null) });
+        config.setConfig({
+          userSync: {
+            retainConfig: false,
+            auctionDelay: 10,
+            userIds: [{ name: 'replacementId' }]
+          }
+        });
+        await getGlobal().getUserIdsAsync();
+        await clearStack();
+        sinon.assert.calledOnce(next);
+        expect(ortb2Fragments.global.user?.ext?.eids?.map(eid => eid.source)).to.deep.equal(['replacementIdSource']);
+      });
     });
 
     it('pbjs.getUserIds(Async) should prioritize user ids according to config available to core', () => {
@@ -4133,6 +4164,47 @@ describe('User ID', function () {
           requestDataDeletion(sinon.stub());
           expect(await getGlobal().getUserIdsAsync()).to.deep.equal({});
         });
+      });
+
+      it('drops IDs whose callback is still pending', async () => {
+        let completeCallback, callbackStarted;
+        const started = new Promise((resolve) => { callbackStarted = resolve; });
+        const exposingSubmodule = {
+          name: 'exposedId',
+          getId() {
+            return {
+              id: 'first',
+              callback(done) {
+                completeCallback = done;
+                callbackStarted();
+              }
+            };
+          },
+          decode(d) {
+            return { exposedId: d };
+          },
+          onDataDeletionRequest: sinon.stub()
+        };
+        init(config);
+        setSubmoduleRegistry([exposingSubmodule]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'exposedId', storage: { name: 'exposedId', type: 'html5' } }]
+          }
+        });
+        try {
+          await started;
+          expect(getGlobal().getUserIds()).to.deep.equal({ exposedId: 'first' });
+          requestDataDeletion(sinon.stub());
+          sinon.assert.calledWith(exposingSubmodule.onDataDeletionRequest, sinon.match({ name: 'exposedId' }), { exposedId: 'first' });
+          expect(getGlobal().getUserIds()).to.deep.equal({});
+          completeCallback();
+          expect(await getGlobal().getUserIdsAsync()).to.deep.equal({});
+          expect(coreStorage.getDataFromLocalStorage('exposedId')).to.not.exist;
+        } finally {
+          HTML5_SUFFIXES.forEach(suffix => coreStorage.removeDataFromLocalStorage('exposedId' + suffix));
+        }
       });
 
       it('drops a callback deferred to the end of the auction, also when its config changed in the meantime', async () => {

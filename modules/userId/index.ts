@@ -901,14 +901,20 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
 /**
  * Make the submodule ignore the result of its pending getId / extendId invocation, if any: a callback that has not
  * run yet is dropped, and one that is running no longer writes to storage or sets the ID when it completes.
- * The invocation counts as finished, so that nothing waits for it.
+ * Returns the invocation if it was still pending. The caller must close it, so that nothing waits for it; closing
+ * can resume a waiting auction synchronously, so it comes after every update that auction should see.
  */
-function cancelInvocation(submodule: SubmoduleContainer<UserIdProvider>) {
+function cancelInvocation(submodule: SubmoduleContainer<UserIdProvider>): InvocationHandle | undefined {
   submodule.callback = undefined;
-  if (submodule.handle) {
-    submodule.handle.superseded = true;
-    submodule.handle.close();
+  const handle = submodule.handle;
+  if (handle) {
+    handle.superseded = true;
+    if (!handle.closed) return handle;
   }
+}
+
+function closeInvocations(handles: InvocationHandle[]) {
+  handles.forEach((handle) => handle.close());
 }
 
 function updatePPID(priorityMaps) {
@@ -1113,19 +1119,20 @@ export type SubmoduleContainer<P extends UserIdProvider> = {
 
 /**
  * update submodules by validating against existing configs and storage types
+ * @return the pending invocations of removed submodules, for the caller to close (see cancelInvocation)
  */
-function updateSubmodules(options = {}) {
+function updateSubmodules(options = {}): InvocationHandle[] {
   updateEIDConfig(submoduleRegistry);
   const configs = getValidSubmoduleConfigs(configRegistry);
   if (!configs.length) {
-    return;
+    return [];
   }
 
   const updatedContainers = generateSubmoduleContainers(options, configs);
   // modules dropped from the config (with `retainConfig: false`) stop providing IDs, and their pending
   // getId / extendId results are ignored
   const removedContainers = submodules.filter((prev) => !updatedContainers.some((cur) => cur.submodule === prev.submodule));
-  removedContainers.forEach(cancelInvocation);
+  const cancelled = removedContainers.map(cancelInvocation).filter((handle) => handle != null);
   if (removedContainers.length) {
     initializedSubmodules.remove(removedContainers);
   }
@@ -1140,6 +1147,7 @@ function updateSubmodules(options = {}) {
     }
     logInfo(`${MODULE_NAME} - usersync config updated for ${submodules.length} submodules: `, submodules.map(a => a.submodule.name));
   }
+  return cancelled;
 }
 
 /**
@@ -1163,9 +1171,11 @@ function updateIdPriority(idPriorityConfig, submodules) {
 
 export function requestDataDeletion(next, ...args) {
   logInfo('UserID: received data deletion request; deleting all stored IDs...');
+  const cancelled: InvocationHandle[] = [];
   submodules.forEach(submodule => {
     // a getId / extendId still pending must not write the deleted ID back
-    cancelInvocation(submodule);
+    const pending = cancelInvocation(submodule);
+    if (pending) cancelled.push(pending);
     if (typeof submodule.submodule.onDataDeletionRequest === 'function') {
       try {
         submodule.submodule.onDataDeletionRequest(submodule.config, submodule.idObj, ...args);
@@ -1175,6 +1185,15 @@ export function requestDataDeletion(next, ...args) {
     }
     submodule.store.remove();
   });
+  if (cancelled.length) {
+    // a cancelled invocation can no longer replace or clear the ID it was started for, so that ID is dropped
+    // (the initialized container can differ from the configured one after a config change; both share the handle)
+    submodules.concat(initializedSubmodules.submodules)
+      .filter((submodule) => cancelled.includes(submodule.handle))
+      .forEach((submodule) => { submodule.idObj = undefined; });
+    initializedSubmodules.refresh();
+  }
+  closeInvocations(cancelled);
   next.apply(this, args);
 }
 
@@ -1187,10 +1206,11 @@ export function attachIdSystem(submodule: IdProviderSpec<UserIdProvider>) {
     submoduleRegistry.push(submodule);
     GDPR_GVLIDS.register(MODULE_TYPE_UID, submodule.name, submodule.gvlid);
     GDPR_ACPIDS.register(MODULE_TYPE_UID, submodule.name, submodule.acpId);
-    updateSubmodules({ retainConfig: retainPreviousConfig });
+    const cancelled = updateSubmodules({ retainConfig: retainPreviousConfig });
     // TODO: a test case wants this to work even if called after init (the setConfig({userId}))
     // so we trigger a refresh. But is that even possible outside of tests?
     initIdSystem({ refresh: true, submoduleNames: [submodule.name] });
+    closeInvocations(cancelled);
   }
 }
 
@@ -1267,7 +1287,7 @@ export function init(config, { mkDelay = delay } = {}) {
         syncDelay = isNumber(userSync.syncDelay) ? userSync.syncDelay : USERSYNC_DEFAULT_CONFIG.syncDelay;
         auctionDelay = isNumber(userSync.auctionDelay) ? userSync.auctionDelay : USERSYNC_DEFAULT_CONFIG.auctionDelay;
         retainPreviousConfig = retainConfig;
-        updateSubmodules({ retainConfig });
+        const cancelled = updateSubmodules({ retainConfig });
         unregisterEnforceStorageTypeRule?.();
         unregisterEnforceStorageTypeRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'enforceStorageTypeRule', enforceStorageTypeRule(submodules.map(({ config }) => config), enforceStorageType));
         updateIdPriority(userSync.idPriority, submoduleRegistry);
@@ -1276,6 +1296,7 @@ export function init(config, { mkDelay = delay } = {}) {
           initIdSystem({ refresh: true, forceNewModuleRefresh: false, submoduleNames: submodulesToRefresh.map(item => item.submodule.name) });
         }
         initIdSystem({ ready: true });
+        closeInvocations(cancelled);
       }
     }
   });
