@@ -19,12 +19,6 @@ const ERROR_URL = 'https://pbs.avads.live/rtb/error';
 const SYNC_URL = 'https://pbs.avads.live/id/setuid?bidder=advergic';
 const ADAPTER_VERSION = '1.0.0';
 const GVLID: number | undefined = undefined; // TODO: Register with IAB Global Vendor List
-type TcfConsent = {
-  gdprApplies?: boolean;
-  consentString?: string;
-  addtlConsent?: string;
-  vendorData?: { gdprApplies?: boolean };
-};
 /* -------------------------------------------------------------------------- */
 /*                         Public API type declarations                       */
 /* -------------------------------------------------------------------------- */
@@ -217,14 +211,6 @@ function getFirstPartyData(bidderRequest: any): FirstPartyData {
     regs: asRecord(ortb2.regs),
     source: asRecord(ortb2.source)
   };
-}
-/**
- * Whether Prebid filled in `gdprApplies: false` itself because the CMP gave no answer.
- * consentManagementTcf always sets `vendorData`, to what the CMP actually returned.
- */
-function isAssumedNoGdpr(consent: TcfConsent): boolean {
-  return consent.gdprApplies === false && 'vendorData' in consent &&
-    typeof consent.vendorData?.gdprApplies !== 'boolean';
 }
 /**
  * Check whether optional bidder event tracking has been disabled by the publisher.
@@ -438,31 +424,24 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       };
     }
 
-    const gdprConsent: TcfConsent | undefined = bidderRequest.gdprConsent;
-
     // Add GDPR consent without discarding other publisher-provided user.ext fields.
-    if (gdprConsent) {
+    if (bidderRequest.gdprConsent) {
       // Send the flag only when something actually said so: unknown is not "no".
-      if (isAssumedNoGdpr(gdprConsent)) {
-        // Prebid also copies its assumed value into ortb2.
-        if (ortbRequest.regs.ext.gdpr === 0) {
-          delete ortbRequest.regs.ext.gdpr;
-        }
-      } else if (typeof gdprConsent.gdprApplies === 'boolean') {
-        ortbRequest.regs.ext.gdpr = gdprConsent.gdprApplies ? 1 : 0;
+      if (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean') {
+        ortbRequest.regs.ext.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
       }
-      if (gdprConsent.consentString) {
+      if (bidderRequest.gdprConsent.consentString) {
         ortbRequest.user.ext = {
           ...asRecord(ortbRequest.user.ext),
-          consent: gdprConsent.consentString
+          consent: bidderRequest.gdprConsent.consentString
         };
       }
-      if (gdprConsent.addtlConsent) {
+      if (bidderRequest.gdprConsent.addtlConsent) {
         ortbRequest.user.ext = {
           ...asRecord(ortbRequest.user.ext),
           ConsentedProvidersSettings: {
             ...asRecord(asRecord(ortbRequest.user.ext).ConsentedProvidersSettings),
-            consented_providers: gdprConsent.addtlConsent
+            consented_providers: bidderRequest.gdprConsent.addtlConsent
           }
         };
       }
@@ -614,7 +593,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     // Build query parameters for consent
     const queryParams: string[] = [];
     if (gdprConsent) {
-      if (typeof gdprConsent.gdprApplies === 'boolean' && !isAssumedNoGdpr(gdprConsent)) {
+      if (typeof gdprConsent.gdprApplies === 'boolean') {
         queryParams.push(`gdpr=${gdprConsent.gdprApplies ? 1 : 0}`);
       }
       if (gdprConsent.consentString) {
