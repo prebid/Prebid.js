@@ -210,6 +210,11 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
+   * True if this invocation's result must be ignored, because the submodule has started a newer one (possibly from
+   * a new container, after a config update) or has lost access to storage.
+   */
+  superseded: boolean;
+  /**
    * Store ID data on the submodule's behalf, without it counting as the submodule managing storage.
    */
   store(value: SerializableId): void;
@@ -250,7 +255,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
     handle({ isCurrent, onChange }) {
       // An invocation's callback can complete after a refresh has started a newer one, or after the ID system was
       // reinitialized; its result is stale then, so it must not overwrite storage or the decoded ID.
-      const isStale = () => submodule.handle !== handle || !isCurrent();
+      const isStale = () => handle.superseded || !isCurrent();
       function write<A extends any[]>(op: string, fn: (...args: A) => void) {
         return (...args: A) => {
           if (isStale()) {
@@ -279,6 +284,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
         },
         managed: false,
         closed: false,
+        superseded: false,
         store(value) {
           if (!isStale() && hasStorage()) setStoredValue(submodule, value);
         },
@@ -305,6 +311,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
           }
         }
       };
+      if (submodule.handle) submodule.handle.superseded = true;
       submodule.handle = handle;
       return handle;
     }

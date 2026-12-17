@@ -129,37 +129,56 @@ describe('The DFP video support module', function () {
       config.resetConfig();
     });
 
-    it('does not change url or description_url without gamVideo', () => {
-      config.setConfig({ pageDetail: { reduce: true } });
-      expectFull(getQueryParams());
-    });
-
-    it('does not change url or description_url when transmitPageDetail is allowed', () => {
-      config.setConfig({ pageDetail: { gamVideo: true } });
-      expectFull(getQueryParams());
-    });
-
-    it('uses the home page for url and description_url when reduce is set', () => {
-      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
-      expectHome(getQueryParams());
+    [
+      [undefined, undefined, false],
+      [undefined, true, true],
+      [undefined, false, false],
+      [false, undefined, false],
+      [false, true, true],
+      [false, false, false],
+      [true, undefined, true],
+      [true, true, true],
+      [true, false, false],
+    ].forEach(([reduce, gamVideo, reduced]) => {
+      it(`${reduced ? 'uses the home page' : 'keeps the page'} with reduce: ${reduce}, gamVideo: ${gamVideo}`, () => {
+        config.setConfig({ pageDetail: { reduce, gamVideo } });
+        (reduced ? expectHome : expectFull)(getQueryParams());
+      });
     });
 
     it('uses the home page for ad units that are not video-only too', () => {
-      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+      config.setConfig({ pageDetail: { reduce: true } });
       adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
       expectHome(getQueryParams());
     });
 
-    it('uses the home page for description_url when given an ad server url', () => {
-      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
-      const prm = getQueryParams({ params: undefined, url: 'https://some-example-url.com' });
-      expect(prm.description_url).to.eql(HOME);
+    describe('when given an ad server url', () => {
+      const url = 'https://some-example-url.com';
+
+      it('uses the home page for description_url with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url });
+        expect(prm.description_url).to.eql(HOME);
+      });
+
+      it('keeps the page for description_url with reduce and gamVideo: false', () => {
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        const prm = getQueryParams({ params: undefined, url });
+        expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      });
+
+      it('keeps a description_url given in the url', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url: `${url}?description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
+        expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
+      });
     });
 
-    it('keeps a publisher-supplied description_url', () => {
-      config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
-      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page' } });
+    it('keeps publisher-supplied description_url and url params', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page', url: 'https://example.com/player' } });
       expect(prm.description_url).to.eql('https://example.com/video-page');
+      expect(prm.url).to.eql('https://example.com/player');
     });
 
     describe('with activity rules for the GAM video module', () => {
@@ -172,15 +191,22 @@ describe('The DFP video support module', function () {
         unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
           if (component === 'prebid.gamAdServerVideo') return { allow: false };
         });
-        config.setConfig({ pageDetail: { gamVideo: true } });
         expectHome(getQueryParams());
       });
 
-      it('keeps the page when a higher-priority rule allows it', () => {
+      it('uses the home page when a rule denies it, even with gamVideo: false', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        }, 1);
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        expectHome(getQueryParams());
+      });
+
+      it('keeps the page when a higher-priority rule allows it with reduce', () => {
         unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
           if (component === 'prebid.gamAdServerVideo') return { allow: true };
         }, 1);
-        config.setConfig({ pageDetail: { reduce: true, gamVideo: true } });
+        config.setConfig({ pageDetail: { reduce: true } });
         expectFull(getQueryParams());
       });
     });
@@ -819,6 +845,34 @@ describe('The DFP video support module', function () {
     expect(customParams).to.have.property('existing_key', 'existing_value');
     expect(customParams).to.have.property('other_key', 'other_value');
     expect(customParams).to.have.property('hb_rand', 'random');
+  });
+
+  [false, true].forEach(deny => {
+    it(`should request the GAM wrapper without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+        if (deny && component === 'prebid.gamAdServerVideo') return { allow: false };
+      });
+      try {
+        getVastXml({}).catch(() => null);
+        const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+        expect(credentials).to.equal('same-origin');
+        expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+      } finally {
+        unregister();
+      }
+    });
+  });
+
+  [[undefined, 'no-referrer'], [true, 'no-referrer'], [false, '']].forEach(([gamVideo, expected]) => {
+    it(`should request the GAM wrapper with referrer policy '${expected}' when pageDetail is { reduce: true, gamVideo: ${gamVideo} }`, () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo } });
+      try {
+        getVastXml({}).catch(() => null);
+        expect(server.requests[0].fetch.request.referrerPolicy).to.equal(expected);
+      } finally {
+        config.resetConfig();
+      }
+    });
   });
 
   it('should return unmodified fetched gam vast wrapper if local cache is not used', (done) => {

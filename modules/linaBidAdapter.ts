@@ -192,7 +192,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
         data,
         options: {
           contentType: 'text/plain',
-          withCredentials: false,
+          withCredentials: true,
         },
       }];
     });
