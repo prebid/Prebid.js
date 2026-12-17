@@ -7,6 +7,8 @@ import {
   utils as mobkoiUtils
 } from 'modules/mobkoiIdSystem';
 import * as prebidUtils from 'src/utils';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 
 const TEST_SAS_ID = 'test-sas-id';
 const TEST_INTEGRATION_ENDPOINT = 'https://mocha.test.integration.com';
@@ -128,6 +130,23 @@ describe('mobkoiIdSystem', function () {
 
     afterEach(function () {
       getIframe().remove();
+    });
+
+    it('should leave the page referrer policy by default', function () {
+      expect(getIframe().hasAttribute('referrerpolicy')).to.be.false;
+    });
+
+    it('should send no Referer when transmitPageDetail is denied', function () {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+        ({ component }) => component === 'userId.mobkoiId' ? { allow: false } : undefined);
+      try {
+        mobkoiUtils.requestEquativSasId({}, {}, sinon.spy());
+        const iframe = insertElementStub.secondCall.args[0];
+        iframe.remove();
+        expect(iframe.getAttribute('referrerpolicy')).to.equal('no-referrer');
+      } finally {
+        unregister();
+      }
     });
 
     it('should return the URL containing the encoded pixel URL', function () {

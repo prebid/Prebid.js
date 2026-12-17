@@ -14,7 +14,6 @@ import {
   logInfo,
   logMessage,
   logWarn,
-  triggerPixel,
   uniques,
 } from '../../src/utils.js';
 import { DEBUG_MODE, EVENTS, REJECTION_REASON, S2S } from '../../src/constants.js';
@@ -27,6 +26,7 @@ import { hook } from '../../src/hook.js';
 import { insertUserSyncIframe } from '../../src/userSync.js';
 import { coppaDataHandler } from '../../src/consentHandler.js';
 import { hasPurpose1Consent } from '../../src/utils/gdpr.js';
+import { sendPixel } from '../../src/utils/pixels.js';
 import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { hasVendorPurposeConsent } from '../../libraries/consentManagement/consentUtils.js';
 import { buildPBSRequest, interpretPBSResponse } from './ortbConverter.js';
@@ -413,7 +413,7 @@ function doBidderSync(type, url, bidder, done, timeout, referrerPolicy?: Referre
     done();
   } else if (type === 'image' || type === 'redirect') {
     logMessage(`Invoking image pixel user sync for bidder: "${bidder}"`);
-    triggerPixel(url, done, timeout, referrerPolicy);
+    sendPixel(url, { done, timeout, referrerPolicy });
   } else if (type === 'iframe') {
     logMessage(`Invoking iframe user sync for bidder: "${bidder}"`);
     insertUserSyncIframe(url, done, timeout, undefined, referrerPolicy);
