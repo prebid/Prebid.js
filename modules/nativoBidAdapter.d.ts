@@ -2,6 +2,8 @@
 export interface NativoBidParams {
   /** Nativo placement ID. */
   placementId?: number | string;
+  /** Nativo publisher ID; sent as imp.ext.publisherId. Use the same value on every ad unit of a page. */
+  publisherId?: number | string;
   /** Page URL associated with the placement; overrides the detected location. */
   url?: string;
 }

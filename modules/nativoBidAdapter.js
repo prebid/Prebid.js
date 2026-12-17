@@ -41,6 +41,9 @@ const converter = ortbConverter({
     if (bidRequest?.params?.placementId !== undefined) {
       imp.ext.placementId = bidRequest.params.placementId;
     }
+    if (bidRequest?.params?.publisherId !== undefined) {
+      imp.ext.publisherId = bidRequest.params.publisherId;
+    }
 
     return imp;
   },
@@ -84,6 +87,7 @@ const validParameter = {
     const isNumber = typeof value === 'number';
     return isString || isNumber;
   },
+  publisherId: (value) => typeof value === 'string' || typeof value === 'number',
   url: (value) => typeof value === 'string',
 };
 

@@ -151,6 +151,51 @@ describe('nativoBidAdapterTests', function () {
       expect(request.data.imp[0].ext.placementId).to.be.undefined;
     });
 
+    describe('publisherId', function () {
+      const bidderRequest = {
+        bidderRequestId: 123456,
+        refererInfo: {
+          page: 'https://www.test.com',
+          referer: 'https://www.test.com',
+        },
+      };
+
+      it('should set imp.ext.publisherId from a string param', function () {
+        bidRequests[0].params = { publisherId: 'pub-1' };
+        const request = spec.buildRequests(bidRequests, bidderRequest);
+        expect(request.data.imp[0].ext.publisherId).to.equal('pub-1');
+      });
+
+      it('should preserve a numeric publisherId', function () {
+        bidRequests[0].params = { publisherId: 12345 };
+        const request = spec.buildRequests(bidRequests, bidderRequest);
+        expect(request.data.imp[0].ext.publisherId).to.equal(12345);
+      });
+
+      it('should not set imp.ext.publisherId when not provided', function () {
+        bidRequests[0].params = { placementId: '10433394' };
+        const request = spec.buildRequests(bidRequests, bidderRequest);
+        expect(request.data.imp[0].ext).to.not.have.property('publisherId');
+      });
+
+      it('should pass differing publisherIds through per impression unchanged', function () {
+        bidRequests[0].params = { publisherId: 1 };
+        const second = { ...bidRequests[0], bidId: 'second', adUnitCode: 'second-unit', params: { publisherId: 2 } };
+        const request = spec.buildRequests([bidRequests[0], second], bidderRequest);
+        expect(request.data.imp.map(i => i.ext.publisherId)).to.deep.equal([1, 2]);
+      });
+
+      it('should still validate a bid without publisherId', function () {
+        expect(spec.isBidRequestValid({ params: { placementId: '1' } })).to.be.true;
+      });
+
+      it('should accept string and number publisherId and reject other types', function () {
+        expect(spec.isBidRequestValid({ params: { publisherId: 'a' } })).to.be.true;
+        expect(spec.isBidRequestValid({ params: { publisherId: 1 } })).to.be.true;
+        expect(spec.isBidRequestValid({ params: { publisherId: true } })).to.be.false;
+      });
+    });
+
     it('Request should set imp.tagid to the adUnitCode', function () {
       bidRequests[0].adUnitCode = 'div-gpt-ad-12345';
       const request = spec.buildRequests(bidRequests, {
