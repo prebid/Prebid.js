@@ -219,7 +219,6 @@ const encoderCH: Record<string, number> = {
   wow64: 7,
   fullVersionList: 8
 };
-let getIdInvocation = 0;
 let lastFirstPartyData: any;
 
 /**
@@ -511,7 +510,6 @@ export const intentIqIdSubmodule = {
 
   getId(config: UserIdConfig<IntentIqIdSystemModuleName>) {
     const configParams: Partial<IntentIqIdSystemParams> = config?.params ?? {};
-    const invocation = ++getIdInvocation;
 
     let decryptedData: any, callbackTimeoutID: ReturnType<typeof setTimeout> | undefined;
     let callbackFired = false;
@@ -542,7 +540,7 @@ export const intentIqIdSubmodule = {
     initializeGlobalIIQ(configParams.partner);
 
     const gamObjectReference = isPlainObject(configParams.gamObjectReference) ? configParams.gamObjectReference : undefined;
-    // TODO: drop 'intent_iq_group' in the next release; existing GAM setups still target the old default key
+    // TODO: drop 'intent_iq_group' in Prebid 12.0; existing GAM setups still target the old default key
     const gamParameterNames = configParams.gamParameterName
       ? [configParams.gamParameterName]
       : [`iiq_group_${configParams.partner}`, 'intent_iq_group'];
@@ -862,12 +860,6 @@ export const intentIqIdSubmodule = {
                 storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
                 firePartnerCallback();
                 callback([]);
-                // Prebid ignores the callback of a getId a later one superseded, and that one may still serve the
-                // cached eids: run getId again so it sees the opt-out. Only when stored: otherwise the new getId
-                // calls the server again and supersedes the next lookup, without end.
-                if (invocation !== getIdInvocation && readStoredFirstPartyData()?.isOptedOut === true) {
-                  (getGlobal() as any).refreshUserIds?.({ submoduleNames: [MODULE_NAME] });
-                }
                 return;
               }
             }
