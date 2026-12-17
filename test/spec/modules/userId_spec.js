@@ -986,6 +986,27 @@ describe('User ID', function () {
       sinon.assert.calledOnce(retainedSubmodule.getId);
     });
 
+    it('keeps retained modules when a submodule registers after the config naming it', async function () {
+      init(config);
+      setSubmoduleRegistry([createMockIdSubmodule('retainedId', { id: { retainedId: 'retained' } })]);
+      config.setConfig({
+        userSync: {
+          auctionDelay: 10,
+          userIds: [{ name: 'retainedId' }]
+        }
+      });
+      await getGlobal().getUserIdsAsync();
+
+      config.setConfig({
+        userSync: {
+          auctionDelay: 10,
+          userIds: [{ name: 'lateId' }]
+        }
+      });
+      attachIdSystem(createMockIdSubmodule('lateId', { id: { lateId: 'late' } }));
+      expect(await getGlobal().getUserIdsAsync()).to.deep.equal({ retainedId: 'retained', lateId: 'late' });
+    });
+
     describe('with retainConfig: false', () => {
       function pendingSubmodule(name) {
         const submodule = {
@@ -4112,6 +4133,33 @@ describe('User ID', function () {
           requestDataDeletion(sinon.stub());
           expect(await getGlobal().getUserIdsAsync()).to.deep.equal({});
         });
+      });
+
+      it('drops a callback deferred to the end of the auction, also when its config changed in the meantime', async () => {
+        let getIdCalled;
+        const callback = sinon.stub();
+        const getIdPromise = new Promise((resolve) => { getIdCalled = resolve; });
+        const deferredSubmodule = {
+          name: 'deferredId',
+          getId() {
+            getIdCalled();
+            return { callback };
+          },
+          decode(d) {
+            return { deferredId: d };
+          }
+        };
+        const userSync = (params) => ({ auctionDelay: 0, syncDelay: 0, userIds: [{ name: 'deferredId', params }] });
+        init(config);
+        setSubmoduleRegistry([deferredSubmodule]);
+        config.setConfig({ userSync: userSync({ version: 1 }) });
+        await getIdPromise;
+        // with autoRefresh: false, the changed config is not fetched again
+        config.setConfig({ userSync: userSync({ version: 2 }) });
+        requestDataDeletion(sinon.stub());
+        events.emit(EVENTS.AUCTION_END, {});
+        expect(await getGlobal().getUserIdsAsync()).to.deep.equal({});
+        sinon.assert.notCalled(callback);
       });
     });
   });

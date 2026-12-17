@@ -140,6 +140,8 @@ export let auctionDelay;
 let ppidSource;
 
 let configListener;
+// `retainConfig` from the latest userSync config, also used when a submodule registers later
+let retainPreviousConfig = true;
 
 const uidMetrics = (() => {
   let metrics;
@@ -169,6 +171,13 @@ function processSubmoduleCallbacks(submodules, cb, onSubmoduleDone?: (name: stri
   submodules.forEach(function (submodule) {
     // set by submodule.store.handle() in populateSubmoduleId (see IdStore.handle in ./storage.ts)
     const handle: InvocationHandle = submodule.handle;
+    if (handle.closed) {
+      // cancelled before its callback could run (see cancelInvocation)
+      submodule.callback = undefined;
+      onSubmoduleDone?.(submodule.submodule.name);
+      done();
+      return;
+    }
     handle.onClose = submoduleMetrics(submodule.submodule.name).startTiming('callback').stopBefore(() => {
       onSubmoduleDone?.(submodule.submodule.name);
       done();
@@ -1178,7 +1187,7 @@ export function attachIdSystem(submodule: IdProviderSpec<UserIdProvider>) {
     submoduleRegistry.push(submodule);
     GDPR_GVLIDS.register(MODULE_TYPE_UID, submodule.name, submodule.gvlid);
     GDPR_ACPIDS.register(MODULE_TYPE_UID, submodule.name, submodule.acpId);
-    updateSubmodules();
+    updateSubmodules({ retainConfig: retainPreviousConfig });
     // TODO: a test case wants this to work even if called after init (the setConfig({userId}))
     // so we trigger a refresh. But is that even possible outside of tests?
     initIdSystem({ refresh: true, submoduleNames: [submodule.name] });
@@ -1234,6 +1243,7 @@ export function init(config, { mkDelay = delay } = {}) {
   ppidSource = undefined;
   submodules = [];
   configRegistry = [];
+  retainPreviousConfig = true;
   initializedSubmodules = mkPriorityMaps();
   initIdSystem = idSystemInitializer({ mkDelay });
   allConsent.onChange(() => {
@@ -1256,6 +1266,7 @@ export function init(config, { mkDelay = delay } = {}) {
         configRegistry = userSync.userIds;
         syncDelay = isNumber(userSync.syncDelay) ? userSync.syncDelay : USERSYNC_DEFAULT_CONFIG.syncDelay;
         auctionDelay = isNumber(userSync.auctionDelay) ? userSync.auctionDelay : USERSYNC_DEFAULT_CONFIG.auctionDelay;
+        retainPreviousConfig = retainConfig;
         updateSubmodules({ retainConfig });
         unregisterEnforceStorageTypeRule?.();
         unregisterEnforceStorageTypeRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'enforceStorageTypeRule', enforceStorageTypeRule(submodules.map(({ config }) => config), enforceStorageType));
