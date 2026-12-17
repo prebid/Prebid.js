@@ -41,8 +41,8 @@ export const MAX_SLOTS = 50;
 export const MAX_AUCTIONS = 20; // auctions held at once; the oldest goes first, so a long page never grows the map
 
 const FORMATS = ['banner', 'video', 'native'];
-const declaredOf = (mt: any): string[] => Object.keys(mt || {}).filter((k) => FORMATS.includes(k) && mt[k]); // the ad unit's order
-const bidFmt = (b: any): string | null => (b && FORMATS.includes(b.mediaType) ? b.mediaType : null);
+const declaredOf = (mt: any): string[] => Object.keys(mt || {}).filter((k) => FORMATS.indexOf(k) !== -1 && mt[k]); // the ad unit's order
+const bidFmt = (b: any): string | null => (b && FORMATS.indexOf(b.mediaType) !== -1 ? b.mediaType : null);
 const sizeList = (s: any): string[] => (Array.isArray(s) ? (Array.isArray(s[0]) ? s : [s]) : []).filter((x: any) => Array.isArray(x) && x.length === 2).slice(0, 6).map((x: any) => x[0] + 'x' + x[1]);
 // the sizes of each declared format, so a slot is reported with the sizes of the format that sold
 const sizesByFormat = (mt: any): Record<string, string[]> => ({
@@ -51,28 +51,30 @@ const sizesByFormat = (mt: any): Record<string, string[]> => ({
 });
 const cpm = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : 0; };
 
-type Slot = { code: string; formats: string[]; sizes: Record<string, string[]>; asked: Set<string>; bids: any[]; winner: any; rendered: boolean | null; empty: boolean | null };
-type Auction = { id: string; slots: Map<string, Slot>; domain: string };
+// plain arrays and objects (no Map or Set), so the module needs no extra polyfills on older browsers; the lists stay short
+type Slot = { key: string; code: string; formats: string[]; sizes: Record<string, string[]>; asked: string[]; bids: any[]; winner: any; rendered: boolean | null; empty: boolean | null };
+type Auction = { id: string; slots: Slot[]; domain: string };
 
 export function makeCollector() {
-  const auctions = new Map<string, Auction>();
-  const done = new Set<string>(); // auctions already reported: a late event never brings one back (bounded below)
+  let auctions: Auction[] = []; // oldest first
+  let done: string[] = []; // auctions already reported: a late event never brings one back (bounded below)
+  const find = (id: string): Auction | null => auctions.find((x) => x.id === id) || null;
   // GPT renders that came before their auction's events (Prebid's analytics queue can lag the render): kept briefly and
   // given to the next auction that has the slot
   let early: { code: string; isEmpty: boolean; t: number }[] = [];
   const get = (id: string, create = true): Auction | null => {
-    let a = auctions.get(id);
-    if (!a && create && !done.has(id)) {
-      a = { id, slots: new Map(), domain: '' }; auctions.set(id, a);
-      while (auctions.size > MAX_AUCTIONS) auctions.delete(auctions.keys().next().value);
+    let a = find(id);
+    if (!a && create && done.indexOf(id) === -1) {
+      a = { id, slots: [], domain: '' }; auctions.push(a);
+      if (auctions.length > MAX_AUCTIONS) auctions = auctions.slice(-MAX_AUCTIONS);
     }
     return a || null;
   };
   // the page as the auction's bid requests saw it: refererInfo honours the publisher's pageUrl and page-detail settings
   const domainOf = (args: any): string => { const br = Array.isArray(args.bidderRequests) ? args.bidderRequests.find((r: any) => r?.refererInfo?.domain) : null; return br ? String(br.refererInfo.domain) : ''; };
   const slot = (a: Auction, code: string): Slot => {
-    let s = a.slots.get(code);
-    if (!s) { s = { code: String(code).slice(0, 80), formats: [], sizes: {}, asked: new Set(), bids: [], winner: null, rendered: null, empty: null }; a.slots.set(code, s); }
+    let s = a.slots.find((x) => x.key === code);
+    if (!s) { s = { key: code, code: String(code).slice(0, 80), formats: [], sizes: {}, asked: [], bids: [], winner: null, rendered: null, empty: null }; a.slots.push(s); }
     return s;
   };
   const setRendered = (s: Slot, isEmpty: boolean) => { s.rendered = !isEmpty; s.empty = !!isEmpty; };
@@ -84,7 +86,7 @@ export function makeCollector() {
         early = early.filter((r) => now - r.t < SEND_AFTER_MS);
         for (const u of args.adUnits || []) {
           const s = slot(a, u.code); s.formats = declaredOf(u.mediaTypes); s.sizes = sizesByFormat(u.mediaTypes);
-          for (const b of u.bids || []) if (b?.bidder) s.asked.add(String(b.bidder));
+          (u.bids || []).forEach((b: any) => { if (b?.bidder && s.asked.indexOf(String(b.bidder)) === -1) s.asked.push(String(b.bidder)); });
           const i = early.findIndex((r) => r.code === u.code);
           if (i >= 0) { setRendered(s, early[i].isEmpty); early.splice(i, 1); }
         }
@@ -102,14 +104,14 @@ export function makeCollector() {
     // the newest one whose slot has not rendered yet; with none yet, kept for the auction whose events are still queued
     rendered(code: string, isEmpty: boolean, now = Date.now()) {
       let target: Slot | null = null;
-      for (const a of auctions.values()) { const s = a.slots.get(code); if (s && s.rendered === null) target = s; }
+      auctions.forEach((a) => { const s = a.slots.find((x) => x.key === code); if (s && s.rendered === null) target = s; });
       if (target) setRendered(target, isEmpty); else early.push({ code, isEmpty, t: now });
       if (early.length > MAX_SLOTS) early.shift();
     },
-    auction(id: string): Auction | null { return auctions.get(id) || null; },
-    drop(id: string) { auctions.delete(id); done.add(id); if (done.size > 200) done.delete(done.values().next().value); },
-    clear() { auctions.clear(); done.clear(); early = []; },
-    size() { return auctions.size; },
+    auction(id: string): Auction | null { return find(id); },
+    drop(id: string) { auctions = auctions.filter((x) => x.id !== id); done.push(id); if (done.length > 200) done = done.slice(-200); },
+    clear() { auctions = []; done = []; early = []; },
+    size() { return auctions.length; },
   };
 }
 
@@ -117,8 +119,7 @@ export function makeCollector() {
 export function observation(a: Auction | null, { tagid = '', domain = '', sample = 1 }: { tagid?: string; domain?: string; sample?: number } = {}) {
   if (!a) return null;
   const slots = [];
-  for (const s of a.slots.values()) {
-    if (slots.length >= MAX_SLOTS) break;
+  for (const s of a.slots.slice(0, MAX_SLOTS)) {
     const top = s.bids.reduce((m, b) => Math.max(m, b.cpm), 0);
     // the format that sold: the winner's media type, else the top bid's, else the first the ad unit declares
     const best = s.bids.reduce((m, b) => (b.cpm > (m ? m.cpm : -1) ? b : m), null);
@@ -128,7 +129,7 @@ export function observation(a: Auction | null, { tagid = '', domain = '', sample
       format,
       ...(s.formats.length > 1 ? { formats: s.formats } : {}),
       sizes: s.sizes[format] || s.sizes[s.formats[0]] || [],
-      asked: s.asked.size,
+      asked: s.asked.length,
       bids: s.bids.length,
       top_cpm: top,
       winner: s.winner ? { bidder: s.winner.bidder.slice(0, 40), cpm: s.winner.cpm, deal: s.winner.deal } : null,
@@ -144,7 +145,7 @@ const collector = makeCollector();
 let opts = { tagid: '', sample: 1, endpoint: DEFAULT_ENDPOINT };
 let sampled = true;
 let generation = 0; // bumped by enable and disable: a report queued under an earlier one is never sent
-const pending = new Set<ReturnType<typeof setTimeout>>(); // the timers of reports not yet sent (disableAnalytics cancels them)
+let pending: ReturnType<typeof setTimeout>[] = []; // the timers of reports not yet sent (disableAnalytics cancels them)
 let gptListener: ((e: any) => void) | null = null;
 let active = false;
 
@@ -180,8 +181,8 @@ const railuAnalytics: any = Object.assign(adapter({ analyticsType: 'endpoint' } 
     collector.on(t, args);
     if (t === 'auctionEnd') {
       const gen = generation;
-      const id = setTimeout(() => { pending.delete(id); send(args.auctionId, gen); }, SEND_AFTER_MS);
-      pending.add(id);
+      const id = setTimeout(() => { pending = pending.filter((x) => x !== id); send(args.auctionId, gen); }, SEND_AFTER_MS);
+      pending.push(id);
     }
   },
 });
@@ -206,8 +207,8 @@ railuAnalytics.enableAnalytics = function (config: any) {
 railuAnalytics.originDisableAnalytics = railuAnalytics.disableAnalytics;
 railuAnalytics.disableAnalytics = function (...args: any[]) {
   active = false; generation += 1;
-  for (const id of pending) clearTimeout(id);
-  pending.clear();
+  pending.forEach((id) => clearTimeout(id));
+  pending = [];
   const fn = gptListener; gptListener = null;
   if (fn) { try { const g = (window as any).googletag; if (g?.cmd) g.cmd.push(() => { try { g.pubads().removeEventListener('slotRenderEnded', fn); } catch (e) { /* older GPT */ } }); } catch (e) { /* no GPT */ } }
   collector.clear();
