@@ -257,6 +257,15 @@ function mkPriorityMaps() {
       map.submodules = map.submodules.filter((mod) => !refreshing.has(mod.submodule)).concat(addtlModules);
       update();
     },
+    /**
+     * Drop the modules of these containers: their IDs are no longer provided.
+     * @param {SubmoduleContainer[]} removedModules
+     */
+    remove(removedModules) {
+      const removing = new Set(removedModules.map(mod => mod.submodule));
+      map.submodules = map.submodules.filter((mod) => !removing.has(mod.submodule));
+      update();
+    },
     reset() {
       map.submodules = [];
       update();
@@ -880,6 +889,19 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
   }
 }
 
+/**
+ * Make the submodule ignore the result of its pending getId / extendId invocation, if any: a callback that has not
+ * run yet is dropped, and one that is running no longer writes to storage or sets the ID when it completes.
+ * The invocation counts as finished, so that nothing waits for it.
+ */
+function cancelInvocation(submodule: SubmoduleContainer<UserIdProvider>) {
+  submodule.callback = undefined;
+  if (submodule.handle) {
+    submodule.handle.superseded = true;
+    submodule.handle.close();
+  }
+}
+
 function updatePPID(priorityMaps) {
   const eids = getEids(priorityMaps.combined);
   if (eids.length && ppidSource) {
@@ -1022,16 +1044,22 @@ export function generateSubmoduleContainers(options, configs, prevSubmodules = s
       const matchesName = (query) => [name, aliasName].some(value => value?.toLowerCase() === query.toLowerCase());
       const submoduleConfig = configs.find((configItem) => matchesName(configItem.name));
       const previousSubmodule = prevSubmodules.find(prevSubmodules => matchesName(prevSubmodules.config.name));
+      const keepPrevious = () => [...acc, Object.assign(previousSubmodule, { dirty: false, new: false })];
 
       if (!submoduleConfig) {
         if (!retainConfig) return acc;
-        return previousSubmodule ? [...acc, Object.assign(previousSubmodule, { dirty: false, new: false })] : acc;
+        return previousSubmodule ? keepPrevious() : acc;
       }
 
       const newConfig = {
         ...submoduleConfig,
         name: submodule.name
       };
+
+      // an unchanged config keeps its container, with the IDs, storage and pending invocation it holds
+      if (previousSubmodule != null && deepEqual(newConfig, previousSubmodule.config)) {
+        return keepPrevious();
+      }
 
       const newSubmoduleContainer: SubmoduleContainer<UserIdProvider> = {
         submodule,
@@ -1048,7 +1076,7 @@ export function generateSubmoduleContainers(options, configs, prevSubmodules = s
         store: undefined,
         // a getId / extendId call from before this config update may still be pending; the next one must supersede it
         handle: previousSubmodule?.handle,
-        dirty: previousSubmodule == null || !deepEqual(newConfig, previousSubmodule.config),
+        dirty: true,
         new: previousSubmodule == null
       };
       newSubmoduleContainer.store = newIdStore(newSubmoduleContainer);
@@ -1085,6 +1113,13 @@ function updateSubmodules(options = {}) {
   }
 
   const updatedContainers = generateSubmoduleContainers(options, configs);
+  // modules dropped from the config (with `retainConfig: false`) stop providing IDs, and their pending
+  // getId / extendId results are ignored
+  const removedContainers = submodules.filter((prev) => !updatedContainers.some((cur) => cur.submodule === prev.submodule));
+  removedContainers.forEach(cancelInvocation);
+  if (removedContainers.length) {
+    initializedSubmodules.remove(removedContainers);
+  }
   submodules.splice(0, submodules.length);
   submodules.push(...updatedContainers);
 
@@ -1120,6 +1155,8 @@ function updateIdPriority(idPriorityConfig, submodules) {
 export function requestDataDeletion(next, ...args) {
   logInfo('UserID: received data deletion request; deleting all stored IDs...');
   submodules.forEach(submodule => {
+    // a getId / extendId still pending must not write the deleted ID back
+    cancelInvocation(submodule);
     if (typeof submodule.submodule.onDataDeletionRequest === 'function') {
       try {
         submodule.submodule.onDataDeletionRequest(submodule.config, submodule.idObj, ...args);

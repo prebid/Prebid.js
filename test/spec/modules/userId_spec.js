@@ -986,6 +986,82 @@ describe('User ID', function () {
       sinon.assert.calledOnce(retainedSubmodule.getId);
     });
 
+    describe('with retainConfig: false', () => {
+      function pendingSubmodule(name) {
+        const submodule = {
+          ...createMockIdSubmodule(name, undefined, undefined, createMockEid(name)),
+          getId() {
+            return {
+              callback(done) {
+                submodule.complete = done;
+                submodule.resolveStarted();
+              }
+            };
+          }
+        };
+        submodule.started = new Promise((resolve) => { submodule.resolveStarted = resolve; });
+        return submodule;
+      }
+
+      afterEach(() => {
+        coreStorage.removeDataFromLocalStorage('removedId');
+      });
+
+      it('drops the IDs of modules removed from the config', async function () {
+        init(config);
+        setSubmoduleRegistry([
+          createMockIdSubmodule('keptId', { id: { keptId: 'kept' } }, undefined, createMockEid('keptId')),
+          createMockIdSubmodule('removedId', { id: { removedId: 'removed' } }, undefined, createMockEid('removedId'))
+        ]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'keptId' }, { name: 'removedId' }]
+          }
+        });
+        expect(await getGlobal().getUserIdsAsync()).to.deep.equal({ keptId: 'kept', removedId: 'removed' });
+
+        config.setConfig({
+          userSync: {
+            retainConfig: false,
+            auctionDelay: 10,
+            userIds: [{ name: 'keptId' }]
+          }
+        });
+        expect(getGlobal().getUserIds()).to.deep.equal({ keptId: 'kept' });
+        expect(await getGlobal().getUserIdsAsync()).to.deep.equal({ keptId: 'kept' });
+        expect(getGlobal().getUserIdsAsEids().map(eid => eid.source)).to.deep.equal(['keptIdSource']);
+      });
+
+      it('ignores a callback of a removed module that completes later', async function () {
+        const removedSubmodule = pendingSubmodule('removedId');
+        init(config);
+        setSubmoduleRegistry([
+          createMockIdSubmodule('keptId', { id: { keptId: 'kept' } }, undefined, createMockEid('keptId')),
+          removedSubmodule
+        ]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'keptId' }, { name: 'removedId', storage: { name: 'removedId', type: 'html5' } }]
+          }
+        });
+        await removedSubmodule.started;
+
+        config.setConfig({
+          userSync: {
+            retainConfig: false,
+            auctionDelay: 10,
+            userIds: [{ name: 'keptId' }]
+          }
+        });
+        removedSubmodule.complete({ removedId: 'late' });
+        expect(await getGlobal().getUserIdsAsync()).to.deep.equal({ keptId: 'kept' });
+        expect(getGlobal().getUserIdsAsEids().map(eid => eid.source)).to.deep.equal(['keptIdSource']);
+        expect(coreStorage.getDataFromLocalStorage('removedId')).to.not.exist;
+      });
+    });
+
     it('pbjs.getUserIds(Async) should prioritize user ids according to config available to core', () => {
       init(config);
 
@@ -3971,6 +4047,71 @@ describe('User ID', function () {
 
         requestDataDeletion(sinon.stub());
         sinon.assert.calledWith(retainedSubmodule.onDataDeletionRequest, sinon.match({ name: 'retainedId' }), { retainedId: 'retained' });
+      });
+
+      it('passes the current IDs after the same config is set again', async function () {
+        const userIds = () => [{ name: 'id1', storage: { name: 'id1', type: 'cookie', expires: 30 } }, { name: 'id4', value: { id4: 'val4' } }];
+        init(config);
+        setSubmoduleRegistry([mod1, mod4]);
+        config.setConfig({ userSync: { auctionDelay: 1, userIds: userIds() } });
+        await getGlobal().getUserIdsAsync();
+        config.setConfig({ userSync: { auctionDelay: 1, userIds: userIds() } });
+        expect(await getGlobal().getUserIdsAsync()).to.include({ id1: 'val1', id4: 'val4' });
+        requestDataDeletion(sinon.stub());
+        sinon.assert.calledWith(mod1.onDataDeletionRequest, sinon.match({ name: 'id1' }), { id1: 'val1' });
+        sinon.assert.calledWith(mod4.onDataDeletionRequest, sinon.match({ name: 'id4' }), { id4: 'val4' });
+      });
+
+      describe('with a getId callback still pending', () => {
+        let pendingSubmodule, completeCallback, started;
+        beforeEach(() => {
+          let callbackStarted;
+          started = new Promise((resolve) => { callbackStarted = resolve; });
+          pendingSubmodule = {
+            name: 'pendingId',
+            getId() {
+              return {
+                callback(done) {
+                  completeCallback = done;
+                  callbackStarted();
+                }
+              };
+            },
+            decode(d) {
+              return { pendingId: d };
+            },
+            onDataDeletionRequest: sinon.stub()
+          };
+          init(config);
+          setSubmoduleRegistry([pendingSubmodule]);
+          config.setConfig({
+            userSync: {
+              auctionDelay: 10,
+              userIds: [{ name: 'pendingId', storage: { name: 'pendingId', type: 'cookie&html5', expires: 30 } }]
+            }
+          });
+          return started;
+        });
+
+        afterEach(() => {
+          eraseCookie('pendingId');
+          COOKIE_SUFFIXES.forEach(suffix => eraseCookie('pendingId' + suffix));
+          HTML5_SUFFIXES.forEach(suffix => coreStorage.removeDataFromLocalStorage('pendingId' + suffix));
+        });
+
+        it('does not let the callback store or set the deleted ID', async () => {
+          requestDataDeletion(sinon.stub());
+          completeCallback('late');
+          expect(await getGlobal().getUserIdsAsync()).to.not.have.property('pendingId');
+          expect(coreStorage.getCookie('pendingId')).to.not.exist;
+          expect(coreStorage.getDataFromLocalStorage('pendingId')).to.not.exist;
+          sinon.assert.calledOnce(pendingSubmodule.onDataDeletionRequest);
+        });
+
+        it('does not wait for the callback', async () => {
+          requestDataDeletion(sinon.stub());
+          expect(await getGlobal().getUserIdsAsync()).to.deep.equal({});
+        });
       });
     });
   });
