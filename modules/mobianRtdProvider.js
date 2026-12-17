@@ -7,7 +7,7 @@ import { ajaxBuilder } from '../src/ajax.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { deepSetValue, isPlainObject, safeJSONParse, logMessage as _logMessage } from '../src/utils.js';
 import { updateSlotTargetingFromMap } from '../src/utils/gptTargeting.js';
-import { getGptSlotInfoForAdUnitCode, isSlotMatchingAdUnitCode, registerRequestHook, setKeyValue } from '../libraries/gptUtils/gptUtils.js';
+import { getGptSlotInfoForAdUnitCode, getGptSlots, isSlotMatchingAdUnitCode, registerRequestHook, setKeyValue } from '../libraries/gptUtils/gptUtils.js';
 import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
@@ -456,13 +456,12 @@ export function getTargetingData(adUnitCodes, rawConfig, userConsent, auction) {
 }
 
 /**
- * GPT request hook: write each pending ad unit code's vp targeting to the requested slots for that code,
+ * Write each pending ad unit code's vp targeting to the given slots for that code,
  * then drop the code so each value is written once.
  *
- * @param {{slots: Object[]}} request
- * @returns {Promise<void>}
+ * @param {Object[]} slots
  */
-async function writePendingVpTargeting({ slots }) {
+function writePendingVpTargeting(slots) {
   pendingVpTargeting.forEach((targeting, code) => {
     const matching = slots.filter(isSlotMatchingAdUnitCode(code));
     if (!matching.length) return;
@@ -472,7 +471,7 @@ async function writePendingVpTargeting({ slots }) {
 }
 
 /**
- * Store viewability targeting to write to GPT slots at their next ad request
+ * Write viewability targeting to the GPT slots that exist now, and to slots defined later at their ad request
  *
  * @param {Object<string, Object<string, string>>} targetingByCode
  * @param {string} prefix
@@ -480,9 +479,10 @@ async function writePendingVpTargeting({ slots }) {
 function queueVpTargetingForSlots(targetingByCode, prefix) {
   const resetMap = Object.fromEntries(VP_PREDICTION_KEYS.map((key) => [`${prefix}_vp_${key}`, null]));
   Object.entries(targetingByCode).forEach(([code, kv]) => pendingVpTargeting.set(code, { ...resetMap, ...kv }));
+  writePendingVpTargeting(getGptSlots());
   if (!requestHookRegistered) {
     requestHookRegistered = true;
-    registerRequestHook(writePendingVpTargeting, 'mobian-rtd-vp-targeting');
+    registerRequestHook(async ({ slots }) => writePendingVpTargeting(slots), 'mobian-rtd-vp-targeting');
   }
 }
 

@@ -37,6 +37,13 @@ export function setKeyValueOn(key, value, gpt = window.googletag) {
 }
 
 /**
+ * @summary The page's GPT slots, or [] before GPT has loaded
+ */
+export function getGptSlots() {
+  return isGptPubadsDefined() ? window.googletag.pubads().getSlots() : [];
+}
+
+/**
  * @summary Uses the adUnit's code in order to find a matching gpt slot object on the page
  */
 export function getGptSlotForAdUnitCode(adUnitCode) {

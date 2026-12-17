@@ -18,6 +18,29 @@ describe('gptUtils', () => {
     expect(third).to.deep.equal({});
   });
 
+  describe('getGptSlots', () => {
+    let originalGoogletag;
+
+    beforeEach(() => {
+      originalGoogletag = window.googletag;
+    });
+
+    afterEach(() => {
+      window.googletag = originalGoogletag;
+    });
+
+    it('returns the page slots when GPT has loaded', () => {
+      const slots = [{}];
+      window.googletag = { pubads: () => ({ getSlots: () => slots }) };
+      expect(gptUtils.getGptSlots()).to.equal(slots);
+    });
+
+    it('returns an empty array before GPT has loaded', () => {
+      window.googletag = undefined;
+      expect(gptUtils.getGptSlots()).to.deep.equal([]);
+    });
+  });
+
   describe('registerRequestHook', () => {
     let originalGoogletag;
     const hook = () => Promise.resolve();

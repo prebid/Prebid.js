@@ -1305,8 +1305,8 @@ describe('Mobian RTD Submodule', function () {
     };
 
     let originalGoogletag;
+    let slots;
     let hooks;
-    let getSlots;
     let detectDeviceTypeStub;
 
     function makeSlot(elementId, path = ATF) {
@@ -1323,8 +1323,7 @@ describe('Mobian RTD Submodule', function () {
     // GPT after it has loaded: cmd.push runs the function straight away
     function loadedGpt() {
       const pubads = {
-        // isGptPubadsDefined() needs getSlots to be a function
-        getSlots,
+        getSlots: () => slots,
         registerRequestHook: (fn) => hooks.push(fn),
       };
       return { cmd: { push: (fn) => fn() }, pubads: () => pubads };
@@ -1344,8 +1343,8 @@ describe('Mobian RTD Submodule', function () {
 
     beforeEach(function () {
       originalGoogletag = window.googletag;
+      slots = [];
       hooks = [];
-      getSlots = sinon.spy(() => []);
       window.googletag = loadedGpt();
       detectDeviceTypeStub = sinon.stub(dep, 'detectDeviceType').returns(2);
       viewabilityTargetingData.clear();
@@ -1358,13 +1357,37 @@ describe('Mobian RTD Submodule', function () {
       detectDeviceTypeStub.restore();
       viewabilityTargetingData.clear();
       resetVpGptTargeting();
-      expect(getSlots.called).to.equal(false);
     });
 
     it('should not touch GPT when the flag is off', function () {
       expect(getTargeting(['gpt_lb_a'], { params: { advertiserTargeting: [VP] } })).to.deep.equal({ gpt_lb_a: LB_PREDICTION });
       expect(hooks).to.deep.equal([]);
       expect(pendingVpTargeting.size).to.equal(0);
+    });
+
+    it('should write existing matching slots right after the auction', function () {
+      const lb = makeSlot('gpt_lb_a');
+      const other = makeSlot('gpt_other');
+      slots = [lb, other];
+
+      getTargeting(['gpt_lb_a']);
+
+      expect(lb.setConfig.calledOnceWith({ targeting: LB_PREDICTION })).to.equal(true);
+      expect(other.setConfig.called).to.equal(false);
+      expect(pendingVpTargeting.size).to.equal(0);
+    });
+
+    it('should write every existing slot sharing a code, even if they are requested separately', async function () {
+      const first = makeSlot('first', ATF);
+      const second = makeSlot('second', ATF);
+      slots = [first, second];
+
+      getTargeting([ATF]);
+      await request(first);
+      await request(second);
+
+      expect(first.setConfig.calledOnceWith({ targeting: GAL_PREDICTION })).to.equal(true);
+      expect(second.setConfig.calledOnceWith({ targeting: GAL_PREDICTION })).to.equal(true);
     });
 
     it('should write the returned keys to the matching requested slot only', async function () {
