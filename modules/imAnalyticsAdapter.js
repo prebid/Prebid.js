@@ -6,6 +6,8 @@ import { sendBeacon } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_EIDS } from '../src/activities/activities.js';
 import { eidValue } from '../libraries/eidUtils/eidUtils.js';
 import { analyticsAuctionOrtb2 } from '../libraries/eidUtils/analyticsEids.js';
 
@@ -296,7 +298,8 @@ const imAnalyticsAdapter = Object.assign(
       const consent = auction.consentData;
       const ts = auction.auctionInitTimestamp || Date.now();
       const bids = auction.wonBids;
-      const uid = auction.imUid;
+      // the IM-UID is an EID: omit it if transmitEids is denied at the time of sending
+      const uid = isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE)) ? auction.imUid : '';
       auction.wonBids = [];
       sendToApi(buildApiUrlWithOptions(this.options, 'won', auctionId), {
         bids,

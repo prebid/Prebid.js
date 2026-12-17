@@ -560,6 +560,42 @@ describe('imAnalyticsAdapter', function() {
         expect(payload.uid).to.equal('test-imuid');
       });
 
+      it('should set uid to empty string in won payload when transmitEids is denied after AUCTION_INIT', async function() {
+        const clock = sandbox.useFakeTimers();
+        setAuctionEids('auc-1', IM_EIDS);
+
+        imAnalyticsAdapter.track({
+          eventType: EVENTS.AUCTION_INIT,
+          args: { auctionId: 'auc-1', bidderRequests: [{ bids: [{}] }] }
+        });
+        const pvPayload = JSON.parse(await requests[0].data.text());
+        expect(pvPayload.uid).to.equal('test-imuid');
+        requests = [];
+
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_EIDS, 'test', (params) => {
+          if (params.componentType === MODULE_TYPE_ANALYTICS && params.componentName === 'imAnalytics') {
+            return { allow: false };
+          }
+        });
+        try {
+          imAnalyticsAdapter.track({
+            eventType: EVENTS.BID_WON,
+            args: { ...bidWonArgs, requestId: 'req-1' }
+          });
+          imAnalyticsAdapter.track({
+            eventType: EVENTS.AUCTION_END,
+            args: { auctionId: 'auc-1' }
+          });
+          clock.tick(BID_WON_TIMEOUT + 10);
+        } finally {
+          unregister();
+        }
+
+        expect(requests[0].url).to.include('/won');
+        const payload = JSON.parse(await requests[0].data.text());
+        expect(payload.uid).to.equal('');
+      });
+
       it('should not send if no won bids', function() {
         const clock = sandbox.useFakeTimers();
 
