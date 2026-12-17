@@ -14,21 +14,20 @@ Native 1.2 for native) with Railu's signed trackers inside, so delivery is confi
 trafficked tag. No cookies, no user syncs.
 
 Supported media types: banner, video (instream and outstream), native. An ad unit with several formats sends them all;
-Railu answers in the first one it can fill, in the order the ad unit declares them (or `params.format` first). The
-publisher's `ortb2.badv` and `ortb2.bcat` blocks are honoured.
+Railu answers in the first one it can fill, in the order the ad unit declares them. Everything Prebid knows about the
+page, the device, consent, floors, blocks (`badv`, `bcat`), the supply chain and private marketplace deals
+(`ortb2Imp.pmp`) goes in the request as standard OpenRTB.
 
 # Bid params
 
 | Name | Scope | Description | Example |
 |---|---|---|---|
-| `tid` | recommended | your public Railu tag ID (Connect your supply in the console); bids count as yours on your own domains | `'t_k3m9p2x7q4w8z6'` |
-| `source` | optional | the seller's registered Railu source key (attribution, the seller's fences and floors) | `'src_7f3a'` |
-| `placement` | optional | where on the page the slot is: `topscroll`, `midscroll`, `interscroller`, `skin`, `outstream`, `instream`, `infeed`, `display`. Priced by the seller's offer for it and filled by deals for it (also read from `ortb2Imp.ext.data.placement`) | `'topscroll'` |
-| `format` | optional | the format Railu answers in first when the ad unit declares several (`'banner'`, `'video'` or `'native'`); by default the order the ad unit declares them in | `'video'` |
-| `domain` | optional | the property, when `refererInfo` cannot see it | `'news.example.com'` |
-| `segments` | optional | the seller's declared first-party segments for this impression | `['sports', 'auto']` |
-| `signals` | optional | the seller's declared signal ids | `['sig_42']` |
+| `tagid` | recommended | your public Railu tag ID (Connect your supply in the console); bids count as yours on your own domains | `'t_k3m9p2x7q4w8z6'` |
+| `source` | optional | your registered Railu source key | `'src_7f3a'` |
+| `test` | optional | `true`: Railu answers a fixed sample bid that is never billed; defaults to `ortb2.test` | `true` |
 | `endpoint` | optional | override the bid endpoint (staging) | `'https://railu-edge-staging.praevis.workers.dev/v1/ortb/bid'` |
+
+Where the slot sits on the page (`topscroll`, `midscroll`, `instream`, ...) is read from `ortb2Imp.ext.data.placement`.
 
 # Test parameters
 

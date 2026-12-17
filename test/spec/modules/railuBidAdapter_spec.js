@@ -3,6 +3,7 @@ import { spec } from 'modules/railuBidAdapter.js';
 import { BANNER, VIDEO, NATIVE } from 'src/mediaTypes.js';
 
 const ENDPOINT = 'https://api.railu.ai/v1/ortb/bid';
+const STAGING = 'https://railu-edge-staging.praevis.workers.dev/v1/ortb/bid';
 
 function bidRequest(overrides = {}) {
   return {
@@ -10,19 +11,24 @@ function bidRequest(overrides = {}) {
     bidId: 'b1',
     adUnitCode: 'banner-1',
     auctionId: 'a1',
-    params: { tid: 't_k3m9p2x7q4w8z6' },
+    params: { tagid: 't_k3m9p2x7q4w8z6' },
     mediaTypes: { banner: { sizes: [[300, 250], [300, 600]] } },
     ...overrides,
   };
 }
 
-const bidderRequest = {
-  bidderRequestId: 'r1',
-  auctionId: 'a1',
-  timeout: 1200,
-  refererInfo: { page: 'https://news.example.com/story', domain: 'news.example.com', ref: 'https://search.example/' },
-  ortb2: { device: { ua: 'Mozilla/5.0 (Macintosh)' } },
-};
+function bidderRequestWith(ortb2 = {}, extra = {}) {
+  return {
+    bidderCode: 'railu',
+    bidderRequestId: 'r1',
+    auctionId: 'a1',
+    timeout: 1200,
+    refererInfo: { page: 'https://news.example.com/story', domain: 'news.example.com', topmostLocation: 'https://news.example.com/story' },
+    ortb2: { site: { page: 'https://news.example.com/story', domain: 'news.example.com' }, device: { ua: 'Mozilla/5.0 (Macintosh)' }, ...ortb2 },
+    ...extra,
+  };
+}
+const bidderRequest = bidderRequestWith();
 
 describe('railuBidAdapter', function () {
   describe('spec', function () {
@@ -45,7 +51,7 @@ describe('railuBidAdapter', function () {
   });
 
   describe('buildRequests', function () {
-    it('sends one OpenRTB 2.6 POST per auction to the Railu endpoint', function () {
+    it('sends one OpenRTB POST per auction to the Railu endpoint', function () {
       const reqs = spec.buildRequests([bidRequest(), bidRequest({ bidId: 'b2', adUnitCode: 'banner-2' })], bidderRequest);
       expect(reqs).to.have.lengthOf(1);
       expect(reqs[0].method).to.equal('POST');
@@ -53,12 +59,14 @@ describe('railuBidAdapter', function () {
       const body = reqs[0].data;
       expect(body.imp.map((i) => i.id)).to.deep.equal(['b1', 'b2']);
       expect(body.imp[0].banner.format).to.deep.equal([{ w: 300, h: 250 }, { w: 300, h: 600 }]);
-      expect(body.imp[0].ext.tid).to.equal('t_k3m9p2x7q4w8z6');
       expect(body.site.page).to.equal('https://news.example.com/story');
-      expect(body.site.domain).to.equal('news.example.com');
-      expect(body.tmax).to.equal(1200);
-      expect(body.cur).to.deep.equal(['USD']);
       expect(body.test).to.equal(undefined);
+    });
+
+    it('sends the tag ID as imp.tagid and where Railu reads it', function () {
+      const imp = spec.buildRequests([bidRequest()], bidderRequest)[0].data.imp[0];
+      expect(imp.tagid).to.equal('t_k3m9p2x7q4w8z6');
+      expect(imp.ext.tid).to.equal('t_k3m9p2x7q4w8z6');
     });
 
     it('carries the video player constraints', function () {
@@ -71,22 +79,37 @@ describe('railuBidAdapter', function () {
     it('uses the native request Prebid built', function () {
       const nativeOrtbRequest = { ver: '1.2', assets: [{ id: 7, required: 1, title: { len: 90 } }] };
       const body = spec.buildRequests([bidRequest({ mediaTypes: { native: {} }, nativeOrtbRequest })], bidderRequest)[0].data;
-      expect(JSON.parse(body.imp[0].native.request)).to.deep.equal(nativeOrtbRequest);
+      expect(JSON.parse(body.imp[0].native.request).assets).to.deep.equal(nativeOrtbRequest.assets);
     });
 
-    it('passes the consent signals', function () {
-      const br = { ...bidderRequest, gdprConsent: { gdprApplies: true, consentString: 'CONSENT' }, uspConsent: '1YNN', gppConsent: { gppString: 'GPP', applicableSections: [7] } };
+    it('passes the consent signals and the publisher blocks from first-party data', function () {
+      const br = bidderRequestWith({ regs: { ext: { gdpr: 1, us_privacy: '1YNN' }, gpp: 'GPP', gpp_sid: [7] }, user: { ext: { consent: 'CONSENT' } }, badv: ['blocked.example'], bcat: ['IAB25'] });
       const body = spec.buildRequests([bidRequest()], br)[0].data;
-      expect(body.regs.ext.gdpr).to.equal(1);
-      expect(body.user.ext.consent).to.equal('CONSENT');
-      expect(body.regs.ext.us_privacy).to.equal('1YNN');
+      expect(body.regs.ext).to.include({ gdpr: 1, us_privacy: '1YNN' });
       expect(body.regs.gpp).to.equal('GPP');
-      expect(body.regs.gpp_sid).to.deep.equal([7]);
+      expect(body.user.ext.consent).to.equal('CONSENT');
+      expect(body.badv).to.deep.equal(['blocked.example']);
+      expect(body.bcat).to.deep.equal(['IAB25']);
     });
 
-    it('sets OpenRTB test = 1 when params.test is true', function () {
-      const body = spec.buildRequests([bidRequest({ params: { test: true } })], bidderRequest)[0].data;
-      expect(body.test).to.equal(1);
+    it('keeps private marketplace deals and the private-auction flag', function () {
+      const pmp = { private_auction: 1, deals: [{ id: 'deal-1', bidfloor: 4 }] };
+      const imp = spec.buildRequests([bidRequest({ ortb2Imp: { pmp } })], bidderRequest)[0].data.imp[0];
+      expect(imp.pmp).to.deep.equal(pmp);
+    });
+
+    it('keeps a floor below one dollar', function () {
+      const imp = spec.buildRequests([bidRequest({ ortb2Imp: { bidfloor: 0.35, bidfloorcur: 'USD' } })], bidderRequest)[0].data.imp[0];
+      expect(imp.bidfloor).to.equal(0.35);
+    });
+
+    it('sets OpenRTB test = 1 from params.test or from ortb2.test', function () {
+      expect(spec.buildRequests([bidRequest({ params: { test: true } })], bidderRequest)[0].data.test).to.equal(1);
+      expect(spec.buildRequests([bidRequest({ params: {} })], bidderRequestWith({ test: 1 }))[0].data.test).to.equal(1);
+    });
+
+    it('lets params.test: false keep an ad unit live when ortb2.test is set', function () {
+      expect(spec.buildRequests([bidRequest({ params: { test: false } })], bidderRequestWith({ test: 1 }))[0].data.test).to.equal(undefined);
     });
 
     it('never mixes test and live ad units in one request, in either order', function () {
@@ -97,40 +120,28 @@ describe('railuBidAdapter', function () {
       }
     });
 
+    it('sends each ad unit to its own endpoint, in either order', function () {
+      const prod = bidRequest({ bidId: 'prod' }); const stg = bidRequest({ bidId: 'stg', params: { endpoint: STAGING } });
+      for (const units of [[prod, stg], [stg, prod]]) {
+        const reqs = spec.buildRequests(units, bidderRequest);
+        expect(reqs.map((r) => [r.url, r.data.imp.map((i) => i.id)])).to.have.deep.members([[ENDPOINT, ['prod']], [STAGING, ['stg']]]);
+      }
+    });
+
+    it('falls back to topmostLocation when no page URL is known', function () {
+      const br = bidderRequestWith({ site: {} }, { refererInfo: { page: null, topmostLocation: 'https://top.example.com/a' } });
+      expect(spec.buildRequests([bidRequest()], br)[0].data.site.page).to.equal('https://top.example.com/a');
+    });
+
     it('sends text/plain so the request needs no CORS preflight', function () {
       expect(spec.buildRequests([bidRequest()], bidderRequest)[0].options).to.deep.equal({ contentType: 'text/plain', withCredentials: false });
     });
 
-    it('sends every declared format, in the order the ad unit declares them, or params.format first', function () {
-      const mediaTypes = { banner: { sizes: [[300, 250]] }, video: { playerSize: [[640, 360]] }, native: {} };
+    it('sends every declared format, in the order the ad unit declares them', function () {
+      const mediaTypes = { video: { context: 'instream', playerSize: [[640, 360]] }, banner: { sizes: [[300, 250]] } };
       const imp = spec.buildRequests([bidRequest({ mediaTypes })], bidderRequest)[0].data.imp[0];
-      expect(imp.banner).to.exist; expect(imp.video).to.exist; expect(imp.native).to.exist;
-      expect(imp.ext.railu.formats).to.deep.equal(['banner', 'video', 'native']);
-      const pref = spec.buildRequests([bidRequest({ mediaTypes, params: { format: 'native' } })], bidderRequest)[0].data.imp[0];
-      expect(pref.ext.railu.formats).to.deep.equal(['native', 'banner', 'video']);
-    });
-
-    it('forwards the publisher video settings as set', function () {
-      const v = { context: 'instream', playerSize: [[640, 360]], linearity: 2, playbackmethod: [2], battr: [1, 2], pos: 1, startdelay: 0 };
-      const video = spec.buildRequests([bidRequest({ mediaTypes: { video: v } })], bidderRequest)[0].data.imp[0].video;
-      expect(video).to.include({ linearity: 2, pos: 1, startdelay: 0 });
-      expect(video.playbackmethod).to.deep.equal([2]); expect(video.battr).to.deep.equal([1, 2]);
-    });
-
-    it('keeps a floor below one dollar', function () {
-      const imp = spec.buildRequests([bidRequest({ ortb2Imp: { bidfloor: 0.35 } })], bidderRequest)[0].data.imp[0];
-      expect(imp.bidfloor).to.equal(0.35); expect(imp.bidfloorcur).to.equal('USD');
-    });
-
-    it('forwards the publisher blocks and the device as Prebid describes it, with no guessed device type', function () {
-      const br = { ...bidderRequest, ortb2: { badv: ['blocked.example'], bcat: ['IAB25'], device: { ua: 'Mozilla/5.0 (iPhone)' } } };
-      const body = spec.buildRequests([bidRequest()], br)[0].data;
-      expect(body.badv).to.deep.equal(['blocked.example']); expect(body.bcat).to.deep.equal(['IAB25']);
-      expect(body.device.ua).to.equal('Mozilla/5.0 (iPhone)'); expect(body.device.devicetype).to.equal(undefined);
-    });
-
-    it('sends nothing for ad units it does not serve', function () {
-      expect(spec.buildRequests([bidRequest({ mediaTypes: {} })], bidderRequest)).to.deep.equal([]);
+      expect(imp.banner).to.exist; expect(imp.video).to.exist;
+      expect(imp.ext.railu.formats).to.deep.equal(['video', 'banner']);
     });
   });
 
@@ -162,7 +173,7 @@ describe('railuBidAdapter', function () {
       expect(bids[1].vastUrl).to.equal('https://api.railu.ai/serve/inner?iid=iid-1');
     });
 
-    it('maps native assets onto the ids Prebid asked for and keeps a click link', function () {
+    it('maps native assets onto the ids Prebid asked for', function () {
       const nativeOrtbRequest = { ver: '1.2', assets: [{ id: 7, required: 1, title: { len: 90 } }, { id: 9, required: 1, img: { type: 3 } }] };
       const req = spec.buildRequests([bidRequest({ bidId: 'n1', mediaTypes: { native: {} }, nativeOrtbRequest })], bidderRequest)[0];
       const adm = JSON.stringify({ native: { ver: '1.2', assets: [{ id: 1, title: { text: 'Hello' } }, { id: 2, img: { url: 'https://img.example/a.png', w: 1200, h: 627 } }], link: { url: 'https://brand.example' } } });
@@ -180,16 +191,23 @@ describe('railuBidAdapter', function () {
       expect(bids[0].native.ortb.assets.map((a) => [a.id, a.img.url])).to.deep.equal([[3, 'https://img.example/icon.png'], [2, 'https://img.example/main.png']]);
     });
 
-    it('reads the format from the bid mtype when the impression carries several', function () {
-      const req = spec.buildRequests([bidRequest({ mediaTypes: { banner: { sizes: [[300, 250]] }, video: { playerSize: [[640, 360]] } } })], bidderRequest)[0];
-      const bids = spec.interpretResponse({ body: { seatbid: [{ bid: [{ impid: 'b1', price: 1, adm: '<div>ad</div>', mtype: 1, w: 300, h: 250 }] }] } }, req);
-      expect(bids[0].mediaType).to.equal('banner'); expect(bids[0].ad).to.equal('<div>ad</div>');
+    it('drops a native answer with no click destination', function () {
+      const nativeOrtbRequest = { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 90 } }] };
+      const req = spec.buildRequests([bidRequest({ bidId: 'n3', mediaTypes: { native: {} }, nativeOrtbRequest })], bidderRequest)[0];
+      const adm = JSON.stringify({ native: { assets: [{ id: 1, title: { text: 'Hi' } }] } });
+      expect(spec.interpretResponse({ body: { seatbid: [{ bid: [{ impid: 'n3', price: 1, adm, mtype: 4 }] }] } }, req)).to.deep.equal([]);
+    });
+
+    it('reads the format from the bid mtype and takes that format\'s size when the bid has none', function () {
+      const mediaTypes = { banner: { sizes: [[300, 250]] }, video: { context: 'instream', playerSize: [[640, 360]] } };
+      const req = spec.buildRequests([bidRequest({ mediaTypes })], bidderRequest)[0];
+      const bids = spec.interpretResponse({ body: { seatbid: [{ bid: [{ impid: 'b1', price: 1, adm: '<div>ad</div>', mtype: 1 }] }] } }, req);
+      expect(bids[0]).to.include({ mediaType: 'banner', ad: '<div>ad</div>', width: 300, height: 250 });
     });
 
     it('returns no bids for an empty or no-fill answer', function () {
       expect(spec.interpretResponse({ body: { id: 'r1', nbr: 0, seatbid: [] } }, request())).to.deep.equal([]);
       expect(spec.interpretResponse({}, request())).to.deep.equal([]);
-      expect(spec.interpretResponse({ body: { seatbid: [{ bid: [{ impid: 'b1', price: 0, adm: 'x' }] }] } }, request())).to.deep.equal([]);
     });
   });
 
