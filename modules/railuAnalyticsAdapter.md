@@ -19,7 +19,7 @@ many bidders were asked and answered, the top bid, the winner (bidder, price, de
 
 | Name | Scope | Description | Example |
 |---|---|---|---|
-| `tid` | required | your public Railu tag ID; reports count as yours on your own domains | `'t_k3m9p2x7q4w8z6'` |
+| `tagid` | required | your public Railu tag ID; reports count as yours on your own domains | `'t_k3m9p2x7q4w8z6'` |
 | `sample` | optional | share of page views to report, 0 to 1 (default 1; 0 reports none); Railu weighs each report by 1 / sample | `0.25` |
 | `endpoint` | optional | override the endpoint (staging) | `'https://railu-edge-staging.praevis.workers.dev/v1/observe'` |
 
@@ -28,6 +28,6 @@ many bidders were asked and answered, the top bid, the winner (bidder, price, de
 ```js
 pbjs.enableAnalytics({
   provider: 'railu',
-  options: { tid: 't_k3m9p2x7q4w8z6' }
+  options: { tagid: 't_k3m9p2x7q4w8z6' }
 });
 ```
