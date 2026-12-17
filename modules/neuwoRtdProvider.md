@@ -69,7 +69,7 @@ If you set `pageUrl`, set it before `realTimeData` or in the same `setConfig` ca
 
 1. Set `neuwoApiUrl` to the `/edge/v2/iab` path. With a v1 URL the module logs an error and does not start, because the v1 endpoint answers without the portal settings and the group.
 2. Remove the 3.x settings from the params (see [Settings on the Neuwo Portal](#settings-on-the-neuwo-portal)) and set them on the Neuwo portal's Bid Enrichment page before the 4.0.0 build goes live.
-3. Replace the 3.x page snippet with the 4.0.0 one (see [Page Snippet](#page-snippet-faster-start)).
+3. Replace the 3.x page snippet with the 4.x one (see [Page Snippet](#page-snippet-faster-start)).
 
 ### What the Module Writes
 
@@ -145,37 +145,53 @@ Paste the snippet inline in the page `<head>`, before the Prebid.js script tag, 
 ```html
 <script>
 (function (u, t) {
-  var w = window, p = w.location.href;
+  var w = window, h = w.history;
   if (w.neuwoRtd) return;
-  try { p = w.top.location.href; } catch (e) {}
-  p = p.split("#")[0];
-  var o = { url: p, version: "4.0.0", data: null };
-  try {
-    var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
-    o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
-      .then(function (r) { return r.json(); })
-      .catch(function () { return null; });
-  } catch (e) {}
-  w.neuwoRtd = o;
+  function ask() {
+    var p = w.location.href;
+    try { p = w.top.location.href; } catch (e) {}
+    p = p.split("#")[0];
+    if (w.neuwoRtd && w.neuwoRtd.url === p) return;
+    var o = { url: p, version: "4.0.1", data: null };
+    try {
+      var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
+      o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
+        .then(function (r) { return r.json(); })
+        .catch(function () { return null; });
+    } catch (e) {}
+    w.neuwoRtd = o;
+  }
+  ask();
+  ["pushState", "replaceState"].forEach(function (m) {
+    var f = h && h[m];
+    if (typeof f === "function") h[m] = function () {
+      var r = f.apply(this, arguments);
+      try { ask(); } catch (e) {}
+      return r;
+    };
+  });
+  if (w.addEventListener) w.addEventListener("popstate", ask);
 })("https://ctx.neuwo.ai/api/aitopics/edge/v2/iab", "<TOKEN>");
 </script>
 ```
 
-The snippet sets `window.neuwoRtd` once, unless it already exists, and the module reads it once, when it initialises and never writes it:
+The snippet does nothing when `window.neuwoRtd` already exists. Otherwise it sets `window.neuwoRtd` for the page, and sets it again for the new address whenever the page changes its address without loading, through `history.pushState`, `history.replaceState` or the back and forward buttons. A change in the fragment alone does not count. The module reads `window.neuwoRtd` and never writes it:
 
 | Field     | Type                                   | Meaning                                                                                              |
 | :-------- | :------------------------------------- | :--------------------------------------------------------------------------------------------------- |
 | `url`     | String                                 | The page the snippet analysed, without its fragment: the top page when readable, otherwise the frame |
-| `version` | String                                 | The snippet version, `"4.0.0"`                                                                       |
+| `version` | String                                 | The snippet version, `"4.0.1"`                                                                       |
 | `data`    | A promise of the API answer, or `null` | The parsed answer body, or `null` when the call failed, timed out or was not possible                |
 
 **How the module uses it:**
 
-- The module adopts `window.neuwoRtd` only when it is an object with a `data` property and a `version` that starts with `"4."`. Then it makes no call of its own in `init`, and the first auction waits for the snippet's answer.
-- Any other object with `data`, such as a 3.x snippet or another script writing the 3.x shape without a `version`, is not adopted. The module logs one warning about an unsupported page snippet version, naming the version it found or saying it has none, and asking for the 4.x snippet, and makes its own call in `init`.
-- When there is no `window.neuwoRtd`, the module makes its own call.
+- The module looks for `window.neuwoRtd` when it initialises and at every auction that has no kept answer for the page: first in its own frame, then in the top page when the module runs in a frame and the browser lets it read the top page (same origin).
+- It adopts one only when it is an object with a `data` property, a `version` that starts with `"4."` and a `url` with the same host and path as the page the module analyses. Then it makes no call of its own, and the auction waits for the snippet's answer.
+- It checks each `window.neuwoRtd` object once. A page that changes its address gets a new object from the 4.0.1 snippet, which the next auction adopts. The 4.0.0 snippet does not watch address changes, so after a change the module makes its own call.
+- Any other object with `data`, such as a 3.x snippet or another script writing the 3.x shape without a `version`, is not adopted. The module logs one warning about an unsupported page snippet version, naming the version it found or saying it has none, and asking for the 4.x snippet, and makes its own call.
+- If the snippet analysed another page than the module does (compared by host and path), for example because `websiteToAnalyseUrl` names another page, the module logs one warning and makes its own call.
+- When there is no `window.neuwoRtd` it can use, the module makes its own call.
 - The snippet's answer follows the same rules as the module's own: a 200 is final, and a 404, an error, a timeout or `data: null` is not kept, so the next auction asks again.
-- If the snippet analysed another page than the module does (compared by host and path), the module logs a warning and still adopts the answer.
 - The snippet's call also runs before the consent management platform answers.
 
 ## Accessing Neuwo Data Outside Prebid.js
@@ -320,4 +336,4 @@ npx gulp build --modules=rtdModule,neuwoRtdProvider
 
 This command creates optimised, minified code typically used on websites.
 
-> Version **4.0.0**
+> Version **4.0.1**

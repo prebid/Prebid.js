@@ -27,19 +27,35 @@ const ANSWER_HEADERS = {
 };
 
 const NEUWO_PAGE_SNIPPET = `(function (u, t) {
-  var w = window, p = w.location.href;
+  var w = window, h = w.history;
   if (w.neuwoRtd) return;
-  try { p = w.top.location.href; } catch (e) {}
-  p = p.split("#")[0];
-  var o = { url: p, version: "4.0.0", data: null };
-  try {
-    var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
-    o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
-      .then(function (r) { return r.json(); })
-      .catch(function () { return null; });
-  } catch (e) {}
-  w.neuwoRtd = o;
+  function ask() {
+    var p = w.location.href;
+    try { p = w.top.location.href; } catch (e) {}
+    p = p.split("#")[0];
+    if (w.neuwoRtd && w.neuwoRtd.url === p) return;
+    var o = { url: p, version: "4.0.1", data: null };
+    try {
+      var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
+      o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
+        .then(function (r) { return r.json(); })
+        .catch(function () { return null; });
+    } catch (e) {}
+    w.neuwoRtd = o;
+  }
+  ask();
+  ["pushState", "replaceState"].forEach(function (m) {
+    var f = h && h[m];
+    if (typeof f === "function") h[m] = function () {
+      var r = f.apply(this, arguments);
+      try { ask(); } catch (e) {}
+      return r;
+    };
+  });
+  if (w.addEventListener) w.addEventListener("popstate", ask);
 })("https://ctx.neuwo.ai/api/aitopics/edge/v2/iab", "<TOKEN>");`;
+
+const NEXT_URL = "https://www.example.com/next-article";
 
 const SNIPPET_API_URL = "https://ctx.neuwo.ai/api/aitopics/edge/v2/iab";
 
@@ -142,6 +158,25 @@ function snippetWindow(href, extra = {}) {
   };
   win.top = win;
   return Object.assign(win, extra);
+}
+
+function historyWindow(href, extra = {}) {
+  const listeners = [];
+  const win = snippetWindow(href, {
+    addEventListener: sinon.spy((type, listener) => listeners.push({ type, listener })),
+    ...extra,
+  });
+  const location = win.location;
+  const navigate = (state, title, url) => {
+    location.href = url;
+    return "original result";
+  };
+  win.history = { pushState: sinon.spy(navigate), replaceState: sinon.spy(navigate) };
+  win.goBack = (url) => {
+    location.href = url;
+    listeners.filter(({ type }) => type === "popstate").forEach(({ listener }) => listener({}));
+  };
+  return win;
 }
 
 function runPageSnippet(win) {
@@ -1276,7 +1311,7 @@ describe("neuwoRtdModule", function () {
 
         expect(Object.keys(win.neuwoRtd)).to.deep.equal(["url", "version", "data"]);
         expect(win.neuwoRtd.url).to.equal(PAGE_URL);
-        expect(win.neuwoRtd.version).to.equal("4.0.0");
+        expect(win.neuwoRtd.version).to.equal("4.0.1");
         expect(win.neuwoRtd.data).to.be.an.instanceof(Promise);
       });
 
@@ -1372,12 +1407,17 @@ describe("neuwoRtdModule", function () {
 
       it("should do nothing when window.neuwoRtd already exists", function () {
         const existing = { url: PAGE_URL, version: "4.0.0", data: null };
-        const win = snippetWindow(PAGE_URL, { neuwoRtd: existing });
+        const win = historyWindow(PAGE_URL);
+        win.neuwoRtd = existing;
+        const { pushState, replaceState } = win.history;
 
         runPageSnippet(win);
 
         expect(win.neuwoRtd).to.equal(existing);
         expect(win.fetch.called, "should not fetch").to.be.false;
+        expect(win.history.pushState, "should not watch pushState").to.equal(pushState);
+        expect(win.history.replaceState, "should not watch replaceState").to.equal(replaceState);
+        expect(win.addEventListener.called, "should not watch popstate").to.be.false;
       });
 
       it("should not throw and store null data when fetch is missing", function () {
@@ -1385,7 +1425,100 @@ describe("neuwoRtdModule", function () {
 
         expect(() => runPageSnippet(win)).to.not.throw();
 
-        expect(win.neuwoRtd).to.deep.equal({ url: PAGE_URL, version: "4.0.0", data: null });
+        expect(win.neuwoRtd).to.deep.equal({ url: PAGE_URL, version: "4.0.1", data: null });
+      });
+
+      describe("address changes", function () {
+        ["pushState", "replaceState"].forEach((method) => {
+          it(`should ask about the new address right after history.${method}`, async function () {
+            const win = historyWindow(PAGE_URL, {
+              fetch: sinon.stub().callsFake(() => Promise.resolve(snippetResponse(200, okBody("baseline")))),
+            });
+            const original = win.history[method];
+            runPageSnippet(win);
+            const first = win.neuwoRtd;
+
+            const result = win.history[method]({ page: 2 }, "", NEXT_URL + "#top");
+
+            expect(original.calledOnceWithExactly({ page: 2 }, "", NEXT_URL + "#top"), "should call the original").to.be.true;
+            expect(original.firstCall.thisValue).to.equal(win.history);
+            expect(result, "should return the original's result").to.equal("original result");
+            expect(win.fetch.calledTwice, "should ask again").to.be.true;
+            expect(win.fetch.secondCall.args[0]).to.equal(
+              SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(NEXT_URL)
+            );
+            expect(win.neuwoRtd).to.not.equal(first);
+            expect(win.neuwoRtd.url).to.equal(NEXT_URL);
+            expect(win.neuwoRtd.version).to.equal("4.0.1");
+            expect(await win.neuwoRtd.data).to.deep.equal(okBody("baseline"));
+          });
+        });
+
+        it("should ask about the new address on popstate", function () {
+          const win = historyWindow(NEXT_URL);
+          runPageSnippet(win);
+
+          win.goBack(PAGE_URL);
+
+          expect(win.fetch.calledTwice, "should ask again").to.be.true;
+          expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+          expect(win.fetch.secondCall.args[0]).to.equal(
+            SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
+          );
+        });
+
+        it("should not ask again when the address stays the same apart from its fragment", function () {
+          const win = historyWindow(PAGE_URL + "?id=7");
+          runPageSnippet(win);
+          const first = win.neuwoRtd;
+
+          win.history.replaceState({}, "", PAGE_URL + "?id=7");
+          win.history.pushState({}, "", PAGE_URL + "?id=7#comments");
+          win.goBack(PAGE_URL + "?id=7");
+
+          expect(win.fetch.calledOnce, "should not ask again").to.be.true;
+          expect(win.neuwoRtd).to.equal(first);
+        });
+
+        it("should ask again when only the query changes", function () {
+          const win = historyWindow(PAGE_URL + "?utm_source=x");
+          runPageSnippet(win);
+
+          win.history.replaceState({}, "", PAGE_URL);
+
+          expect(win.fetch.calledTwice, "should ask again").to.be.true;
+          expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+        });
+
+        it("should store null data for the new address when fetch throws", function () {
+          const win = historyWindow(PAGE_URL);
+          runPageSnippet(win);
+          win.fetch.throws(new TypeError("fetch blocked"));
+
+          expect(() => win.history.pushState({}, "", NEXT_URL)).to.not.throw();
+
+          expect(win.neuwoRtd).to.deep.equal({ url: NEXT_URL, version: "4.0.1", data: null });
+        });
+
+        it("should keep history working when reading the address throws", function () {
+          const win = historyWindow(PAGE_URL);
+          runPageSnippet(win);
+          Object.defineProperty(win, "location", {
+            get() {
+              throw new Error("location blocked");
+            },
+          });
+
+          expect(win.history.pushState({}, "", NEXT_URL)).to.equal("original result");
+        });
+
+        it("should not throw without history or event listeners", function () {
+          const win = snippetWindow(PAGE_URL, { history: undefined, addEventListener: undefined });
+
+          expect(() => runPageSnippet(win)).to.not.throw();
+
+          expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+        });
       });
 
       it("should fetch without a timeout when AbortSignal.timeout is missing", function () {
@@ -1457,8 +1590,8 @@ describe("neuwoRtdModule", function () {
         { name: "host", url: "https://news.example.com/article" },
         { name: "path", url: "https://www.example.com/other" },
       ].forEach(({ name, url }) => {
-        it(`should warn once when the snippet's ${name} differs, and still adopt its answer`, async function () {
-          window.neuwoRtd = pageSnippet(url, snippetResponse(200, okBody()));
+        it(`should warn once when the snippet's ${name} differs, and make its own request`, async function () {
+          window.neuwoRtd = pageSnippet(url, snippetResponse(200, okBody("baseline")));
           const conf = snippetConfig();
 
           neuwo.neuwoRtdModule.init(conf);
@@ -1470,8 +1603,135 @@ describe("neuwoRtdModule", function () {
           expect(logWarnStub.firstCall.args[0]).to.equal("NeuwoRTDModule");
           expect(logWarnStub.firstCall.args[2]).to.match(/page snippet/);
           expect(logWarnStub.firstCall.args.slice(3)).to.include.members([url, PAGE_URL]);
-          expect(server.requests.length, "should still adopt the snippet's answer").to.equal(0);
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          expect(server.requests[0].url).to.equal(apiUrlFor(PAGE_URL));
+          respondOk(server.requests[0]);
+          await flushPromises();
           expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(groupOf(bidsConfig)).to.equal("enriched");
+        });
+      });
+
+      describe("at later auctions", function () {
+        let topStub;
+
+        function withTop(top) {
+          topStub = sinon.stub(utils, "getWindowTop").returns(top);
+        }
+
+        afterEach(function () {
+          topStub?.restore();
+          topStub = undefined;
+        });
+
+        it("should adopt the snippet for the address the page moved to, without its own request", async function () {
+          const detectRefererStub = sinon.stub(refererDetection, "detectReferer").returns(() => ({ page: PAGE_URL }));
+          const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo").returns({ page: NEXT_URL });
+          try {
+            window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+            neuwo.neuwoRtdModule.init(config());
+            await snippetAnswered();
+
+            window.neuwoRtd = pageSnippet(NEXT_URL, snippetResponse(200, okBody()));
+            const { bidsConfig, callback } = auction(config());
+            await snippetAnswered();
+
+            expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+            expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+            expect(groupOf(bidsConfig)).to.equal("enriched");
+            expect(callback.calledOnce, "should continue the auction once").to.be.true;
+            expect(logWarnStub.called, "should not warn").to.be.false;
+          } finally {
+            detectRefererStub.restore();
+            getRefererInfoStub.restore();
+          }
+        });
+
+        it("should read the top page's snippet when the frame has none", async function () {
+          const top = { neuwoRtd: pageSnippet(PAGE_URL, snippetResponse(200, okBody())) };
+          withTop(top);
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          await top.neuwoRtd.data;
+          await flushPromises();
+
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(groupOf(bidsConfig)).to.equal("enriched");
+          expect(top.neuwoRtd.url, "should leave the top page's snippet unchanged").to.equal(PAGE_URL);
+        });
+
+        it("should read the top page's snippet at an auction after the page moved", async function () {
+          const top = { neuwoRtd: pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline"))) };
+          withTop(top);
+          window.neuwoRtd = top.neuwoRtd;
+          neuwo.neuwoRtdModule.init(snippetConfig());
+          await snippetAnswered();
+
+          top.neuwoRtd = pageSnippet(NEXT_URL, snippetResponse(200, okBody()));
+          const { bidsConfig } = auction(config({ websiteToAnalyseUrl: NEXT_URL }));
+          await top.neuwoRtd.data;
+          await flushPromises();
+
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(logWarnStub.called, "should not warn about the frame's adopted snippet").to.be.false;
+        });
+
+        it("should prefer the frame's own snippet when both analysed the page", async function () {
+          window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+          withTop({ neuwoRtd: pageSnippet(PAGE_URL, snippetResponse(200, okBody())) });
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          await snippetAnswered();
+
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+          expect(groupOf(bidsConfig)).to.equal("baseline");
+        });
+
+        it("should warn once and make its own request when the top page's snippet analysed another page", async function () {
+          withTop({ neuwoRtd: pageSnippet(NEXT_URL, snippetResponse(200, okBody())) });
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          auction(conf);
+          auction(conf);
+
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+          expect(logWarnStub.firstCall.args.slice(3)).to.include.members([NEXT_URL, PAGE_URL]);
+        });
+
+        it("should make its own request when it cannot read the top page", function () {
+          withTop({
+            get neuwoRtd() {
+              throw new DOMException("Blocked a frame from accessing a cross-origin frame", "SecurityError");
+            },
+          });
+          const conf = snippetConfig();
+
+          expect(neuwo.neuwoRtdModule.init(conf), "init should succeed").to.be.true;
+          auction(conf);
+
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          expect(logWarnStub.called, "should not warn").to.be.false;
+        });
+
+        it("should keep using the stored answer rather than a new snippet for the same page", async function () {
+          window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+          const conf = snippetConfig();
+          neuwo.neuwoRtdModule.init(conf);
+          await snippetAnswered();
+
+          window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody()));
+          const { bidsConfig } = auction(conf);
+          await snippetAnswered();
+
+          expect(groupOf(bidsConfig), "should keep the final answer's group").to.equal("baseline");
         });
       });
 
@@ -1541,8 +1801,8 @@ describe("neuwoRtdModule", function () {
         });
       });
 
-      it("should adopt a 4.0.1 snippet without its own request", async function () {
-        window.neuwoRtd = { ...pageSnippet(PAGE_URL, snippetResponse(200, okBody())), version: "4.0.1" };
+      it("should adopt a 4.0.0 snippet without its own request", async function () {
+        window.neuwoRtd = { ...pageSnippet(PAGE_URL, snippetResponse(200, okBody())), version: "4.0.0" };
         const conf = snippetConfig();
 
         neuwo.neuwoRtdModule.init(conf);
@@ -1610,7 +1870,7 @@ describe("neuwoRtdModule", function () {
         expect(window.neuwoRtd).to.equal(snippet);
         expect(Object.keys(snippet)).to.deep.equal(["url", "version", "data"]);
         expect(snippet.url).to.equal(PAGE_URL);
-        expect(snippet.version).to.equal("4.0.0");
+        expect(snippet.version).to.equal("4.0.1");
         expect(snippet.data).to.equal(data);
       });
     });

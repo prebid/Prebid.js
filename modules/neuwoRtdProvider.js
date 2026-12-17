@@ -1,6 +1,6 @@
 /**
  * @module neuwoRtdProvider
- * @version 4.0.0
+ * @version 4.0.1
  * @author Grzegorz Malisz
  * @see {project-root-directory}/integrationExamples/gpt/neuwoRtdProvider_example.html for an example/testing page.
  * @see {project-root-directory}/test/spec/modules/neuwoRtdProvider_spec.js for unit tests.
@@ -11,7 +11,8 @@
  * Neuwo portal, draws the enrichment share group and answers with ready-made OpenRTB 2 data. In the enriched group,
  * the module merges that data into the bid request's global ORTB2 fragments. It also sets the `neuwo_rtd_group`
  * ad server targeting key from the answer that served the auction. When the Neuwo page snippet has already asked
- * the Edge API, the module adopts the snippet's answer from `window.neuwoRtd` instead of asking again.
+ * the Edge API about the page, the module adopts the snippet's answer from `window.neuwoRtd`, in its own frame or in
+ * the same-origin top page, instead of asking again.
  *
  * @see {@link https://docs.prebid.org/dev-docs/add-rtd-submodule.html} for more information on development of Prebid.js RTD modules.
  * @see {@link https://docs.prebid.org/features/firstPartyData.html} for more information on Prebid.js First Party Data.
@@ -28,6 +29,8 @@ import {
   deepClone,
   deepSetValue,
   generateUUID,
+  getWindowSelf,
+  getWindowTop,
   isArray,
   isPlainObject,
   isStr,
@@ -38,7 +41,7 @@ import {
 } from "../src/utils.js";
 
 const MODULE_NAME = "NeuwoRTDModule";
-const MODULE_VERSION = "4.0.0";
+const MODULE_VERSION = "4.0.1";
 const SNIPPET_MAJOR = "4";
 
 const API_PATH = /\/edge\/v2\/iab\/?$/;
@@ -81,14 +84,16 @@ const MAX_CACHE_ENTRIES = 10;
 const MAX_SERVED_AUCTIONS = 50;
 let answerRequests = {};
 const groupByAuction = new Map();
+let checkedSnippets = new WeakSet();
 
 /**
- * Clears the stored API requests and groups. Primarily used for testing.
+ * Clears the stored API requests, groups and checked page snippets. Primarily used for testing.
  * @private
  */
 export function clearCache() {
   answerRequests = {};
   groupByAuction.clear();
+  checkedSnippets = new WeakSet();
 }
 
 /**
@@ -136,15 +141,15 @@ function init(moduleConfig, userConsent) {
   const referer = detectReferer(window)();
   const apiUrl = buildNeuwoApiUrl(params, () => referer);
   if (apiUrl && !answerRequests[apiUrl]) {
-    const snippetAnswer = pageSnippetAnswer(params.websiteToAnalyseUrl || referer.page);
-    storeRequest(apiUrl, snippetAnswer || callNeuwoApi(apiUrl), snippetAnswer ? "Neuwo page snippet" : "Neuwo API request");
+    startRequest(apiUrl, params.websiteToAnalyseUrl || referer.page);
   }
   return true;
 }
 
 /**
  * Waits for the Neuwo API answer for the page and, in the enriched group, merges its `ortb2` into the bid request.
- * Waits on the stored request for the URL when there is one, and starts a request otherwise. With `enableCache` off,
+ * Waits on the stored request for the URL when there is one. Otherwise it adopts a page snippet that analysed the
+ * page and has not been adopted before, and starts a request when there is none. With `enableCache` off,
  * only the request started by `init()` (its own or the page snippet's) is shared, and only with the first auction;
  * every other auction makes its own request, even when auctions overlap.
  *
@@ -174,7 +179,9 @@ export function getBidRequestData(
     moduleConfig
   );
 
-  const apiUrl = buildNeuwoApiUrl(moduleConfig.params);
+  const { websiteToAnalyseUrl, enableCache } = moduleConfig.params;
+  const page = websiteToAnalyseUrl || getRefererInfo().page;
+  const apiUrl = buildNeuwoApiUrl(moduleConfig.params, () => ({ page }));
   if (!apiUrl) {
     callback();
     return;
@@ -183,7 +190,7 @@ export function getBidRequestData(
   const auctionId = reqBidsConfigObj.auctionId || generateUUID();
   reqBidsConfigObj.auctionId = auctionId;
 
-  requestAnswer(apiUrl, moduleConfig.params.enableCache)
+  requestAnswer(apiUrl, page, enableCache)
     .then((answer) => {
       if (!answer) {
         return;
@@ -378,15 +385,30 @@ function parseJson(text) {
  * serves the first auction only and every later auction asks again.
  *
  * @param {string} apiUrl The full API URL, used as the key.
+ * @param {string} page The page the API URL asks about.
  * @param {boolean} [enableCache=true] If true, keeps a final answer for later auctions.
  * @returns {Promise<Object|null>} The answer, or `null` when there is none.
  */
-function requestAnswer(apiUrl, enableCache = true) {
-  const request = answerRequests[apiUrl] || storeRequest(apiUrl, callNeuwoApi(apiUrl));
+function requestAnswer(apiUrl, page, enableCache = true) {
+  const request = answerRequests[apiUrl] || startRequest(apiUrl, page);
   if (!enableCache) {
     delete answerRequests[apiUrl];
   }
   return request;
+}
+
+/**
+ * Stores and returns a request for an API URL: the answer of a page snippet that analysed the page, or a new call.
+ *
+ * @param {string} apiUrl The full API URL, used as the key.
+ * @param {string} page The page the API URL asks about.
+ * @returns {Promise<Object|null>} The answer, or `null` when there is none.
+ */
+function startRequest(apiUrl, page) {
+  const snippetAnswer = pageSnippetAnswer(page);
+  return snippetAnswer
+    ? storeRequest(apiUrl, snippetAnswer, "Neuwo page snippet")
+    : storeRequest(apiUrl, callNeuwoApi(apiUrl));
 }
 
 function storeGroup(auctionId, group) {
@@ -417,35 +439,65 @@ function storeRequest(apiUrl, pendingAnswer, source = "Neuwo API request") {
   return request;
 }
 
+/**
+ * Adopts the answer of a page snippet that analysed the page: the one in the module's own frame, otherwise the one in
+ * the top page when the browser lets the module read it. Each snippet is checked once, so an adopted answer that is
+ * not kept, or a snippet that cannot be used, never serves a later auction.
+ *
+ * @param {string} pageUrl The page the module analyses.
+ * @returns {Promise<Object|null>|null} The snippet's answer, or `null` when no unchecked snippet analysed the page.
+ */
 function pageSnippetAnswer(pageUrl) {
-  const snippet = window.neuwoRtd;
-  if (!isPlainObject(snippet) || !("data" in snippet)) {
+  const snippet = pageSnippets().find((candidate) => {
+    checkedSnippets.add(candidate);
+    return usableSnippet(candidate, pageUrl);
+  });
+  if (!snippet) {
     return null;
   }
+  logInfo(MODULE_NAME, "pageSnippetAnswer():", "Using the answer from the Neuwo page snippet for", snippet.url);
+  return Promise.resolve(snippet.data).then(toAnswer);
+}
+
+function pageSnippets() {
+  const own = getWindowSelf();
+  const snippets = [own.neuwoRtd];
+  try {
+    const top = getWindowTop();
+    if (top !== own) {
+      snippets.push(top.neuwoRtd);
+    }
+  } catch (e) {}
+  return snippets.filter(
+    (snippet) => isPlainObject(snippet) && "data" in snippet && !checkedSnippets.has(snippet)
+  );
+}
+
+function usableSnippet(snippet, pageUrl) {
   if (!isStr(snippet.version) || !snippet.version.startsWith(SNIPPET_MAJOR + ".")) {
     logWarn(
       MODULE_NAME,
-      "init():",
+      "pageSnippetAnswer():",
       "Unsupported Neuwo page snippet version (" +
         (snippet.version ? snippet.version : "no version") +
         "). Replace it with the " +
         SNIPPET_MAJOR +
         ".x snippet. Ignoring it and requesting the answer instead."
     );
-    return null;
+    return false;
   }
   if (!samePage(snippet.url, pageUrl)) {
     logWarn(
       MODULE_NAME,
-      "init():",
-      "Using the answer of a Neuwo page snippet that analysed another page:",
+      "pageSnippetAnswer():",
+      "Ignoring a Neuwo page snippet that analysed another page:",
       snippet.url,
       "instead of",
       pageUrl
     );
+    return false;
   }
-  logInfo(MODULE_NAME, "init():", "Using the answer from the Neuwo page snippet for", snippet.url);
-  return Promise.resolve(snippet.data).then(toAnswer);
+  return true;
 }
 
 /**

@@ -16,18 +16,32 @@
         }
         if (neuwoSnippetSettings) {
 (function (u, t) {
-  var w = window, p = w.location.href;
+  var w = window, h = w.history;
   if (w.neuwoRtd) return;
-  try { p = w.top.location.href; } catch (e) {}
-  p = p.split("#")[0];
-  var o = { url: p, version: "4.0.0", data: null };
-  try {
-    var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
-    o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
-      .then(function (r) { return r.json(); })
-      .catch(function () { return null; });
-  } catch (e) {}
-  w.neuwoRtd = o;
+  function ask() {
+    var p = w.location.href;
+    try { p = w.top.location.href; } catch (e) {}
+    p = p.split("#")[0];
+    if (w.neuwoRtd && w.neuwoRtd.url === p) return;
+    var o = { url: p, version: "4.0.1", data: null };
+    try {
+      var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
+      o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
+        .then(function (r) { return r.json(); })
+        .catch(function () { return null; });
+    } catch (e) {}
+    w.neuwoRtd = o;
+  }
+  ask();
+  ["pushState", "replaceState"].forEach(function (m) {
+    var f = h && h[m];
+    if (typeof f === "function") h[m] = function () {
+      var r = f.apply(this, arguments);
+      try { ask(); } catch (e) {}
+      return r;
+    };
+  });
+  if (w.addEventListener) w.addEventListener("popstate", ask);
 })(neuwoSnippetSettings.neuwoApiUrl, neuwoSnippetSettings.neuwoApiToken);
         }
     </script>
