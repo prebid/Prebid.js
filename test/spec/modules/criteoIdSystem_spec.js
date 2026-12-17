@@ -326,7 +326,7 @@ describe('CriteoId module', function () {
       );
       server.requests[1].respond(200, { 'Content-Type': 'application/json' }, body);
 
-      expect(logErrorStub.calledWithMatch(/sync pixel response, it is not a JSON object/)).to.be.true;
+      expect(logErrorStub.calledWithMatch(/invalid sync pixel response/)).to.be.true;
       expect(setCookieStub.calledWith('cto_pixel_test')).to.be.false;
       expect(setLocalStorageStub.calledWith('cto_pixel_test')).to.be.false;
     } finally {

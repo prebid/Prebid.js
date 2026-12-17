@@ -173,7 +173,7 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
           if (response) {
             const jsonResponse = safeJSONParse(response);
             if (!isPlainObject(jsonResponse)) {
-              logError(`criteoIdSystem: unable to read the sync pixel response, it is not a JSON object`);
+              logError(`criteoIdSystem: invalid sync pixel response`);
               return;
             }
             if (jsonResponse[pixel.bundlePropertyName]) {
@@ -217,10 +217,8 @@ function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
     success: response => {
       const jsonResponse = safeJSONParse(response);
       if (!isPlainObject(jsonResponse)) {
-        // An empty or non-JSON body (a proxy, a blocker, a truncated reply) says
-        // nothing about the user: keep what is stored and resolve with no id,
-        // rather than throw on the publisher's page and leave the callback waiting.
-        logError(`criteoIdSystem: unable to sync user id, the response is not a JSON object`);
+        // An unreadable reply says nothing about the user: keep stored IDs and resolve without one.
+        logError(`criteoIdSystem: invalid user sync response`);
         callback();
         return;
       }
