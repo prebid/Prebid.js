@@ -1,11 +1,13 @@
 import {
   discloseStorageUse,
   getCoreStorageManager,
+  newStorageManager,
   STORAGE_TYPE_COOKIES,
   STORAGE_TYPE_LOCALSTORAGE
 } from '../../src/storageManager.js';
 import { isPlainObject, logError, logInfo, logWarn } from '../../src/utils.js';
 import { allConsent } from '../../src/consentHandler.js';
+import { MODULE_TYPE_PREBID } from '../../src/activities/modules.js';
 import type { IdHandle, SerializableId, UserIdProvider } from './spec.ts';
 import type { SubmoduleContainer } from './index.ts';
 
@@ -13,6 +15,9 @@ export const MODULE_NAME = 'User ID';
 const COOKIE = STORAGE_TYPE_COOKIES;
 const LOCAL_STORAGE = STORAGE_TYPE_LOCALSTORAGE;
 export const coreStorage = getCoreStorageManager('userId');
+// deletes the keys named by the publisher's `storage.name`, which no module discloses: as with the submodules' own
+// managers, turn off storageControl checks
+const deletionStorage = newStorageManager({ moduleType: MODULE_TYPE_PREBID, moduleName: 'userId', advertiseKeys: false });
 
 function cookieSetter(submodule, storageMgr?) {
   storageMgr = storageMgr || submodule.storageMgr;
@@ -89,7 +94,7 @@ function writeStorage(submodule, value?: SerializableId) {
 export const COOKIE_SUFFIXES = ['', '_last', '_cst'];
 
 function deleteValueFromCookie(submodule) {
-  const setCookie = cookieSetter(submodule, coreStorage);
+  const setCookie = cookieSetter(submodule, deletionStorage);
   const expiry = (new Date(Date.now() - 1000 * 60 * 60 * 24)).toUTCString();
 
   COOKIE_SUFFIXES.forEach(suffix => {
@@ -106,7 +111,7 @@ export const HTML5_SUFFIXES = ['', '_last', '_exp', '_cst'];
 function deleteValueFromLocalStorage(submodule) {
   HTML5_SUFFIXES.forEach(suffix => {
     try {
-      coreStorage.removeDataFromLocalStorage(submodule.config.storage.name + suffix);
+      deletionStorage.removeDataFromLocalStorage(submodule.config.storage.name + suffix);
     } catch (e) {
       logError(e);
     }
@@ -114,9 +119,8 @@ function deleteValueFromLocalStorage(submodule) {
 }
 
 export function deleteStoredValue(submodule) {
-  populateEnabledStorageTypes(submodule);
-
-  submodule.enabledStorageTypes.forEach(storageType => {
+  // not enabledStorageTypes: deletion must still work after storage access was revoked
+  getConfiguredStorageTypes(submodule.config).forEach(storageType => {
     switch (storageType) {
       case COOKIE:
         deleteValueFromCookie(submodule);
@@ -206,6 +210,11 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
+   * True if this invocation's result must be ignored, because the submodule has started a newer one (possibly from
+   * a new container, after a config update) or has lost access to storage.
+   */
+  superseded: boolean;
+  /**
    * Store ID data on the submodule's behalf, without it counting as the submodule managing storage.
    */
   store(value: SerializableId): void;
@@ -246,7 +255,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
     handle({ isCurrent, onChange }) {
       // An invocation's callback can complete after a refresh has started a newer one, or after the ID system was
       // reinitialized; its result is stale then, so it must not overwrite storage or the decoded ID.
-      const isStale = () => submodule.handle !== handle || !isCurrent();
+      const isStale = () => handle.superseded || !isCurrent();
       function write<A extends any[]>(op: string, fn: (...args: A) => void) {
         return (...args: A) => {
           if (isStale()) {
@@ -275,6 +284,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
         },
         managed: false,
         closed: false,
+        superseded: false,
         store(value) {
           if (!isStale() && hasStorage()) setStoredValue(submodule, value);
         },
@@ -301,6 +311,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
           }
         }
       };
+      if (submodule.handle) submodule.handle.superseded = true;
       submodule.handle = handle;
       return handle;
     }
@@ -352,10 +363,6 @@ function canUseCookies(submodule) {
 const STORAGE_PURPOSES = [1, 2, 3, 4, 7];
 
 export function populateEnabledStorageTypes(submodule: SubmoduleContainer<UserIdProvider>) {
-  if (submodule.enabledStorageTypes) {
-    return;
-  }
-
   const storageTypes = getConfiguredStorageTypes(submodule.config);
 
   submodule.enabledStorageTypes = storageTypes.filter(type => {

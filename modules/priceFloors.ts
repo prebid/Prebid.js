@@ -22,6 +22,7 @@ import * as events from '../src/events.js';
 import { EVENTS, REJECTION_REASON } from '../src/constants.js';
 import { getHook } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { bidderSettings } from '../src/bidderSettings.js';
 import { auctionManager } from '../src/auctionManager.js';
 import { IMP, PBS, registerOrtbProcessor, REQUEST } from '../src/pbjsORTB.js';
@@ -116,7 +117,7 @@ const getHostname = (() => {
   let domain;
   return function() {
     if (domain == null) {
-      domain = parseUrl(getRefererInfo().topmostLocation, { noDecodeWholeURL: true }).hostname;
+      domain = parseUrl(getRefererInfo(activityParams(MODULE_TYPE_PREBID, 'priceFloors')).topmostLocation, { noDecodeWholeURL: true }).hostname;
     }
     return domain;
   };

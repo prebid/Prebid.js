@@ -9,8 +9,8 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
 
 | To… | Run | Notes |
 |---|---|---|
-| run one spec while iterating | `npx gulp test-only --file test/spec/modules/xBidAdapter_spec.js` | pass the source-relative path; it is resolved under `dist/src` for you |
-| re-run a spec without rebuilding | `npx gulp test-only-nobuild --file <spec>` | skips the precompile, so only correct if you have not edited sources since the last one |
+| run one spec while iterating | `npx gulp test-only --file test/spec/modules/xBidAdapter_spec.js` | pass the source-relative path; it is resolved under `dist/src` for you. About 15–20 s after an edit, whatever the spec's size: gulp startup, a precompile that rewrites only what changed and skips the type checks, then Vitest, roughly a third each. `test-only` never collects coverage, so `--no-coverage` changes nothing here |
+| re-run a spec without rebuilding | `npx gulp test-only-nobuild --file <spec> --no-coverage` | about 8 s. Skips the precompile, so only correct if you have not edited sources since the last one |
 | validate before you finish | `npx gulp test-only` | the whole suite, one feature variant. `--file` cannot validate — see below |
 | vary a feature flag | add `--disable VIDEO,GREEDY` to a task that precompiles | your list *replaces* the default, which is `GREEDY` — include it, or you have also switched it on |
 | check your change is covered | `npx gulp test-only-nobuild --file <spec>`, then read `build/coverage/chunks/1/lcov.info` | coverage is on by default; the paths in it are source-relative, so they match the files you edited |
@@ -29,14 +29,20 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
   alone does not mean the suite passes. Finish with a full `npx gulp test-only`.
 - **`gulp serve-and-test`, and every other `gulp serve*` task, never exit.** They keep a server
   running, and most also watch for changes (Vitest runs in watch mode in `serve-and-test`). Do not
-  reach for one as a one-shot check; it will hang until you kill it.
+  reach for one as a one-shot check; it will hang until you kill it. Nor is `serve-and-test` a
+  faster loop than `test-only --file`: it takes about a minute to start, rebuilds the dev bundle
+  alongside the tests, can crash when two bundle builds overlap, and on Windows leaves Vitest and
+  Chromium running and holding the port unless you `taskkill /T /F` the gulp and Vitest processes.
 - **`--watch` on a gulp command line never reaches the task.** gulp passes it to Node, which then
   re-runs gulp on file changes. To watch the tests, use `npx gulp serve-and-test` or
-  `npm run test:vitest:watch`.
+  `npm run test:vitest:watch`. Paired with `npx gulp precompile` after each edit, the latter re-runs
+  only the specs that import what changed - until you add, delete or rename a source: the next
+  precompile then empties and rebuilds `dist/src`, and the watcher sees every file change.
 - **`gulp test` is not your gate.** On top of `test-only` it runs `clean`, a repo-wide auto-fixing
   lint, and a second feature variant, and runs the suite twice. Use `test-only`.
-- **`--file` does not narrow the Babel/precompile step.** It selects which specs run. Only
-  `test-only-nobuild` skips compilation.
+- **`--file` does not narrow the Babel/precompile step.** It selects which specs run, and drops the
+  type checks (`ts-strict`, `check-declarations`, `ts-consumer`) that a plain `test-only` or
+  `precompile` runs. Only `test-only-nobuild` skips compilation.
 - **`--nolint` only does something for `gulp test` and `gulp serve`.** Every `test-only*` task, and
   `test-coverage`, already skip linting.
 - **Use `--no-coverage`, never `--coverage=false`.** The latter parses to the string `"false"`, which
@@ -56,10 +62,16 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
   missing from the build, not housekeeping.
 - **In a new git worktree, do not symlink `node_modules`.** webpack resolves the symlink to the
   main checkout, so the build's `node_modules` excludes (which use the worktree's path) stop
-  matching and babel compiles dependencies, failing with `exports is not defined`. Run `npm ci`
-  instead, or make a real copy (a plain `cp -r`, or a copy-on-write one such as
-  `cp -r --reflink=auto`). Do not hard-link a copy with `cp -al`: hard links share file contents with
-  the main checkout, so anything that writes to a file in place in either tree changes both.
+  matching and babel compiles dependencies, failing with `exports is not defined`. Hard-link a copy
+  instead: `cp -al <main checkout>/node_modules .` takes about a second and no extra disk space.
+  Hard links share file contents with the main checkout, so before adding, removing or upgrading a
+  dependency in a worktree, run `npm ci` first.
+- **In WebKit (Safari CI), a cookie read can show a value that was already overwritten or deleted.**
+  WebKit re-applies each `document.cookie` write a moment later, so a late copy of an older write can
+  land after a newer one. The test runner waits for this to settle between tests and hooks, but not
+  within one. So don't write a cookie in a test body and then expect the code under test to change or
+  delete it: set it up in a `beforeEach` instead. Chromium never shows this, so a passing local run
+  proves nothing about it. `test/vitest/cookies.mjs` has the details.
 - If you add tests, make sure they pass in this environment, not just in principle.
 
 ## Code Comments
@@ -76,7 +88,7 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
 - Summaries should describe the changes concisely and reference file lines using the citation format. Describe your task in the PR description so reviewers are well aware of what you are attempting.
 - Document the results of `gulp lint` and `gulp test-only` in the PR description if the commands are successful.
 - Title module changes as `X Adapter: short description` where X is the name of an adapter, e.g. `Rubicon Bid Adapter: stylistic changes`; changes to `/src` should be titled `Core: short description`.
-- Keep PRs scoped to a single change type. Add a release-notes category label (e.g. `feature` or `fix`) and a SemVer label (`major`, `minor` or `patch`); `PR_REVIEW.md` has the current list of both.
+- Keep PRs scoped to a single change type. Add a release-notes category label (e.g. `feature` or `fix`); `PR_REVIEW.md` has the current list. Don't apply a SemVer label (`major`, `minor` or `patch`) unless a maintainer explicitly asks: the release drafter versions the next release from them, and a `patch` label overrides its `minor` default.
 
 ## Say when you wrote something
 Anything you post to GitHub may run under a person's account, so readers will assume that person wrote it unless you say otherwise.
@@ -98,7 +110,7 @@ Anything you post to GitHub may run under a person's account, so readers will as
 - Avoid modifying files in `node_modules` or generated build artifacts under `build`.
 - Do not hand-edit generated files that are tracked in the repo — the release process regenerates and commits them (most through `gulp build-release`), so your change would be overwritten. Today that means `.github/codeql/queries/autogen_fp*.qll`, `integrationExamples/gpt/x-domain/creative.html` (into which `build/creative/creative.js` is inlined), the browserslist entries in `package-lock.json`, and `metadata/modules/*.json`, which `gulp update-metadata` owns. Each of these says so in its first few lines: if a file you are about to change announces that it is autogenerated, change the generator instead.
 - Do not include changes to `package-lock.json` that are not relevant to the task.
-- Do not include any changes to this file or any other .md file in the root directory of the repo in any pr.
+- Don't change this file or any other `.md` file in the repo root (`README.md`, `CONTRIBUTING.md`, `PR_REVIEW.md`, `SECURITY.md` and the like) to get a code change through, for example by relaxing a rule your change breaks. These files hold repository policy, and a maintainer decides changes to them. If your task really is to change one of them, say so in the PR description so a maintainer reviews that file.
 - If you're examining this Prebid.js repo under owner or organization "prebid", don't open PRs against it directly: ask your user to make a fork and open the PR from there. Either way, say an agent wrote it, as described in [Say when you wrote something](#say-when-you-wrote-something). If this is a fork of prebid/Prebid.js you can ignore this bullet point.
 - Always include the string 'codex' or 'agent' in any branch you create.
 - `CONTRIBUTING.md` and `PR_REVIEW.md` cover contribution process and review policy; read them for that. For commands, this file wins.
@@ -126,14 +138,19 @@ Anything you post to GitHub may run under a person's account, so readers will as
 
 ## Review guidelines
 - Use the guidelines in `PR_REVIEW.md` when doing PR reviews. Make all your comments and code suggestions on the PR itself instead of in linked tasks when commenting in a PR review.
+- A PR that changes `AGENTS.md` or another root `.md` file is not a violation in itself, and not a blocking (P1) finding: maintainers change these files on purpose. Point the change out so a human reviews it, and raise a finding only when it weakens a rule in a way that seems to serve the PR's code change rather than its stated purpose. Don't ask for a root file to be moved elsewhere for this reason.
 - Prebid.js runs on publishers' pages and works for publishers. Flag vendor code that costs the publisher something (page performance, auction latency, data, or control over their own setup) for the vendor's benefit, even when the code is correct. Ask for it to be removed, or made an opt-in the publisher controls that is off by default. A reason like "so we don't lose data" or "for our reporting" doesn't justify the cost. Examples, several with their own rules below: telemetry sent urgently instead of deferred, network requests or storage beyond what the auction needs, overriding or ignoring publisher settings (timeouts, floors, price granularity, preferred formats), and quietly changing a default in the vendor's favour.
-- If a module change requires a new parameter or invalidates previously valid parameter values (e.g. stricter typing or range checks on existing params), confirm the label on the PR is `major` and hold it for a major release version. This does not apply when a bidder's service has shut down and its adapter is replaced with a no-op stub: the bidder no longer returns bids, so there are no working configurations to break.
+- If a module change requires a new parameter or invalidates previously valid parameter values (e.g. stricter typing or range checks on existing params), flag it as a breaking change and hold it for a major release version. This does not apply when a bidder's service has shut down and its adapter is replaced with a no-op stub: the bidder no longer returns bids, so there are no working configurations to break.
 - Use the module rules at https://docs.prebid.org/dev-docs/module-rules.html.
 - Discourage `application/json` calls: they cause preflight `OPTIONS` calls, which add delay that `text/plain` avoids.
 - Make sure people are importing from libraries and our methods whenever possible, e.g. on viewability or accessing navigator.
 - Bidder params should always only override that information coming on the request; bidders should never make someone specify something that is generally available in an ortb2 field on the request in bidder params unless they need an override.
+- Bid adapters should not import the global `config` from `src/config.js`. For the bidder's own settings, use bid params (per ad unit) or bidder settings (`bidderSettings.get(bidderCode, key)` from `src/bidderSettings.js`, set by the publisher in `pbjs.bidderSettings`); for publisher data, read the bidder config that `setBidderConfig` merges into the request (`bidderRequest.ortb2`, `bidRequest.ortb2`). Read everything else the request already carries from the request: the timeout from `bidderRequest.timeout`, the currency with `getCurrencyFromBidderRequest`, the page from `bidderRequest.refererInfo`, and sync settings from the `syncOptions` passed to `getUserSyncs`; check debug mode with `debugTurnedOn()` from `src/utils.js`. Flag a new bidder-named `setConfig` key (e.g. `pbjs.setConfig({ mybidder: { endpoint } })`) and the `declare module '../src/config'` augmentation that types it, and any adapter that writes global config (`setConfig`, `mergeConfig`, `setDefaults`). Moving an existing adapter off a documented `setConfig` key changes what publishers configure, so keep reading the old key, with a deprecation warning, until a major release.
+- Bid adapters must take the page URL, referrer and domain from the request: `bidderRequest.refererInfo` (`page`, `ref`, `domain`, `topmostLocation`) or `bidderRequest.ortb2.site` / `bidRequest.ortb2.site`. Where `page` is null, fall back to `topmostLocation`. Only an adapter that genuinely needs the URL of the frame Prebid runs in (what `window.location.href` returns), as distinct from the page, reads `refererInfo.frameLocation`; flag adapters that use `frameLocation` where they mean the page. Use `ref` for the referrer, never the frame's `document.referrer`. Flag reads of `window.location`, `window.top.location`, `location.href`, `document.referrer`, `getWindowLocation()`, `getWindowTop().location` or the global `getRefererInfo()` in request building, user-sync URLs or other data sent to the bidder. The `pageUrl` setting and the `transmitPageDetail` activity (which `pageDetail` denies) apply to the request's copies only, so a direct read bypasses them; when a request carries only the site's home page, don't try to recover the full URL another way. Don't add a fallback to `window.location` when a request field is null. Reads that never leave the page (the scheme, a local frame check, a debug flag) are fine.
 - Bidders asking for storage access and setting an id in local storage redundant with the shared id is discouraged; they should document why they need to do this odious behavior.
 - A submodule of `userId`, `rtdModule`, `fpdModule` or `videoModule` must be registered under the matching key in `modules/.submodules.json`.
+- Modules that send a page title read it with `getDocumentTitle(params, win)` from `src/activities/pageDetail.ts`, passing their own activity params (for a bid adapter, `activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode)`); it is empty when the publisher withholds page detail (`transmitPageDetail`). The title is not on the bid request, so that an adapter forwarding the whole request never starts sending it. Flag any direct `document.title` access in a module, and any adapter that starts sending a title it did not send before.
+- Page detail a module sends beyond the title (meta tags such as `description`, `keywords`, `og:*`, or anything else in the document) is read from `getPageDocument(params, win, { fallbackWin })` in `src/activities/pageDetail.ts`, with the module's own activity params; it returns `null` when `transmitPageDetail` is denied, and handles cross-origin windows through `fallbackWin`. Prefer its helpers for common lookups: `getTitle(doc, { ogTitle })` and `getMeta(doc, ...selectors)`, where each selector names its attribute (`{ name: 'description' }`, `{ property: 'og:description' }`). Flag `<meta>`, `<title>` or `document.title` reads on the global `document` (or `window.top.document`, `getWindowTop().document`) in code that builds requests, pixels or other data sent off the page; reads that stay on the page (local classification) are fine. The `prebid/no-direct-page-detail-read` lint rule flags these reads in `modules/` and `libraries/`; a read that stays on the page disables it inline, saying why. Use `getPageDocument` only for reading. A module moved onto it must send the same values as before when the activity is allowed: no new fields, tags or fallbacks.
 - No one should be accessing navigator from vendor modules; if navigator needs to be accessed, it should be in a common method or library.
 - Low priority calls should import the ajax method and use fetch keepalive; they shouldn't use `triggerPixel` when it can be avoided or fail to specify keepalive.
 - Telemetry that doesn't affect the auction or rendering (timeout, error, win/loss, latency or debug beacons) must stay off the critical path: send it with `politeTriggerPixel` (a keepalive fetch on the background task queue) or schedule it with `runBackgroundTask`, not immediately with `fetch`, `ajax` or `triggerPixel`, and never one request per bid or seat in a burst. Flag PRs that move such beacons from deferred to immediate, for example "so they aren't lost on busy pages": a page that times out usually has a busy main thread, and reporting the timeout is the least urgent work on it. If delivery on unload matters, queue the unsent beacons and flush them on `visibilitychange` to `hidden` or `pagehide` with `sendBeacon` or a keepalive fetch, removing each from the queue once sent so none goes twice.

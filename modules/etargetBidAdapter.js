@@ -1,6 +1,9 @@
 import { deepClone, deepSetValue, isFn, isPlainObject } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'etarget';
 const GVL_ID = 29;
@@ -72,26 +75,31 @@ export const spec = {
 
     function getMetaData() {
       var mts = {};
-      var hmetas = document.getElementsByTagName('meta');
-      var wnames = ['title', 'og:title', 'description', 'og:description', 'og:url', 'base', 'keywords'];
+      // page meta tags, title and <base href> (often the page URL): null, and none of them sent, when this bidder may
+      // not transmit page detail
+      var doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
       try {
-        for (var k in hmetas) {
-          if (typeof hmetas[k] === 'object') {
-            var mname = hmetas[k].name || hmetas[k].getAttribute('property');
-            var mcont = hmetas[k].content;
-            if (!!mname && mname !== 'null' && !!mcont) {
-              if (wnames.indexOf(mname) >= 0) {
-                if (!mts[mname]) {
-                  mts[mname] = [];
+        if (doc) {
+          var hmetas = doc.getElementsByTagName('meta');
+          var wnames = ['title', 'og:title', 'description', 'og:description', 'og:url', 'base', 'keywords'];
+          for (var k in hmetas) {
+            if (typeof hmetas[k] === 'object') {
+              var mname = hmetas[k].name || hmetas[k].getAttribute('property');
+              var mcont = hmetas[k].content;
+              if (!!mname && mname !== 'null' && !!mcont) {
+                if (wnames.indexOf(mname) >= 0) {
+                  if (!mts[mname]) {
+                    mts[mname] = [];
+                  }
+                  mts[mname].push(mcont);
                 }
-                mts[mname].push(mcont);
               }
             }
           }
+          mts['title'] = [(doc.getElementsByTagName('title')[0] || []).innerHTML];
+          mts['base'] = [(doc.getElementsByTagName('base')[0] || {}).href];
         }
-        mts['title'] = [(document.getElementsByTagName('title')[0] || []).innerHTML];
-        mts['base'] = [(document.getElementsByTagName('base')[0] || {}).href];
-        mts['referer'] = [document.location.href];
+        mts['referer'] = [bidderRequest?.refererInfo?.frameLocation || ''];
         mts['ortb2'] = (bidderRequest.ortb2 || {});
       } catch (e) {
         mts.error = e;

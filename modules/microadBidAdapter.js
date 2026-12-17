@@ -4,6 +4,7 @@ import { BANNER } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 
 const BIDDER_CODE = 'microad';
+const ACP_ID = 576; // Google Additional Consent provider ID
 
 const ENDPOINT_URLS = {
   'production': 'https://s-rtb-pb.send.microad.jp/prebid',
@@ -40,6 +41,7 @@ function convertMediaTypes(bid) {
 
 export const spec = {
   code: BIDDER_CODE,
+  acpId: ACP_ID,
   supportedMediaTypes: [BANNER],
   isBidRequestValid: function(bid) {
     return !!(bid && bid.params && bid.params.spot && bid.mediaTypes && (bid.mediaTypes.banner || bid.mediaTypes.native || bid.mediaTypes.video));
@@ -54,8 +56,8 @@ export const spec = {
       const bidParams = bid.params;
       const params = {
         spot: bidParams.spot,
-        // TODO: are these the right refererInfo values - does the fallback make sense here?
-        url: bidderRequest.refererInfo.page || window.location.href,
+        // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+        url: bidderRequest.refererInfo.page || bidderRequest.refererInfo.frameLocation,
         referrer: bidderRequest.refererInfo.ref,
         bid_id: bid.bidId,
         transaction_id: bid.ortb2Imp?.ext?.tid,
