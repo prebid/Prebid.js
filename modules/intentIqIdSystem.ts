@@ -634,6 +634,7 @@ export const intentIqIdSubmodule = {
           const prevCH = clientHints || '';
           if (nextCH !== prevCH) {
             clientHints = nextCH;
+            adoptStoredOptOut();
             storeData(CLIENT_HINTS_KEY, clientHints, allowedStorage, firstPartyData);
           }
           return nextCH;

@@ -786,6 +786,23 @@ describe('IntentIQ tests', function () {
         expect(stored.callCount).to.equal(0);
       });
 
+      it('does not store fresh client hints after the other call opted out', async function () {
+        let resolveCH;
+        getHighEntropyValuesStub.returns(new Promise(resolve => { resolveCH = resolve; }));
+        localStorage.setItem(CLIENT_HINTS_KEY, 'cached-hints');
+        setDueCache();
+        const first = intentIqIdSubmodule.getId(defaultConfigParams);
+        const second = intentIqIdSubmodule.getId(defaultConfigParams);
+        first.callback(sinon.spy());
+        second.callback(sinon.spy());
+        expect(server.requests.length).to.equal(2);
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        expect(localStorage.getItem(CLIENT_HINTS_KEY)).to.equal(null);
+        resolveCH(testClientHints);
+        await waitForClientHints();
+        expect(localStorage.getItem(CLIENT_HINTS_KEY)).to.equal(null);
+      });
+
       it('keeps an explicit isOptedOut=false answer over the other call\'s opt-out', async function () {
         const { secondSpy } = await twoOverlappingCalls();
         server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
