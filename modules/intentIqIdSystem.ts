@@ -671,16 +671,31 @@ export const intentIqIdSubmodule = {
       return true;
     };
 
+    const applyCounters = (record: any): void => {
+      record.callCount = counters.callCount;
+      record.failCount = counters.failCount;
+      record.noDataCounter = counters.noDataCount;
+    };
     const storeCounters = (): void => {
       adoptStoredOptOut();
-      partnerData.callCount = counters.callCount;
-      partnerData.failCount = counters.failCount;
-      partnerData.noDataCounter = counters.noDataCount;
+      applyCounters(partnerData);
       storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
     };
-    const updateCountersAndStore = (): void => {
+    // Only the counters: an overlapping lookup for this partner may have stored newer data since this one read it.
+    const storeOnlyCounters = (): void => {
+      adoptStoredOptOut();
+      applyCounters(partnerData);
+      const stored = tryParse(readData(partnerDataKey, allowedStorage) as string) as any;
+      const record = isPlainObject(stored) ? stored : partnerData;
+      applyCounters(record);
+      storeData(partnerDataKey, JSON.stringify(record), allowedStorage, firstPartyData);
+    };
+    const updateCounters = (): void => {
       if (runtimeEids?.eids?.length) counters.callCount++;
       else counters.noDataCount++;
+    };
+    const updateCountersAndStore = (): void => {
+      updateCounters();
       storeCounters();
     };
     const clearCountersAndStore = (): void => {
@@ -938,7 +953,8 @@ export const intentIqIdSubmodule = {
           }
           logError(MODULE_NAME + ': ID fetch encountered an error', error);
           counters.failCount++;
-          updateCountersAndStore();
+          updateCounters();
+          storeOnlyCounters();
           callback(getCachedEids());
         }
       };

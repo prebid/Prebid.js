@@ -726,6 +726,17 @@ describe('IntentIQ tests', function () {
         expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).isOptedOut).to.be.true;
       });
 
+      it('keeps the other call\'s newer data and updates only the counters on a network error', async function () {
+        await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        server.requests[1].error();
+        const stored = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner));
+        expect(stored.terminationCause).to.equal(20);
+        expect(JSON.parse(decryptData(stored.data))).to.deep.equal({ eids: ['new-iiq-id'] });
+        expect(stored.failCount).to.equal(1);
+        expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal(['new-iiq-id']);
+      });
+
       it('keeps an explicit isOptedOut=false answer over the other call\'s opt-out', async function () {
         const { secondSpy } = await twoOverlappingCalls();
         server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
