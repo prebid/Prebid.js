@@ -759,6 +759,33 @@ describe('IntentIQ tests', function () {
         expect(globalObj.firstPartyData.pid).to.equal('new-pid');
       });
 
+      it('keeps the other call\'s newer pid and eids when a later answer leaves them out', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, pid: 'new-pid', data: { eids: ['new-iiq-id'] } }));
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ tc: 21 }));
+        expect(secondSpy.args[0][0]).to.deep.equal(['new-iiq-id']);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).pid).to.equal('new-pid');
+        const stored = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner));
+        expect(stored.terminationCause).to.equal(21);
+        expect(JSON.parse(decryptData(stored.data))).to.deep.equal({ eids: ['new-iiq-id'] });
+        expect(window[`iiq_identity_${partner}`].firstPartyData.pid).to.equal('new-pid');
+        expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal(['new-iiq-id']);
+      });
+
+      it('keeps the other call\'s newer data when resetting the counters at the start of its request', async function () {
+        setDueCache();
+        const first = intentIqIdSubmodule.getId(defaultConfigParams);
+        const second = intentIqIdSubmodule.getId(defaultConfigParams);
+        first.callback(sinon.spy());
+        await waitForClientHints();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        second.callback(sinon.spy());
+        const stored = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner));
+        expect(stored.terminationCause).to.equal(20);
+        expect(JSON.parse(decryptData(stored.data))).to.deep.equal({ eids: ['new-iiq-id'] });
+        expect(stored.callCount).to.equal(0);
+      });
+
       it('keeps an explicit isOptedOut=false answer over the other call\'s opt-out', async function () {
         const { secondSpy } = await twoOverlappingCalls();
         server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));

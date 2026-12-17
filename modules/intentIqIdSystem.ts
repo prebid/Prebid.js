@@ -703,7 +703,7 @@ export const intentIqIdSubmodule = {
     };
     const clearCountersAndStore = (): void => {
       counters.callCount = counters.failCount = counters.noDataCount = 0;
-      storeCounters();
+      storeOnlyCounters();
     };
 
     if (partnerData.data) {
@@ -832,6 +832,21 @@ export const intentIqIdSubmodule = {
       return runtimeEids?.eids?.length ? runtimeEids.eids : undefined;
     };
 
+    // Only a server answer sets sCal: a different stored sCal means another lookup for this partner was answered
+    // since this one read storage. Continue from its records so fields this reply leaves out keep their newer values.
+    const rebaseOnNewerAnswer = (): void => {
+      const storedFpd = readStoredFirstPartyData();
+      if (!isPlainObject(storedFpd) || !storedFpd.sCal || storedFpd.sCal === firstPartyData.sCal) return;
+      // pcid is never stored while opted out
+      firstPartyData = { ...storedFpd, pcid: storedFpd.pcid ?? firstPartyData.pcid, pcidDate: storedFpd.pcidDate ?? firstPartyData.pcidDate };
+      const storedPd = tryParse(readData(partnerDataKey, allowedStorage) as string) as any;
+      if (!isPlainObject(storedPd)) return;
+      partnerData = { ...storedPd, rrtt: partnerData.rrtt };
+      delete partnerData.eidl;
+      delete partnerData.wsrvcll;
+      runtimeEids = (partnerData.data?.length && tryParse(decryptData(partnerData.data))) || { eids: [] };
+    };
+
     const resp = function (callback: (value: any) => void) {
       const callbacks = {
         success: (response: any) => {
@@ -841,6 +856,8 @@ export const intentIqIdSubmodule = {
           const respJson = tryParse(response) as any;
           // If response is a valid json and should save is true
           if (respJson) {
+            if (!('isOptedOut' in respJson) && adoptStoredOptOut()) respJson.isOptedOut = true;
+            else rebaseOnNewerAnswer();
             partnerData.date = Date.now();
             firstPartyData.sCal = Date.now();
             const defineEmptyDataAndFireCallback = (): void => {
@@ -861,7 +878,6 @@ export const intentIqIdSubmodule = {
               if (gamObjectReference) setGamGroup(actualABGroup);
               if (groupChanged) groupChanged(actualABGroup, partnerData?.terminationCause);
             }
-            if (!('isOptedOut' in respJson) && adoptStoredOptOut()) respJson.isOptedOut = true;
             if ('isOptedOut' in respJson) {
               answeredOptOut = respJson.isOptedOut === true;
               if (respJson.isOptedOut !== firstPartyData.isOptedOut) {
