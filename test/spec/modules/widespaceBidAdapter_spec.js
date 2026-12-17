@@ -1,5 +1,7 @@
 import { expect } from 'chai';
 import { spec, storage } from 'modules/widespaceBidAdapter.js';
+import { config } from 'src/config.js';
+import { deepClone } from 'src/utils.js';
 
 describe('+widespaceAdatperTest', function () {
   // Dummy bid request
@@ -278,6 +280,53 @@ describe('+widespaceAdatperTest', function () {
 
       const userSync_test5 = spec.getUserSyncs({}, []);
       expect(Array.isArray(userSync_test5)).to.equal(true);
+    });
+  });
+
+  describe('+pixel sync limit (hb.spb)', function () {
+    let savedUserSync;
+    const spb = () =>
+      new URLSearchParams(spec.buildRequests(bidRequest, bidderRequest)[0].data).get('hb.spb');
+
+    beforeEach(function () {
+      savedUserSync = deepClone(config.getConfig('userSync'));
+    });
+
+    afterEach(function () {
+      config.setConfig({ userSync: savedUserSync });
+    });
+
+    it('-sends the configured sync limit when syncs are enabled and image syncs are allowed', function () {
+      config.setConfig({
+        userSync: {
+          syncEnabled: true,
+          syncsPerBidder: 3,
+          filterSettings: { image: { bidders: '*', filter: 'include' } }
+        }
+      });
+      expect(spb()).to.equal('3');
+    });
+
+    it('-sends -1 when user syncs are disabled', function () {
+      config.setConfig({
+        userSync: {
+          syncEnabled: false,
+          syncsPerBidder: 3,
+          filterSettings: { image: { bidders: '*', filter: 'include' } }
+        }
+      });
+      expect(spb()).to.equal('-1');
+    });
+
+    it('-sends -1 when image syncs are not allowed for widespace', function () {
+      config.setConfig({
+        userSync: {
+          syncEnabled: true,
+          syncsPerBidder: 3,
+          filterSettings: { image: { bidders: ['widespace'], filter: 'exclude' } }
+        }
+      });
+      expect(spb()).to.equal('-1');
     });
   });
 });
