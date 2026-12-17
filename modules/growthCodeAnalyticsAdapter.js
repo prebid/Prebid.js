@@ -137,14 +137,15 @@ function logToServer() {
   if (eventQueue.length >= 1) {
     // Get the correct GCID
     const gcid = storage.getDataFromLocalStorage('gcid');
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'growthCodeAnalytics'));
 
     const data = {
       session: sessionId,
       pid: pid,
       gcid: gcid,
       timestamp: Date.now(),
-      url: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'growthCodeAnalytics')).page,
-      referer: document.referrer,
+      url: refererInfo.page,
+      referer: refererInfo.ref || '',
       events: eventQueue
     };
 

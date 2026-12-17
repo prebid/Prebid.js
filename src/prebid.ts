@@ -33,7 +33,7 @@ import { targeting } from './targeting.js';
 import { hook, wrapHook } from './hook.js';
 import { loadSession } from './debugging.js';
 import { initDevtoolsMcp } from './devtoolsMcp.js';
-import { storageCallbacks } from './storageManager.js';
+import { enableStorage, storageCallbacks } from './storageManager.js';
 import adapterManager, { type AliasBidderOptions, type BidRequest, getS2SBidderSet } from './adapterManager.js';
 import { BID_STATUS, EVENTS, NATIVE_KEYS } from './constants.js';
 import type { Event, EventHandler, EventIDs } from "./events.js";
@@ -379,29 +379,28 @@ export const checkAdUnitSetup = hook('sync', function (adUnits: AdUnitDefinition
     if (adUnit == null) return;
 
     const mediaTypes = adUnit.mediaTypes;
-    let validatedBanner, validatedVideo, validatedNative, validatedAudio;
+    // each media type is validated on the result of the previous one, so the last result carries all of them
+    let validatedAdUnit;
 
     if (mediaTypes.banner) {
-      validatedBanner = validateBannerMediaType(adUnit);
-      if (mediaTypes.banner.hasOwnProperty('pos')) validatedBanner = validateAdUnitPos(validatedBanner, 'banner');
+      validatedAdUnit = validateBannerMediaType(adUnit);
+      if (mediaTypes.banner.hasOwnProperty('pos')) validatedAdUnit = validateAdUnitPos(validatedAdUnit, 'banner');
     }
 
     if (FEATURES.VIDEO && mediaTypes.video) {
-      validatedVideo = validatedBanner ? validateVideoMediaType(validatedBanner) : validateVideoMediaType(adUnit);
-      if (mediaTypes.video.hasOwnProperty('pos')) validatedVideo = validateAdUnitPos(validatedVideo, 'video');
+      validatedAdUnit = validateVideoMediaType(validatedAdUnit ?? adUnit);
+      if (mediaTypes.video.hasOwnProperty('pos')) validatedAdUnit = validateAdUnitPos(validatedAdUnit, 'video');
     }
 
     if (FEATURES.NATIVE && mediaTypes.native) {
-      validatedNative = validatedVideo ? validateNativeMediaType(validatedVideo) : validatedBanner ? validateNativeMediaType(validatedBanner) : validateNativeMediaType(adUnit);
+      validatedAdUnit = validateNativeMediaType(validatedAdUnit ?? adUnit);
     }
 
     if (FEATURES.AUDIO && mediaTypes.audio) {
-      validatedAudio = validatedNative ? validateAudioMediaType(validatedNative) : validateAudioMediaType(adUnit);
+      validatedAdUnit = validateAudioMediaType(validatedAdUnit ?? adUnit);
     }
 
-    if (!validatedBanner && !validatedVideo && !validatedNative && !validatedAudio) return;
-
-    const validatedAdUnit = Object.assign({}, validatedBanner, validatedVideo, validatedNative, validatedAudio);
+    if (!validatedAdUnit) return;
 
     validatedAdUnits.push(validatedAdUnit);
   });
@@ -851,7 +850,7 @@ export const requestBids = (function() {
     const metrics = newMetrics();
     metrics.checkpoint('requestBids');
 
-    const { included, excluded, adUnitCodes } = filterAdUnits(adUnits, options.adUnitCodes);
+    const { included, excluded, adUnitCodes } = filterAdUnits(options.adUnits, options.adUnitCodes);
 
     events.emit(REQUEST_BIDS, Object.assign(options, {
       adUnits: included,
@@ -1337,6 +1336,8 @@ function _processQueue(queue, cb?) {
  */
 const processQueue = delayIfPrerendering(() => pbjsInstance.delayPrerendering, async function () {
   pbjsInstance.que.push = pbjsInstance.cmd.push = quePush;
+  // not when the queue is done: it typically contains the first requestBids, which needs storage
+  enableStorage();
   insertLocatorFrame();
   hook.ready();
   _processQueue(pbjsInstance.que, () => {

@@ -2,6 +2,7 @@ import { assert, expect } from 'chai';
 import sinon from 'sinon';
 import { spec, storage } from 'modules/goplBidAdapter.js';
 import * as utils from 'src/utils.js';
+import * as refererDetection from 'src/refererDetection.js';
 // import 'modules/schain.js';
 
 const BIDDER_CODE = 'gopl';
@@ -1098,8 +1099,13 @@ describe('gopl adapter functionality', function () {
       expect(() => spec.buildRequests([bids[0]], bidRequestSingle)).to.not.throw();
     });
 
-    it('should not throw when the top-level host cannot be read for pixel sync', function () {
-      expect(() => spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {})).to.not.throw();
+    it('takes the pixel sync host from refererInfo.topmostLocation, not the browser', function () {
+      const getRefererInfo = sandbox.stub(refererDetection, 'getRefererInfo').returns({ domain: 'publisher.example', topmostLocation: 'https://top.example:8443/article' });
+      const [sync] = spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], {});
+      expect(sync.url).to.include('host=top.example:8443&');
+      expect(getRefererInfo.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'gopl' });
+      spec.getUserSyncs.call({ ...spec, code: 'sspBC' }, { iframeEnabled: false, pixelEnabled: true }, [], {});
+      expect(getRefererInfo.secondCall.args[0]).to.include({ componentType: 'bidder', componentName: 'sspBC' });
     });
   });
 

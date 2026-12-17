@@ -20,6 +20,7 @@ import { getPageTargetingMap, getSlotTargetingMap } from '../src/utils/gptTarget
 import { getMeta, getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'relaido';
 const BIDDER_DOMAIN = 'api.relaido.jp';
@@ -193,6 +194,12 @@ function getUserSyncs(syncOptions, serverResponses) {
   }];
 }
 
+function getPageUrl(bidderCode) {
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE));
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+  return refererInfo.frameLocation || '';
+}
+
 function onBidWon(bid) {
   const query = parseQueryStringParameters({
     placement_id: deepAccess(bid, 'params.0.placementId'),
@@ -202,7 +209,7 @@ function onBidWon(bid) {
     bid_id: deepAccess(bid, 'requestId'),
     ad_id: deepAccess(bid, 'adId'),
     ad_unit_code: deepAccess(bid, 'adUnitCode'),
-    ref: window.location.href,
+    ref: getPageUrl(bid?.bidder),
   }).replace(/&$/, '');
   const bidDomain = deepAccess(bid, 'params.0.domain') || BIDDER_DOMAIN;
   const burl = `https://${bidDomain}/tr/v1/prebid/win.gif?${query}`;
@@ -217,7 +224,7 @@ function onTimeout(data) {
     bid_id: deepAccess(data, '0.bidId'),
     ad_unit_code: deepAccess(data, '0.adUnitCode'),
     version: ADAPTER_VERSION,
-    ref: window.location.href,
+    ref: getPageUrl(deepAccess(data, '0.bidder')),
   }).replace(/&$/, '');
   const bidDomain = deepAccess(data, '0.params.0.domain') || BIDDER_DOMAIN;
   const timeoutUrl = `https://${bidDomain}/tr/v1/prebid/timeout.gif?${query}`;

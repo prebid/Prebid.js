@@ -1,5 +1,6 @@
 import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { userSync } from '../src/userSync.js';
 import { deepClone, parseQueryStringParameters, parseSizesInput, getWindowTop } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
@@ -51,8 +52,9 @@ export const spec = {
       const data = {
         'screenWidthPx': screen && screen.width,
         'screenHeightPx': screen && screen.height,
-        'adSpaceHttpRefUrl': getTopWindowReferrer(),
-        'referer': (isInHostileIframe ? window : getWindowTop()).location.href.split('#')[0],
+        'adSpaceHttpRefUrl': bidderRequest?.refererInfo?.ref || '',
+        // the top window's URL, or this frame's in a cross-origin iframe
+        'referer': ((isInHostileIframe ? bidderRequest?.refererInfo?.frameLocation : bidderRequest?.refererInfo?.topmostLocation) || '').split('#')[0],
         'inFrame': 1,
         'sid': bid.params.sid,
         'lcuid': LC_UID,
@@ -191,8 +193,8 @@ function getData(name, remove = true) {
 }
 
 function pixelSyncPossibility() {
-  const userSync = config.getConfig('userSync');
-  return userSync && userSync.pixelEnabled && userSync.syncEnabled ? userSync.syncsPerBidder : -1;
+  const syncConfig = config.getConfig('userSync');
+  return syncConfig?.syncEnabled && userSync.canBidderRegisterSync('image', BIDDER_CODE) ? syncConfig.syncsPerBidder : -1;
 }
 
 function visibleOnLoad(element) {

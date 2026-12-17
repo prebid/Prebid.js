@@ -93,7 +93,7 @@ const PBS_CONVERTER = ortbConverter({
     if (bidRequest == null) {
       // for stored impressions, a request was made with bidder code `null`. Pick it up here so that NO_BID, BID_WON, etc events
       // can work as expected (otherwise, the original request will always result in NO_BID).
-      bidRequest = context.actualBidRequests.get(null);
+      bidRequest = context.actualBidRequests.get(null) ?? context.storedBidRequest;
     }
 
     if (bidRequest) {
@@ -310,7 +310,13 @@ export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requeste
     proxyBidRequests.push({
       ...adUnit,
       adUnitCode: adUnit.code,
-      pbsData: { impId, actualBidRequests, adUnit },
+      pbsData: {
+        impId,
+        actualBidRequests,
+        adUnit,
+        // null-bidder request for a 'module' stored impression; kept out of actualBidRequests so it adds no params or floors
+        storedBidRequest: adUnit.s2sBid?.bid_id == null ? undefined : getBidRequest(adUnit.s2sBid.bid_id, bidderRequests)
+      },
     });
   });
 

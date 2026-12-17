@@ -27,8 +27,9 @@ import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
-import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
+import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { enableStorage, getCoreStorageManager } from '../../../src/storageManager.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 import { nativeAdapters } from '../../../src/native.js';
 import { targetingConfigApi } from '../../mocks/gpt.js';
@@ -244,6 +245,34 @@ describe('Unit: Prebid Module', function () {
     it('should insert a locator frame on the page', () => {
       pbjs.processQueue();
       expect(window.frames[PB_LOCATOR]).to.exist;
+    });
+
+    describe('storage', () => {
+      let storage;
+      beforeEach(() => {
+        storage = getCoreStorageManager('test');
+        pbjs.que = [];
+        resetQueSetup();
+        enableStorage(false);
+      });
+      afterEach(() => {
+        enableStorage();
+      });
+      after(() => {
+        pbjs.processQueue();
+      });
+
+      it('is not available before processQueue', () => {
+        expect(storage.localStorageIsEnabled()).to.be.false;
+      });
+
+      it('is available to the commands already in the queue', async () => {
+        const enabled = new Promise(resolve => {
+          pbjs.que.push(() => resolve(storage.localStorageIsEnabled()));
+        });
+        pbjs.processQueue();
+        expect(await enabled).to.be.true;
+      });
     });
 
     ['cmd', 'que'].forEach(prop => {
@@ -675,6 +704,8 @@ describe('Unit: Prebid Module', function () {
 
   describe('getAdserverTargeting with `mediaTypePriceGranularity` set for media type', function() {
     let currentPriceBucket;
+    let currentCustomPriceBucket;
+    let currentMediaTypePriceGranularity;
     let auction;
     let ajaxStub;
     let response;
@@ -801,6 +832,8 @@ describe('Unit: Prebid Module', function () {
 
     before(function () {
       currentPriceBucket = configObj.getConfig('priceGranularity');
+      currentCustomPriceBucket = utils.deepClone(configObj.getConfig('customPriceBucket'));
+      currentMediaTypePriceGranularity = utils.deepClone(configObj.getConfig('mediaTypePriceGranularity'));
       sinon.stub(adapterManager, 'makeBidRequests').callsFake(() => {
         const br = {
           'bidderCode': 'msft',
@@ -840,7 +873,11 @@ describe('Unit: Prebid Module', function () {
     });
 
     after(function () {
-      configObj.setConfig({ priceGranularity: currentPriceBucket });
+      configObj.setConfig({
+        priceGranularity: currentPriceBucket,
+        customPriceBucket: currentCustomPriceBucket,
+        mediaTypePriceGranularity: currentMediaTypePriceGranularity
+      });
       adapterManager.makeBidRequests.restore();
     });
 
@@ -1319,14 +1356,23 @@ describe('Unit: Prebid Module', function () {
       });
     });
 
-    it('should not render videos', function () {
-      pushBidResponseToAuction({
-        mediatype: 'video'
+    if (FEATURES.VIDEO) {
+      it('should not render videos', function () {
+        sandbox.stub(events, 'emit');
+        pushBidResponseToAuction({
+          mediaType: VIDEO,
+          ad: "<script type='text/javascript' src='http://server.example.com/ad/ad.js'></script>"
+        });
+        return renderAd(doc, bidId).then(() => {
+          sinon.assert.notCalled(doc.createElement);
+          sinon.assert.calledWith(events.emit, EVENTS.AD_RENDER_FAILED, sinon.match({
+            adId: bidId,
+            reason: AD_RENDER_FAILED_REASON.PREVENT_WRITING_ON_MAIN_DOCUMENT,
+            message: 'Cannot render video ad without a renderer'
+          }));
+        });
       });
-      return renderAd(doc, bidId).then(() => {
-        sinon.assert.notCalled(doc.createElement);
-      });
-    });
+    }
 
     it('should catch errors thrown when trying to write ads to the page', function () {
       pushBidResponseToAuction({
@@ -1941,6 +1987,8 @@ describe('Unit: Prebid Module', function () {
             startAuctionStub = sinon.stub();
             pbjsModule.startAuction.before(saHook);
             configObj.resetConfig();
+            configObj.setConfig({ auctionOptions: { yield: auctionYield } });
+            expect(configObj.getConfig('auctionOptions.yield')).to.equal(auctionYield);
           });
           afterEach(() => {
             pbjsModule.startAuction.getHooks({ hook: saHook }).remove();
@@ -2310,6 +2358,18 @@ describe('Unit: Prebid Module', function () {
           .and.not.to.equal('d0676a3c-ff32-45a5-af65-8175a8e7ddca');
         expect(auctionArgs.adUnits[1]).to.have.property('transactionId')
           .and.to.match(/[a-f0-9\-]{36}/i);
+      });
+
+      it('should accept a single ad unit object', async () => {
+        await runAuction({
+          adUnits: {
+            code: 'single-ad-unit',
+            mediaTypes: { banner: { sizes: [[300, 250]] } },
+            bids: []
+          }
+        });
+        expect(auctionArgs.adUnits.map(au => au.code)).to.eql(['single-ad-unit']);
+        expect(auctionArgs.adUnitCodes).to.eql(['single-ad-unit']);
       });
 
       it('should use the same transactionID for ad units with the same code', async () => {
@@ -2807,6 +2867,47 @@ describe('Unit: Prebid Module', function () {
               expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
               assert.ok(logErrorSpy.calledWith('Detected a mediaTypes.banner object without a proper sizes field.  Please ensure the sizes are listed like: [[300, 250], ...].  Removing invalid mediaTypes.banner object from request.'));
             });
+            if (FEATURES.AUDIO) {
+              it('bad banner with audio', async () => {
+                await runAuction({
+                  adUnits: [{
+                    code: 'testb1-audio',
+                    bids: [],
+                    sizes: [[300, 250]],
+                    mediaTypes: {
+                      banner: {
+                        name: 'test'
+                      },
+                      audio: {
+                        mimes: ['audio/mp4']
+                      }
+                    }
+                  }]
+                });
+                expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
+                expect(auctionArgs.adUnits[0].mediaTypes.audio).to.eql({ mimes: ['audio/mp4'] });
+              });
+              if (FEATURES.VIDEO) {
+                it('video with audio keeps the normalized playerSize', async () => {
+                  await runAuction({
+                    adUnits: [{
+                      code: 'testb2-audio',
+                      bids: [],
+                      mediaTypes: {
+                        video: {
+                          playerSize: [640, 480]
+                        },
+                        audio: {
+                          mimes: ['audio/mp4']
+                        }
+                      }
+                    }]
+                  });
+                  expect(auctionArgs.adUnits[0].mediaTypes.video.playerSize).to.eql([[640, 480]]);
+                  expect(auctionArgs.adUnits[0].sizes).to.eql([[640, 480]]);
+                });
+              }
+            }
             if (FEATURES.VIDEO) {
               it('bad video 1', async () => {
                 const badVideo1 = [{
@@ -3762,42 +3863,27 @@ describe('Unit: Prebid Module', function () {
     });
 
     it('should truncate deal keys', function () {
-      pbjs._bidsReceived = [
-        {
-          'bidderCode': 'appnexusDummyName',
-          'dealId': '1234',
-          'width': 300,
-          'height': 250,
-          'adId': '233bcbee889d46d',
-          'creative_id': 29681110,
-          'cpm': 10,
-          'adUrl': 'http://lax1-ib.adnxs.com/ab?e=wqT_3QL8BKh8AgAAAwDWAAUBCMjAybkFEMLLiJWTu9PsVxjL84KE1tzG-kkgASotCQAAAQII4D8RAQcQAADgPxkJCQjwPyEJCQjgPykRCaAwuvekAji-B0C-B0gCUNbLkw5YweAnYABokUB4190DgAEBigEDVVNEkgUG8FKYAawCoAH6AagBAbABALgBAcABA8gBANABANgBAOABAPABAIoCOnVmKCdhJywgNDk0NDcyLCAxNDYyOTE5MjQwKTt1ZigncicsIDI5NjgxMTEwLDIeAPBskgLZASFmU21rZ0FpNjBJY0VFTmJMa3c0WUFDREI0Q2N3QURnQVFBUkl2Z2RRdXZla0FsZ0FZSk1IYUFCd0EzZ0RnQUVEaUFFRGtBRUJtQUVCb0FFQnFBRURzQUVBdVFFQUFBQUFBQURnUDhFQgkMTEFBNERfSkFRMkxMcEVUMU93XzJRFSggd1AtQUJBUFVCBSxASmdDaW9EVTJnV2dBZ0MxQWcBFgRDOQkIqERBQWdQSUFnUFFBZ1BZQWdQZ0FnRG9BZ0Q0QWdDQUF3RS6aAiUhV1FrbmI63AAcd2VBbklBUW8JXPCVVS7YAugH4ALH0wHqAh9odHRwOi8vcHJlYmlkLm9yZzo5OTk5L2dwdC5odG1sgAMAiAMBkAMAmAMFoAMBqgMAsAMAuAMAwAOsAsgDANgDAOADAOgDAPgDA4AEAJIEBC9qcHSYBACiBAoxMC4xLjEzLjM3qAQAsgQICAAQABgAIAC4BADABADIBADSBAoxMC4wLjg1Ljkx&s=1bf15e8cdc7c0c8c119614c6386ab1496560da39&referrer=http%3A%2F%2Fprebid.org%3A9999%2Fgpt.html',
-          'responseTimestamp': 1462919239340,
-          'requestTimestamp': 1462919238919,
-          'bidder': 'appnexus',
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'timeToRespond': 421,
-          'pbLg': '5.00',
-          'pbMg': '10.00',
-          'pbHg': '10.00',
-          'pbAg': '10.00',
-          'size': '300x250',
-          'alwaysUseBid': true,
-          'auctionId': 123456,
-          'adserverTargeting': {
-            'foobar': '300x250',
-            [TARGETING_KEYS.BIDDER]: 'appnexus',
-            [TARGETING_KEYS.AD_ID]: '233bcbee889d46d',
-            [TARGETING_KEYS.PRICE_BUCKET]: '10.00',
-            [TARGETING_KEYS.SIZE]: '300x250',
-            [TARGETING_KEYS.DEAL + '_appnexusDummyName']: '1234'
-          }
+      const adUnitCode = '/19968336/header-bid-tag-0';
+      const bidsReceived = [{
+        bidderCode: 'appnexusDummyName',
+        dealId: '1234',
+        adId: '233bcbee889d46d',
+        cpm: 10,
+        responseTimestamp: Date.now(),
+        ttl: 300,
+        adUnitCode,
+        auctionId,
+        adserverTargeting: {
+          [TARGETING_KEYS.AD_ID]: '233bcbee889d46d',
+          [TARGETING_KEYS.DEAL]: '1234'
         }
-      ];
+      }];
+      auction.getBidsReceived = () => bidsReceived;
 
-      var result = pbjs.getAdserverTargeting();
-      Object.keys(result['/19968336/header-bid-tag-0']).forEach(value => {
-        expect(value).to.have.length.of.at.most(20);
+      const targeting = pbjs.getAdserverTargeting()[adUnitCode];
+      expect(targeting).to.have.property('hb_deal_appnexusDumm', '1234');
+      Object.keys(targeting).forEach(key => {
+        expect(key).to.have.length.of.at.most(20);
       });
     });
   });
