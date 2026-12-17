@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/nativoBidAdapter.js';
 import * as utils from 'src/utils.js';
+import { newBidder } from 'src/adapters/bidderFactory.js';
 
 describe('nativoBidAdapterTests', function () {
   describe('isBidRequestValid', function () {
@@ -939,6 +940,59 @@ describe('nurl / burl firing', function () {
       const bids = spec.interpretResponse(makeResponse(2, '<VAST version="3.0"></VAST>'), makeRequest());
       expect(bids[0].vastXml).to.exist;
       expect(bids[0].vastUrl).to.be.undefined;
+    });
+  });
+
+  describe('deferred billing through the bidder factory', function () {
+    const makeBidderRequest = (deferBilling, mediaTypes) => ({
+      bidderCode: 'nativo',
+      bidderRequestId: 'br1',
+      auctionId: 'a1',
+      refererInfo: { page: 'https://www.example.com' },
+      ortb2: {},
+      bids: [{ bidder: 'nativo', bidId: 'imp1', bidderRequestId: 'br1', auctionId: 'a1', adUnitCode: 'ad', deferBilling, mediaTypes, params: {} }]
+    });
+    const response = (mtype, adm) => JSON.stringify({
+      id: 'resp',
+      cur: 'USD',
+      seatbid: [{ bid: [{ id: 'b1', impid: 'imp1', price: 1, mtype, adm, nurl: NURL, burl: BURL, crid: 'c', w: 300, h: 250 }] }]
+    });
+
+    function runAuction(deferBilling, mediaTypes, body) {
+      const added = [];
+      const ajaxStub = (url, callbacks) => callbacks.success(body, { getResponseHeader: () => null });
+      newBidder(spec).callBids(
+        makeBidderRequest(deferBilling, mediaTypes),
+        (code, bid) => added.push(bid),
+        () => {}, ajaxStub, () => () => {}, (fn) => fn
+      );
+      return added[0];
+    }
+
+    const formats = {
+      banner: { mediaTypes: { banner: { sizes: [[300, 250]] } }, body: response(1, '<div>ad</div>') },
+      video: { mediaTypes: { video: { context: 'outstream', playerSize: [[640, 360]], mimes: ['video/mp4'] } }, body: response(2, '<VAST version="3.0"></VAST>') },
+    };
+
+    Object.entries(formats).forEach(([name, { mediaTypes, body }]) => {
+      it('holds the ' + name + ' creative until billing when the ad unit defers billing', function () {
+        const bid = runAuction(true, mediaTypes, body);
+        expect(bid.deferBilling).to.equal(true);
+        expect(bid.deferRendering).to.equal(true);
+      });
+
+      it('does not defer the ' + name + ' render when billing is not deferred', function () {
+        const bid = runAuction(false, mediaTypes, body);
+        expect(bid.deferRendering).to.equal(false);
+      });
+    });
+
+    it('fires burl at billing and not at win, so a deferred bid is not billed early', function () {
+      const bid = runAuction(true, formats.video.mediaTypes, formats.video.body);
+      spec.onBidWon(bid);
+      expect(fired().filter(u => u.includes('ntv_at=2028'))).to.deep.equal([]);
+      spec.onBidBillable(bid);
+      expect(fired().filter(u => u.includes('ntv_at=2028'))).to.have.lengthOf(1);
     });
   });
 
