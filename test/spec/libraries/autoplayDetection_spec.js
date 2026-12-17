@@ -35,6 +35,8 @@ describe('autoplay detection', () => {
     const video = {
       play: sinon.stub().callsFake(play),
       setAttribute: sinon.stub(),
+      removeAttribute: sinon.stub(),
+      load: sinon.stub(),
       muted: false,
       src: ''
     };
@@ -54,6 +56,20 @@ describe('autoplay detection', () => {
     const mod = loadAutoplayWithPlay(() => Promise.resolve());
     await flushPromises();
     expect(mod.isAutoplayEnabled()).to.equal(true);
+  });
+
+  it('unloads the video without leaving an empty src when play() resolves', async () => {
+    const video = document.createElement('video');
+    sinon.stub(video, 'play').resolves();
+    const srcAtLoad = [];
+    sinon.stub(video, 'load').callsFake(() => srcAtLoad.push(video.getAttribute('src')));
+    createElementStub = sinon.stub(document, 'createElement');
+    createElementStub.withArgs('video').returns(video);
+    loadAutoplay();
+    expect(video.getAttribute('src')).to.match(/^data:video/);
+    await flushPromises();
+    expect(srcAtLoad).to.eql([null]);
+    expect(video.hasAttribute('src')).to.equal(false);
   });
 
   it('returns false when play() is rejected with a NotAllowedError', async () => {
