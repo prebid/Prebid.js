@@ -10,10 +10,11 @@ Maintainer: dev@railu.ai
 
 Connects a Prebid.js publisher to Railu's auction over OpenRTB 2.6. One request per auction to
 `https://api.railu.ai/v1/ortb/bid`; the answer carries the served creative (VAST for video, HTML for banner, OpenRTB
-Native 1.2 for native) with Railu's signed trackers inside, so delivery is confirmed by Proof the same way as a
-trafficked tag. No cookies, no user syncs.
+Native 1.2 for native) with Railu's signed impression trackers inside, so an impression is counted the same way as for
+a directly trafficked tag. No cookies, no user syncs.
 
-Supported media types: banner, video (instream and outstream), native. An ad unit with several formats sends them all;
+Supported media types: banner, video (instream and outstream), native (video and native where the Prebid build includes
+them). An ad unit with several formats sends them all;
 Railu answers in the first one it can fill, in the order the ad unit declares them. Everything Prebid knows about the
 page, the device, consent, floors, blocks (`badv`, `bcat`), the supply chain and private marketplace deals
 (`ortb2Imp.pmp`) goes in the request as standard OpenRTB.
@@ -31,11 +32,13 @@ Where the slot sits on the page (`topscroll`, `midscroll`, `instream`, ...) is r
 
 # Test parameters
 
+`test: true` returns a fixed sample bid for each format, never billed, so these ad units bid with no Railu account.
+
 ```js
 var adUnits = [
-  { code: 'banner-1', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'railu', params: {} }] },
-  { code: 'video-1', mediaTypes: { video: { context: 'instream', playerSize: [[640, 360]], mimes: ['video/mp4'], protocols: [2, 3, 7, 8], maxduration: 30 } }, bids: [{ bidder: 'railu', params: {} }] },
-  { code: 'native-1', mediaTypes: { native: { title: { required: true }, image: { required: true } } }, bids: [{ bidder: 'railu', params: {} }] },
+  { code: 'banner-1', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'railu', params: { test: true } }] },
+  { code: 'video-1', mediaTypes: { video: { context: 'instream', playerSize: [[640, 360]], mimes: ['video/mp4'], protocols: [2, 3, 7, 8], maxduration: 30 } }, bids: [{ bidder: 'railu', params: { test: true } }] },
+  { code: 'native-1', mediaTypes: { native: { title: { required: true }, image: { required: true } } }, bids: [{ bidder: 'railu', params: { test: true } }] },
 ];
 ```
 

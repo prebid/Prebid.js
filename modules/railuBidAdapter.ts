@@ -3,13 +3,14 @@
 // or OpenRTB Native 1.2) with Railu's signed trackers inside.
 import { deepSetValue, isPlainObject } from '../src/utils.js';
 import { type AdapterRequest, type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
-import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
+import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import type { BidRequest, ClientBidderRequest } from '../src/adapterManager.js';
 
 const BIDDER_CODE = 'railu';
 export const RAILU_ENDPOINT = 'https://api.railu.ai/v1/ortb/bid';
-const FORMATS = [BANNER, VIDEO, NATIVE];
+// video and native only where this Prebid build includes them
+const FORMATS: MediaType[] = [BANNER, ...(FEATURES.VIDEO ? [VIDEO] as const : []), ...(FEATURES.NATIVE ? [NATIVE] as const : [])];
 
 export type RailuBidParams = {
   /** Your public Railu tag ID (console, Connect your supply): bids count as yours on your own verified domains. */
@@ -61,7 +62,7 @@ const converter = ortbConverter({
     const imp = buildImp(bidRequest, context);
     const p = bidRequest.params || {};
     const tagid = str(p.tagid, 32);
-    if (tagid) { imp.tagid = tagid; deepSetValue(imp, 'ext.tid', tagid); } // ext.tid: the field Railu's endpoint reads
+    if (tagid) imp.tagid = tagid;
     if (str(p.source, 128)) deepSetValue(imp, 'ext.source', str(p.source, 128));
     // the order the ad unit declares its formats in: Railu answers in the first it can fill
     const mt = bidRequest.mediaTypes || {};
@@ -77,7 +78,7 @@ const converter = ortbConverter({
     return request;
   },
   bidResponse(buildBidResponse, bid, context) {
-    if (bid.mtype === 4) {
+    if (FEATURES.NATIVE && bid.mtype === 4) {
       // Railu's native adm is {"native": {...}}; a native bid needs a click destination, or it is no bid
       let n: any; try { n = typeof bid.adm === 'string' ? JSON.parse(bid.adm) : bid.adm; } catch { n = null; }
       n = isPlainObject(n?.native) ? n.native : n;
@@ -87,7 +88,7 @@ const converter = ortbConverter({
     }
     // a bid without w/h takes the size of the format it answered in
     const banner = context.imp?.banner;
-    const sizeFrom = bid.mtype === 2 ? context.imp?.video : bid.mtype === 1 ? (banner?.w ? banner : banner?.format?.[0]) : null;
+    const sizeFrom = FEATURES.VIDEO && bid.mtype === 2 ? context.imp?.video : bid.mtype === 1 ? (banner?.w ? banner : banner?.format?.[0]) : null;
     if (!(bid.w && bid.h) && sizeFrom?.w && sizeFrom?.h) bid = { ...bid, w: sizeFrom.w, h: sizeFrom.h };
     const bidResponse: any = buildBidResponse(bid, context);
     if (!bidResponse) return bidResponse;
@@ -98,8 +99,8 @@ const converter = ortbConverter({
 
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
   code: BIDDER_CODE,
-  supportedMediaTypes: [BANNER, VIDEO, NATIVE],
-  // every ad unit with a banner, video or native mediaType is valid; all params are optional
+  supportedMediaTypes: FORMATS,
+  // every ad unit with a format this build serves is valid; all params are optional
   isBidRequestValid: (bid) => FORMATS.some((f) => !!bid?.mediaTypes?.[f]),
   // One POST per auction, split only by test mode and endpoint. text/plain keeps it a simple CORS request (no preflight).
   buildRequests(bidRequests, bidderRequest) {
@@ -121,7 +122,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     for (const b of bids as any[]) {
       const iid = b.meta?.railu?.iid;
       // the same VAST by URL (rebuilt from the signed impression record): instream works with no Prebid cache configured
-      if (b.mediaType === VIDEO && iid) { try { b.vastUrl = new URL(request.url || RAILU_ENDPOINT).origin + '/serve/inner?iid=' + encodeURIComponent(iid); } catch { /* vastXml only */ } }
+      if (FEATURES.VIDEO && b.mediaType === VIDEO && iid) { try { b.vastUrl = new URL(request.url || RAILU_ENDPOINT).origin + '/serve/inner?iid=' + encodeURIComponent(iid); } catch { /* vastXml only */ } }
     }
     return bids;
   },
