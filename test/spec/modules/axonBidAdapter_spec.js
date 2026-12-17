@@ -1,8 +1,6 @@
 import { expect } from 'chai';
 import { spec, ENDPOINT_URL } from '../../../modules/axonBidAdapter.ts';
 import { deepClone } from '../../../src/utils.js';
-import * as utils from '../../../src/utils.js';
-import sinon from 'sinon';
 
 const bannerBid = {
   adUnitCode: 'div-banner',
@@ -56,9 +54,10 @@ describe('Axon bid adapter', () => {
       expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [])).to.deep.equal([]);
     });
 
-    it('does not define onTimeout or onBidWon', () => {
+    it('defines no telemetry hooks', () => {
       expect(spec.onTimeout).to.be.undefined;
       expect(spec.onBidWon).to.be.undefined;
+      expect(spec.onSetTargeting).to.be.undefined;
     });
   });
 
@@ -114,10 +113,12 @@ describe('Axon bid adapter', () => {
       expect(imp1.banner.format).to.deep.equal([{ w: 300, h: 250 }, { w: 300, h: 600 }]);
       expect(imp1.ext.axon).to.deep.equal({ publisherId: 'atl-test', placementId: 'test-banner' });
       expect(imp2.id).to.equal('bid-2');
-      expect(imp2.video.w).to.equal(640);
-      expect(imp2.video.h).to.equal(360);
-      expect(imp2.video.mimes).to.deep.equal(['video/mp4']);
       expect(imp2.ext.axon).to.deep.equal({ publisherId: 'atl-test' });
+      if (FEATURES.VIDEO) {
+        expect(imp2.video.w).to.equal(640);
+        expect(imp2.video.h).to.equal(360);
+        expect(imp2.video.mimes).to.deep.equal(['video/mp4']);
+      }
     });
 
     it('sets currency to EUR and the adapter version', () => {
@@ -172,45 +173,38 @@ describe('Axon bid adapter', () => {
       expect(spec.interpretResponse({ body: '' }, request)).to.deep.equal([]);
     });
 
-    it('parses banner and video bids in EUR', () => {
-      const serverResponse = {
-        body: {
-          id: request.data.id,
-          cur: 'EUR',
-          seatbid: [{
-            seat: 'axon',
-            bid: [
-              {
-                id: 'r1',
-                impid: 'bid-1',
-                price: 0.42,
-                adm: '<div>axon test</div>',
-                crid: 'axon-test-banner',
-                w: 300,
-                h: 250,
-                mtype: 1,
-                adomain: ['adtechlab.eu'],
-              },
-              {
-                id: 'r2',
-                impid: 'bid-2',
-                price: 1.5,
-                adm: '<VAST version="4.0"></VAST>',
-                crid: 'axon-test-video',
-                w: 640,
-                h: 360,
-                mtype: 2,
-                adomain: ['adtechlab.eu'],
-              },
-            ],
-          }],
-        },
-      };
+    const bannerResponseBid = {
+      id: 'r1',
+      impid: 'bid-1',
+      price: 0.42,
+      adm: '<div>axon test</div>',
+      crid: 'axon-test-banner',
+      w: 300,
+      h: 250,
+      mtype: 1,
+      adomain: ['adtechlab.eu'],
+    };
+    const videoResponseBid = {
+      id: 'r2',
+      impid: 'bid-2',
+      price: 1.5,
+      adm: '<VAST version="4.0"></VAST>',
+      crid: 'axon-test-video',
+      w: 640,
+      h: 360,
+      mtype: 2,
+      adomain: ['adtechlab.eu'],
+    };
+    function parse(responseBids) {
+      const serverResponse = { body: { id: request.data.id, cur: 'EUR', seatbid: [{ seat: 'axon', bid: responseBids }] } };
       const result = spec.interpretResponse(serverResponse, request);
-      const bids = Array.isArray(result) ? result : result.bids;
-      expect(bids).to.have.lengthOf(2);
+      return Array.isArray(result) ? result : result.bids;
+    }
 
-      const [b1, b2] = bids;
+    it('parses a banner bid in EUR', () => {
+      const bids = parse([bannerResponseBid]);
+      expect(bids).to.have.lengthOf(1);
+      const [b1] = bids;
       expect(b1.requestId).to.equal('bid-1');
       expect(b1.cpm).to.equal(0.42);
       expect(b1.currency).to.equal('EUR');
@@ -220,11 +214,19 @@ describe('Axon bid adapter', () => {
       expect(b1.ad).to.equal('<div>axon test</div>');
       expect(b1.creativeId).to.equal('axon-test-banner');
       expect(b1.meta.advertiserDomains).to.deep.equal(['adtechlab.eu']);
-
-      expect(b2.requestId).to.equal('bid-2');
-      expect(b2.mediaType).to.equal('video');
-      expect(b2.vastXml).to.equal('<VAST version="4.0"></VAST>');
     });
+
+    if (FEATURES.VIDEO) {
+      it('parses a video bid next to a banner bid', () => {
+        const bids = parse([bannerResponseBid, videoResponseBid]);
+        expect(bids).to.have.lengthOf(2);
+        const b2 = bids[1];
+        expect(b2.requestId).to.equal('bid-2');
+        expect(b2.cpm).to.equal(1.5);
+        expect(b2.mediaType).to.equal('video');
+        expect(b2.vastXml).to.equal('<VAST version="4.0"></VAST>');
+      });
+    }
 
     it('ignores bids for unknown imps', () => {
       const serverResponse = {
@@ -237,65 +239,13 @@ describe('Axon bid adapter', () => {
       const bids = Array.isArray(result) ? result : result.bids;
       expect(bids).to.have.lengthOf(0);
     });
-    it('keeps server eventtrackers and the own-origin targeting pixel, drops a foreign one', () => {
+
+    it('keeps the event trackers the server sends', () => {
       const origin = new URL(ENDPOINT_URL).origin;
-      const imp1 = request.data.imp[0].id;
-      const serverResponse = {
-        body: {
-          id: request.data.id,
-          cur: 'EUR',
-          seatbid: [{
-            bid: [
-              {
-                id: 'w1',
-                impid: imp1,
-                price: 1.2,
-                adm: '<div>a</div>',
-                crid: 'c1',
-                w: 300,
-                h: 250,
-                mtype: 1,
-                ext: { axon: { st: origin + '/v1/ev?e=st&t=abc' }, eventtrackers: [{ event: 500, method: 1, url: origin + '/v1/ev?e=win&t=abc' }, { event: 1, method: 1, url: origin + '/v1/ev?e=imp&t=abc' }] }
-              },
-              {
-                id: 'w2',
-                impid: imp1,
-                price: 1.1,
-                adm: '<div>b</div>',
-                crid: 'c2',
-                w: 300,
-                h: 250,
-                mtype: 1,
-                ext: { axon: { st: 'https://evil.example/px' } }
-              },
-            ],
-          }],
-        },
-      };
-      const result = spec.interpretResponse(serverResponse, request);
-      const bids = Array.isArray(result) ? result : result.bids;
-      expect(bids).to.have.lengthOf(2);
-      expect(bids[0].ext.axon.st).to.equal(origin + '/v1/ev?e=st&t=abc');
+      const eventtrackers = [{ event: 500, method: 1, url: origin + '/v1/ev?e=win&t=abc' }, { event: 1, method: 1, url: origin + '/v1/ev?e=imp&t=abc' }];
+      const bids = parse([{ ...bannerResponseBid, ext: { eventtrackers } }]);
+      expect(bids).to.have.lengthOf(1);
       expect(bids[0].eventtrackers.map(t => t.event)).to.deep.equal([500, 1]);
-      expect(bids[1].ext?.axon?.st).to.equal(undefined);
-    });
-  });
-
-  describe('onSetTargeting', () => {
-    let pixel;
-    beforeEach(() => { pixel = sinon.stub(utils, 'politeTriggerPixel'); });
-    afterEach(() => { pixel.restore(); });
-
-    it('fires the targeting pixel on the bid server origin', () => {
-      const url = new URL(ENDPOINT_URL).origin + '/v1/ev?e=st&t=abc';
-      spec.onSetTargeting({ bidder: 'axon', ext: { axon: { st: url } } });
-      expect(pixel.calledOnceWith(url, 'omit')).to.equal(true);
-    });
-
-    it('fires nothing without a pixel or for another origin', () => {
-      spec.onSetTargeting({ bidder: 'axon' });
-      spec.onSetTargeting({ bidder: 'axon', ext: { axon: { st: 'https://evil.example/px' } } });
-      expect(pixel.called).to.equal(false);
     });
   });
 });

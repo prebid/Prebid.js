@@ -1,7 +1,7 @@
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { deepSetValue, isStr, logError, politeTriggerPixel } from '../src/utils.js';
+import { deepSetValue, isStr, logError } from '../src/utils.js';
 
 export interface AxonBidParams {
   /** Publisher ID, assigned by Adtech Lab. */
@@ -20,15 +20,6 @@ const BIDDER_CODE = 'axon';
 const GVLID = 1679;
 export const ENDPOINT_URL = 'https://bid.adtechlab.eu/v1/prebid';
 const ADAPTER_VERSION = '1.0.0';
-const ENDPOINT_ORIGIN = new URL(ENDPOINT_URL).origin;
-
-function ownUrl(url: unknown): url is string {
-  return typeof url === 'string' && url.startsWith(ENDPOINT_ORIGIN + '/');
-}
-
-function targetingPixel(bid: unknown): unknown {
-  return (bid as { ext?: { axon?: { st?: unknown } } } | undefined)?.ext?.axon?.st;
-}
 const DEFAULT_CURRENCY = 'EUR';
 const DEFAULT_TTL = 300;
 
@@ -54,14 +45,6 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
     }
     deepSetValue(request, 'ext.axon.adapterVersion', ADAPTER_VERSION);
     return request;
-  },
-  bidResponse(buildBidResponse, bid, context) {
-    const bidResponse = buildBidResponse(bid, context);
-    const st = targetingPixel(bid);
-    if (ownUrl(st)) {
-      deepSetValue(bidResponse, 'ext.axon.st', st);
-    }
-    return bidResponse;
   },
 });
 
@@ -104,12 +87,6 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   buildRequests,
   interpretResponse,
   getUserSyncs: () => [],
-  onSetTargeting(bid) {
-    const st = targetingPixel(bid);
-    if (ownUrl(st)) {
-      politeTriggerPixel(st, 'omit');
-    }
-  },
 };
 
 registerBidder(spec);
