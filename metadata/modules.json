@@ -1571,6 +1571,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "appnerve",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "aps",
       "aliasOf": null,
       "gvlid": 793,
