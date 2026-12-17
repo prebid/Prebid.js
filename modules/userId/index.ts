@@ -1193,8 +1193,12 @@ export function requestDataDeletion(next, ...args) {
       .forEach((submodule) => { submodule.idObj = undefined; });
     initializedSubmodules.refresh();
   }
-  closeInvocations(cancelled);
-  next.apply(this, args);
+  try {
+    // the other data deletion handlers (e.g. bidders') run before an auction waiting on these invocations resumes
+    next.apply(this, args);
+  } finally {
+    closeInvocations(cancelled);
+  }
 }
 
 /**

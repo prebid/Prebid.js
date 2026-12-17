@@ -4160,6 +4160,19 @@ describe('User ID', function () {
           sinon.assert.calledOnce(pendingSubmodule.onDataDeletionRequest);
         });
 
+        it('releases an auction waiting on the callback only after the other deletion handlers', async () => {
+          const auctionNext = sinon.stub();
+          startAuctionHook(auctionNext, { ortb2Fragments: { global: {}, bidder: {} } }, { mkDelay: () => new Promise(() => null) });
+          const deletionNext = sinon.stub().callsFake(() => {
+            sinon.assert.notCalled(auctionNext);
+          });
+          requestDataDeletion(deletionNext);
+          sinon.assert.calledOnce(deletionNext);
+          await getGlobal().getUserIdsAsync();
+          await clearStack();
+          sinon.assert.calledOnce(auctionNext);
+        });
+
         it('does not wait for the callback', async () => {
           requestDataDeletion(sinon.stub());
           expect(await getGlobal().getUserIdsAsync()).to.deep.equal({});
