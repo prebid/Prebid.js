@@ -2,13 +2,14 @@ import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.j
 import { AUDIO, BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { ORTB_MTYPES } from '../libraries/ortbConverter/processors/mediaType.js';
+import type { RequireAtLeastOne } from '../src/types/objects.d.ts';
 
 const BIDDER_CODE = 'appnerve';
 export const ENDPOINT = 'https://exchange.appnerve.net/openrtb2/auction';
 const DEFAULT_TTL = 300;
 const SUPPORTED_MEDIA_TYPES: MediaType[] = [BANNER, VIDEO, NATIVE, AUDIO];
 
-export type AppnerveBidParams = {
+export type AppnerveBidParams = RequireAtLeastOne<{
   /**
    * Appnerve Exchange ad source ID.
    */
@@ -17,7 +18,7 @@ export type AppnerveBidParams = {
    * Alias of sourceId.
    */
   placementId?: string;
-};
+}, 'sourceId' | 'placementId'>;
 
 declare module '../src/adUnits' {
   interface BidderParams {
