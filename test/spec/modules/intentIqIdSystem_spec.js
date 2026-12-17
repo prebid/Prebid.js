@@ -737,6 +737,28 @@ describe('IntentIQ tests', function () {
         expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal(['new-iiq-id']);
       });
 
+      it('keeps the other call\'s newer state in the identity global on a non-JSON answer', async function () {
+        await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, pid: 'new-pid', data: { eids: ['new-iiq-id'] } }));
+        server.requests[1].respond(200, responseHeader, 'not json');
+        const globalObj = window[`iiq_identity_${partner}`];
+        expect(globalObj.partnerData.terminationCause).to.equal(20);
+        expect(globalObj.firstPartyData.pid).to.equal('new-pid');
+      });
+
+      it('keeps the other call\'s newer state in the identity global when the callback timeout fires', async function () {
+        setDueCache();
+        intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+        intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+        await clock.tickAsync(50);
+        expect(server.requests.length).to.equal(2);
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, pid: 'new-pid', data: { eids: ['new-iiq-id'] } }));
+        await clock.tickAsync(1000);
+        const globalObj = window[`iiq_identity_${partner}`];
+        expect(globalObj.partnerData.terminationCause).to.equal(20);
+        expect(globalObj.firstPartyData.pid).to.equal('new-pid');
+      });
+
       it('keeps an explicit isOptedOut=false answer over the other call\'s opt-out', async function () {
         const { secondSpy } = await twoOverlappingCalls();
         server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));

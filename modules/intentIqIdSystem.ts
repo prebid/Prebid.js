@@ -521,14 +521,17 @@ export const intentIqIdSubmodule = {
     let actualABGroup: IntentIqIdSystemParams['group'] | undefined;
     const counters: Counters = { callCount: 0, failCount: 0, noDataCount: 0 };
 
-    const firePartnerCallback = (data: any = runtimeEids): void => {
+    // publish = false when this lookup learned nothing new: an overlapping lookup for this partner may have
+    // published newer state since this one started.
+    const firePartnerCallback = (data: any = runtimeEids, publish = true): void => {
       if (configParams.callback && !callbackFired) {
         callbackFired = true;
         if (callbackTimeoutID) clearTimeout(callbackTimeoutID);
         if (data?.eids?.length === 1 && typeof data.eids[0] === 'string') data = data.eids[0];
         configParams.callback(data);
       }
-      updateGlobalObj();
+      if (publish) updateGlobalObj();
+      else if (globalName) (window as any)[globalName].clientHints = clientHints;
     };
 
     if (typeof configParams.partner !== 'number') {
@@ -581,7 +584,7 @@ export const intentIqIdSubmodule = {
     setGamGroup(actualABGroup, isBlacklisted);
 
     callbackTimeoutID = setTimeout(() => {
-      firePartnerCallback();
+      firePartnerCallback(runtimeEids, false);
     }, configParams.timeoutInMillis || 500
     );
 
@@ -942,7 +945,7 @@ export const intentIqIdSubmodule = {
             storeFirstPartyData();
           } else {
             callback(getCachedEids());
-            firePartnerCallback();
+            firePartnerCallback(runtimeEids, false);
           }
         },
         error: (error: any, xhr?: any) => {
