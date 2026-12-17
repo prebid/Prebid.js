@@ -43,14 +43,14 @@ function isTest(bid: BidRequest<typeof BIDDER_CODE>, bidderRequest: ClientBidder
 function nativeForRequest(n: any, impNative: any): any {
   let req: any; try { req = impNative && JSON.parse(impNative.request); } catch { req = null; }
   const want: any[] = Array.isArray(req?.assets) ? req.assets : [];
-  const used = new Set();
+  const used: Record<string, boolean> = {};
   const cls = (a: any) => (a.title ? 'title' : a.img ? 'img' : a.data ? 'data' : a.video ? 'video' : '?');
   const kind = (a: any) => (a.title ? 'title' : a.img ? 'img:' + (a.img.type || 3) : a.data ? 'data:' + (a.data.type || 0) : cls(a));
   const list: any[] = Array.isArray(n.assets) ? n.assets : [];
-  const keep = list.map((a) => { const w = want.find((x) => x.id === a.id && cls(x) === cls(a) && !used.has(x.id)); if (w) used.add(w.id); return w; });
+  const keep = list.map((a) => { const w = want.find((x) => x.id === a.id && cls(x) === cls(a) && !used[x.id]); if (w) used[w.id] = true; return w; });
   const pick = (k: string) => {
-    const m = want.find((w) => !used.has(w.id) && kind(w) === k) || (k.startsWith('img') ? want.find((w) => !used.has(w.id) && w.img) : null);
-    if (m) used.add(m.id);
+    const m = want.find((w) => !used[w.id] && kind(w) === k) || (k.indexOf('img') === 0 ? want.find((w) => !used[w.id] && w.img) : null);
+    if (m) used[m.id] = true;
     return m;
   };
   return { ...n, assets: list.map((a, i) => { if (keep[i]) return a; const m = pick(kind(a)); return m ? { ...a, id: m.id } : a; }) };
@@ -66,7 +66,7 @@ const converter = ortbConverter({
     if (str(p.source, 128)) deepSetValue(imp, 'ext.source', str(p.source, 128));
     // the order the ad unit declares its formats in: Railu answers in the first it can fill
     const mt = bidRequest.mediaTypes || {};
-    deepSetValue(imp, 'ext.railu.formats', Object.keys(mt).filter((k) => FORMATS.includes(k as any)));
+    deepSetValue(imp, 'ext.railu.formats', Object.keys(mt).filter((k) => FORMATS.indexOf(k as MediaType) !== -1));
     return imp;
   },
   request(buildRequest, imps, bidderRequest, context) {
@@ -104,26 +104,27 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   isBidRequestValid: (bid) => FORMATS.some((f) => !!bid?.mediaTypes?.[f]),
   // One POST per auction, split only by test mode and endpoint. text/plain keeps it a simple CORS request (no preflight).
   buildRequests(bidRequests, bidderRequest) {
-    const groups = new Map<string, BidRequest<typeof BIDDER_CODE>[]>();
-    for (const b of bidRequests) {
-      const key = JSON.stringify([isTest(b, bidderRequest), str(b.params?.endpoint, 300) || RAILU_ENDPOINT]);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(b);
-    }
-    return [...groups].map(([key, group]): AdapterRequest => {
-      const [test, url] = JSON.parse(key);
-      const data = converter.toORTB({ bidRequests: group, bidderRequest, context: { railuTest: test } });
-      return { method: 'POST', url, data, options: { contentType: 'text/plain', withCredentials: false } };
+    const groups: Array<{ test: boolean; url: string; bids: BidRequest<typeof BIDDER_CODE>[] }> = [];
+    bidRequests.forEach((b) => {
+      const test = isTest(b, bidderRequest);
+      const url = str(b.params?.endpoint, 300) || RAILU_ENDPOINT;
+      const g = groups.find((x) => x.test === test && x.url === url);
+      if (g) g.bids.push(b); else groups.push({ test, url, bids: [b] });
+    });
+    return groups.map((g): AdapterRequest => {
+      const data = converter.toORTB({ bidRequests: g.bids, bidderRequest, context: { railuTest: g.test } });
+      return { method: 'POST', url: g.url, data, options: { contentType: 'text/plain', withCredentials: false } };
     });
   },
   interpretResponse(response, request) {
     if (!response?.body) return [];
     const bids = (converter.fromORTB({ response: response.body, request: request.data }) as any).bids || [];
-    for (const b of bids as any[]) {
+    // the same VAST by URL (rebuilt from the signed impression record): instream works with no Prebid cache configured
+    const origin = (/^https?:\/\/[^/?#]+/.exec(request.url || RAILU_ENDPOINT) || [])[0];
+    (bids as any[]).forEach((b) => {
       const iid = b.meta?.railu?.iid;
-      // the same VAST by URL (rebuilt from the signed impression record): instream works with no Prebid cache configured
-      if (FEATURES.VIDEO && b.mediaType === VIDEO && iid) { try { b.vastUrl = new URL(request.url || RAILU_ENDPOINT).origin + '/serve/inner?iid=' + encodeURIComponent(iid); } catch { /* vastXml only */ } }
-    }
+      if (FEATURES.VIDEO && b.mediaType === VIDEO && iid && origin) b.vastUrl = origin + '/serve/inner?iid=' + encodeURIComponent(iid);
+    });
     return bids;
   },
   getUserSyncs: () => [], // no cookies, no syncs
