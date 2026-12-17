@@ -415,6 +415,8 @@ describe('sharethrough adapter spec', function () {
       bidderRequest = {
         refererInfo: {
           ref: 'https://referer.com',
+          topmostLocation: 'https://publisher.example/article',
+          frameLocation: 'https://frame.example/ad?slot=1',
         },
         ortb2: {
           regs: { coppa: 1 },
@@ -509,6 +511,12 @@ describe('sharethrough adapter spec', function () {
             expect(openRtbReq.imp[0].secure).to.equal(expectedImpValues[rIndex].secure);
             expect(openRtbReq.imp[0].bidfloor).to.equal(expectedImpValues[rIndex].bidfloor);
           });
+        });
+
+        it('should fall back to the topmost location from refererInfo, not the frame URL, for site domain and page', () => {
+          const openRtbReq = spec.buildRequests(bidRequests, { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, page: null, domain: null } })[0].data;
+          expect(openRtbReq.site.domain).to.equal('publisher.example');
+          expect(openRtbReq.site.page).to.equal('https://publisher.example/article');
         });
 
         it('should have empty eid array if no id is provided', () => {

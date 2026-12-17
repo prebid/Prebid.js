@@ -7,8 +7,8 @@ Maintainer: technical@sevio.com
 # Description
 
 The Sevio User ID submodule provides the Sevio ID, an opaque identifier issued by Sevio's Identity
-service, to bid adapters through `bidRequest.userId.sevioId` and as an OpenRTB Extended ID under the
-source `adx.ws`.
+service, to bid adapters as an OpenRTB Extended ID under the source `adx.ws` (in `ortb2.user.ext.eids`,
+also available as `bidRequest.userIdAsEids`). The decoded ID is available as `sevioId` via `pbjs.getUserIds()`.
 
 The ID is fetched from Sevio's Identity service (`https://id.adx.ws/identity/resolve`) and then
 kept in first-party storage by Prebid's `userId` module. The submodule never reads or writes storage
@@ -123,8 +123,10 @@ ID.
 
 When the Identity service refuses a request (it answers `sevio_id: null`, for example because of the
 privacy signals), any stored ID is revoked: Prebid replaces it in both stores with the marker
-`{"revoked":true}`, and no Sevio ID or EID is provided until the next request. A failed request (a
-network or HTTP error, or a malformed answer) keeps the stored ID.
+`{"revoked":true}` and provides no Sevio ID or EID. The marker counts as a stored value, so Prebid
+does not ask the Identity service again until consent changes, `storage.refreshInSeconds` elapses
+or the marker expires. A failed request (a network or HTTP error, or a malformed answer) keeps the
+stored ID.
 
 Only a non-empty string that does not start with `{` is a valid ID: Prebid stores the ID as a bare
 string and reads any stored value starting with `{` back as JSON. An answer carrying anything else is

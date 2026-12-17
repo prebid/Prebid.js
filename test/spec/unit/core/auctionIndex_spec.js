@@ -90,6 +90,24 @@ describe('auction index', () => {
     it('should not fall back to requestId if originalRequestId does not match', () => {
       expect(index.getBidRequest({ requestId: 'b1', originalRequestId: 'missing' })).to.be.undefined;
     });
+
+    it('should only search the auction given by auctionId when the request is there', () => {
+      let otherAuctionSearched = false;
+      auctions[1].getBidRequests = () => {
+        otherAuctionSearched = true;
+        return [{ bids: [bidRequests[1]] }];
+      };
+      expect(index.getBidRequest({ requestId: 'b1', auctionId: 'a1' })).to.equal(bidRequests[0]);
+      expect(otherAuctionSearched).to.be.false;
+    });
+
+    it('should search every auction when the request is not in the auction given by auctionId', () => {
+      expect(index.getBidRequest({ requestId: 'b2', auctionId: 'a1' })).to.equal(bidRequests[1]);
+    });
+
+    it('should search every auction when auctionId does not match any auction', () => {
+      expect(index.getBidRequest({ requestId: 'b2', auctionId: 'missing' })).to.equal(bidRequests[1]);
+    });
   });
 
   describe('getMediaTypes', () => {
@@ -131,6 +149,16 @@ describe('auction index', () => {
       expect(index.getMediaTypes({})).to.be.undefined;
     });
 
+    it('should only search the auction given by auctionId to find mediaTypes by requestId', () => {
+      let otherAuctionSearched = false;
+      auctions[0].getBidRequests = () => {
+        otherAuctionSearched = true;
+        return [bidderRequests[0], {}];
+      };
+      expect(index.getMediaTypes({ requestId: 'b2', auctionId: 'a2' })).to.equal(mediaTypes[3]);
+      expect(otherAuctionSearched).to.be.false;
+    });
+
     it('should find mediaTypes by originalRequestId when requestId has been replaced', () => {
       expect(index.getMediaTypes({ requestId: 'replaced', originalRequestId: 'b2', adUnitId: 'au2' })).to.equal(mediaTypes[3]);
     });
@@ -158,6 +186,32 @@ describe('auction index', () => {
 
     it('should find bidderRequest by originalRequestId when requestId has been replaced', () => {
       expect(index.getBidderRequest({ requestId: 'replaced', originalRequestId: 'b2', bidderRequestId: 'ber2' })).to.equal(bidderRequests[1]);
+    });
+
+    describe('with several auctions', () => {
+      let otherBidderRequest;
+      beforeEach(() => {
+        otherBidderRequest = { bidderRequestId: 'ber3', bids: [{ bidId: 'b3' }] };
+        auctions = [mockAuction('a1', [], bidderRequests), mockAuction('a2', [], [otherBidderRequest])];
+      });
+
+      it('should only search the auction given by auctionId when the request is there', () => {
+        let otherAuctionSearched = false;
+        auctions[1].getBidRequests = () => {
+          otherAuctionSearched = true;
+          return [otherBidderRequest];
+        };
+        expect(index.getBidderRequest({ requestId: 'b2', auctionId: 'a1' })).to.equal(bidderRequests[1]);
+        expect(otherAuctionSearched).to.be.false;
+      });
+
+      it('should search every auction when the request is not in the auction given by auctionId', () => {
+        expect(index.getBidderRequest({ requestId: 'b3', auctionId: 'a1' })).to.equal(otherBidderRequest);
+      });
+
+      it('should search every auction when only bidderRequestId is given and it is not in the auction', () => {
+        expect(index.getBidderRequest({ bidderRequestId: 'ber3', auctionId: 'a1' })).to.equal(otherBidderRequest);
+      });
     });
   });
 

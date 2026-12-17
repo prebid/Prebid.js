@@ -4,6 +4,9 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { getGlobal } from '../src/prebidGlobal.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
 const PROVIDER_NAME = 'browsi';
@@ -14,8 +17,6 @@ const EVENT_SERVER_URL = `https://events.browsiprod.com/events/v2`;
 let _staticData = null;
 /** @type {string} */
 const VERSION = getGlobal().version;
-/** @type {string} */
-const URL = encodeURIComponent(window.location.href);
 
 const { AUCTION_END, BROWSI_INIT, BROWSI_DATA } = EVENTS;
 
@@ -80,11 +81,16 @@ function handleAuctionEnd(args) {
     dp: _staticData?.device,
     aid: _staticData?.aid,
     pbv: VERSION,
-    url: URL,
+    url: getPageUrl(),
     aucid: args.auctionId,
     ad_units: getAdUnitsData(args)
   };
   sendEvent(event, 'rtd_demand');
+}
+
+function getPageUrl() {
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  return encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, PROVIDER_NAME)).frameLocation);
 }
 
 function handleBrowsiData(args) {
@@ -101,7 +107,7 @@ function handleModuleInit(args) {
     pk: args.pk,
     sk: args.sk,
     pbv: VERSION,
-    url: URL,
+    url: getPageUrl(),
     ...(args.rsn ? { rsn: args.rsn } : {}),
   };
   sendEvent(event, 'rtd_supply');

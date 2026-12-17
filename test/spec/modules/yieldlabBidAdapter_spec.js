@@ -1,4 +1,6 @@
 import { expect } from 'chai';
+import sinon from 'sinon';
+import * as utils from 'src/utils.js';
 import { spec } from 'modules/yieldlabBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { isNativeOpenRTBBidValid, toOrtbNativeRequest } from 'src/native.js';
@@ -487,6 +489,135 @@ describe('yieldlabBidAdapter (ORTB)', () => {
       expect(bidResponse.width).to.equal(640); // from playerSize
       expect(bidResponse.height).to.equal(480); // from playerSize
     });
+
+    if (FEATURES.VIDEO) {
+      describe('outstream player settings (params.playerConfig)', () => {
+        let started;
+        let logWarnStub;
+
+        function maVariableNames() {
+          return Object.keys(window).filter(key => key.startsWith('ma_'));
+        }
+
+        function startPlayer() {
+          started.push(Object.fromEntries(maVariableNames().map(key => [key, window[key]])));
+        }
+
+        beforeEach(() => {
+          started = [];
+          document.addEventListener('ma-start-event', startPlayer);
+          logWarnStub = sinon.stub(utils, 'logWarn');
+        });
+
+        afterEach(() => {
+          document.removeEventListener('ma-start-event', startPlayer);
+          logWarnStub.restore();
+          maVariableNames().forEach(key => delete window[key]);
+        });
+
+        function outstreamBidResponses(bids) {
+          const req = spec.buildRequests(bids, { auctionId: 'a' });
+          const serverResponse = {
+            body: {
+              id: 'a',
+              seatbid: [{
+                bid: req.data.imp.map((imp, i) => ({
+                  impid: imp.id,
+                  price: 1,
+                  mtype: 2,
+                  adm: `<VAST version="3.0"><Ad id="${i}"></Ad></VAST>`,
+                  crid: `v-${i}`
+                }))
+              }],
+              cur: 'EUR'
+            }
+          };
+          return spec.interpretResponse(serverResponse, req).map((bidResponse, i) => {
+            bidResponse.adUnitCode = bids[i].adUnitCode;
+            return bidResponse;
+          });
+        }
+
+        function render(bidResponse) {
+          // skip loading the player script
+          bidResponse.renderer.loaded = true;
+          bidResponse.renderer._render(bidResponse);
+        }
+
+        function videoRequest(params) {
+          const bid = VIDEO_REQUEST();
+          Object.assign(bid.params, params);
+          return bid;
+        }
+
+        it('sets each playerConfig entry as an ma_ variable when the player starts', () => {
+          const [bidResponse] = outstreamBidResponses([videoRequest({ playerConfig: { audio: false, maxVolume: 0.5 } })]);
+
+          render(bidResponse);
+
+          expect(started).to.deep.equal([{
+            ma_audio: false,
+            ma_maxVolume: 0.5,
+            ma_width: 640,
+            ma_height: 480,
+            ma_vastUrl: '<VAST version="3.0"><Ad id="0"></Ad></VAST>',
+            ma_vastXml: '<VAST version="3.0"><Ad id="0"></Ad></VAST>',
+            ma_container: 'adunit-code'
+          }]);
+        });
+
+        it('does not let playerConfig override the variables the adapter sets', () => {
+          const [bidResponse] = outstreamBidResponses([videoRequest({
+            playerConfig: { width: 1, height: 1, vastUrl: 'u', vastXml: 'x', container: 'elsewhere' }
+          })]);
+
+          render(bidResponse);
+
+          expect(started).to.have.length(1);
+          expect(started[0]).to.include({
+            ma_width: 640,
+            ma_height: 480,
+            ma_vastUrl: bidResponse.vastXml,
+            ma_vastXml: bidResponse.vastXml,
+            ma_container: 'adunit-code'
+          });
+        });
+
+        it('applies each adslot\'s playerConfig to its own bid only', () => {
+          const muted = { ...videoRequest({ adslotId: '1', playerConfig: { audio: false } }), bidId: 'b1', adUnitCode: 'muted' };
+          const plain = { ...videoRequest({ adslotId: '2' }), bidId: 'b2', adUnitCode: 'plain' };
+          const louder = { ...videoRequest({ adslotId: '3', playerConfig: { maxVolume: 0.8 } }), bidId: 'b3', adUnitCode: 'louder' };
+          const bidResponses = outstreamBidResponses([muted, plain, louder]);
+
+          bidResponses.forEach(render);
+
+          expect(started.map(vars => vars.ma_container)).to.deep.equal(['muted', 'plain', 'louder']);
+          expect(started[0]).to.include({ ma_audio: false }).and.not.have.property('ma_maxVolume');
+          expect(started[1]).to.not.have.any.keys('ma_audio', 'ma_maxVolume');
+          expect(started[2]).to.include({ ma_maxVolume: 0.8 }).and.not.have.property('ma_audio');
+        });
+
+        it('ignores a playerConfig that is not an object, with a warning', () => {
+          const [bidResponse] = outstreamBidResponses([videoRequest({ playerConfig: 'audio=false' })]);
+
+          render(bidResponse);
+
+          expect(started).to.have.length(1);
+          expect(Object.keys(started[0])).to.have.members(['ma_width', 'ma_height', 'ma_vastUrl', 'ma_vastXml', 'ma_container']);
+          sinon.assert.calledOnceWithExactly(logWarnStub, 'yieldlab: ignoring params.playerConfig of adslot 1111, it must be an object');
+        });
+
+        it('treats a null playerConfig as not set', () => {
+          const [bidResponse] = outstreamBidResponses([videoRequest({ playerConfig: null })]);
+
+          render(bidResponse);
+
+          expect(started).to.have.length(1);
+          expect(Object.keys(started[0])).to.have.members(['ma_width', 'ma_height', 'ma_vastUrl', 'ma_vastXml', 'ma_container']);
+          sinon.assert.notCalled(logWarnStub);
+        });
+      });
+    }
   });
 
   if (FEATURES.NATIVE) {

@@ -1,8 +1,6 @@
 import {
   _each,
-  contains,
   createTrackPixelHtml,
-  deepAccess,
   deepSetValue,
   getDefinedParams,
   isArray,
@@ -18,6 +16,7 @@ import {
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
+import { userSync } from '../src/userSync.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { getBidFloor } from '../libraries/adkernelUtils/adkernelUtils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
@@ -367,21 +366,6 @@ function getDefinedParamsOrEmpty(object, params) {
 }
 
 /**
- * Checks if configuration allows specified sync method
- * @param syncRule {Object}
- * @param bidderCode {string}
- * @returns {boolean}
- */
-function isSyncMethodAllowed(syncRule, bidderCode) {
-  if (!syncRule) {
-    return false;
-  }
-  const bidders = isArray(syncRule.bidders) ? syncRule.bidders : [bidderCode];
-  const rule = syncRule.filter === 'include';
-  return contains(bidders, bidderCode) === rule;
-}
-
-/**
  * Get preferred user-sync method based on publisher configuration
  * @param bidderCode {string}
  * @returns {number|undefined}
@@ -390,10 +374,10 @@ function getAllowedSyncMethod(bidderCode) {
   if (!config.getConfig('userSync.syncEnabled')) {
     return;
   }
-  const filterConfig = config.getConfig('userSync.filterSettings');
-  if (isSyncMethodAllowed(filterConfig.all, bidderCode) || isSyncMethodAllowed(filterConfig.iframe, bidderCode)) {
+  // core applies the publisher's userSync.filterSettings, as it does for the syncOptions of getUserSyncs
+  if (userSync.canBidderRegisterSync('iframe', bidderCode)) {
     return SYNC_IFRAME;
-  } else if (isSyncMethodAllowed(filterConfig.image, bidderCode)) {
+  } else if (userSync.canBidderRegisterSync('image', bidderCode)) {
     return SYNC_IMAGE;
   }
 }
@@ -604,7 +588,7 @@ function createSite(refInfo, fpd) {
 }
 
 function getExtendedUserIds(bidderRequest) {
-  const eids = deepAccess(bidderRequest, 'bids.0.userIdAsEids');
+  const eids = bidderRequest?.bids?.[0]?.userIdAsEids;
   if (isArray(eids)) {
     return eids;
   }
@@ -627,8 +611,8 @@ function formatAdMarkup(bid) {
  */
 function validateNativeAdUnit(adUnit) {
   return validateNativeImageSize(adUnit.image) && validateNativeImageSize(adUnit.icon) &&
-    !deepAccess(adUnit, 'privacyLink.required') && // not supported yet
-    !deepAccess(adUnit, 'privacyIcon.required'); // not supported yet
+    !adUnit?.privacyLink?.required && // not supported yet
+    !adUnit?.privacyIcon?.required; // not supported yet
 }
 
 /**

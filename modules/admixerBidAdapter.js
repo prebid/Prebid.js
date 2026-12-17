@@ -1,4 +1,4 @@
-import { isStr, logError, isFn, deepAccess } from '../src/utils.js';
+import { isStr, logError, isFn } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
@@ -42,20 +42,11 @@ export const spec = {
     // convert Native ORTB definition to old-style prebid native definition
     validRequest = convertOrtbRequestToProprietaryNative(validRequest);
 
-    let w;
-    let docRef;
-    do {
-      w = w ? w.parent : window;
-      try {
-        docRef = w.document.referrer;
-      } catch (e) {
-        break;
-      }
-    } while (w !== window.top);
     const payload = {
       imps: [],
       ortb2: bidderRequest.ortb2,
-      docReferrer: docRef
+      // the page's referrer
+      docReferrer: bidderRequest.refererInfo?.ref || ''
     };
     let endpointUrl;
     if (bidderRequest) {
@@ -134,7 +125,7 @@ function getEndpointUrl(code) {
 
 function getBidFloor(bid) {
   if (!isFn(bid.getFloor)) {
-    return deepAccess(bid, 'params.bidFloor', 0);
+    return bid?.params?.bidFloor ?? 0;
   }
 
   try {

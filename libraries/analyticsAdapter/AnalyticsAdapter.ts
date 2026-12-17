@@ -1,11 +1,14 @@
 import { EVENTS } from '../../src/constants.js';
-import { noCredsAjax as ajax } from '../../src/ajax.js';
+import { type AjaxCallback, qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 import { logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
 
 export const _internal = {
-  ajax
+  ajax(provider: AnalyticsProvider, url: string, callback: AjaxCallback, data: string) {
+    qualifiedAjaxBuilder(MODULE_TYPE_ANALYTICS, provider)(url, callback, data, { withCredentials: false });
+  }
 };
 const ENDPOINT = 'endpoint';
 const BUNDLE = 'bundle';
@@ -102,6 +105,16 @@ export type SomeAnalyticsConfig =
 
 type AnalyticsAdapterOptions = {
   analyticsType?: AnalyticsType;
+  /**
+   * Opt in to sending queued events when the page is hidden or unloaded (`pagehide`, or `visibilitychange`
+   * to hidden), for example after a same-tab ad click. Without it, events reach `track` after a short debounce,
+   * and those still queued when the page goes away are lost.
+   *
+   * When set, `track` is called synchronously for every queued event while the page is going away, followed by
+   * the adapter's `onPageHide`, if it has one. Only opt in if `track` is cheap and synchronous, and sends with
+   * `navigator.sendBeacon` or `keepalive` (or only buffers events that `onPageHide` sends that way).
+   */
+  flushOnPageHide?: boolean;
   url?: string;
   global?: string;
   handler?: any;
@@ -125,6 +138,12 @@ export type AnalyticsAdapterInstance<PROVIDER extends AnalyticsProvider = Analyt
   getUrl: () => string | undefined;
   enabled: boolean;
   _oldEnable?: (config?: AnalyticsConfig<PROVIDER>) => void;
+  /**
+   * Optional hook for adapters created with `flushOnPageHide: true`. Called when the page is hidden or unloaded
+   * (`pagehide`, or `visibilitychange` to hidden), after events still waiting in the queue have been passed to `track`.
+   * Adapters that hold events (for example, to send them in batches) can use it to send them before the page goes away.
+   */
+  onPageHide?: () => void;
 };
 
 type AnalyticsAdapterConstructor = new <PROVIDER extends AnalyticsProvider>(options: AnalyticsAdapterOptions) => AnalyticsAdapterInstance<PROVIDER>;
@@ -134,7 +153,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     return new (AnalyticsAdapter as unknown as AnalyticsAdapterConstructor)<PROVIDER>(options);
   }
 
-  const { url, analyticsType, global, handler } = options;
+  const { url, analyticsType, global, handler, flushOnPageHide = false } = options;
 
   const queue = [];
   let handlers;
@@ -143,6 +162,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
   let provider: PROVIDER;
   let lastTrackedEvent = null;
   let lastQueuedEvent = null;
+  let pageHideListener = null;
 
   const emptyQueue = (() => {
     let running = false;
@@ -180,10 +200,14 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
         timer = null;
       }
     };
+    const flush = () => {
+      cancel();
+      clearQueue();
+    };
     return Object.assign(function () {
       cancel();
       debounceDelay === 0 ? clearQueue() : timer = setTimeout(clearQueue, debounceDelay);
-    }, { cancel });
+    }, { cancel, flush });
   })();
 
   return Object.defineProperties({
@@ -214,7 +238,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
   }
 
   function _callEndpoint({ eventType, args, callback }) {
-    _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
+    _internal.ajax(provider, url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
   }
 
   function _enqueue({ eventType, args, sequence }) {
@@ -281,6 +305,24 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
             return [ev, handler];
           })
       );
+
+      // A navigation (such as a same-tab ad click) can unload the page before the debounce timer fires;
+      // adapters that opt in send what's queued when the page is hidden.
+      if (flushOnPageHide) {
+        pageHideListener = (ev: Event) => {
+          if (ev.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
+          emptyQueue.flush();
+          if (typeof this.onPageHide === 'function') {
+            try {
+              this.onPageHide();
+            } catch (e) {
+              logError(`${provider} analytics: error in onPageHide`, e);
+            }
+          }
+        };
+        window.addEventListener('pagehide', pageHideListener);
+        document.addEventListener('visibilitychange', pageHideListener);
+      }
     } else {
       logMessage(`Analytics adapter for "${global}" disabled by sampling`);
     }
@@ -297,6 +339,11 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     Object.entries(handlers || {}).forEach(([event, handler]: any) => {
       events.off(event, handler);
     });
+    if (pageHideListener != null) {
+      window.removeEventListener('pagehide', pageHideListener);
+      document.removeEventListener('visibilitychange', pageHideListener);
+      pageHideListener = null;
+    }
     // discard events that are still waiting to be tracked, and count them as tracked so that they are not
     // replayed if analytics is enabled again - the same as events that adapters had already buffered
     queue.length = 0;

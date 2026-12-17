@@ -15,6 +15,8 @@ import * as utils from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink, getReferrer } from '../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getDevice } from '../libraries/fpdUtils/deviceInfo.js';
 import { getBidFloor } from '../libraries/currencyUtils/floor.js';
 import { transformSizesOrtb, normalAdSize } from '../libraries/sizeUtils/tranformSize.js';
@@ -189,6 +191,9 @@ function buildRequestData(validBidRequests, bidderRequest) {
   // Build the imp array from validated bid requests.
   const imp = buildImp(validBidRequests, bidderRequest);
 
+  // Page title and meta tags, if the transmitPageDetail activity allows it.
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+
   // Site domain — prefer the refererInfo from Prebid, fall back to document.domain.
   const domain = utils.deepAccess(bidderRequest, 'refererInfo.domain') || document.domain;
 
@@ -231,9 +236,9 @@ function buildRequestData(validBidRequests, bidderRequest) {
         cat: utils.deepAccess(bidderRequest, 'ortb2.site.cat'),
         reqTimes,
         page: {
-          title: getPageTitle()?.slice(0, 100) || undefined,
-          desc: getPageDescription()?.slice(0, 300) || undefined,
-          keywords: getPageKeywords()?.slice(0, 100) || undefined,
+          title: getPageTitle(pageDetailParams)?.slice(0, 100) || undefined,
+          desc: getPageDescription(pageDetailParams)?.slice(0, 300) || undefined,
+          keywords: getPageKeywords(pageDetailParams)?.slice(0, 100) || undefined,
           hLen: getHLen(),
         },
         device: {
