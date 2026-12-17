@@ -4,6 +4,7 @@ import {
   spec
 } from 'modules/richaudienceBidAdapter.js';
 import { config } from 'src/config.js';
+import { userSync } from 'src/userSync.js';
 import * as utils from 'src/utils.js';
 import * as refererDetection from 'src/refererDetection.js';
 import sinon from 'sinon';
@@ -1328,10 +1329,37 @@ describe('Richaudience adapter tests', function () {
       expect(utils.triggerPixel.called).to.equal(true);
       expect(utils.triggerPixel.firstCall.args[0]).to.equal('https://s.richaudience.com/err/?ec=6&ev=3000&pla=ADb1f40rmi&int=PREBID&pltfm=&node=&dm=' + window.location.host);
     });
+    it('should take the timeout domain from the frame location in refererInfo', function () {
+      const getRefererInfo = sinon.stub(refererDetection, 'getRefererInfo').returns({ domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad' });
+      try {
+        spec.onTimeout(DEFAULT_PARAMS_VIDEO_TIMEOUT);
+      } finally {
+        getRefererInfo.restore();
+      }
+      expect(utils.triggerPixel.firstCall.args[0]).to.match(/&dm=frame\.example:8443$/);
+    });
   });
 
   describe('userSync', function () {
+    it('reads the referer with the registered code, so alias page-detail rules apply', function () {
+      const getRefererInfo = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://publisher.example/page' });
+      try {
+        spec.getUserSyncs.call({ ...spec, code: 'ra' }, { iframeEnabled: false, pixelEnabled: true }, [], {});
+        expect(getRefererInfo.lastCall.args[0]).to.include({ componentType: 'bidder', componentName: 'ra' });
+      } finally {
+        getRefererInfo.restore();
+      }
+    });
+
     let sandbox;
+    // the syncOptions core passes to getUserSyncs under the userSync config the test set, for the sync types under
+    // test; the others are left off
+    function coreSyncOptions(types = ['iframe', 'image']) {
+      return {
+        iframeEnabled: types.includes('iframe') && userSync.canBidderRegisterSync('iframe', 'richaudience'),
+        pixelEnabled: types.includes('image') && userSync.canBidderRegisterSync('image', 'richaudience'),
+      };
+    }
     beforeEach(function () {
       sandbox = sinon.createSandbox();
     });
@@ -1379,14 +1407,20 @@ describe('Richaudience adapter tests', function () {
       }, [], { consentString: '', gdprApplies: true });
       expect(syncs).to.have.lengthOf(0);
     });
+    it('syncs under an include list that names richaudience', function () {
+      config.setConfig({
+        'userSync': { filterSettings: { iframe: { bidders: ['richaudience'], filter: 'include' } } }
+      });
+      const syncs = spec.getUserSyncs(coreSyncOptions(), [BID_RESPONSE], { consentString: '', gdprApplies: false });
+      expect(syncs).to.have.lengthOf(1);
+      expect(syncs[0].type).to.equal('iframe');
+    });
     it('Verifies user syncs iframe exclude', function () {
       config.setConfig({
         'userSync': { filterSettings: { iframe: { bidders: '*', filter: 'exclude' } } }
       });
 
-      var syncs = spec.getUserSyncs({
-        iframeEnabled: true
-      }, [BID_RESPONSE], {
+      var syncs = spec.getUserSyncs(coreSyncOptions(['iframe']), [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
         gdprApplies: true
       },
@@ -1409,9 +1443,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = spec.getUserSyncs({
-        iframeEnabled: true,
-      }, [], { consentString: '', gdprApplies: false });
+      syncs = spec.getUserSyncs(coreSyncOptions(['iframe']), [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(0);
 
       syncs = spec.getUserSyncs({
@@ -1464,30 +1496,21 @@ describe('Richaudience adapter tests', function () {
         'userSync': { filterSettings: { image: { bidders: '*', filter: 'exclude' } } }
       });
 
-      var syncs = spec.getUserSyncs({
-        iframeEnabled: false,
-        pixelEnabled: true
-      }, [BID_RESPONSE], {
+      var syncs = spec.getUserSyncs(coreSyncOptions(['image']), [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
         referer: 'http://domain.com',
         gdprApplies: true
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = spec.getUserSyncs({
-        iframeEnabled: false,
-        pixelEnabled: true
-      }, [BID_RESPONSE], {
+      syncs = spec.getUserSyncs(coreSyncOptions(['image']), [BID_RESPONSE], {
         consentString: '',
         referer: 'http://domain.com',
         gdprApplies: true
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = spec.getUserSyncs({
-        iframeEnabled: false,
-        pixelEnabled: true
-      }, [], {
+      syncs = spec.getUserSyncs(coreSyncOptions(['image']), [], {
         consentString: null,
         referer: 'http://domain.com',
         gdprApplies: false
@@ -1557,10 +1580,7 @@ describe('Richaudience adapter tests', function () {
         }
       });
 
-      var syncs = spec.getUserSyncs({
-        iframeEnabled: true,
-        pixelEnabled: true
-      }, [BID_RESPONSE], {
+      var syncs = spec.getUserSyncs(coreSyncOptions(), [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
         gdprApplies: true
       },
@@ -1585,10 +1605,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = spec.getUserSyncs({
-        iframeEnabled: true,
-        pixelEnabled: true
-      }, [], { consentString: '', gdprApplies: false });
+      syncs = spec.getUserSyncs(coreSyncOptions(), [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(0);
 
       syncs = spec.getUserSyncs({
@@ -1608,10 +1625,7 @@ describe('Richaudience adapter tests', function () {
         }
       });
 
-      var syncs = spec.getUserSyncs({
-        iframeEnabled: true,
-        pixelEnabled: true
-      }, [BID_RESPONSE], {
+      var syncs = spec.getUserSyncs(coreSyncOptions(), [BID_RESPONSE], {
         consentString: 'BOZcQl_ObPFjWAeABAESCD-AAAAjx7_______9______9uz_Ov_v_f__33e8__9v_l_7_-___u_-33d4-_1vf99yfm1-7ftr3tp_87ues2_Xur__59__3z3_NohBgA',
         gdprApplies: true
       },
@@ -1637,10 +1651,7 @@ describe('Richaudience adapter tests', function () {
       });
       expect(syncs).to.have.lengthOf(0);
 
-      syncs = spec.getUserSyncs({
-        iframeEnabled: true,
-        pixelEnabled: true
-      }, [], { consentString: '', gdprApplies: false });
+      syncs = spec.getUserSyncs(coreSyncOptions(), [], { consentString: '', gdprApplies: false });
       expect(syncs).to.have.lengthOf(1);
 
       syncs = spec.getUserSyncs({

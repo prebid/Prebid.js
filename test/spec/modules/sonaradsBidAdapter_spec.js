@@ -13,6 +13,7 @@ import 'modules/consentManagementUsp.js';
 import 'modules/consentManagementGpp.js';
 import 'modules/priceFloors.js';
 import sinon from 'sinon';
+import * as refererDetection from 'src/refererDetection.js';
 
 // constants
 const SITE_DOMAIN_NAME = 'sonargames.com';
@@ -530,7 +531,7 @@ describe('bridgeuppBidAdapter_spec', function () {
       expect(ortbRequest.imp[0].banner.format[0].w).to.equal(320);
       expect(ortbRequest.imp[0].banner.format[0].h).to.equal(250);
       expect(ortbRequest.imp[0].banner.pos).to.equal(1);
-      expect(ortbRequest.imp[0].banner.topframe).to.equal(0);
+      expect(ortbRequest.imp[0].banner.topframe).to.equal(1);
       expect(ortbRequest.imp[0].banner.api).to.deep.equal([1, 2, 3]);
       expect(ortbRequest.imp[0].banner.mimes).to.deep.equal(['image/jpg', 'image/gif']);
     });
@@ -1089,6 +1090,15 @@ describe('bridgeuppBidAdapter_spec', function () {
   describe('onBidWon', function () {
     it('onBidWon function should be defined', function () {
       expect(spec.onBidWon).to.exist.and.to.be.a('function');
+    });
+
+    it('reports the frame hostname from refererInfo', function () {
+      sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad'
+      });
+      spec.reportEventsEnabled = true;
+      spec.onBidWon({ bidder: 'sonarads', bidId: 'sonar-bid-id-1' });
+      expect(JSON.parse(server.requests[0].requestBody).domain).to.equal('frame.example');
     });
 
     it('should invoke onBidWon, resolving the eventType and domain', function () {

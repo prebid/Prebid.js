@@ -6,6 +6,18 @@ import { Renderer } from 'src/Renderer.js';
 import { getCoreStorageManager } from '../../../src/storageManager.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import * as mockGpt from '../integration/faker/googletag.js';
+import { getWindowTop } from '../../../src/utils.js';
+import { config } from '../../../src/config.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+
+let ogUrlTags = [];
+function addOgUrl(doc, content) {
+  const meta = doc.createElement('meta');
+  meta.setAttribute('property', 'og:url');
+  meta.setAttribute('content', content);
+  doc.head.appendChild(meta);
+  ogUrlTags.push(meta);
+}
 
 const UUID_KEY = 'relaido_uuid';
 const relaido_uuid = 'hogehoge';
@@ -137,6 +149,8 @@ describe('RelaidoAdapter', function () {
     generateUUIDStub.restore();
     triggerPixelStub.restore();
     sandbox.restore();
+    ogUrlTags.forEach(meta => meta.remove());
+    ogUrlTags = [];
   });
 
   describe('spec.isBidRequestValid', function () {
@@ -449,10 +463,7 @@ describe('RelaidoAdapter', function () {
     it('should get canonicalUrl (ogUrl:true)', function () {
       bidRequest.params.ogUrl = true;
       bidderRequest.refererInfo.canonicalUrl = null;
-      const documentStub = sandbox.stub(window.top.document, 'querySelector');
-      documentStub.withArgs('meta[property="og:url"]').returns({
-        content: 'http://localhost:9999/fb-test'
-      });
+      addOgUrl(getWindowTop().document, 'http://localhost:9999/fb-test');
       const bidRequests = spec.buildRequests([bidRequest], bidderRequest);
       const data = JSON.parse(bidRequests.data);
       expect(data.bids).to.have.lengthOf(1);
@@ -462,21 +473,8 @@ describe('RelaidoAdapter', function () {
     it('should get canonicalUrl from the current document when window.top is not accessible (ogUrl:true)', function () {
       bidRequest.params.ogUrl = true;
       bidderRequest.refererInfo.canonicalUrl = null;
-      const ogUrlElement = { content: 'http://localhost:9999/fb-test-fallback' };
-      if (window.top.document === document) {
-        // window.top.document.querySelector is called first, document.querySelector second
-        let calls = 0;
-        sandbox.stub(document, 'querySelector').callsFake(() => {
-          calls++;
-          if (calls === 1) {
-            throw new Error('cross-origin');
-          }
-          return ogUrlElement;
-        });
-      } else {
-        sandbox.stub(window.top.document, 'querySelector').throws(new Error('cross-origin'));
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:url"]').returns(ogUrlElement);
-      }
+      sandbox.stub(utils, 'getWindowTop').returns({ get document() { throw new Error('cross-origin'); } });
+      addOgUrl(document, 'http://localhost:9999/fb-test-fallback');
       const bidRequests = spec.buildRequests([bidRequest], bidderRequest);
       const data = JSON.parse(bidRequests.data);
       expect(data.bids).to.have.lengthOf(1);
@@ -486,7 +484,6 @@ describe('RelaidoAdapter', function () {
     it('should not get canonicalUrl when og:url meta is missing (ogUrl:true)', function () {
       bidRequest.params.ogUrl = true;
       bidderRequest.refererInfo.canonicalUrl = null;
-      sandbox.stub(window.top.document, 'querySelector').returns(null);
       const bidRequests = spec.buildRequests([bidRequest], bidderRequest);
       const data = JSON.parse(bidRequests.data);
       expect(data.bids).to.have.lengthOf(1);
@@ -496,33 +493,30 @@ describe('RelaidoAdapter', function () {
     it('should not get canonicalUrl when window.top is not accessible and og:url meta is missing (ogUrl:true)', function () {
       bidRequest.params.ogUrl = true;
       bidderRequest.refererInfo.canonicalUrl = null;
-      if (window.top.document === document) {
-        // window.top.document.querySelector is called first, document.querySelector second
-        let calls = 0;
-        sandbox.stub(document, 'querySelector').callsFake(() => {
-          calls++;
-          if (calls === 1) {
-            throw new Error('cross-origin');
-          }
-          return null;
-        });
-      } else {
-        sandbox.stub(window.top.document, 'querySelector').throws(new Error('cross-origin'));
-        sandbox.stub(document, 'querySelector').returns(null);
-      }
+      sandbox.stub(utils, 'getWindowTop').returns({ get document() { throw new Error('cross-origin'); } });
       const bidRequests = spec.buildRequests([bidRequest], bidderRequest);
       const data = JSON.parse(bidRequests.data);
       expect(data.bids).to.have.lengthOf(1);
       expect(data.canonical_url).to.be.null;
     });
 
+    it('should not get canonicalUrl from og:url when transmitPageDetail is denied (ogUrl:true)', function () {
+      bidRequest.params.ogUrl = true;
+      bidderRequest.refererInfo.canonicalUrl = null;
+      addOgUrl(getWindowTop().document, 'http://localhost:9999/fb-test');
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const data = JSON.parse(spec.buildRequests([bidRequest], bidderRequest).data);
+        expect(data.canonical_url).to.be.null;
+      } finally {
+        config.resetConfig();
+      }
+    });
+
     it('should not get canonicalUrl (ogUrl:false)', function () {
       bidRequest.params.ogUrl = false;
       bidderRequest.refererInfo.canonicalUrl = null;
-      const documentStub = sandbox.stub(window.top.document, 'querySelector');
-      documentStub.withArgs('meta[property="og:url"]').returns({
-        content: 'http://localhost:9999/fb-test'
-      });
+      addOgUrl(getWindowTop().document, 'http://localhost:9999/fb-test');
       const bidRequests = spec.buildRequests([bidRequest], bidderRequest);
       const data = JSON.parse(bidRequests.data);
       expect(data.bids).to.have.lengthOf(1);
@@ -531,10 +525,7 @@ describe('RelaidoAdapter', function () {
 
     it('should not get canonicalUrl (ogUrl:nothing)', function () {
       bidderRequest.refererInfo.canonicalUrl = null;
-      const documentStub = sandbox.stub(window.top.document, 'querySelector');
-      documentStub.withArgs('meta[property="og:url"]').returns({
-        content: 'http://localhost:9999/fb-test'
-      });
+      addOgUrl(getWindowTop().document, 'http://localhost:9999/fb-test');
       const bidRequests = spec.buildRequests([bidRequest], bidderRequest);
       const data = JSON.parse(bidRequests.data);
       expect(data.bids).to.have.lengthOf(1);
@@ -687,9 +678,14 @@ describe('RelaidoAdapter', function () {
         requestId: bidRequest.bidId,
         adId: '3b286a4db7031f',
         adUnitCode: bidRequest.adUnitCode,
-        ref: window.location.href,
       };
-      spec.onBidWon(bid);
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://page.example/won' });
+      try {
+        spec.onBidWon(bid);
+      } finally {
+        refStub.restore();
+      }
+      expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'relaido' });
       const parser = utils.parseUrl(triggerPixelStub.getCall(0).args[0]);
       const query = parser.search;
       expect(parser.hostname).to.equal('api.relaido.jp');
@@ -701,7 +697,18 @@ describe('RelaidoAdapter', function () {
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_id).to.equal('3b286a4db7031f');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.include(window.location.href);
+      expect(query.ref).to.equal('https://page.example/won');
+    });
+
+    it('Should not fall back to the browser location when refererInfo has no page', function () {
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null });
+      try {
+        spec.onBidWon({ bidder: bidRequest.bidder, params: [bidRequest.params] });
+      } finally {
+        refStub.restore();
+      }
+      const query = utils.parseUrl(triggerPixelStub.getCall(0).args[0]).search;
+      expect(query.ref).to.equal('');
     });
   });
 
@@ -715,7 +722,13 @@ describe('RelaidoAdapter', function () {
         params: [bidRequest.params],
         timeout: bidderRequest.timeout,
       }];
-      spec.onTimeout(data);
+      const refStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://frame.example/timeout' });
+      try {
+        spec.onTimeout(data);
+      } finally {
+        refStub.restore();
+      }
+      expect(refStub.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'relaido' });
       const parser = utils.parseUrl(triggerPixelStub.getCall(0).args[0]);
       const query = parser.search;
       expect(parser.hostname).to.equal('api.relaido.jp');
@@ -725,7 +738,7 @@ describe('RelaidoAdapter', function () {
       expect(query.auction_id).to.equal('413ed000-8c7a-4ba1-a1fa-9732e006f8c3');
       expect(query.bid_id).to.equal('2ed93003f7bb99');
       expect(query.ad_unit_code).to.equal('test');
-      expect(query.ref).to.include(window.location.href);
+      expect(query.ref).to.equal('https://frame.example/timeout');
     });
   });
 

@@ -2,6 +2,7 @@ import { assert } from 'chai';
 import { spec } from 'modules/etargetBidAdapter.js';
 import { BANNER, VIDEO } from 'src/mediaTypes.js';
 import { deepClone } from 'src/utils.js';
+import { config } from 'src/config.js';
 
 describe('etarget adapter', function () {
   let serverResponse, bidRequest;
@@ -25,6 +26,63 @@ describe('etarget adapter', function () {
       const request = spec.buildRequests(bids);
       const parsedUrl = parseUrl(request.url);
       assert.lengthOf(parsedUrl.items, 7);
+    });
+
+    Object.entries({
+      'the frame URL from bidderRequest.refererInfo': [{
+        page: 'https://video-publisher.example/watch/123?ep=4',
+        frameLocation: 'https://frame.example/player/1?ep=4'
+      }, 'https://frame.example/player/1?ep=4']
+    }).forEach(([t, [refererInfo, expected]]) => {
+      it(`should send ${t} in metaData`, function () {
+        const request = spec.buildRequests([bids[0]], { refererInfo });
+        assert.deepEqual(request.data.metaData.referer, [expected]);
+      });
+    });
+
+    describe('page meta tags', function () {
+      let els, originalTitle;
+      beforeEach(function () {
+        originalTitle = document.title;
+        document.title = 'A page';
+        els = [['property', 'og:url', 'https://video-publisher.example/watch/123?ep=4'], ['name', 'description', 'A description'], ['name', 'description', 'Another description']].map(([attr, name, content]) => {
+          const meta = document.createElement('meta');
+          meta.setAttribute(attr, name);
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+        const dual = document.createElement('meta');
+        dual.setAttribute('name', 'twitter:url');
+        dual.setAttribute('property', 'og:url');
+        dual.content = 'https://publisher.example/private';
+        document.head.appendChild(dual);
+        els.push(dual);
+        const base = document.createElement('base');
+        base.href = 'https://video-publisher.example/watch/123?ep=4';
+        document.head.appendChild(base);
+        els.push(base);
+      });
+      afterEach(function () {
+        els.forEach(el => el.remove());
+        document.title = originalTitle;
+        config.resetConfig();
+      });
+
+      it('should send them by default', function () {
+        const { metaData } = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } }).data;
+        assert.deepEqual(metaData['og:url'], ['https://video-publisher.example/watch/123?ep=4']);
+        assert.deepEqual(metaData.description, ['A description', 'Another description']);
+        assert.deepEqual(metaData.title, ['A page']);
+        assert.deepEqual(metaData.base, ['https://video-publisher.example/watch/123?ep=4']);
+      });
+
+      it('should not send them when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const { metaData } = spec.buildRequests([bids[0]], { refererInfo: { page: 'https://video-publisher.example/watch/123?ep=4' } }).data;
+        ['og:url', 'description', 'title', 'base'].forEach(key => assert.notProperty(metaData, key));
+        assert.deepEqual(metaData.referer, ['']);
+      });
     });
 
     it('should be an object', function () {

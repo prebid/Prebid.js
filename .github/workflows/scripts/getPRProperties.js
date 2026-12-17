@@ -1,6 +1,7 @@
 const ghRequester = require('./ghRequest.js');
 const AWS = require("@aws-sdk/client-s3");
 const { coreFileMatcher } = require('./coreFiles.js');
+const { isNewBidAdapter } = require('./bidAdapterFiles.js');
 
 const isCoreFile = coreFileMatcher();
 
@@ -22,6 +23,7 @@ async function getPRProperties({github, context, prNo, reviewerTeam, engTeam, au
       owner: context.repo.owner,
       repo: context.repo.repo,
       prNo,
+      per_page: 100,
     }),
     request('GET /repos/{owner}/{repo}/pulls/{prNo}', {
       owner: context.repo.owner,
@@ -42,6 +44,7 @@ async function getPRProperties({github, context, prNo, reviewerTeam, engTeam, au
   prebidEngineers = prebidEngineers.data.map(datum=> datum.login);
   authorizedReviewers = authorizedReviewers.data.map(datum=> datum.login);
   let isCoreChange = false;
+  const addsBidAdapter = files.data.some(isNewBidAdapter);
   files = files.data.map(datum => datum.filename).map(file => {
     const core = isCoreFile(file);
     if (core) isCoreChange = true;
@@ -90,6 +93,7 @@ async function getPRProperties({github, context, prNo, reviewerTeam, engTeam, au
       isPrebidMember: await isPrebidMember(author)
     },
     isCoreChange,
+    addsBidAdapter,
     files,
     prebidReviewers,
     prebidEngineers,

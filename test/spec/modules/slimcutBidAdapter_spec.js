@@ -116,6 +116,10 @@ describe('slimcutBidAdapter', function() {
       expect(payload.referrer).to.exist;
       expect(payload.referrer).to.deep.equal('https://example.com/page.html');
     });
+    it('should send an empty referrer without refererInfo.page', function() {
+      const request = spec.buildRequests([Object.assign({}, bidRequests[0])], { refererInfo: {} });
+      expect(JSON.parse(request.data).referrer).to.equal('');
+    });
   });
   describe('getUserSyncs', () => {
     const bids = {

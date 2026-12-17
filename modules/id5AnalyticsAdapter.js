@@ -4,6 +4,7 @@ import adapterManager from '../src/adapterManager.js';
 import { ajax } from '../src/ajax.js';
 import { compressDataWithGZip, isGzipCompressionSupported, logError, logInfo } from '../src/utils.js';
 import * as events from '../src/events.js';
+import { toOrigin } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('./id5AnalyticsAdapter.d.ts').Id5AnalyticsAdapterOptions} Id5AnalyticsAdapterOptions
@@ -224,6 +225,29 @@ function erase(obj, key) {
   delete obj[key];
 }
 
+function origin(obj, key) {
+  obj[key] = toOrigin(obj[key]);
+}
+
+// Origin-only copy of a refererInfo: every URL in it, stack entries included, becomes its origin;
+// `domain`, booleans and numbers are kept. Strings in any other field are treated as URLs too.
+function originOnlyRefererInfo(refererInfo) {
+  return deepTransformingClone(refererInfo, (path, obj, key) => {
+    if (typeof obj[key] === 'string' && key !== 'domain') {
+      origin(obj, key);
+    }
+  });
+}
+
+// Only origins of page URLs are sent, whatever the event and the cleanup rules (which the server can replace).
+function minimizePageUrls(path, obj, key) {
+  if (key === 'refererInfo') {
+    obj[key] = originOnlyRefererInfo(obj[key]);
+  } else if ((key === 'page' || key === 'ref') && path[path.length - 2] === 'site' && path[path.length - 3] === 'ortb2') {
+    origin(obj, key);
+  }
+}
+
 // The transform function matches against a path and applies
 // required transformation if match is found.
 function deepTransformingClone(obj, transform, currentPath = []) {
@@ -282,12 +306,14 @@ cleanupRules[BID_WON] = [{
 const TRANSFORM_FUNCTIONS = {
   'redact': redact,
   'erase': erase,
+  'origin': origin,
 };
 
 // Builds a rule function depending on the event type
 function transformFnFromCleanupRules(eventType) {
   const rules = cleanupRules[eventType] || [];
   return (path, obj, key) => {
+    minimizePageUrls(path, obj, key);
     for (let i = 0; i < rules.length; i++) {
       let match = true;
       const ruleMatcher = rules[i].match;

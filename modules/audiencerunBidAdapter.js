@@ -54,24 +54,6 @@ function getBidFloor(bid) {
 }
 
 /**
- * Returns the most top page referer.
- *
- * @returns {string}
- */
-function getPageReferer() {
-  let t, e;
-  do {
-    t = t ? t.parent : window;
-    try {
-      e = t.document.referrer;
-    } catch (_) {
-      break;
-    }
-  } while (t !== window.top);
-  return e;
-}
-
-/**
  * Returns bidder request page url.
  *
  * @param {Object} bidderRequest
@@ -132,7 +114,7 @@ export const spec = {
       libVersion: this.version,
       pageUrl: bidderRequest?.refererInfo?.page,
       // TODO: does it make sense to find a half-way referer? what should these parameters pick
-      pageReferer: getPageReferer(),
+      pageReferer: bidderRequest?.refererInfo?.ref || '',
       referer: deepAccess(bidderRequest, 'refererInfo.topmostLocation'),
       // TODO: please do not send internal data structures over the network
       refererInfo: deepAccess(bidderRequest, 'refererInfo.legacy'),
