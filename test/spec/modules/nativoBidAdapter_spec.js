@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/nativoBidAdapter.js';
+import * as utils from 'src/utils.js';
 
 describe('nativoBidAdapterTests', function () {
   describe('isBidRequestValid', function () {
@@ -888,5 +889,130 @@ describe('buildRequests - url parameter branch coverage', function () {
   it('does not throw when the valid bid request list is empty', function () {
     const request = spec.buildRequests([], { bidderRequestId: 1, refererInfo: { page: 'https://www.other.com' } });
     expect(request.method).to.equal('POST');
+  });
+});
+
+describe('nurl / burl firing', function () {
+  const NURL = 'https://exchange.postrelease.com/trk.gif?ntv_at=2038&p=${AUCTION_PRICE}';
+  const BURL = 'https://exchange.postrelease.com/trk.gif?ntv_at=2028&p=${AUCTION_PRICE}';
+  let pixelStub;
+
+  beforeEach(function () {
+    pixelStub = sinon.stub(utils, 'politeTriggerPixel');
+  });
+
+  afterEach(function () {
+    pixelStub.restore();
+  });
+
+  const fired = () => pixelStub.getCalls().map(c => c.args[0]);
+  const bid = (extra) => Object.assign({ requestId: 'req-1', cpm: 1.5, originalCpm: 2, nurl: NURL, burl: BURL }, extra);
+
+  describe('interpretResponse', function () {
+    const makeResponse = (mtype, adm) => ({
+      body: {
+        id: 'resp',
+        cur: 'USD',
+        seatbid: [{ bid: [{ id: 'b1', impid: 'imp1', price: 1, mtype, adm, nurl: NURL, burl: BURL, crid: 'c', w: 300, h: 250 }] }]
+      }
+    });
+    const makeRequest = () => {
+      const request = spec.buildRequests(
+        [{ bidder: 'nativo', adUnitCode: 'ad', bidId: 'imp1', bidderRequestId: 'br', mediaTypes: { video: { context: 'outstream', playerSize: [[640, 360]], mimes: ['video/mp4'] } }, params: {} }],
+        { bidderRequestId: 'br', refererInfo: { page: 'https://www.example.com' }, ortb2: {} }
+      );
+      return request;
+    };
+
+    it('keeps the nurl on the bid', function () {
+      const bids = spec.interpretResponse(makeResponse(2, '<VAST version="3.0"></VAST>'), makeRequest());
+      expect(bids[0].nurl).to.equal(NURL);
+      expect(bids[0].burl).to.equal(BURL);
+    });
+
+    it('does not expose the nurl pixel as vastUrl when the VAST is inline', function () {
+      const bids = spec.interpretResponse(makeResponse(2, '<VAST version="3.0"></VAST>'), makeRequest());
+      expect(bids[0].vastXml).to.exist;
+      expect(bids[0].vastUrl).to.be.undefined;
+    });
+  });
+
+  describe('onBidWon', function () {
+    it('fires the nurl for a native bid with the price macro resolved', function () {
+      spec.onBidWon(bid({ mediaType: 'native' }));
+      expect(fired()).to.deep.equal(['https://exchange.postrelease.com/trk.gif?ntv_at=2038&p=2']);
+    });
+
+    it('fires the nurl for a video bid', function () {
+      spec.onBidWon(bid({ mediaType: 'video', vastXml: '<VAST/>' }));
+      expect(fired()).to.have.lengthOf(1);
+    });
+
+    it('does not fire the nurl for a banner bid, as the ad markup already carries it', function () {
+      spec.onBidWon(bid({ mediaType: 'banner' }));
+      expect(fired()).to.deep.equal([]);
+    });
+
+    it('does not fire the nurl when it is also an impression eventtracker', function () {
+      spec.onBidWon(bid({ mediaType: 'native', eventtrackers: [{ event: 1, method: 1, url: 'https://exchange.postrelease.com/trk.gif?ntv_at=2038&p=2' }] }));
+      expect(fired()).to.deep.equal([]);
+    });
+
+    it('does not fire the nurl when it is a native ortb imptracker or eventtracker', function () {
+      spec.onBidWon(bid({ mediaType: 'native', native: { ortb: { imptrackers: [NURL] } } }));
+      spec.onBidWon(bid({ mediaType: 'native', native: { ortb: { eventtrackers: [{ event: 1, method: 1, url: NURL }] } } }));
+      expect(fired()).to.deep.equal([]);
+    });
+
+    it('does not fire the nurl when the VAST already contains it', function () {
+      spec.onBidWon(bid({ mediaType: 'video', vastXml: '<VAST><Impression>' + NURL + '</Impression></VAST>' }));
+      expect(fired()).to.deep.equal([]);
+    });
+
+    it('still fires the nurl when a same-URL tracker is not an impression image tracker', function () {
+      spec.onBidWon(bid({ mediaType: 'native', eventtrackers: [{ event: 2, method: 1, url: NURL }] }));
+      expect(fired()).to.have.lengthOf(1);
+    });
+
+    it('fires the nurl even when the bid has no requestId or cached ext data', function () {
+      spec.onBidWon({ mediaType: 'native', cpm: 1, nurl: 'https://exchange.postrelease.com/trk.gif?ntv_at=1' });
+      expect(fired()).to.deep.equal(['https://exchange.postrelease.com/trk.gif?ntv_at=1']);
+    });
+
+    it('falls back to cpm when originalCpm is missing', function () {
+      spec.onBidWon({ requestId: 'x', mediaType: 'native', cpm: 1.25, nurl: NURL });
+      expect(fired()).to.deep.equal(['https://exchange.postrelease.com/trk.gif?ntv_at=2038&p=1.25']);
+    });
+
+    it('does nothing when there is no nurl', function () {
+      spec.onBidWon({ requestId: 'x', mediaType: 'native', cpm: 1 });
+      expect(fired()).to.deep.equal([]);
+    });
+  });
+
+  describe('onBidBillable', function () {
+    ['banner', 'native', 'video'].forEach(function (mediaType) {
+      it('fires the burl with the price macro resolved for ' + mediaType, function () {
+        spec.onBidBillable(bid({ mediaType }));
+        expect(fired()).to.deep.equal(['https://exchange.postrelease.com/trk.gif?ntv_at=2028&p=2']);
+      });
+    });
+
+    it('does not fire the burl when core already fires it as an impression eventtracker', function () {
+      spec.onBidBillable(bid({ mediaType: 'native', eventtrackers: [{ event: 1, method: 1, url: 'https://exchange.postrelease.com/trk.gif?ntv_at=2028&p=2' }] }));
+      expect(fired()).to.deep.equal([]);
+    });
+
+    it('does not fire a burl identical to the nurl', function () {
+      spec.onBidBillable(bid({ mediaType: 'native', burl: NURL }));
+      expect(fired()).to.deep.equal([]);
+    });
+
+    it('does nothing without a burl, or for an invalid bid', function () {
+      spec.onBidBillable(bid({ mediaType: 'native', burl: undefined }));
+      spec.onBidBillable(null);
+      spec.onBidBillable({ burl: 42 });
+      expect(fired()).to.deep.equal([]);
+    });
   });
 });
