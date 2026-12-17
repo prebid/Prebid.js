@@ -452,7 +452,7 @@ function onAuctionInit({ adUnits, auctionId, bidderRequests }) {
       };
     }),
     // sources of the auction's EIDs, e.g. ['33across.com', 'pubcid.org']
-    userIds: eidsSources(analyticsAuctionOrtb2({ auctionId, bidderRequests }, PROVIDER_NAME)),
+    userIds: eidsSources(analyticsAuctionOrtb2({ auctionId }, PROVIDER_NAME)),
   };
 
   locals.transactionManagers[auctionId] ||=
