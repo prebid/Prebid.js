@@ -2,6 +2,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import {
   deepAccess,
+  getWinDimensions,
   getWindowSelf,
   getWindowTop,
   isArray,
@@ -9,7 +10,8 @@ import {
   logInfo,
   logWarn,
   mergeDeep,
-  uniques
+  uniques,
+  getParentWindow,
 } from '../src/utils.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
@@ -18,6 +20,10 @@ import { percentInView } from '../libraries/percentInView/percentInView.js';
 import { getMinSize } from '../libraries/sizeUtils/sizeUtils.js';
 import { isIframe } from '../libraries/omsUtils/index.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+
+/**
+ * @typedef {import('./33acrossBidAdapter.d.ts').ThirtyThreeAcrossBidParams} ThirtyThreeAcrossBidParams
+ */
 
 // **************************** UTILS ************************** //
 const BIDDER_CODE = '33across';
@@ -620,9 +626,9 @@ function getTopMostAccessibleWindow() {
   let mostAccessibleWindow = getWindowSelf();
 
   try {
-    while (mostAccessibleWindow.parent !== mostAccessibleWindow &&
-      mostAccessibleWindow.parent.document) {
-      mostAccessibleWindow = mostAccessibleWindow.parent;
+    while (getParentWindow(mostAccessibleWindow) !== mostAccessibleWindow &&
+      getParentWindow(mostAccessibleWindow).document) {
+      mostAccessibleWindow = getParentWindow(mostAccessibleWindow);
     }
   } catch (err) {
     // Do not throw an exception if we can't access the topmost frame.
@@ -633,7 +639,7 @@ function getTopMostAccessibleWindow() {
 
 function getViewportDimensions() {
   const topWin = getTopMostAccessibleWindow();
-  const documentElement = topWin.document.documentElement;
+  const documentElement = getWinDimensions(topWin).document.documentElement;
 
   return {
     w: documentElement.clientWidth,

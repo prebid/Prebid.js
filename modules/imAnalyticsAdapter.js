@@ -1,13 +1,17 @@
-import { logMessage, deepAccess } from '../src/utils.js';
+import { logMessage } from '../src/utils.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager, { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { sendBeacon } from '../src/ajax.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const DEFAULT_BID_WON_TIMEOUT = 1500; // 1.5 second for initial batch
 const DEFAULT_CID = 5126;
 const DEFAULT_CACHE_TTL = 30 * 1000; // 30 seconds
 const API_BASE_URL = 'https://b6.im-apps.net/bid';
+const ANALYTICS_CODE = 'imAnalytics';
 
 const cache = {
   auctions: {}
@@ -116,7 +120,8 @@ function extractMetaFields(meta) {
 
 // IM Analytics Adapter implementation
 const imAnalyticsAdapter = Object.assign(
-  adapter({ analyticsType: 'endpoint' }),
+  // track only updates the cache, or sends with sendBeacon
+  adapter({ analyticsType: 'endpoint', flushOnPageHide: true }),
   {
     /**
      * Track Prebid.js events
@@ -173,7 +178,8 @@ const imAnalyticsAdapter = Object.assign(
       });
 
       const consentData = getConsentData();
-      const imUid = deepAccess(args.bidderRequests, '0.bids.0.userId.imuid') ?? '';
+      // Since Prebid 10, user IDs are not set on bids (only as EIDs in ortb2.user.ext.eids)
+      const imUid = '';
       if (cache.auctions[args.auctionId]) {
         clearTimer(cache.auctions[args.auctionId].wonBidsTimer);
       }
@@ -194,9 +200,10 @@ const imAnalyticsAdapter = Object.assign(
      * @param {Object} consent - Consent data
      */
     handleAucInitData(args, uid, consent) {
+      const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
       const payload = {
-        url: window.location.href,
-        ref: document.referrer || '',
+        url: refererInfo.frameLocation || '',
+        ref: refererInfo.ref || '',
         ...this.transformAucInitData(args),
         uid,
         consent
@@ -314,7 +321,7 @@ imAnalyticsAdapter.disableAnalytics = function() {
 
 adapterManager.registerAnalyticsAdapter({
   adapter: imAnalyticsAdapter,
-  code: 'imAnalytics',
+  code: ANALYTICS_CODE,
   acpId: 2279 // Google Additional Consent provider ID
 });
 

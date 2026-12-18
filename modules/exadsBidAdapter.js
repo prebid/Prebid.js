@@ -1,6 +1,7 @@
 import * as utils from '../src/utils.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { parseDomain } from '../src/refererDetection.js';
 
 const BIDDER = 'exads';
 
@@ -24,7 +25,7 @@ const adPartnerHandlers = {
 function handleReqORTB2Dot4(validBidRequest, endpointUrl, bidderRequest) {
   utils.logInfo(`Calling endpoint for ortb_2_4:`, endpointUrl);
   const gdprConsent = getGdprConsentChoice(bidderRequest);
-  const envParams = getEnvParams();
+  const envParams = getEnvParams(bidderRequest);
 
   // Make a dynamic bid request to the ad partner's endpoint
   const bidRequestData = {
@@ -309,7 +310,7 @@ function getUrl(adPartner, bid) {
   return endpointUrlMapping[adPartner] ? endpointUrlMapping[adPartner] : 'defaultEndpoint';
 }
 
-function getEnvParams() {
+function getEnvParams(bidderRequest) {
   const envParams = {
     lang: '',
     userAgent: '',
@@ -320,8 +321,9 @@ function getEnvParams() {
   };
 
   // TODO: all of this is already in first party data
-  envParams.domain = window.location.hostname;
-  envParams.page = window.location.protocol + '//' + window.location.host + window.location.pathname;
+  const pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation || '';
+  envParams.domain = parseDomain(pageUrl, { noPort: true }) || '';
+  envParams.page = pageUrl.split(/[?#]/)[0];
   envParams.lang = navigator.language.indexOf('-') > -1
     ? navigator.language.split('-')[0]
     : navigator.language;

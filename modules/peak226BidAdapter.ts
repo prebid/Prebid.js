@@ -1,5 +1,4 @@
-import { registerBidder } from '../src/adapters/bidderFactory.js';
-import type { BidderSpec, ExtendedResponse } from '../src/adapters/bidderFactory.js';
+import { registerBidder, type BidderSpec, type ExtendedResponse } from '../src/adapters/bidderFactory.js';
 import type { BidRequest } from '../src/adapterManager.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { deepAccess, deepSetValue, groupBy, isNumber, isStr, replaceAuctionPrice } from '../src/utils.js';
@@ -111,6 +110,11 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
       // onlyOneClient has already reduced these to a single section, so write to that one
       const section = CLIENT_SECTIONS.find((candidate) => hasSection(request, candidate)) ?? 'site';
       deepSetValue(request, `${section}.publisher.id`, String(publisherId));
+    }
+    // resolved id (param, else ortb2), unlike the section write above, so ext.ssp is always set
+    const resolvedPublisherId = getPublisherId(context.bidRequests[0]);
+    if (isNonEmptyId(resolvedPublisherId)) {
+      deepSetValue(request, 'ext.ssp', String(resolvedPublisherId));
     }
     return request;
   },

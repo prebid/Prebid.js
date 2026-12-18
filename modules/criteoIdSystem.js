@@ -5,9 +5,10 @@
  * @requires module:modules/userId
  */
 
-import { timestamp, parseUrl, triggerPixel, logError } from '../src/utils.js';
+import { timestamp, parseUrl, triggerPixel, logError, safeJSONParse, isPlainObject } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
@@ -37,7 +38,6 @@ const STORAGE_TYPE_LOCALSTORAGE = 'html5';
 const STORAGE_TYPE_COOKIES = 'cookie';
 
 const pastDateString = new Date(0).toString();
-const expirationString = new Date(timestamp() + cookiesMaxAge).toString();
 
 function normalizeBidId(value) {
   let bidId = value;
@@ -86,6 +86,8 @@ function getFromStorage(submoduleConfig, key) {
 
 function saveOnStorage(submoduleConfig, key, value, hostname) {
   if (key && value) {
+    // counted from this write, not from when the module was loaded
+    const expirationString = new Date(timestamp() + cookiesMaxAge).toString();
     if (submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) {
       storage.setDataInLocalStorage(key, value);
     } else if (submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) {
@@ -169,8 +171,12 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
       {
         success: response => {
           if (response) {
-            const jsonResponse = JSON.parse(response);
-            if (jsonResponse && jsonResponse[pixel.bundlePropertyName]) {
+            const jsonResponse = safeJSONParse(response);
+            if (!isPlainObject(jsonResponse)) {
+              logError(`criteoIdSystem: invalid sync pixel response`);
+              return;
+            }
+            if (jsonResponse[pixel.bundlePropertyName]) {
               saveOnStorage(submoduleConfig, pixel.storageKeyName, jsonResponse[pixel.bundlePropertyName], domain);
             }
           }
@@ -190,9 +196,11 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
 function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
   const cw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) && storage.cookiesAreEnabled();
   const lsw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) && storage.localStorageIsEnabled();
-  const topUrl = extractProtocolHost(getRefererInfo().page);
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode));
+  const topUrl = extractProtocolHost(refererInfo.page);
   // TODO: should domain really be extracted from the current frame?
-  const domain = extractProtocolHost(document.location.href, true);
+  // empty when the frame has no URL to read a hostname from (e.g. a redacted about:blank or srcdoc frame)
+  const domain = refererInfo.frameLocation ? extractProtocolHost(refererInfo.frameLocation, true) : '';
   const isPublishertagPresent = typeof criteo_pubtag !== 'undefined'; // eslint-disable-line camelcase
 
   const url = buildCriteoUsersyncUrl(
@@ -207,7 +215,13 @@ function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
 
   const callbacks = {
     success: response => {
-      const jsonResponse = JSON.parse(response);
+      const jsonResponse = safeJSONParse(response);
+      if (!isPlainObject(jsonResponse)) {
+        // An unreadable reply says nothing about the user: keep stored IDs and resolve without one.
+        logError(`criteoIdSystem: invalid user sync response`);
+        callback();
+        return;
+      }
 
       if (jsonResponse.pixels) {
         jsonResponse.pixels.forEach(pixel => callSyncPixel(submoduleConfig, domain, pixel));

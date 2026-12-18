@@ -5,11 +5,10 @@
  *
  * @module advergicBidAdapter
  */
-import { registerBidder } from '../src/adapters/bidderFactory.js';
-import type { BidderSpec } from '../src/adapters/bidderFactory.js';
+import { registerBidder, type BidderSpec } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
-import { deepAccess, isArray, logError, logWarn, isFn } from '../src/utils.js';
+import { isArray, logError, logWarn, isFn } from '../src/utils.js';
 import { config } from '../src/config.js';
 
 const BIDDER_CODE = 'advergic';
@@ -192,7 +191,7 @@ function getCoppa(bidderRequest: any): number {
   if (typeof ortbCoppa === 'number') {
     return ortbCoppa;
   }
-  return config.getConfig('coppa') === true ? 1 : 0;
+  return 0;
 }
 /**
  * Read normalized ORTB2 data provided by Prebid core.
@@ -427,7 +426,10 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
 
     // Add GDPR consent without discarding other publisher-provided user.ext fields.
     if (bidderRequest.gdprConsent) {
-      ortbRequest.regs.ext.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
+      // Send the flag only when something actually said so: unknown is not "no".
+      if (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean') {
+        ortbRequest.regs.ext.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
+      }
       if (bidderRequest.gdprConsent.consentString) {
         ortbRequest.user.ext = {
           ...asRecord(ortbRequest.user.ext),
@@ -454,12 +456,12 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       ortbRequest.regs.ext.gpp_sid = bidderRequest.gppConsent.applicableSections;
     }
 
-    const schain = deepAccess(validBidRequests[0], 'schain');
+    const schain = asRecord(validBidRequests[0]).schain;
     if (schain) {
       ortbRequest.source.ext.schain = schain;
     }
 
-    const eids = deepAccess(validBidRequests[0], 'userIdAsEids');
+    const eids = validBidRequests[0]?.userIdAsEids;
     if (eids && eids.length) {
       ortbRequest.user.ext = {
         ...asRecord(ortbRequest.user.ext),
@@ -576,6 +578,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
    * @param gdprConsent GDPR consent object
    * @param uspConsent US Privacy consent string
    * @param gppConsent GPP consent object
+   * @param coppa Whether the traffic is child-directed
    * @return The user syncs which should be dropped
    */
   getUserSyncs: function (syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
@@ -584,13 +587,15 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       url: string;
     }> = [];
     // Do not establish or refresh identifiers for child-directed traffic.
-    if (coppa || config.getConfig('coppa') === true) {
+    if (coppa) {
       return syncs;
     }
     // Build query parameters for consent
     const queryParams: string[] = [];
     if (gdprConsent) {
-      queryParams.push(`gdpr=${gdprConsent.gdprApplies ? 1 : 0}`);
+      if (typeof gdprConsent.gdprApplies === 'boolean') {
+        queryParams.push(`gdpr=${gdprConsent.gdprApplies ? 1 : 0}`);
+      }
       if (gdprConsent.consentString) {
         queryParams.push(`gdpr_consent=${encodeURIComponent(gdprConsent.consentString)}`);
       }

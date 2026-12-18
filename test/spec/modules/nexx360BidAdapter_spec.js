@@ -61,6 +61,14 @@ describe('Nexx360 bid adapter tests', () => {
         expect(alias.gvlid).to.equal(965);
       });
     });
+
+    // wovenwn (Woven Womens Network) is US-only and not registered on the GVL,
+    // so it must not borrow Nexx360's GVL ID.
+    it('declares wovenwn without a GVL ID', () => {
+      const alias = spec.aliases.find((a) => a.code === 'wovenwn');
+      expect(alias).to.exist;
+      expect(alias.gvlid).to.be.undefined;
+    });
   });
 
   describe('getGzipSetting', () => {
@@ -367,7 +375,7 @@ describe('Nexx360 bid adapter tests', () => {
             {
               id: '44a2706ac3574',
               banner: {
-                topframe: 0,
+                topframe: 1,
                 format: [
                   { w: 300, h: 250 },
                   { w: 300, h: 600 },
@@ -398,7 +406,7 @@ describe('Nexx360 bid adapter tests', () => {
             {
               id: '5ba94555219a03',
               banner: {
-                topframe: 0,
+                topframe: 1,
                 format: [
                   { w: 728, h: 90 },
                   { w: 970, h: 250 },

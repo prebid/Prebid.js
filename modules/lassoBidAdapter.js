@@ -57,7 +57,8 @@ export const spec = {
 
       const payload = {
         auctionStart: bidderRequest.auctionStart,
-        url: encodeURIComponent(window.location.href),
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+        url: encodeURIComponent(bidderRequest?.refererInfo?.frameLocation || ''),
         bidderRequestId: bidRequest.bidderRequestId,
         adUnitCode: bidRequest.adUnitCode,
         auctionId: bidRequest.auctionId,
@@ -165,12 +166,11 @@ function getBidRequestUrl(aimXR, params) {
 }
 
 function getDeviceData() {
-  const win = window.top;
   const winDimensions = getWinDimensions();
   return {
     ua: navigator.userAgent,
-    width: winDimensions.innerWidth || winDimensions.document.documentElement.clientWidth || win.document.body.clientWidth,
-    height: winDimensions.innerHeight || winDimensions.document.documentElement.clientHeight || win.document.body.clientHeight,
+    width: winDimensions.innerWidth || winDimensions.document.documentElement.clientWidth || winDimensions.document.body.clientWidth,
+    height: winDimensions.innerHeight || winDimensions.document.documentElement.clientHeight || winDimensions.document.body.clientHeight,
     browserLanguage: navigator.language,
   };
 }

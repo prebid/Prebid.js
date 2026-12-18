@@ -7,19 +7,19 @@ class EventProperty extends string {
   
   EventProperty() {
       
-      ( this = "alpha"  and weight = 666.15  and event = "deviceorientation" )
+      ( this = "acceleration"  and weight = 39.45  and event = "devicemotion" )
        or 
-      ( this = "beta"  and weight = 648.16  and event = "deviceorientation" )
+      ( this = "alpha"  and weight = 768.83  and event = "deviceorientation" )
        or 
-      ( this = "gamma"  and weight = 609.99  and event = "deviceorientation" )
+      ( this = "beta"  and weight = 745.06  and event = "deviceorientation" )
        or 
-      ( this = "accelerationIncludingGravity"  and weight = 89.63  and event = "devicemotion" )
+      ( this = "gamma"  and weight = 662.08  and event = "deviceorientation" )
        or 
-      ( this = "acceleration"  and weight = 37.61  and event = "devicemotion" )
+      ( this = "accelerationIncludingGravity"  and weight = 104.63  and event = "devicemotion" )
        or 
-      ( this = "rotationRate"  and weight = 36.29  and event = "devicemotion" )
+      ( this = "rotationRate"  and weight = 38.95  and event = "devicemotion" )
        or 
-      ( this = "absolute"  and weight = 468.64  and event = "deviceorientation" )
+      ( this = "absolute"  and weight = 229.45  and event = "deviceorientation" )
   }  
 
   float getWeight() {

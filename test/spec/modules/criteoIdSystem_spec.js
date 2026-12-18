@@ -5,6 +5,8 @@ import { server } from '../../mocks/xhr.js';
 import { attachIdSystem } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
 import { expect } from 'chai/index.mjs';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 const pastDateString = new Date(0).toString();
 
@@ -22,12 +24,16 @@ describe('CriteoId module', function () {
   const cookiesMaxAge = 13 * 30 * 24 * 60 * 60 * 1000;
 
   const nowTimestamp = new Date().getTime();
+  // the module computes the expiry when it writes, from utils.timestamp() (stubbed below)
+  const expirationTs = new Date(nowTimestamp + cookiesMaxAge).toString();
 
   let getCookieStub;
   let setCookieStub;
   let getLocalStorageStub;
   let setLocalStorageStub;
   let removeFromLocalStorageStub;
+  let cookiesAreEnabledStub;
+  let localStorageIsEnabledStub;
   let timeStampStub;
   let parseUrlStub;
   let triggerPixelStub;
@@ -41,6 +47,8 @@ describe('CriteoId module', function () {
     getLocalStorageStub = sinon.stub(storage, 'getDataFromLocalStorage');
     setLocalStorageStub = sinon.stub(storage, 'setDataInLocalStorage');
     removeFromLocalStorageStub = sinon.stub(storage, 'removeDataFromLocalStorage');
+    cookiesAreEnabledStub = sinon.stub(storage, 'cookiesAreEnabled').returns(true);
+    localStorageIsEnabledStub = sinon.stub(storage, 'localStorageIsEnabled').returns(true);
     timeStampStub = sinon.stub(utils, 'timestamp').returns(nowTimestamp);
     parseUrlStub = sinon.stub(utils, 'parseUrl').returns({ protocol: 'https', hostname: 'testdev.com' });
     triggerPixelStub = sinon.stub(utils, 'triggerPixel');
@@ -56,6 +64,8 @@ describe('CriteoId module', function () {
     getLocalStorageStub.restore();
     setLocalStorageStub.restore();
     removeFromLocalStorageStub.restore();
+    cookiesAreEnabledStub.restore();
+    localStorageIsEnabledStub.restore();
     timeStampStub.restore();
     triggerPixelStub.restore();
     parseUrlStub.restore();
@@ -130,6 +140,49 @@ describe('CriteoId module', function () {
     expect(callBackSpy.calledOnce).to.be.true;
   });
 
+  it('should take the domain from refererInfo.frameLocation', function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
+      ...getRefererInfo(params),
+      page: 'https://page.example/article',
+      frameLocation: 'https://frame.example/iframe.html'
+    }));
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      expect(parseUrlStub.calledWith('https://page.example/article')).to.be.true;
+      expect(parseUrlStub.calledWith('https://frame.example/iframe.html')).to.be.true;
+    } finally {
+      refererStub.restore();
+    }
+  });
+
+  it('should send no domain when refererInfo.frameLocation is null', function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
+      ...getRefererInfo(params),
+      frameLocation: null
+    }));
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      expect(parseUrlStub.calledWith(null)).to.be.false;
+      expect(new URL(server.requests[0].url).searchParams.has('domain')).to.be.false;
+    } finally {
+      refererStub.restore();
+    }
+  });
+
+  it('should read only the origin of the frame location when transmitPageDetail is denied', function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      criteoIdSubmodule.getId().callback(sinon.spy());
+      const parsed = parseUrlStub.getCalls().map(call => call.args[0]);
+      expect(parsed).to.not.include(window.location.href);
+      expect(parsed).to.include(`${window.location.origin}/`);
+    } finally {
+      config.setConfig({ pageDetail: { reduce: false } });
+    }
+  });
+
   const responses = [
     { submoduleConfig: undefined, shouldWriteCookie: true, shouldWriteLocalStorage: true, bundle: 'bundle', bidId: 'bidId', acwsUrl: 'acwsUrl' },
     { submoduleConfig: undefined, shouldWriteCookie: true, shouldWriteLocalStorage: true, bundle: 'bundle', bidId: undefined, acwsUrl: 'acwsUrl' },
@@ -145,8 +198,6 @@ describe('CriteoId module', function () {
   ];
 
   responses.forEach(response => describe('test user sync response behavior', function () {
-    const expirationTs = new Date(nowTimestamp + cookiesMaxAge).toString();
-
     it('should save bidId if it exists', function () {
       const result = criteoIdSubmodule.getId(response.submoduleConfig);
       result.callback((id) => {
@@ -211,8 +262,6 @@ describe('CriteoId module', function () {
   ];
 
   it('should call sync pixels if request by backend', function () {
-    const expirationTs = new Date(nowTimestamp + cookiesMaxAge).toString();
-
     const result = criteoIdSubmodule.getId();
     result.callback((id) => {
 
@@ -252,9 +301,40 @@ describe('CriteoId module', function () {
     expect(setLocalStorageStub.calledWith('cto_pixel_test', 'ok')).to.be.true;
   });
 
-  it('should call sync pixels and use error handler', function () {
-    const expirationTs = new Date(nowTimestamp + cookiesMaxAge).toString();
+  ['', 'not json', '"a string"', 'null'].forEach(body => it(`should not throw on a sync response that is not a JSON object (${JSON.stringify(body)})`, function () {
+    const callback = sinon.spy();
+    criteoIdSubmodule.getId().callback(callback);
 
+    expect(() => server.requests[0].respond(200, { 'Content-Type': 'application/json' }, body)).to.not.throw();
+
+    expect(callback.calledOnce).to.be.true;
+    expect(callback.firstCall.args[0]).to.be.undefined;
+    expect(setCookieStub.calledWith('cto_bidid')).to.be.false;
+    expect(removeFromLocalStorageStub.calledWith('cto_bidid')).to.be.false;
+    expect(triggerPixelStub.called).to.be.false;
+  }));
+
+  ['not json', '"a string"', 'null'].forEach(body => it(`should log and store nothing on a sync pixel response that is not a JSON object (${JSON.stringify(body)})`, function () {
+    const logErrorStub = sinon.stub(utils, 'logError');
+    try {
+      criteoIdSubmodule.getId().callback(() => {});
+
+      server.requests[0].respond(
+        200,
+        { 'Content-Type': 'application/json' },
+        JSON.stringify({ pixels: [{ pixelUrl: 'pixelUrlWithBundle', writeBundleInStorage: true, bundlePropertyName: 'abc', storageKeyName: 'cto_pixel_test' }] })
+      );
+      server.requests[1].respond(200, { 'Content-Type': 'application/json' }, body);
+
+      expect(logErrorStub.calledWithMatch(/invalid sync pixel response/)).to.be.true;
+      expect(setCookieStub.calledWith('cto_pixel_test')).to.be.false;
+      expect(setLocalStorageStub.calledWith('cto_pixel_test')).to.be.false;
+    } finally {
+      logErrorStub.restore();
+    }
+  }));
+
+  it('should call sync pixels and use error handler', function () {
     const result = criteoIdSubmodule.getId();
     result.callback((id) => {
     });

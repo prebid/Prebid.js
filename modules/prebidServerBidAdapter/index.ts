@@ -6,7 +6,6 @@ import {
   flatten,
   generateUUID,
   getParameterByName,
-  insertUserSyncIframe,
   isGzipCompressionSupported,
   isNumber,
   isPlainObject,
@@ -25,6 +24,8 @@ import { isValid } from '../../src/adapters/bidderFactory.js';
 import * as events from '../../src/events.js';
 import { ajax } from '../../src/ajax.js';
 import { hook } from '../../src/hook.js';
+import { insertUserSyncIframe } from '../../src/userSync.js';
+import { coppaDataHandler } from '../../src/consentHandler.js';
 import { hasPurpose1Consent } from '../../src/utils/gdpr.js';
 import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { hasVendorPurposeConsent } from '../../libraries/consentManagement/consentUtils.js';
@@ -32,12 +33,14 @@ import { buildPBSRequest, interpretPBSResponse } from './ortbConverter.js';
 import { useMetrics } from '../../src/utils/perfMetrics.js';
 import { isActivityAllowed } from '../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_UFPD } from '../../src/activities/activities.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
+import { getReferrerPolicy } from '../../src/activities/pageDetail.js';
 import type { Identifier, BidderCode } from '../../src/types/common.d.ts';
 import type { Metrics } from "../../src/utils/perfMetrics.ts";
 import type { ORTBResponse } from "../../src/types/ortb/response.d.ts";
 import type { NativeRequest } from '../../src/types/ortb/native.d.ts';
-import { browserSupportsUserSyncCookies } from "../../src/userSync.ts";
-import type { SyncType } from "../../src/userSync.ts";
+import { browserSupportsUserSyncCookies, type SyncType } from "../../src/userSync.ts";
 
 const getConfig = config.getConfig;
 
@@ -57,7 +60,7 @@ type Endpoint = string | {
   noP1Consent: string;
 };
 
-type S2SConfig = {
+export type S2SConfig = {
   /**
    * Your Prebid Server account ID. This is obtained from whoever’s hosting your Prebid Server.
    */
@@ -130,6 +133,10 @@ type S2SConfig = {
    * Configures the default TTL in the Prebid Server adapter to use when Prebid Server does not return a bid TTL.
    * Defaults to 60.
    */
+  defaultTtl?: number;
+  /**
+   * @deprecated use defaultTtl
+   */
   defaultTTL?: number;
   /**
    * Arguments will be added to resulting OpenRTB payload to Prebid Server in every impression object at request.imp[].ext.BIDDER
@@ -151,6 +158,13 @@ type S2SConfig = {
    * If true, exclude ad units that have no bidders defined.
    */
   filterBidderlessCalls?: boolean;
+  /**
+   * Bidders routed through this Prebid Server instance whose deal metadata (`bid.meta.deal`) is trusted when ranking:
+   * their desirability starts from `meta.deal.priorityAdjustedCpm` instead of `cpm`.
+   * Trusted bidders must be listed explicitly; there is no option to trust every bidder on the instance.
+   * The listed bidders in each request are also sent to Prebid Server as `ext.prebid.as.apb`, with `ext.prebid.as.ap: true`.
+   */
+  allowPriorityBids?: BidderCode[];
 };
 
 export const s2sDefaultConfig: Partial<S2SConfig> = {
@@ -186,14 +200,20 @@ function updateConfigDefaults(s2sConfig: S2SConfig) {
   return true;
 }
 
+const REQUIRED_CONFIG_PROPS = ['accountId', 'endpoint'] as const;
+
 function validateConfigRequiredProps(s2sConfig: S2SConfig) {
-  for (const key of ['accountId', 'endpoint']) {
+  for (const key of REQUIRED_CONFIG_PROPS) {
     if (s2sConfig[key] == null) {
       logError(key + ' missing in server to server config');
       return false;
     }
   }
   return true;
+}
+
+function hasRequiredProps(s2sConfig: S2SConfig) {
+  return REQUIRED_CONFIG_PROPS.every(key => s2sConfig[key] != null);
 }
 
 // temporary change to modify the s2sConfig for new format used for endpoint URLs;
@@ -219,7 +239,6 @@ export function validateConfig(options: S2SConfig[]) {
     return;
   }
   options = Array.isArray(options) ? options : [options];
-  const activeBidders = new Set();
   return options.filter(s2sConfig => {
     formatUrlParams(s2sConfig);
     if (
@@ -228,11 +247,12 @@ export function validateConfig(options: S2SConfig[]) {
       s2sConfig.enabled
     ) {
       if (Array.isArray(s2sConfig.bidders)) {
+        const configBidders = new Set();
         s2sConfig.bidders = s2sConfig.bidders.filter(bidder => {
-          if (activeBidders.has(bidder)) {
+          if (configBidders.has(bidder)) {
             return false;
           } else {
-            activeBidders.add(bidder);
+            configBidders.add(bidder);
             return true;
           }
         });
@@ -337,7 +357,8 @@ function queueSync(bidderCodes, gdprConsent, uspConsent, gppConsent, s2sConfig: 
     jsonPayload,
     {
       contentType: 'text/plain',
-      withCredentials: true
+      withCredentials: true,
+      referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sConfig))
     });
 }
 
@@ -371,7 +392,9 @@ function doPreBidderSync(type, url, bidder, done, s2sConfig) {
   if (s2sConfig.syncUrlModifier && typeof s2sConfig.syncUrlModifier[bidder] === 'function') {
     url = s2sConfig.syncUrlModifier[bidder](type, url, bidder);
   }
-  doBidderSync(type, url, bidder, done, s2sConfig.syncTimeout);
+  // the sync reaches the bidder and, through its redirect back to the PBS host's setuid endpoint, the PBS host
+  const referrerPolicy = getReferrerPolicy([activityParams(MODULE_TYPE_BIDDER, bidder), s2sActivityParams(s2sConfig)]);
+  doBidderSync(type, url, bidder, done, s2sConfig.syncTimeout, referrerPolicy);
 }
 
 /**
@@ -382,17 +405,18 @@ function doPreBidderSync(type, url, bidder, done, s2sConfig) {
  * @param {string} bidder name of bidder doing sync for
  * @param {function} done an exit callback; to signify this pixel has either: finished rendering or something went wrong
  * @param {number} timeout maximum time to wait for rendering in milliseconds
+ * @param [referrerPolicy] referrer policy for the sync; if omitted, the page's applies
  */
-function doBidderSync(type, url, bidder, done, timeout) {
+function doBidderSync(type, url, bidder, done, timeout, referrerPolicy?: ReferrerPolicy) {
   if (!url) {
     logError(`No sync url for bidder "${bidder}": ${url}`);
     done();
   } else if (type === 'image' || type === 'redirect') {
     logMessage(`Invoking image pixel user sync for bidder: "${bidder}"`);
-    triggerPixel(url, done, timeout);
+    triggerPixel(url, done, timeout, referrerPolicy);
   } else if (type === 'iframe') {
     logMessage(`Invoking iframe user sync for bidder: "${bidder}"`);
-    insertUserSyncIframe(url, done, timeout);
+    insertUserSyncIframe(url, done, timeout, undefined, referrerPolicy);
   } else {
     logError(`User sync type "${type}" not supported for bidder: "${bidder}"`);
     done();
@@ -403,11 +427,14 @@ function doBidderSync(type, url, bidder, done, timeout) {
  * Do client-side syncs for bidders.
  *
  * @param {Array} bidders a list of bidder names
+ * @param {Array} bidRequests the bidder requests sent to PBS; a bidder-level `coppa` reaches only its request's `regs.coppa`
  */
-function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
+function doClientSideSyncs(bidders, bidRequests, gdprConsent, uspConsent, gppConsent) {
   bidders.forEach(bidder => {
     const clientAdapter = adapterManager.getBidAdapter(bidder);
     if (clientAdapter && clientAdapter.registerSyncs) {
+      const coppa = coppaDataHandler.getCoppa() ||
+        (bidRequests ?? []).some(bidderRequest => bidderRequest.bidderCode === bidder && bidderRequest.ortb2?.regs?.coppa === 1);
       config.runWithBidder(
         bidder,
         clientAdapter.registerSyncs.bind(
@@ -415,7 +442,8 @@ function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
           [],
           gdprConsent,
           uspConsent,
-          gppConsent
+          gppConsent,
+          coppa
         )
       );
     }
@@ -423,6 +451,11 @@ function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
 }
 
 function getMatchingConsentUrl(urlProp, gdprConsent, hostGvlid?: string) {
+  // A string endpoint is rewritten to {p1Consent, noP1Consent} by formatUrlParams.
+  // A missing endpoint is left null and must not throw: the caller skips the request.
+  if (urlProp == null || typeof urlProp !== 'object') {
+    return;
+  }
   const hasPurpose = hostGvlid
     ? hasVendorPurposeConsent(gdprConsent, 1, hostGvlid)
     : hasPurpose1Consent(gdprConsent);
@@ -496,7 +529,12 @@ export function PrebidServer() {
     if (Array.isArray(_s2sConfigs)) {
       if (s2sBidRequest.s2sConfig && s2sBidRequest.s2sConfig.syncEndpoint && getMatchingConsentUrl(s2sBidRequest.s2sConfig.syncEndpoint, gdprConsent, s2sBidRequest.s2sConfig.hostGvlid)) {
         const s2sAliases = (s2sBidRequest.s2sConfig.extPrebid && s2sBidRequest.s2sConfig.extPrebid.aliases) ?? {};
+        // a bidder listed by several configs is synced through the first of them, and through any other it was requested from
+        const requestedBidders = new Set(bidRequests.map(bidderRequest => bidderRequest.bidderCode));
+        const isListedConfig = _s2sConfigs.includes(s2sBidRequest.s2sConfig);
         const syncBidders = s2sBidRequest.s2sConfig.bidders
+          .filter(bidder => !isListedConfig || requestedBidders.has(bidder) ||
+            _s2sConfigs.find(cfg => cfg.bidders?.includes(bidder)) === s2sBidRequest.s2sConfig)
           .map(bidder => adapterManager.aliasRegistry[bidder] || s2sAliases[bidder] || bidder)
           .filter((bidder, index, array) => (array.indexOf(bidder) === index));
 
@@ -522,14 +560,14 @@ export function PrebidServer() {
             events.emit(EVENTS.PBS_ANALYTICS, data);
           }
           done(false);
-          doClientSideSyncs(requestedBidders, gdprConsent, uspConsent, gppConsent);
+          doClientSideSyncs(requestedBidders, bidRequests, gdprConsent, uspConsent, gppConsent);
         },
         onError(msg, error) {
           const { p1Consent = '', noP1Consent = '' } = s2sBidRequest?.s2sConfig?.endpoint || {};
           if (p1Consent === noP1Consent) {
-            logError(`Prebid server call failed: '${msg}'. Endpoint: "${p1Consent}"}`, error);
+            logError(`Prebid server call failed: '${msg}'. Endpoint: "${p1Consent}"`, error);
           } else {
-            logError(`Prebid server call failed: '${msg}'. Endpoints: p1Consent "${p1Consent}", noP1Consent "${noP1Consent}"}`, error);
+            logError(`Prebid server call failed: '${msg}'. Endpoints: p1Consent "${p1Consent}", noP1Consent "${noP1Consent}"`, error);
           }
           bidRequests.forEach(bidderRequest => events.emit(EVENTS.BIDDER_ERROR, { error, bidderRequest }));
           done(error.timedOut);
@@ -555,6 +593,7 @@ export function PrebidServer() {
   Object.assign(this, {
     callBids: baseAdapter.callBids,
     setBidderCode: baseAdapter.setBidderCode,
+    isConfigValid: hasRequiredProps,
     type: TYPE
   });
 }
@@ -626,6 +665,8 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
           contentType: 'text/plain',
           withCredentials: true,
           browsingTopics: isActivityAllowed(ACTIVITY_TRANSMIT_UFPD, s2sActivityParams(s2sBidRequest.s2sConfig)),
+          // the caller context names the PBS adapter but not the s2sConfig, so config-scoped denials are checked here
+          referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sBidRequest.s2sConfig)),
           customHeaders: requestData.customHeaders
         }
       );
@@ -656,7 +697,8 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
       sendUncompressed();
     }
   } else {
-    logError('PBS request not made.  Check endpoints.');
+    // Without this, the s2s bidder never calls done() and the auction waits out its timeout.
+    onError('PBS request not made.  Check endpoints.', { timedOut: false });
   }
 }, 'processPBSRequest');
 

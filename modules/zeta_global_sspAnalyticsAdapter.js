@@ -6,6 +6,8 @@ import { EVENTS } from '../src/constants.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { config } from '../src/config.js';
 import { getRefererInfo, parseDomain } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { BANNER, VIDEO } from "../src/mediaTypes.js";
 
 const ZETA_GVL_ID = 833;
@@ -69,15 +71,15 @@ function resolveRenderSiteContext(args = {}) {
   const docPage = docLocation?.host && docLocation?.pathname
     ? docLocation.host + docLocation.pathname
     : undefined;
-  const page = pageUrl || docPage || args.bid?.refererInfo?.page || getRefererInfo().page;
+  const page = pageUrl || docPage || args.bid?.refererInfo?.page || getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).page;
   const domain = parseDomain(page, { noLeadingWww: true }) ||
     args.bid?.refererInfo?.domain ||
-    getRefererInfo().domain;
+    getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE)).domain;
   return { page, domain };
 }
 
 function resolveBidderRequestSiteContext(bidderRequest) {
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
   return {
     page: bidderRequest?.refererInfo?.page || refererInfo.page,
     domain: bidderRequest?.refererInfo?.domain || refererInfo.domain
@@ -86,7 +88,7 @@ function resolveBidderRequestSiteContext(bidderRequest) {
 
 function resolveTimeoutSiteContext(timeouts = []) {
   const siteBid = timeouts.find(t => t?.ortb2?.site?.page || t?.ortb2?.site?.domain);
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
   return {
     page: siteBid?.ortb2?.site?.page || refererInfo.page,
     domain: siteBid?.ortb2?.site?.domain || refererInfo.domain

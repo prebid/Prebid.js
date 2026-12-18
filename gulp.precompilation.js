@@ -1,11 +1,13 @@
 /**
  * Precompilation: everything that turns the sources into `dist/src`.
  *
- * `dist/src` is emptied once per process, before the first precompile, and built up from there.
- * The wipe is for orphans - output whose source is gone - and only a tree left behind by an
+ * `dist/src` is emptied at most once per process, before the first precompile, and built up from
+ * there. The wipe is for orphans - output whose source is gone - and only a tree left behind by an
  * earlier run can hold any: within one process no source disappears. Several steps here derive
  * from other files in `dist/src` rather than from sources, so there is no provenance rule that
- * would let orphans be pruned individually instead.
+ * would let orphans be pruned individually instead. What can be told is whether there could be
+ * any: a tree left by a precompile that completed over the same set of input files, with the same
+ * build scripts, has none, and is kept and brought up to date instead. See `cleanPrecompiled`.
  *
  * Later precompiles in the same process therefore build on what is already there, which is what
  * one invocation precompiling two configurations needs - `gulp test` does exactly that. Wiping per
@@ -27,8 +29,8 @@
  * plugin's transform appears not to apply, or applies with its old semantics. It presents as a
  * bug in the plugin or in unrelated source, and no amount of reading either explains it. Run
  * `gulp clean-cache` and build again before believing it - `gulp clean` will not help, it leaves
- * the caches alone by design. CI is never exposed to this: it builds fresh and never reuses a
- * cache.
+ * the caches alone by design. CI restores these caches keyed on the build-system files listed in
+ * `.github/actions/precompile-cache`; one missing from that list exposes CI to this too.
  */
 const webpackStream = require('webpack-stream');
 const gulp = require('gulp');
@@ -40,10 +42,12 @@ const path = require('path');
 const tap = require('gulp-tap');
 const _ = require('lodash');
 const fs = require('fs');
-const {Transform} = require('node:stream');
-const filter = import('gulp-filter');
+const {Transform, pipeline} = require('node:stream');
 const {buildOptions} = require('./plugins/buildOptions.js');
 const { toModulePath }  = require('./plugins/utils.js');
+const {PUBLIC_MODULE_EXTENSIONS, getPublicModule, isOverridden} = require('./gulp.publicModules.js');
+const {tsConsumer, TS_MIN} = require('./gulp.consumerTypes.js');
+const {createHash} = require('crypto');
 const {
   cachedPipeline,
   getDefaults,
@@ -51,18 +55,40 @@ const {
   writePrecompilationKey
 } = require('./gulp.cache.js');
 
+let activePrecompilationKey = null;
+// set when this process kept the tree an earlier process completed; see `cleanPrecompiled`
+let resumedSince;
+
+/**
+ * `gulp.lastRun(task)` or, for the first run in a process that kept the tree from an earlier one,
+ * when that earlier precompile started. Either way, files changed since then are the ones whose
+ * output in `dist/src` may be out of date.
+ */
+function sinceLastRun(task) {
+  return gulp.lastRun(task) ?? resumedSince;
+}
 
 const babelPrecomp = _.memoize(
   function ({distUrlBase = null, disableFeatures = null, dev = false} = {}) {
     const options = getDefaults({distUrlBase, disableFeatures, dev});
-    const babelConfig = require('./babelConfig.js')(options);
+    const getBabelConfig = require('./babelConfig.js');
+    const babelConfig = getBabelConfig(options);
+    const needsAllFiles = getBabelConfig.needsAllFiles(options);
     const key = precompilationKey({distUrlBase, disableFeatures, dev});
-    return function () {
+    return function precompileBabel() {
+      forgetPrecompiled();
       const sourceRoot = path.resolve('.');
       const relativeSourceRoot = path.relative(helpers.getPrecompiledPath(), sourceRoot);
+      // All configurations share one output tree. A -> B -> A must restore every file,
+      // even though A still has a lastRun timestamp from before B overwrote its output.
+      const since = !needsAllFiles && activePrecompilationKey === key
+        ? sinceLastRun(precompileBabel)
+        : undefined;
+      // A failed pipeline may leave a mixture of configurations in the output tree.
+      activePrecompilationKey = null;
       const src = gulp.src(helpers.getSourcePatterns(), {
         base: '.',
-        since: gulp.lastRun(babelPrecomp({distUrlBase, disableFeatures, dev})),
+        since,
         sourcemaps: true
       });
       // the source root is relative to the precompiled path, not to wherever the cache lives,
@@ -77,25 +103,126 @@ const babelPrecomp = _.memoize(
       const dest = gulp.dest(helpers.getPrecompiledPath(), {
         sourcemaps: '.'
       });
-      if (options.polyfills) {
-        // No cache for a polyfill report. `plugins/polyfills.js` accumulates across every file it
-        // visits and writes a summary of the lot, so it is not the pure per-file transform
-        // `cachedPipeline` requires: only misses would reach babel, and the summary would come out
-        // covering just those - or missing entirely, when every file hits.
-        return transform().reduce((stream, stage) => stream.pipe(stage), src).pipe(dest);
-      }
-      return cachedPipeline({namespace: 'precompile', key, src, transform, dest});
+      let failed = false;
+      const output = needsAllFiles
+        ? pipeline(src, ...transform(), dest, err => {
+          if (err) failed = true;
+        })
+        : cachedPipeline({namespace: 'precompile', key, src, transform, dest});
+      output.once('error', () => {
+        failed = true;
+      });
+      return output.once('end', () => {
+        if (!failed) activePrecompilationKey = key;
+      });
     }
   },
   precompilationKey
 )
 
 /**
- * Empty `dist/src`, once per process and no more.
+ * Where a precompile that completed records what it was built from; see `recordPrecompiled`.
+ * It lives in the tree, so `gulp clean` removes it along with the tree. `gulp clean-cache` removes
+ * it too, so that the next precompile transpiles everything afresh.
+ */
+function precompiledState() {
+  return helpers.getPrecompiledPath('.precompilation-state');
+}
+
+// Taken on load, so that it describes the scripts this process runs even if they change on disk
+// while it does.
+const buildScriptsDigest = (() => {
+  const digest = createHash('sha256');
+  helpers.getBuildScripts().forEach(file => {
+    digest.update(`${path.relative(__dirname, file)}\0`);
+    digest.update(createHash('sha256').update(fs.readFileSync(file)).digest());
+  });
+  return digest.digest('hex');
+})();
+
+/**
+ * Digest of which files exist in the inputs to `dist/src`, of the one input whose contents
+ * decide which outputs exist, and of the build scripts.
+ *
+ * Every output path in the tree is a function of these. Babel, `copyVerbatim` and
+ * `copyDeclarations` map each source file to one output by its path alone; metadata modules
+ * follow the names in `metadata/modules`; public modules follow the files under `modules/` and
+ * `public/`, and `.submodules.json`, which decides whether a module without declarations gets a
+ * public `.d.ts` through its parent; everything else is written to a fixed path on every
+ * precompile. So the same digest means the same set of outputs: nothing an earlier precompile
+ * wrote that the current one would not also write.
+ *
+ * The build scripts are included because they decide what is written for an unchanged source, which
+ * the steps that skip unchanged sources would otherwise miss.
+ *
+ * Directories are listed whole, not just the files the build picks up: anything else that comes
+ * or goes costs a full precompile, never a wrong one.
+ */
+function inputsDigest() {
+  const digest = createHash('sha256').update(buildScriptsDigest);
+  const list = dir => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, {recursive: true});
+    } catch {
+      entries = [];
+    }
+    digest.update(`${dir}\0`);
+    entries.map(entry => entry.split(path.sep).join('/')).sort().forEach(entry => digest.update(`${entry}\0`));
+  };
+  helpers.getSourceFolders().forEach(list);
+  list('metadata/modules');
+  try {
+    digest.update(fs.readFileSync('modules/.submodules.json'));
+  } catch {
+    // no submodules file; the listing above already records that
+  }
+  return digest.digest('hex');
+}
+
+function readPrecompiledState() {
+  try {
+    return JSON.parse(fs.readFileSync(precompiledState(), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remove the record of a completed precompile, before anything writes to the tree: whatever
+ * writes next may not complete, and a writer of configuration-dependent output other than a full
+ * precompile (`gulp transpile`, `gulp verbatim`) leaves a tree the record would misdescribe.
+ */
+function forgetPrecompiled() {
+  fs.rmSync(precompiledState(), {force: true});
+}
+
+// when the precompile in progress started; files changed after that are left for the next one
+let precompileStarted;
+// `inputsDigest` when this process wiped or kept the tree, or null once the inputs have differed
+// from it at any precompile since. Each such precompile may have written output for a file that is
+// gone again by the end, so a tree that has seen one is not recorded as matching any digest.
+let treeInputs = null;
+let wiped = false;
+
+/**
+ * Empty `dist/src` before the first precompile in a process, unless the tree already there can
+ * hold no orphans. Never more than once per process.
  *
  * The wipe exists to remove orphans - output whose source is gone - which is only possible in a
  * tree left behind by an earlier run. Once this process has precompiled anything, the tree is its
- * own and there is nothing to sweep.
+ * own and there is nothing to sweep. A tree whose last precompile completed (`recordPrecompiled`)
+ * over the same input files as now, with the same build scripts, holds none either; see
+ * `inputsDigest`. That tree is kept, and the steps that only process what changed since their last
+ * run treat the earlier precompile as that run, so a precompile after editing one source transpiles
+ * and writes that one file instead of re-emitting the whole tree from the cache. "Changed" is a
+ * newer mtime or ctime - the test `since` applies within a process too - so a restore that
+ * backdates the mtime is still caught by the ctime.
+ *
+ * The record is removed before anything is written, whether the tree is kept or not, so that a
+ * precompile that fails or is interrupted leaves a tree the next one wipes. Later precompiles in
+ * the same process check the inputs again, so that a file added and removed again in a watch
+ * session - whose output stays behind - stops the tree from being recorded.
  *
  * Wiping per *configuration* rather than per process breaks `gulp test`, which precompiles two
  * feature variants back to back: the second wipe empties the tree while `copyVerbatim`,
@@ -104,20 +231,66 @@ const babelPrecomp = _.memoize(
  * and the tree never gets its `.json` files, metadata modules or public modules back.
  *
  * A variant switch does not need a wipe. Everything that depends on the configuration is rebuilt
- * regardless - `babelPrecomp` is memoized per configuration, so the new one has no `lastRun` and
- * re-emits every file, and `generateBuildOptions` and `generateGlobalDef` have no `since` filter -
- * while everything that does not depend on it is already correct on disk.
+ * regardless - `babelPrecomp` only uses `lastRun` while its configuration still owns the output,
+ * so switching back to a previously built configuration also re-emits every file; a kept tree is
+ * owned only by the configuration recorded with it. `generateBuildOptions` and `generateGlobalDef`
+ * have no `since` filter, while everything that does not depend on the configuration is already
+ * correct on disk.
  */
-let wiped = false;
-
 function cleanPrecompiled(options = {}) {
   return function wipePrecompiled(done) {
-    if (wiped || gulp.lastRun(babelPrecomp(options)) != null) {
-      done();
+    try {
+      precompileStarted = Date.now();
+      const state = readPrecompiledState();
+      forgetPrecompiled();
+      if (wiped || gulp.lastRun(babelPrecomp(options)) != null) {
+        if (treeInputs !== inputsDigest()) {
+          treeInputs = null;
+        }
+        done();
+        return;
+      }
+      wiped = true;
+      treeInputs = inputsDigest();
+      if (state != null && typeof state.started === 'number' && state.inputs === treeInputs) {
+        resumedSince = state.started;
+        activePrecompilationKey = state.key;
+        done();
+        return;
+      }
+    } catch (e) {
+      done(e);
       return;
     }
-    wiped = true;
     fs.rm(helpers.getPrecompiledPath(), {recursive: true, force: true}, done);
+  }
+}
+
+/**
+ * Record that `dist/src` is complete: which configuration it was built for, from which input
+ * files, and as of when. The next process to precompile reads this to decide whether it can keep
+ * the tree; see `cleanPrecompiled`. Runs once every step that writes to the tree has succeeded,
+ * and records nothing if the inputs have changed since this process wiped or kept the tree, or if
+ * babel last ran with a key other than the configuration's current one.
+ */
+function recordPrecompiled(options = {}) {
+  return function recordPrecompilation(done) {
+    try {
+      const key = precompilationKey(options);
+      // babel's key is fixed when the task is built; package.json or metadata may have changed since
+      if (treeInputs != null && treeInputs === inputsDigest() && activePrecompilationKey === key) {
+        fs.writeFileSync(precompiledState(), JSON.stringify({
+          key,
+          inputs: treeInputs,
+          started: precompileStarted
+        }));
+      } else {
+        treeInputs = null;
+      }
+      done();
+    } catch (e) {
+      done(e);
+    }
   }
 }
 
@@ -155,7 +328,7 @@ function generateMetadataModules() {
     })
     return JSON.stringify(data);
   }
-  return  gulp.src('./metadata/modules/*.json', {since: gulp.lastRun(generateMetadataModules)})
+  return  gulp.src('./metadata/modules/*.json', {since: sinceLastRun(generateMetadataModules)})
     .pipe(tap(file => {
       const {dir, name} = path.parse(file.path);
       file.contents = Buffer.from(tpl({
@@ -235,26 +408,19 @@ function copyDeclarations() {
  * .json and .d.ts files are used at runtime, so make them part of the precompilation output
  */
 function copyVerbatim() {
+  forgetPrecompiled();
   return gulp.src(helpers.getSourceFolders().flatMap(name => [
     `${name}/**/*.json`,
     `${name}/**/*.d.ts`,
+    `${name}/**/*.d.mts`,
   ]).concat([
     '!./src/types/local/**/*' // exclude "local", type definitions that should not be visible to consumers
-  ]), {base: '.', since: gulp.lastRun(copyVerbatim)})
+  ]), {base: '.', since: sinceLastRun(copyVerbatim)})
     .pipe(gulp.dest(helpers.getPrecompiledPath()))
 }
 
-/**
- * Generate "public" versions of module files (used in  package.json "exports") that
- * just import the "real" module
- *
- * This achieves two things:
- *
- *   - removes the need for awkward "index" imports, e.g. userId/index
- *   - hides their exports from NPM consumers
- */
 const generatePublicModules = _.memoize(
-  function (ext, template) {
+  function (ext) {
     const publicDir = helpers.getPrecompiledPath('public');
 
     function getNames(file) {
@@ -264,31 +430,35 @@ const generatePublicModules = _.memoize(
       const publicName = `${moduleName}.${ext}`;
       const modulePath = path.relative(publicDir, file.path);
       const publicPath = path.join(publicDir, publicName);
-      return {modulePath, publicPath}
+      return {moduleName, modulePath, publicPath}
     }
 
-    function publicVersionDoesNotExist(file) {
-      // allow manual definition of a module's public version by leaving it
-      // alone if it exists under `public`
-      return !fs.existsSync(getNames(file).publicPath)
-    }
-
-    return function (done) {
-      filter.then(({default: filter}) => {
-        gulp.src([
-          helpers.getPrecompiledPath(`modules/*.${ext}`),
-          helpers.getPrecompiledPath(`modules/**/index.${ext}`),
-          `!${publicDir}/**/*`
-        ], {since: gulp.lastRun(generatePublicModules(ext, template))})
-          .pipe(filter(publicVersionDoesNotExist))
-          .pipe(tap((file) => {
-            const {modulePath, publicPath} = getNames(file);
-            file.contents = Buffer.from(template({modulePath: toModulePath(modulePath)}));
-            file.path = publicPath;
-          }))
-          .pipe(gulp.dest(publicDir))
-          .on('end', done);
-      })
+    return function () {
+      const exts = ext === 'd.ts' ? [ext, 'js'] : [ext];
+      return gulp.src(exts.flatMap(ext => [
+        helpers.getPrecompiledPath(`modules/*.${ext}`),
+        helpers.getPrecompiledPath(`modules/**/index.${ext}`),
+      ]).concat([
+        `!${publicDir}/**/*`
+      ]), {since: gulp.lastRun(generatePublicModules(ext))})
+        .pipe(new Transform({
+          objectMode: true,
+          transform(file, enc, cb) {
+            const {moduleName, modulePath, publicPath} = getNames(file);
+            const contents = isOverridden(moduleName, ext)
+              ? null
+              : getPublicModule(ext, file.path, moduleName, toModulePath(modulePath), helpers.getPrecompiledPath());
+            // a kept tree usually has these already, and rewriting them costs a watcher an event each
+            if (contents == null || isUpToDate(publicPath, contents)) {
+              cb();
+            } else {
+              file.contents = Buffer.from(contents);
+              file.path = publicPath;
+              cb(null, file);
+            }
+          }
+        }))
+        .pipe(gulp.dest(publicDir));
     }
   },
 )
@@ -316,10 +486,7 @@ const generateCoreSummary = generateTypeSummary(
   helpers.getPrecompiledPath('src/types/summary/**/*')
 );
 const generateModuleSummary = generateTypeSummary(helpers.getPrecompiledPath('modules'), helpers.getPrecompiledPath('src/types/summary/modules.d.ts'))
-const publicModules = gulp.parallel(Object.entries({
-  'js':  _.template(`import '<%= modulePath %>';`),
-  'd.ts': _.template(`export type * from '<%= modulePath %>'`)
-}).map(args => generatePublicModules.apply(null, args)));
+const publicModules = gulp.parallel(PUBLIC_MODULE_EXTENSIONS.map(ext => generatePublicModules(ext)));
 
 
 /**
@@ -406,7 +573,7 @@ const buildCreative = _.memoize(
 
 function generateCreativeRenderers() {
   const tpl = _.template('// this file is autogenerated, see creative/README.md\nexport const RENDERER = <%= JSON.stringify(contents.toString()) %>');
-  return gulp.src(['build/creative/renderers/**/*.js'], {since: gulp.lastRun(generateCreativeRenderers)})
+  return gulp.src(['build/creative/creative.js', 'build/creative/renderers/**/*.js'], {since: gulp.lastRun(generateCreativeRenderers)})
     .pipe(tap((file) => {
       file.contents = Buffer.from(tpl({contents: file.contents}));
     }))
@@ -422,7 +589,12 @@ function generateCreativeRenderers() {
 }
 
 
-function precompile(options = {}) {
+/**
+ * @param options build configuration
+ * @param typeCheck whether to finish with the type checks (`ts-strict`, `check-declarations`,
+ *   `ts-consumer`). Nothing else depends on them; off by default for dev builds.
+ */
+function precompile(options = {}, {typeCheck = !options.dev} = {}) {
   return gulp.series([
     cleanPrecompiled(options),
     stampPrecompiled(options),
@@ -435,18 +607,18 @@ function precompile(options = {}) {
       generateModuleSummary,
       generateGlobalDef(options),
     ]),
-  ].concat(options.dev ? [] : [
-    gulp.parallel(['ts-strict', 'check-declarations'])
-  ]));
+    recordPrecompiled(options),
+  ].concat(typeCheck ? [
+    gulp.parallel(['ts-strict', 'check-declarations', 'ts-consumer'])
+  ] : []));
 }
 
 
 // Always incremental: tsc emits into `.cache/ts/out` and keeps its buildinfo beside it, so the two
-// agree across runs and there is nothing for a non-incremental variant to protect against. CI sees
-// no benefit - it starts from a fresh checkout with no cache - but a local build that has run
-// before does.
+// agree across runs and there is nothing for a non-incremental variant to protect against.
 gulp.task('ts', helpers.execaTask('tsc --incremental'));
 gulp.task('ts-strict', helpers.execaTask('tsc -p tsconfig-strict.json'));
+gulp.task('ts-consumer', tsConsumer('link', [TS_MIN]));
 gulp.task('check-declarations', checkDeclarations);
 gulp.task('transpile', babelPrecomp());
 gulp.task('precompile-dev', precompile({dev: true}));
@@ -458,5 +630,8 @@ gulp.task('verbatim', copyVerbatim)
 module.exports = {
   precompile,
   babelPrecomp,
-  copyDeclarations
+  copyDeclarations,
+  cleanPrecompiled,
+  recordPrecompiled,
+  precompiledState
 }

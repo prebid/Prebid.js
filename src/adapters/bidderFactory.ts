@@ -42,7 +42,7 @@ import type { BidderCode, StorageDisclosure } from "../types/common.d.ts";
 import type { Ajax, AjaxOptions, XHR } from "../ajax.ts";
 import type { AddBidResponse } from "../auction.ts";
 import type { MediaType } from "../mediaTypes.ts";
-import { CONSENT_GDPR, CONSENT_GPP, CONSENT_USP, coppaDataHandler, type ConsentDataForKey } from "../consentHandler.ts";
+import { CONSENT_GDPR, CONSENT_GPP, CONSENT_USP, coppaDataHandler, type ConsentDataForKey, type GVLIDs } from "../consentHandler.ts";
 
 /**
  * This file aims to support Adapters during the Prebid 0.x -> 1.x transition.
@@ -134,9 +134,10 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
   /**
    * General Vendorlist ID.
    * Required, if you want to handle bid requests under the GDPR legislation with the TCF (Transparency and Consent Framework).
+   * May be a list, for adapters that act on behalf of several vendors; all of them then need a legal basis.
    * @see https://iabeurope.eu/tcf-for-vendors/
    */
-  gvlid?: number;
+  gvlid?: GVLIDs;
   /**
    * Google Additional Consent provider ID, for vendors that are not on the GVL.
    * Used by the TCF control module to check vendor consent against the CMP's Additional Consent string
@@ -144,7 +145,7 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
    * @see https://support.google.com/admanager/answer/9681920
    */
   acpId?: number;
-  aliases?: readonly (BidderCode | { code: BidderCode, gvlid?: number, acpId?: number, skipPbsAliasing?: boolean })[];
+  aliases?: readonly (BidderCode | { code: BidderCode, gvlid?: GVLIDs, acpId?: number, skipPbsAliasing?: boolean })[];
   isBidRequestValid(request: BidRequest<BIDDER>): boolean;
   buildRequests(validBidRequests: BidRequest<BIDDER>[], bidderRequest: ClientBidderRequest<BIDDER>): AdapterRequest | AdapterRequest[];
   interpretResponse(response: ServerResponse, request: AdapterRequest): AdapterResponse;
@@ -323,7 +324,9 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         done();
         config.runWithBidder(spec.code, () => {
           events.emit(EVENTS.BIDDER_DONE, bidderRequest);
-          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent);
+          // a bidder-level `coppa` reaches the request (as `regs.coppa`), but not the global COPPA handler
+          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent,
+            coppaDataHandler.getCoppa() || bidderRequest.ortb2?.regs?.coppa === 1);
         });
       }
 
@@ -398,8 +401,8 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
     return false;
   }
 
-  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent) {
-    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent);
+  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent, coppa) {
+    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent, coppa);
   }
 
   function filterAndWarn(bid) {
@@ -569,7 +572,8 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
         );
         break;
       case 'POST':
-        const enableGZipCompression = request.options?.endpointCompression;
+        const enableGZipCompression = request.options?.endpointCompression &&
+          !bidderSettings.get(bidderRequest.bidderCode, 'disableGzipCompression');
         const callAjax = ({ url, payload }) => {
           doAjax(
             url,
@@ -622,13 +626,13 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   });
 }, 'processBidderRequests');
 
-export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent) {
+export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent, coppa: boolean = coppaDataHandler.getCoppa()) {
   const aliasSyncEnabled = config.getConfig('userSync.aliasSyncEnabled');
   if (spec.getUserSyncs && (aliasSyncEnabled || !adapterManager.aliasRegistry[spec.code])) {
     let syncs = spec.getUserSyncs({
       iframeEnabled: userSync.canBidderRegisterSync('iframe', spec.code),
       pixelEnabled: userSync.canBidderRegisterSync('image', spec.code),
-    }, responses, gdprConsent, uspConsent, gppConsent, coppaDataHandler.getCoppa());
+    }, responses, gdprConsent, uspConsent, gppConsent, coppa);
     if (syncs) {
       if (!Array.isArray(syncs)) {
         syncs = [syncs];

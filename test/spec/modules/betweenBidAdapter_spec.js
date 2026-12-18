@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/betweenBidAdapter.js';
+import * as utils from 'src/utils.js';
 
 describe('betweenBidAdapterTests', function () {
   it('validate_pub_params', function () {
@@ -22,6 +23,7 @@ describe('betweenBidAdapterTests', function () {
     const request = spec.buildRequests(bidRequestData);
     const req_data = JSON.parse(request.data)[0].data;
     expect(req_data.bidid).to.equal('bid1234');
+    expect(req_data.fl).to.equal(0);
   });
 
   it('validate_video_params', function () {
@@ -206,6 +208,44 @@ describe('betweenBidAdapterTests', function () {
 
     expect(req_data['pubside_macro[param]']).to.equal('%26test%3Dtset');
   });
+  describe('rr (referrer)', function () {
+    const bidRequestData = [{
+      bidId: 'bid1234',
+      bidder: 'between',
+      params: { w: 240, h: 400, s: 1112 },
+      sizes: [[240, 400]]
+    }];
+    function getRr(refererInfo) {
+      const request = spec.buildRequests(bidRequestData, { refererInfo });
+      return JSON.parse(request.data)[0].data.rr;
+    }
+
+    it('should send the encoded referrer from bidderRequest.refererInfo', function () {
+      expect(getRr({ reachedTop: true, ref: 'https://video-referrer.example/search?q=clip' }))
+        .to.equal(encodeURIComponent('https://video-referrer.example/search?q=clip'));
+    });
+
+    describe('without a referrer', function () {
+      let sandbox;
+      beforeEach(function () {
+        sandbox = sinon.createSandbox();
+      });
+      afterEach(function () {
+        sandbox.restore();
+      });
+
+      it('should send "direct" when the top window is accessible', function () {
+        sandbox.stub(utils, 'canAccessWindowTop').returns(true);
+        expect(getRr({ reachedTop: true, ref: null })).to.equal('direct');
+      });
+
+      it('should send false when the top window is not accessible, even if the top URL was found', function () {
+        sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+        expect(getRr({ reachedTop: true, ref: null })).to.equal(false);
+      });
+    });
+  });
+
   it('validate gdprConsent', function() {
     const bidRequestData = [{
       bidId: 'bid1234',
@@ -305,8 +345,8 @@ describe('betweenBidAdapterTests', function () {
   it('check getUserSyncs', function() {
     const syncs = spec.getUserSyncs({}, {});
     expect(syncs).to.be.an('array').that.to.have.lengthOf(2);
-    expect(syncs[0]).to.deep.equal({ type: 'iframe', url: 'https://ads.betweendigital.com/sspmatch-iframe' });
-    expect(syncs[1]).to.deep.equal({ type: 'image', url: 'https://ads.betweendigital.com/sspmatch' });
+    expect(syncs[0]).to.deep.equal({ type: 'iframe', url: 'https://ads.btwnx.com/sspmatch-iframe' });
+    expect(syncs[1]).to.deep.equal({ type: 'image', url: 'https://ads.btwnx.com/sspmatch' });
   });
 
   it('check sizes', function() {
