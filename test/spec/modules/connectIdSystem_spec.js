@@ -20,6 +20,7 @@ describe('Yahoo ConnectID Submodule', () => {
   const PROD_ENDPOINT = `https://ups.analytics.yahoo.com/ups/${PIXEL_ID}/fed`;
   const OVERRIDE_ENDPOINT = 'https://foo/bar';
   const STORAGE_KEY = 'connectId';
+  const LAST_USED_KEY = 'connectId_lastUsed';
   const USP_DATA = '1YYY';
   const GPP_DATA = {
     gppString: 'gppconsent',
@@ -83,6 +84,14 @@ describe('Yahoo ConnectID Submodule', () => {
       localStorageEnabledStub.restore();
       removeLocalStorageDataStub.restore();
     });
+
+    function cookieWritesOf(key) {
+      return setCookieStub.args.filter(args => args[0] === key);
+    }
+
+    function localStorageWritesOf(key) {
+      return setLocalStorageStub.args.filter(args => args[0] === key);
+    }
 
     function invokeGetIdAPI(configParams, consentData, storageConfig) {
       const config = {
@@ -179,30 +188,51 @@ describe('Yahoo ConnectID Submodule', () => {
           }, consentData);
 
           expect(result).to.be.an('object').that.has.all.keys('id');
-          expect(result.id.lastUsed).to.be.a('number');
-          cookieData.lastUsed = result.id.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
         });
 
-        it('returns an object with the stored ID and refreshes the storages with the new lastUsed', () => {
+        it('returns an object with the stored ID and refreshes the storages, keeping lastUsed under its own key', () => {
           const last13Days = Date.now() - (60 * 60 * 24 * 1000 * 13);
-          const cookieData = { connectId: 'foobar', he: HASHED_EMAIL, lastSynced: last13Days, lastUsed: 1 };
+          const cookieData = { connectId: 'foobar', he: HASHED_EMAIL, lastSynced: last13Days };
           getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
+          getCookieStub.withArgs(LAST_USED_KEY).returns('1');
           const dateNowStub = sinon.stub(Date, 'now');
           dateNowStub.returns(20);
-          const newCookieData = Object.assign({}, cookieData, { lastUsed: 20 });
           const result = invokeGetIdAPI({
             he: HASHED_EMAIL,
             pixelId: PIXEL_ID
           }, consentData);
           dateNowStub.restore();
 
-          const expiryDelta = new Date(60 * 60 * 24 * 365 * 1000);
+          const expiryDelta = new Date(20 + 60 * 60 * 24 * 365 * 1000).toUTCString();
           expect(result).to.be.an('object').that.has.all.keys('id');
-          expect(setCookieStub.args).to.eql(expectedCookieWrites(STORAGE_KEY, JSON.stringify(newCookieData), expiryDelta.toUTCString()));
-          expect(setLocalStorageStub.calledOnce).to.be.true;
-          expect(setLocalStorageStub.firstCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setLocalStorageStub.firstCall.args[1]).to.equal(JSON.stringify(newCookieData));
+          expect(result.id).to.deep.equal(cookieData);
+          expect(cookieWritesOf(STORAGE_KEY)).to.eql(expectedCookieWrites(STORAGE_KEY, JSON.stringify(cookieData), expiryDelta));
+          expect(cookieWritesOf(LAST_USED_KEY)).to.eql(expectedCookieWrites(LAST_USED_KEY, '20', expiryDelta));
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(cookieData)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '20']]);
+        });
+
+        it('migrates a stored ID object that holds lastUsed, keeping the ID', () => {
+          const last13Days = Date.now() - (60 * 60 * 24 * 1000 * 13);
+          const cookieData = { connectId: 'foobar', he: HASHED_EMAIL, lastSynced: last13Days, lastUsed: 1 };
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
+          const dateNowStub = sinon.stub(Date, 'now');
+          dateNowStub.returns(20);
+          const result = invokeGetIdAPI({
+            he: HASHED_EMAIL,
+            pixelId: PIXEL_ID
+          }, consentData);
+          dateNowStub.restore();
+
+          const idData = { connectId: 'foobar', he: HASHED_EMAIL, lastSynced: last13Days };
+          const expiryDelta = new Date(20 + 60 * 60 * 24 * 365 * 1000).toUTCString();
+          expect(result).to.be.an('object').that.has.all.keys('id');
+          expect(result.id).to.deep.equal(idData);
+          expect(cookieWritesOf(STORAGE_KEY)).to.eql(expectedCookieWrites(STORAGE_KEY, JSON.stringify(idData), expiryDelta));
+          expect(cookieWritesOf(LAST_USED_KEY)).to.eql(expectedCookieWrites(LAST_USED_KEY, '20', expiryDelta));
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(idData)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '20']]);
         });
 
         it('returns an object with the stored ID from cookies and no sync when puid stays the same', () => {
@@ -218,7 +248,7 @@ describe('Yahoo ConnectID Submodule', () => {
           dateNowStub.restore();
 
           expect(result).to.be.an('object').that.has.all.keys('id');
-          cookieData.lastUsed = 20;
+          delete cookieData.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
         });
 
@@ -233,6 +263,7 @@ describe('Yahoo ConnectID Submodule', () => {
           }, consentData);
 
           delete cookieData.puid;
+          delete cookieData.lastUsed;
           expect(result).to.be.an('object').that.has.all.keys('id', 'callback');
           expect(result.id).to.deep.equal(cookieData);
           expect(typeof result.callback).to.equal('function');
@@ -258,7 +289,7 @@ describe('Yahoo ConnectID Submodule', () => {
           dateNowStub.restore();
 
           expect(result).to.be.an('object').that.has.all.keys('id');
-          cookieData.lastUsed = 20;
+          delete cookieData.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
         });
 
@@ -304,6 +335,7 @@ describe('Yahoo ConnectID Submodule', () => {
           }, consentData);
 
           expect(result).to.be.an('object').that.has.all.keys('id', 'callback');
+          delete cookieData.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
           expect(typeof result.callback).to.equal('function');
         });
@@ -321,7 +353,7 @@ describe('Yahoo ConnectID Submodule', () => {
           }, consentData);
 
           expect(result).to.be.an('object').that.has.all.keys('id');
-          cookieData.lastUsed = result.id.lastUsed;
+          delete cookieData.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
         });
 
@@ -339,7 +371,7 @@ describe('Yahoo ConnectID Submodule', () => {
           }, consentData);
 
           expect(result).to.be.an('object').that.has.all.keys('id');
-          cookieData.lastUsed = result.id.lastUsed;
+          delete cookieData.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
         });
 
@@ -360,6 +392,7 @@ describe('Yahoo ConnectID Submodule', () => {
           getRefererInfoStub.restore();
 
           expect(result).to.be.an('object').that.has.all.keys('id', 'callback');
+          delete cookieData.lastUsed;
           expect(result.id).to.deep.equal(cookieData);
           expect(typeof result.callback).to.equal('function');
         });
@@ -763,21 +796,16 @@ describe('Yahoo ConnectID Submodule', () => {
           );
           const storage = Object.assign({}, upsResponse, {
             puid: PUBLISHER_USER_ID,
-            lastSynced: 0,
-            lastUsed: 0
+            lastSynced: 0
           });
           dateNowStub.restore();
 
-          expect(setCookieStub.called).to.be.true;
-          expect(setCookieStub.lastCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setCookieStub.lastCall.args[1]).to.equal(JSON.stringify(storage));
-          expect(setCookieStub.lastCall.args[2]).to.equal(expiryDelta.toUTCString());
-          expect(setCookieStub.lastCall.args[3]).to.equal(null);
           const cookieDomain = parseUrl(TEST_SERVER_URL).hostname;
-          expect(setCookieStub.lastCall.args[4]).to.equal(`.${cookieDomain}`);
-          expect(setLocalStorageStub.calledOnce).to.be.true;
-          expect(setLocalStorageStub.firstCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setLocalStorageStub.firstCall.args[1]).to.deep.equal(JSON.stringify(storage));
+          const idCookie = cookieWritesOf(STORAGE_KEY).pop();
+          expect(idCookie).to.eql([STORAGE_KEY, JSON.stringify(storage), expiryDelta.toUTCString(), null, `.${cookieDomain}`]);
+          expect(cookieWritesOf(LAST_USED_KEY).pop()).to.eql([LAST_USED_KEY, '0', expiryDelta.toUTCString(), null, `.${cookieDomain}`]);
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(storage)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '0']]);
         });
 
         it('stores the result in localStorage if cookies are not permitted', () => {
@@ -789,8 +817,7 @@ describe('Yahoo ConnectID Submodule', () => {
           const expectedStoredData = {
             connectid: 'barfoo',
             puid: PUBLISHER_USER_ID,
-            lastSynced: 0,
-            lastUsed: 0
+            lastSynced: 0
           };
           invokeGetIdAPI({
             puid: PUBLISHER_USER_ID,
@@ -804,9 +831,9 @@ describe('Yahoo ConnectID Submodule', () => {
           );
           dateNowStub.restore();
 
-          expect(setLocalStorageStub.calledOnce).to.be.true;
-          expect(setLocalStorageStub.firstCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setLocalStorageStub.firstCall.args[1]).to.deep.equal(JSON.stringify(expectedStoredData));
+          expect(setCookieStub.called).to.be.false;
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(expectedStoredData)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '0']]);
         });
 
         it('stores the result in localStorage only when storage type is html5', () => {
@@ -817,8 +844,7 @@ describe('Yahoo ConnectID Submodule', () => {
           const expectedStoredData = {
             connectid: 'html5only',
             puid: PUBLISHER_USER_ID,
-            lastSynced: 0,
-            lastUsed: 0
+            lastSynced: 0
           };
           invokeGetIdAPI({
             puid: PUBLISHER_USER_ID,
@@ -833,9 +859,8 @@ describe('Yahoo ConnectID Submodule', () => {
           dateNowStub.restore();
 
           expect(setCookieStub.called).to.be.false;
-          expect(setLocalStorageStub.calledOnce).to.be.true;
-          expect(setLocalStorageStub.firstCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setLocalStorageStub.firstCall.args[1]).to.deep.equal(JSON.stringify(expectedStoredData));
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(expectedStoredData)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '0']]);
         });
 
         it('stores the result in cookie only when storage type is cookie', () => {
@@ -846,8 +871,7 @@ describe('Yahoo ConnectID Submodule', () => {
           const expectedStoredData = {
             connectid: 'cookieonly',
             puid: PUBLISHER_USER_ID,
-            lastSynced: 0,
-            lastUsed: 0
+            lastSynced: 0
           };
           const expiryDelta = new Date(60 * 60 * 24 * 365 * 1000);
           invokeGetIdAPI({
@@ -862,10 +886,8 @@ describe('Yahoo ConnectID Submodule', () => {
           );
           dateNowStub.restore();
 
-          expect(setCookieStub.called).to.be.true;
-          expect(setCookieStub.lastCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setCookieStub.lastCall.args[1]).to.equal(JSON.stringify(expectedStoredData));
-          expect(setCookieStub.lastCall.args[2]).to.equal(expiryDelta.toUTCString());
+          expect(cookieWritesOf(STORAGE_KEY).pop().slice(0, 3)).to.eql([STORAGE_KEY, JSON.stringify(expectedStoredData), expiryDelta.toUTCString()]);
+          expect(cookieWritesOf(LAST_USED_KEY).pop().slice(0, 3)).to.eql([LAST_USED_KEY, '0', expiryDelta.toUTCString()]);
           expect(setLocalStorageStub.called).to.be.false;
         });
 
@@ -886,7 +908,6 @@ describe('Yahoo ConnectID Submodule', () => {
           getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
           const dateNowStub = sinon.stub(Date, 'now');
           dateNowStub.returns(20);
-          const newCookieData = Object.assign({}, cookieData, { lastUsed: 20 });
           const result = invokeGetIdAPI({
             he: HASHED_EMAIL,
             pixelId: PIXEL_ID
@@ -895,9 +916,8 @@ describe('Yahoo ConnectID Submodule', () => {
 
           expect(result).to.be.an('object').that.has.all.keys('id');
           expect(setCookieStub.called).to.be.false;
-          expect(setLocalStorageStub.calledOnce).to.be.true;
-          expect(setLocalStorageStub.firstCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setLocalStorageStub.firstCall.args[1]).to.equal(JSON.stringify(newCookieData));
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(cookieData)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '20']]);
         });
 
         it('stores the result in both storages when storage type is cookie&html5', () => {
@@ -908,8 +928,7 @@ describe('Yahoo ConnectID Submodule', () => {
           const expectedStoredData = {
             connectid: 'both',
             puid: PUBLISHER_USER_ID,
-            lastSynced: 0,
-            lastUsed: 0
+            lastSynced: 0
           };
           const expiryDelta = new Date(60 * 60 * 24 * 365 * 1000);
           invokeGetIdAPI({
@@ -924,16 +943,174 @@ describe('Yahoo ConnectID Submodule', () => {
           );
           dateNowStub.restore();
 
-          expect(setCookieStub.called).to.be.true;
-          expect(setCookieStub.lastCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setCookieStub.lastCall.args[1]).to.equal(JSON.stringify(expectedStoredData));
-          expect(setCookieStub.lastCall.args[2]).to.equal(expiryDelta.toUTCString());
-          expect(setLocalStorageStub.calledOnce).to.be.true;
-          expect(setLocalStorageStub.firstCall.args[0]).to.equal(STORAGE_KEY);
-          expect(setLocalStorageStub.firstCall.args[1]).to.deep.equal(JSON.stringify(expectedStoredData));
+          expect(cookieWritesOf(STORAGE_KEY).pop().slice(0, 3)).to.eql([STORAGE_KEY, JSON.stringify(expectedStoredData), expiryDelta.toUTCString()]);
+          expect(cookieWritesOf(LAST_USED_KEY).pop().slice(0, 3)).to.eql([LAST_USED_KEY, '0', expiryDelta.toUTCString()]);
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(expectedStoredData)]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '0']]);
         });
       });
     });
+    describe('lastUsed', () => {
+      const DAY = 60 * 60 * 24 * 1000;
+      let dateNowStub;
+      let now;
+
+      beforeEach(() => {
+        now = Date.now();
+        dateNowStub = sinon.stub(Date, 'now').callsFake(() => now);
+      });
+
+      afterEach(() => {
+        dateNowStub.restore();
+      });
+
+      it('does not change the ID cookie value across repeated getId calls', () => {
+        const cookieData = { connectId: 'foobar', he: HASHED_EMAIL, lastSynced: now - DAY };
+        getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
+        invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData);
+        const firstUse = now;
+        now += 1000;
+        invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData);
+
+        const idValues = new Set(cookieWritesOf(STORAGE_KEY).map(args => args[1]));
+        expect([...idValues]).to.eql([JSON.stringify(cookieData)]);
+        expect(new Set(cookieWritesOf(LAST_USED_KEY).map(args => args[1]))).to.eql(new Set([String(firstUse), String(now)]));
+        expect(localStorageWritesOf(STORAGE_KEY).map(args => args[1])).to.eql([JSON.stringify(cookieData), JSON.stringify(cookieData)]);
+        expect(localStorageWritesOf(LAST_USED_KEY).map(args => args[1])).to.eql([String(firstUse), String(now)]);
+      });
+
+      [
+        ['cookie', (value) => getCookieStub.withArgs(LAST_USED_KEY).returns(value)],
+        ['localStorage', (value) => getLocalStorageStub.withArgs(LAST_USED_KEY).returns(value)],
+      ].forEach(([store, setLastUsed]) => {
+        it(`drops the stored puid and resyncs when the ${store} lastUsed is more than 30 days old`, () => {
+          const cookieData = { connectId: 'foo', he: HASHED_EMAIL, lastSynced: now - 13 * DAY, puid: '9' };
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
+          setLastUsed(String(now - 31 * DAY));
+          const result = invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData);
+
+          expect(result).to.have.all.keys('id', 'callback');
+          expect(result.id).to.deep.equal({ connectId: 'foo', he: HASHED_EMAIL, lastSynced: now - 13 * DAY });
+          expect(parseQS(ajaxStub.firstCall.args[0].split('?')[1])).to.not.have.property('puid');
+        });
+
+        it(`keeps the stored puid without resyncing when the ${store} lastUsed is less than 30 days old`, () => {
+          const cookieData = { connectId: 'foo', he: HASHED_EMAIL, lastSynced: now - 13 * DAY, puid: '9' };
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
+          setLastUsed(String(now - 29 * DAY));
+          const result = invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData);
+
+          expect(result).to.have.all.keys('id');
+          expect(result.id).to.deep.equal(cookieData);
+        });
+      });
+
+      it('uses the latest lastUsed when the ID object still holds an older one', () => {
+        const cookieData = { connectId: 'foo', he: HASHED_EMAIL, lastSynced: now - 13 * DAY, puid: '9', lastUsed: now - 31 * DAY };
+        getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(cookieData));
+        getCookieStub.withArgs(LAST_USED_KEY).returns(String(now - DAY));
+        const result = invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData);
+
+        expect(result).to.have.all.keys('id');
+        expect(result.id.puid).to.equal('9');
+      });
+
+      it('reads and migrates an ID from localStorage that holds lastUsed', () => {
+        const localStorageData = { connectId: 'foo', he: HASHED_EMAIL, lastSynced: now - DAY, lastUsed: now - DAY };
+        getLocalStorageStub.withArgs(STORAGE_KEY).returns(JSON.stringify(localStorageData));
+        const result = invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData);
+
+        const idData = { connectId: 'foo', he: HASHED_EMAIL, lastSynced: now - DAY };
+        expect(result.id).to.deep.equal(idData);
+        expect(cookieWritesOf(STORAGE_KEY).map(args => args[1])).to.satisfy(values => values.every(value => value === JSON.stringify(idData)));
+        expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(idData)]]);
+      });
+    });
+
+    describe('storage.serverSet', () => {
+      const DAY = 60 * 60 * 24 * 1000;
+      const SERVER_SET = { name: 'connectId', type: 'cookie&html5', serverSet: true };
+      let dateNowStub;
+      let now;
+
+      beforeEach(() => {
+        now = Date.now();
+        dateNowStub = sinon.stub(Date, 'now').callsFake(() => now);
+      });
+
+      afterEach(() => {
+        dateNowStub.restore();
+      });
+
+      function storedIdData() {
+        return { connectId: 'foobar', he: HASHED_EMAIL, lastSynced: now - DAY };
+      }
+
+      describe('when true', () => {
+        it('does not rewrite an ID cookie that already holds the ID', () => {
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(storedIdData()));
+          const result = invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData, SERVER_SET);
+
+          expect(result.id).to.deep.equal(storedIdData());
+          expect(cookieWritesOf(STORAGE_KEY)).to.have.length(0);
+        });
+
+        it('still writes lastUsed and localStorage', () => {
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(storedIdData()));
+          invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData, SERVER_SET);
+
+          expect(cookieWritesOf(LAST_USED_KEY).map(args => args[1])).to.include(String(now));
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(storedIdData())]]);
+          expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, String(now)]]);
+        });
+
+        it('rewrites an ID cookie that still holds lastUsed, without it', () => {
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify({ ...storedIdData(), lastUsed: now - DAY }));
+          invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData, SERVER_SET);
+
+          expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify(storedIdData()));
+        });
+
+        it('writes a changed ID', () => {
+          getAjaxFnStub.restore();
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify({ connectId: 'old', lastSynced: now - 15 * DAY }));
+          invokeGetIdAPI({ pixelId: PIXEL_ID }, consentData, SERVER_SET);
+          server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ connectId: 'new' }));
+
+          expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify({ connectId: 'new', lastSynced: now }));
+        });
+
+        it('writes the ID when no cookie is stored', () => {
+          getAjaxFnStub.restore();
+          invokeGetIdAPI({ pixelId: PIXEL_ID }, consentData, SERVER_SET);
+          server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ connectId: 'new' }));
+
+          expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify({ connectId: 'new', lastSynced: now }));
+        });
+
+        it('writes the ID when the cookie cannot be read back for comparison', () => {
+          getCookieStub.withArgs(STORAGE_KEY)
+            .onFirstCall().returns(JSON.stringify(storedIdData()))
+            .throws(new URIError('URI malformed'));
+          invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData, SERVER_SET);
+
+          expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify(storedIdData()));
+        });
+      });
+
+      [
+        ['not set', { name: 'connectId', type: 'cookie&html5' }],
+        ['not true', { ...SERVER_SET, serverSet: 'true' }],
+      ].forEach(([desc, storageConfig]) => {
+        it(`rewrites an unchanged ID cookie when ${desc}`, () => {
+          getCookieStub.withArgs(STORAGE_KEY).returns(JSON.stringify(storedIdData()));
+          invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData, storageConfig);
+
+          expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify(storedIdData()));
+        });
+      });
+    });
+
     describe('userHasOptedOut()', () => {
       it('should return a function', () => {
         expect(connectIdSubmodule.userHasOptedOut).to.be.a('function');

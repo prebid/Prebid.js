@@ -32,6 +32,7 @@ const PUID_EXPIRY = 60 * 60 * 24 * 1000 * PUID_EXPIRY_DAYS;
 const VENDOR_ID = 25;
 const PLACEHOLDER = '__PIXEL_ID__';
 const UPS_ENDPOINT = `https://ups.analytics.yahoo.com/ups/${PLACEHOLDER}/fed`;
+const LAST_USED_KEY = `${MODULE_NAME}_lastUsed`;
 const OVERRIDE_OPT_OUT_KEY = 'connectIdOptOut';
 const INPUT_PARAM_KEYS = ['pixelId', 'he', 'puid'];
 const O_AND_O_DOMAINS = [
@@ -47,25 +48,83 @@ const O_AND_O_DOMAINS = [
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
 /**
- * Stores the ConnectID object in browser storage according to storage configuration
+ * Returns the ID object without `lastUsed`, which is stored under its own key so that the stored ID object only
+ * changes when the ID is fetched.
+ * @param {Object} obj
+ * @returns {Object}
+ */
+function withoutLastUsed(obj) {
+  if (!isPlainObject(obj)) {
+    return obj;
+  }
+  const { lastUsed, ...idObj } = obj;
+  return idObj;
+}
+
+/**
+ * With `storage.serverSet`, a first-party server sets the ConnectID cookie for longer than script can (Safari caps
+ * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
+ * @param {string} value - The cookie value to be written
+ * @param {Object} storageConfig - Storage configuration
+ * @returns {boolean} true if the cookie already holds `value` and should not be written again
+ */
+function keepServerSetCookie(value, storageConfig) {
+  if (storageConfig.serverSet !== true) {
+    return false;
+  }
+  try {
+    return storage.getCookie(MODULE_NAME) === value;
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
+  }
+}
+
+/**
+ * Stores the ConnectID object, and the time it was last used, in browser storage according to storage configuration
  * @function
  * @param {Object} obj - The ID object to store
+ * @param {number} lastUsed - When the ID was last used, stored under its own key
  * @param {Object} [storageConfig={}] - Storage configuration
  * @param {string} [storageConfig.type] - Storage type: 'cookie', 'html5', or 'cookie&html5'
+ * @param {boolean} [storageConfig.serverSet] - Don't rewrite a cookie that already holds the ID object
  */
-function storeObject(obj, storageConfig = {}) {
+function storeObject(obj, lastUsed, storageConfig = {}) {
   const expires = Date.now() + STORAGE_DURATION;
   const storageType = storageConfig.type || '';
+  const value = JSON.stringify(withoutLastUsed(obj));
 
   const useCookie = !storageType || storageType.includes(STORAGE_TYPE_COOKIES);
   const useLocalStorage = !storageType || storageType.includes(STORAGE_TYPE_LOCALSTORAGE);
 
   if (useCookie && storage.cookiesAreEnabled()) {
-    setEtldPlusOneCookie(MODULE_NAME, JSON.stringify(obj), new Date(expires), getSiteHostname());
+    if (!keepServerSetCookie(value, storageConfig)) {
+      setEtldPlusOneCookie(MODULE_NAME, value, new Date(expires), getSiteHostname());
+    }
+    setEtldPlusOneCookie(LAST_USED_KEY, String(lastUsed), new Date(expires), getSiteHostname());
   }
   if (useLocalStorage && storage.localStorageIsEnabled()) {
-    storage.setDataInLocalStorage(MODULE_NAME, JSON.stringify(obj));
+    storage.setDataInLocalStorage(MODULE_NAME, value);
+    storage.setDataInLocalStorage(LAST_USED_KEY, String(lastUsed));
   }
+}
+
+/**
+ * Returns when the ID was last used: the latest of the `connectId_lastUsed` cookie and localStorage values and the
+ * `lastUsed` field of an ID object that still holds one.
+ * @param {Object} storedId - The stored ID object
+ * @returns {number|undefined}
+ */
+function getLastUsed(storedId) {
+  const values = [storedId.lastUsed];
+  if (storage.cookiesAreEnabled()) {
+    values.push(Number(storage.getCookie(LAST_USED_KEY)));
+  }
+  if (storage.localStorageIsEnabled()) {
+    values.push(Number(storage.getDataFromLocalStorage(LAST_USED_KEY)));
+  }
+  const timestamps = values.filter(value => isNumber(value) && value > 0);
+  return timestamps.length ? Math.max(...timestamps) : undefined;
 }
 
 /**
@@ -133,7 +192,7 @@ function syncLocalStorageToCookie(storageConfig = {}) {
   if (!useCookie || !storage.cookiesAreEnabled()) {
     return;
   }
-  const value = getIdFromLocalStorage();
+  const value = withoutLastUsed(getIdFromLocalStorage());
   const newCookieExpireTime = Date.now() + STORAGE_DURATION;
   setEtldPlusOneCookie(MODULE_NAME, JSON.stringify(value), new Date(newCookieExpireTime), getSiteHostname());
 }
@@ -224,23 +283,25 @@ export const connectIdSubmodule = {
       return;
     }
 
-    const storedId = getStoredId(storageConfig);
+    let storedId = getStoredId(storageConfig);
 
     let shouldResync = isStale(storedId);
 
     if (storedId) {
-      if (isPlainObject(storedId) && storedId.puid && storedId.lastUsed && !params.puid &&
-        (storedId.lastUsed + PUID_EXPIRY) <= Date.now()) {
-        delete storedId.puid;
-        shouldResync = true;
+      if (isPlainObject(storedId)) {
+        const lastUsed = getLastUsed(storedId);
+        storedId = withoutLastUsed(storedId);
+        if (storedId.puid && lastUsed && !params.puid && (lastUsed + PUID_EXPIRY) <= Date.now()) {
+          delete storedId.puid;
+          shouldResync = true;
+        }
       }
       if ((params.he && params.he !== storedId.he) ||
         (params.puid && params.puid !== storedId.puid)) {
         shouldResync = true;
       }
       if (!shouldResync) {
-        storedId.lastUsed = Date.now();
-        storeObject(storedId, storageConfig);
+        storeObject(storedId, Date.now(), storageConfig);
         return { id: storedId };
       }
     }
@@ -293,7 +354,6 @@ export const connectIdSubmodule = {
                 responseObj.he = params.he;
                 responseObj.puid = params.puid || responseObj.puid;
                 responseObj.lastSynced = Date.now();
-                responseObj.lastUsed = Date.now();
                 if (isNumber(responseObj.ttl)) {
                   let validTTLMiliseconds = responseObj.ttl * 60 * 60 * 1000;
                   if (validTTLMiliseconds > VALID_ID_DURATION) {
@@ -301,7 +361,7 @@ export const connectIdSubmodule = {
                   }
                   responseObj.ttl = validTTLMiliseconds;
                 }
-                storeObject(responseObj, storageConfig);
+                storeObject(responseObj, Date.now(), storageConfig);
               } else {
                 logError(`${MODULE_NAME} module: UPS response returned an invalid payload ${response}`);
               }
