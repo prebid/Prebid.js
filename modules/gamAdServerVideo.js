@@ -171,6 +171,7 @@ export function buildGamVideoUrl(options) {
     }));
   }
 
+  reducePageParams(queryParams);
   return buildUrl(Object.assign({}, GAM_ENDPOINT, urlComponents, { search: queryParams }));
 }
 
@@ -189,6 +190,7 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
   }
 
   components.search.cust_params = getCustParams(bid, options, components.search.cust_params);
+  reducePageParams(components.search);
   return buildUrl(components);
 }
 
@@ -217,6 +219,31 @@ function useHomePage() {
  */
 function getPageUrl(url) {
   return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+}
+
+const PAGE_URL_MACRO = /__page-url__/g;
+
+/**
+ * When `useHomePage()` is true, sets the `url` and `description_url` query params (when present) to the site's
+ * home page, whether Prebid derived them or the publisher supplied them in `options.params` or `options.url`, and
+ * replaces the IMA `__page-url__` macro (which the IMA SDK expands to the full page URL) in every other param.
+ * The home page is URI-encoded once, as for the URLs Prebid derives; query params are not encoded again when the
+ * URL is built, so publisher values are replaced whole rather than re-encoded. `encodeURIComponent` leaves the
+ * macro unchanged, so its encoded form is the same string.
+ * @param {Object} search query params, modified in place
+ */
+function reducePageParams(search) {
+  if (!useHomePage()) return;
+  const homePage = encodeURIComponent(getPageUrl(location.href));
+  Object.entries(search).forEach(([param, value]) => {
+    if (param === 'url' || param === 'description_url') {
+      search[param] = homePage;
+    } else if (typeof value === 'string') {
+      search[param] = value.replace(PAGE_URL_MACRO, homePage);
+    } else if (Array.isArray(value)) {
+      search[param] = value.map(v => typeof v === 'string' ? v.replace(PAGE_URL_MACRO, homePage) : v);
+    }
+  });
 }
 
 /**
