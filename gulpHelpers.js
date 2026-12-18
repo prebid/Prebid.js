@@ -115,6 +115,17 @@ module.exports = {
   getSourceFolders() {
     return SOURCE_FOLDERS
   },
+  /** The files that decide how sources are turned into `dist/src`, as absolute paths. */
+  getBuildScripts() {
+    const list = (dir, pattern) => fs.readdirSync(path.join(__dirname, dir))
+      .filter(name => pattern.test(name))
+      .sort()
+      .map(name => path.join(__dirname, dir, name));
+    return [
+      ...list('.', /^(gulp.*\.js|babelConfig\.js|\.babelrc\.js|features\.json|tsconfig.*\.json)$/),
+      ...list('plugins', /\.js$/)
+    ];
+  },
   getSourcePatterns() {
     return SOURCE_FOLDERS.flatMap(dir => [`./${dir}/**/*.js`, `./${dir}/**/*.mjs`, `./${dir}/**/*.ts`, `!./${dir}/**/*.d.ts`])
   },

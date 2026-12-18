@@ -219,6 +219,10 @@ export const getOsInfo = () => {
     return { os: "Mac OS", osv };
   }
 
+  if (/CrOS/i.test(ua)) {
+    return { os: "Chrome OS", osv: undefined };
+  }
+
   if (/Linux/.test(ua)) {
     return { os: "Linux", osv: undefined };
   }

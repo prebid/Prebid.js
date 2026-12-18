@@ -7,6 +7,8 @@ import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 import { getWindowTop } from '../src/utils.js';
+import { getPageDocument, getMeta } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 export const BIDDER_CODE = 'eightpod';
 export const GVLID = 1497;
@@ -191,15 +193,14 @@ export function parseUserAgent() {
 }
 
 export function getPageKeywords(win = window) {
-  let element;
-
+  let topWin;
   try {
-    element = getWindowTop(win).document.querySelector('meta[name="keywords"]');
+    topWin = getWindowTop(win);
   } catch (e) {
-    element = document.querySelector('meta[name="keywords"]');
+    // fall back to this window's document below
   }
-
-  return ((element && element.content) || '').replaceAll(' ', '');
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE), topWin, { fallbackWin: window });
+  return (doc ? getMeta(doc, { name: 'keywords' }) : '').replaceAll(' ', '');
 }
 
 function getCookie(name) {

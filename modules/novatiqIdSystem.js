@@ -5,11 +5,14 @@
  * @requires module:modules/userId
  */
 
-import { logInfo, getWindowLocation } from '../src/utils.js';
+import { logInfo } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -160,7 +163,7 @@ export const novatiqIdSubmodule = {
     }
 
     if (urlParams.useSspHost) {
-      const ssphost = getWindowLocation().hostname;
+      const ssphost = getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)), 'hostname') ?? '';
       logInfo('NOVATIQ partner hostname: ' + ssphost);
 
       url = url + '&ssphost=' + ssphost;

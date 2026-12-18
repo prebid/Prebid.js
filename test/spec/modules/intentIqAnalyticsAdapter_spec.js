@@ -36,6 +36,9 @@ import {
   GDPR_GVLIDS,
 } from "../../../src/consentHandler.js";
 import { getWindowTop } from '../../../src/utils.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { activityParams } from '../../../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../../../src/activities/modules.js';
 
 let getConfigStub;
 let userIdConfigForTest;
@@ -178,7 +181,15 @@ describe("IntentIQ tests all", function () {
   let getWindowSelfStub;
   let getWindowTopStub;
   let getWindowLocationStub;
+  let canAccessWindowTopStub;
   let detectBrowserStub;
+
+  // getCurrentUrl() reads the page URL from the module's own refererInfo
+  function stubRefererInfo(fields) {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    return sinon.stub(refererDetection, "getRefererInfo").callsFake((params) => ({ ...getRefererInfo(params), ...fields }));
+  }
+  const iiqParams = () => activityParams(MODULE_TYPE_ANALYTICS, "iiqAnalytics");
 
   beforeEach(function () {
     logErrorStub = sinon.stub(utils, "logError");
@@ -217,6 +228,7 @@ describe("IntentIQ tests all", function () {
     if (getWindowSelfStub) getWindowSelfStub.restore();
     if (getWindowTopStub) getWindowTopStub.restore();
     if (getWindowLocationStub) getWindowLocationStub.restore();
+    if (canAccessWindowTopStub) canAccessWindowTopStub.restore();
     if (detectBrowserStub) detectBrowserStub.restore();
     events.getEvents.restore();
     iiqAnalyticsAnalyticsAdapter.disableAnalytics();
@@ -276,10 +288,8 @@ describe("IntentIQ tests all", function () {
   });
 
   it("IIQ Analytical Adapter bid win report", function () {
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com" });
-    // getWindowTop() is the spec's own frame (test/helpers/windowTop.js), so getCurrentUrl() reads the stubbed location
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com" });
+    // getWindowTop() is the spec's own frame (test/helpers/windowTop.js), so getCurrentUrl() reads the stubbed frameLocation
     const expectedVrref = "http://example.com";
     events.emit(EVENTS.BID_WON, getWonRequest());
 
@@ -301,9 +311,7 @@ describe("IntentIQ tests all", function () {
   });
 
   it("should include adType in payload when present in BID_WON event", function () {
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
     const bidWonEvent = { ...getWonRequest(), mediaType: "video" };
 
     events.emit(EVENTS.BID_WON, bidWonEvent);
@@ -319,9 +327,7 @@ describe("IntentIQ tests all", function () {
 
   it("should include adType in payload when present in reportExternalWin event", function () {
     enableAnalyticWithSpecialOptions({ manualWinReportEnabled: true });
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
     const externalWinEvent = { cpm: 1, currency: "USD", adType: "banner" };
 
     events.emit(EVENTS.BID_REQUESTED);
@@ -428,7 +434,8 @@ describe("IntentIQ tests all", function () {
     const expectedUrl = appendVrrefAndFui(
       REPORT_ENDPOINT +
       `?pid=${partner}&mct=1&iiqid=${defaultIdentityObject.firstPartyData.pcid}&agid=${REPORTER_ID}&jsver=${version}&source=pbjs&uh=${encodeURIComponent(window[identityName].clientHints)}&gdpr=0&spd=${expectedSpdEncoded}`,
-      iiqAnalyticsAnalyticsAdapter.initOptions.domainName
+      iiqAnalyticsAnalyticsAdapter.initOptions.domainName,
+      iiqParams()
     );
     const urlWithPayload = expectedUrl + `&payload=${payload}`;
 
@@ -451,9 +458,7 @@ describe("IntentIQ tests all", function () {
       .stub(gdprDataHandler, "getConsentData")
       .returns(gdprData);
 
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
 
     events.emit(EVENTS.BID_WON, getWonRequest());
 
@@ -484,9 +489,7 @@ describe("IntentIQ tests all", function () {
     const uspStub = sinon.stub(uspDataHandler, "getConsentData").returns(uspData);
     const gdprStub = sinon.stub(gdprDataHandler, "getConsentData").returns(gdprData);
 
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
 
     events.emit(EVENTS.BID_WON, getWonRequest());
 
@@ -547,28 +550,56 @@ describe("IntentIQ tests all", function () {
     ).to.equal(false);
   });
 
-  it("should return window.location.href when window.self === window.top", function () {
+  it("should return refererInfo.frameLocation when window.self === window.top", function () {
     // Stub helper functions
     getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns(window);
     getWindowTopStub = sinon.stub(utils, "getWindowTop").returns(window);
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
 
-    const referrer = getCurrentUrl();
+    const referrer = getCurrentUrl(iiqParams());
     expect(referrer).to.equal("http://example.com/");
   });
 
-  it("should return window.top.location.href when window.self !== window.top and access is successful", function () {
+  it("should return refererInfo.location when window.self !== window.top and the top window is accessible", function () {
     // Stub helper functions to simulate iframe
     getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns({});
-    getWindowTopStub = sinon
-      .stub(utils, "getWindowTop")
-      .returns({ location: { href: "http://example.com/" } });
+    canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(true);
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://frame.example/", location: "http://example.com/" });
 
-    const referrer = getCurrentUrl();
+    const referrer = getCurrentUrl(iiqParams());
 
     expect(referrer).to.equal("http://example.com/");
+  });
+
+  it("should return an empty string, not an iframe URL, when referer detection stops below the top window", function () {
+    getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns({});
+    canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(true);
+    // maxNestedIframes reached: topmostLocation is an intermediate frame and location is null
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "about:blank", topmostLocation: "http://frame.example/", location: null });
+
+    expect(getCurrentUrl(iiqParams())).to.equal("");
+  });
+
+  it("should return an empty string when window.self !== window.top and the top window is not accessible", function () {
+    getWindowSelfStub = sinon.stub(utils, "getWindowSelf").returns({});
+    canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(false);
+    getWindowLocationStub = stubRefererInfo({ location: "http://example.com/" });
+
+    expect(getCurrentUrl(iiqParams())).to.equal("");
+  });
+
+  it("should send only the origin as vrref when transmitPageDetail is denied", function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      events.emit(EVENTS.BID_WON, getWonRequest());
+    } finally {
+      config.setConfig({ pageDetail: { reduce: false } });
+    }
+
+    const parsedUrl = new URL(server.requests[0].url);
+    expect(parsedUrl.searchParams.get("vrref")).to.equal(`${window.location.origin}/`);
+    const payloadDecoded = JSON.parse(atob(JSON.parse(parsedUrl.searchParams.get("payload"))[0]));
+    expect(decodeURIComponent(payloadDecoded.vrref)).to.equal(`${window.location.origin}/`);
   });
 
   it("should return an empty string and log an error when accessing window.top.location.href throws an error", function () {
@@ -578,7 +609,7 @@ describe("IntentIQ tests all", function () {
       .stub(utils, "getWindowTop")
       .throws(new Error("Access denied"));
 
-    const referrer = getCurrentUrl();
+    const referrer = getCurrentUrl(iiqParams());
     expect(referrer).to.equal("");
     expect(logErrorStub.calledOnce).to.be.true;
     expect(logErrorStub.firstCall.args[0]).to.contain(
@@ -722,9 +753,7 @@ describe("IntentIQ tests all", function () {
       JSON.stringify(spdObject);
     window[identityName].partnerData.spd = spdObject;
 
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
 
     events.emit(EVENTS.BID_WON, getWonRequest());
 
@@ -739,9 +768,7 @@ describe("IntentIQ tests all", function () {
     const expectedSpdEncoded = encodeURIComponent(spdData);
     window[identityName].partnerData.spd = spdData;
 
-    getWindowLocationStub = sinon
-      .stub(utils, "getWindowLocation")
-      .returns({ href: "http://example.com/" });
+    getWindowLocationStub = stubRefererInfo({ frameLocation: "http://example.com/" });
 
     events.emit(EVENTS.BID_WON, getWonRequest());
 
@@ -822,10 +849,10 @@ describe("IntentIQ tests all", function () {
     it("should NOT send report if a matching bidWon already exists", function () {
       const gam = createMockGAM();
 
-      localStorage.setItem(
-        FIRST_PARTY_KEY + "_" + partner,
-        JSON.stringify({ gpr: true })
-      );
+      enableAnalyticWithSpecialOptions({
+        gamObjectReference: gam
+      });
+      window[`iiq_identity_${partner}`].partnerData.gpr = true;
 
       // provide prior bidWon matching placementId and hb_adid
       events.getEvents.restore();
@@ -846,10 +873,9 @@ describe("IntentIQ tests all", function () {
         }
       );
 
+      expect(gam._listeners["slotRenderEnded"]).to.be.a("function");
       const initialRequests = server.requests.length;
-      if (gam._listeners["slotRenderEnded"]) {
-        gam._listeners["slotRenderEnded"]({ isEmpty: false, slot });
-      }
+      gam._listeners["slotRenderEnded"]({ isEmpty: false, slot });
       expect(server.requests.length).to.equal(initialRequests);
     });
   });
@@ -910,12 +936,11 @@ describe("IntentIQ tests all", function () {
         getWindowTopStub = sinon
           .stub(utils, "getWindowTop")
           .returns(getWindowTop);
-        getWindowLocationStub = sinon
-          .stub(utils, "getWindowLocation")
-          .returns(getWindowLocation);
+        canAccessWindowTopStub = sinon.stub(utils, "canAccessWindowTop").returns(true);
+        getWindowLocationStub = stubRefererInfo({ location: getWindowTop.location.href, frameLocation: getWindowLocation.href });
 
         const url = "https://reports.intentiq.com/report?pid=10";
-        const modifiedUrl = appendVrrefAndFui(url, domainName);
+        const modifiedUrl = appendVrrefAndFui(url, domainName, iiqParams());
         const urlObj = new URL(modifiedUrl);
 
         const vrref = encodeURIComponent(
@@ -1172,6 +1197,60 @@ describe("IntentIQ tests all", function () {
       events.emit(EVENTS.BID_WON, getWonRequest());
 
       expect(getDecodedPayload().rtt).to.equal(0);
+    });
+  });
+
+  describe('identity removed after a report in the same session', function () {
+    let installedModules;
+
+    beforeEach(function () {
+      // With the ID module configured, the adapter must not fall back to a first-party ID of its own.
+      installedModules = getGlobal().installedModules;
+      getGlobal().installedModules = [...installedModules, 'intentIqIdSystem'];
+      getConfigStub = sinon.stub(config, 'getConfig').callThrough();
+      getConfigStub.withArgs('userSync.userIds').returns([{ name: 'intentIqId' }]);
+      Object.assign(window[identityName], {
+        rrtt: 250,
+        eidt: 1700000000000,
+        eidl: 3,
+        abPercentage: 80,
+        userProvidedAbPercentage: 80
+      });
+      window[identityName].partnerData.siteId = 77;
+      window[identityName].partnerData.data = 'encrypted';
+    });
+
+    afterEach(function () {
+      getGlobal().installedModules = installedModules;
+    });
+
+    it('does not reuse the identity data of the earlier report', function () {
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      const first = getDecodedPayload(0);
+      expect(first.pcid).to.equal(defaultIdentityObject.firstPartyData.pcid);
+      expect(first.clientType).to.equal(2);
+      expect(new URL(server.requests[0].url).searchParams.get('iiqid')).to.equal(defaultIdentityObject.firstPartyData.pcid);
+
+      delete window[identityName];
+      events.emit(EVENTS.BID_WON, getWonRequest());
+
+      const url = new URL(server.requests[1].url);
+      expect(url.searchParams.has('iiqid')).to.be.false;
+      expect(url.searchParams.get('uh')).to.equal('');
+      const second = getDecodedPayload(1);
+      expect(second.terminationCause).to.equal(-1);
+      expect(second).to.not.have.property('pcid');
+      expect(second).to.not.have.property('profile');
+      expect(second).to.not.have.property('abTestUuid');
+      expect(second).to.not.have.property('abPercentage');
+      expect(second).to.not.have.property('userPercentage');
+      expect(second.idls).to.equal(false);
+      expect(second.aeidln).to.equal(-1);
+      expect(second.clientType).to.equal(null);
+      expect(second.sid).to.equal(null);
+      expect(second.wsrvcll).to.equal(false);
+      expect(second.rtt).to.equal(0);
+      expect(second.eidt).to.equal(null);
     });
   });
 
