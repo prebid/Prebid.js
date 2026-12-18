@@ -73,7 +73,7 @@ const originOf = (url) => {
  */
 function recorded(frames, registered, options) {
   const requestOrigin = frames[frames.length - 1].origin;
-  return candidatesFor(frames, options).filter(url => originOf(url) === requestOrigin).concat(`${requestOrigin}/`)
+  return candidatesFor(frames, options).filter(url => originOf(url) === requestOrigin).concat(requestOrigin)
     .find(url => originOf(url) === registered) ?? null;
 }
 
@@ -173,8 +173,32 @@ describe('Bid Glass Adapter', function () {
     });
 
     it('lists what the browser disclosed about a frame it cannot read', function () {
-      expect(candidatesFor([HOME, adFrame(ADS, `${ADS}/frame.html`, `${PUB}/`)])).to.eql([`${PUB}/`, `${ADS}/frame.html`]);
+      expect(candidatesFor([HOME, adFrame(ADS, `${ADS}/frame.html`, `${PUB}/home?a=1`)])).to.eql([`${PUB}/home?a=1`, `${ADS}/frame.html`]);
       expect(candidatesFor([HOME, adFrame(ADS, `${ADS}/frame.html`, '')])).to.eql([PUB, `${ADS}/frame.html`]);
+    });
+
+    it('lists only the origin when the referrer says no more than the site', function () {
+      expect(candidatesFor([HOME, adFrame(ADS, `${ADS}/frame.html`, `${PUB}/`)])).to.eql([PUB, `${ADS}/frame.html`]);
+      expect(candidatesFor([HOME, adFrame(ADS, `${ADS}/frame.html`, PUB)])).to.eql([PUB, `${ADS}/frame.html`]);
+    });
+
+    describe('in a frame that has navigated itself', function () {
+      const WWW = 'https://www.pub.example';
+      const SLOTS = 'https://ads.pub.example';
+      const frames = [page(WWW, '/article'), adFrame(SLOTS, `${SLOTS}/slot-b.html`, `${SLOTS}/slot-a.html`)];
+
+      it("does not take the frame's earlier page for the page above it", function () {
+        expect(candidatesFor(frames)).to.eql([WWW, `${SLOTS}/slot-b.html`]);
+      });
+
+      it("records the frame's current address", function () {
+        expect(recorded(frames, SLOTS)).to.equal(`${SLOTS}/slot-b.html`);
+      });
+
+      it('keeps the referrer when the browser lists no usable origin for the ancestor', function () {
+        const sandboxedTop = { origin: 'null', href: `${PUB}/page`, size: [1280, 800] };
+        expect(candidatesFor([sandboxedTop, adFrame(PUB, `${PUB}/ad.html`, `${PUB}/page`)])).to.eql([`${PUB}/page`, `${PUB}/ad.html`]);
+      });
     });
 
     it('does not list a page URL that comes from the AMP runtime', function () {

@@ -11,11 +11,26 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 
 const BIDDER_CODE = 'bidglass';
 
+const originOf = (url) => /^https?:\/\/[^/?#]+/i.exec(url || '')?.[0].toLowerCase() ?? null;
+
+/**
+ * What to send for a document that cannot be read. `url` is Prebid's address for it: the referrer of the frame below
+ * it. When the browser names a different origin for that ancestor, the frame has navigated itself and the referrer
+ * is its own earlier page, so only the ancestor's origin is known. A bare origin tells Bid Glass that the site is
+ * known and the page is not, which is also all that a referrer trimmed to the origin plus "/" says.
+ */
+function disclosed(url, ancestorOrigin) {
+  const origin = originOf(url);
+  const ancestor = originOf(ancestorOrigin);
+  if (ancestor && ancestor !== origin) return ancestor;
+  return origin && url.length <= origin.length + 1 ? origin : url;
+}
+
 /**
  * Candidates for the referer (the page the ad is shown on), most preferred first. Bid Glass records the first one
  * on a domain registered for the site, by the same rule its own ad tags use, so every integration reports alike.
  *  1. the nearest document that can be read, starting with Prebid's own, that is a page rather than an ad slot
- *  2. what the browser disclosed about a document that cannot be read
+ *  2. what the browser disclosed about a document that cannot be read: see `disclosed`
  *  3. the documents passed over in 1 for being ad-slot sized
  * Every URL comes from `bidderRequest.refererInfo` (`frameLocation`, `stack`), so the list follows
  * `transmitPageDetail`. Window sizes are only compared here; none is sent.
@@ -32,6 +47,12 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
   const adArea = adSize[0] * adSize[1];
   const pages = [];
   const slots = [];
+  let ancestorOrigins;
+  try {
+    ancestorOrigins = win.location.ancestorOrigins;
+  } catch (e) {
+    // left undefined: Prebid's address is then taken as it is
+  }
   let frame = win;
 
   // `stack` runs from the top window down to this one
@@ -48,7 +69,7 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
     }
     if (isPage == null) {
       // in AMP this entry comes from the AMP runtime, not from the browser
-      if (url && !refererInfo.isAmp) pages.push(url);
+      if (url && !refererInfo.isAmp) pages.push(disclosed(url, ancestorOrigins?.[level - 1]));
     } else if (/^https?:/i.test(url)) {
       (isPage ? pages : slots).push(url);
     }
