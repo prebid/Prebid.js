@@ -134,6 +134,17 @@ describe('SmartHubBidAdapter', function () {
     timeout: 500
   };
 
+  describe('aliases', function () {
+    it('registers ppcbuzz with its GVL ID', function () {
+      expect(spec.aliases).to.deep.include({ code: 'ppcbuzz', gvlid: 1536 });
+    });
+
+    it('registers aliases without a GVL ID by code only', function () {
+      expect(spec.aliases).to.include('attekmi');
+      expect(spec.aliases).to.include('pubsmart');
+    });
+  });
+
   describe('isBidRequestValid', function () {
     it('Should return true if there are bidId, params and key parameters present', function () {
       expect(spec.isBidRequestValid(bids[0])).to.be.true;
@@ -290,6 +301,17 @@ describe('SmartHubBidAdapter', function () {
       };
       const [req] = spec.buildRequests([bid], bidderRequest);
       expect(req.url).to.include('markapp-prebid');
+    });
+
+    it('uses the ppcbuzz partner endpoint', function () {
+      const bid = {
+        bidId: '1',
+        bidder: 'ppcbuzz',
+        mediaTypes: { [BANNER]: { sizes: [[300, 250]] } },
+        params: { seat: 's', token: 't' }
+      };
+      const [req] = spec.buildRequests([bid], bidderRequest);
+      expect(req.url).to.equal('https://ppcbuzz-prebid.attekmi.co/pbjs?seat=s&token=t');
     });
 
     it('uses correct query params for partner endpoint', function () {
