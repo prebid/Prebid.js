@@ -167,50 +167,61 @@ describe('The DFP video support module', function () {
         expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
       });
 
-      const pageUrl = `${url}?iu=my/adUnit&url=https%3A%2F%2Fexample.com%2Fnews%2Fstory&description_url=https%3A%2F%2Fexample.com%2Fvideo-page&vid=__page-url__`;
-
-      it('uses the home page for url and description_url given in the url with reduce', () => {
+      it('keeps a description_url given in the url', () => {
         config.setConfig({ pageDetail: { reduce: true } });
-        const prm = getQueryParams({ params: undefined, url: pageUrl });
+        const prm = getQueryParams({ params: undefined, url: `${url}?description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
+        expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
+      });
+
+      const macroUrl = `${url}?iu=my/adUnit&url=__page-url__&description_url=__page-url__&vid=v__page-url__`;
+
+      it('uses the home page in place of the __page-url__ macro given in the url with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url: macroUrl });
         expectHome(prm);
-        expect(prm.vid).to.eql(HOME);
+        expect(prm.vid).to.eql(`v${HOME}`);
         expect(prm.iu).to.eql('my/adUnit');
       });
 
-      it('keeps url and description_url given in the url with reduce and gamVideo: false', () => {
-        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
-        const prm = getQueryParams({ params: undefined, url: pageUrl });
-        expect(prm.url).to.eql('https%3A%2F%2Fexample.com%2Fnews%2Fstory');
-        expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
-        expect(prm.vid).to.eql('__page-url__');
+      it('uses the home page in place of the __page-url__ macro given in the url alongside params with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ url: macroUrl });
+        expectHome(prm);
+        expect(prm.vid).to.eql(`v${HOME}`);
       });
 
-      it('uses the home page for url and description_url given in the url alongside params with reduce', () => {
+      it('keeps the __page-url__ macro given in the url with reduce and gamVideo: false', () => {
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        const prm = getQueryParams({ params: undefined, url: macroUrl });
+        expect(prm.url).to.eql('__page-url__');
+        expect(prm.description_url).to.eql('__page-url__');
+        expect(prm.vid).to.eql('v__page-url__');
+      });
+
+      it('keeps explicit url and description_url given in the url with reduce', () => {
         config.setConfig({ pageDetail: { reduce: true } });
-        expectHome(getQueryParams({ url: pageUrl }));
+        const prm = getQueryParams({ params: undefined, url: `${url}?url=https%3A%2F%2Fexample.com%2Fnews%2Fstory&description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
+        expect(prm.url).to.eql('https%3A%2F%2Fexample.com%2Fnews%2Fstory');
+        expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
       });
     });
 
-    describe('with publisher-supplied url and description_url params', () => {
+    it('keeps publisher-supplied description_url and url params', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page', url: 'https://example.com/player' } });
+      expect(prm.description_url).to.eql('https://example.com/video-page');
+      expect(prm.url).to.eql('https://example.com/player');
+    });
+
+    describe('with the __page-url__ macro in publisher-supplied params', () => {
       const params = {
         iu: 'my/adUnit',
         url: '__page-url__',
-        description_url: 'https://example.com/video-page',
+        description_url: '__page-url__',
         vid: 'v__page-url__',
       };
 
-      [
-        ['the __page-url__ macro', '__page-url__'],
-        ['an explicit page url', 'https://example.com/news/story?id=1'],
-        ['an encoded page url', encodeURIComponent('https://example.com/news/story?id=1')],
-      ].forEach(([t, url]) => {
-        it(`uses the home page for url given as ${t} with reduce`, () => {
-          config.setConfig({ pageDetail: { reduce: true } });
-          expect(getQueryParams({ params: { ...params, url } }).url).to.eql(HOME);
-        });
-      });
-
-      it('uses the home page for description_url and in place of the macro in other params with reduce', () => {
+      it('uses the home page in place of the macro in url, description_url and other params with reduce', () => {
         config.setConfig({ pageDetail: { reduce: true } });
         const prm = getQueryParams({ params });
         expectHome(prm);
@@ -218,18 +229,28 @@ describe('The DFP video support module', function () {
         expect(prm.iu).to.eql('my/adUnit');
       });
 
-      it('keeps them with reduce and gamVideo: false', () => {
+      [
+        ['an explicit page url', 'https://example.com/news/story'],
+        ['an encoded page url', encodeURIComponent('https://example.com/news/story?id=1')],
+      ].forEach(([t, url]) => {
+        it(`keeps url given as ${t} with reduce`, () => {
+          config.setConfig({ pageDetail: { reduce: true } });
+          expect(getQueryParams({ params: { ...params, url } }).url).to.eql(url);
+        });
+      });
+
+      it('keeps the macro with reduce and gamVideo: false', () => {
         config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
         const prm = getQueryParams({ params });
         expect(prm.url).to.eql('__page-url__');
-        expect(prm.description_url).to.eql('https://example.com/video-page');
+        expect(prm.description_url).to.eql('__page-url__');
         expect(prm.vid).to.eql('v__page-url__');
       });
 
-      it('keeps them when page detail is allowed', () => {
+      it('keeps the macro when page detail is allowed', () => {
         const prm = getQueryParams({ params });
         expect(prm.url).to.eql('__page-url__');
-        expect(prm.description_url).to.eql('https://example.com/video-page');
+        expect(prm.description_url).to.eql('__page-url__');
         expect(prm.vid).to.eql('v__page-url__');
       });
     });
@@ -255,12 +276,21 @@ describe('The DFP video support module', function () {
         expectHome(getQueryParams());
       });
 
-      it('uses the home page for publisher-supplied url and description_url when a rule denies transmitPageDetail', () => {
+      it('uses the home page in place of the __page-url__ macro when a rule denies transmitPageDetail', () => {
         unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
           if (component === 'prebid.gamAdServerVideo') return { allow: false };
         });
-        expectHome(getQueryParams({ params: { iu: 'my/adUnit', url: '__page-url__', description_url: 'https://example.com/video-page' } }));
-        expectHome(getQueryParams({ params: undefined, url: 'https://some-example-url.com?url=https%3A%2F%2Fexample.com%2Fnews&description_url=https%3A%2F%2Fexample.com%2Fvideo-page' }));
+        expectHome(getQueryParams({ params: { iu: 'my/adUnit', url: '__page-url__', description_url: '__page-url__' } }));
+        expectHome(getQueryParams({ params: undefined, url: 'https://some-example-url.com?url=__page-url__&description_url=__page-url__' }));
+      });
+
+      it('keeps explicit publisher-supplied url and description_url when a rule denies transmitPageDetail', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        const prm = getQueryParams({ params: { iu: 'my/adUnit', url: 'https://example.com/player', description_url: 'https://example.com/video-page' } });
+        expect(prm.url).to.eql('https://example.com/player');
+        expect(prm.description_url).to.eql('https://example.com/video-page');
       });
 
       it('keeps the page when a higher-priority rule allows it with reduce', () => {
@@ -925,14 +955,15 @@ describe('The DFP video support module', function () {
   });
 
   [true, false].forEach(reduce => {
-    it(`should request the GAM wrapper with ${reduce ? 'the home page' : 'publisher-supplied values'} for url and description_url when pageDetail is { reduce: ${reduce} }`, () => {
+    it(`should request the GAM wrapper with ${reduce ? 'the home page in place of' : 'the unreplaced'} __page-url__ macro when pageDetail is { reduce: ${reduce} }`, () => {
       sandbox.stub(dep, 'ri').callsFake(() => ({ page: 'https://example.com/news/story?id=1' }));
       config.setConfig({ pageDetail: { reduce } });
       try {
         getVastXml({ adUnit, bid, params: { iu: 'my/adUnit', url: '__page-url__', description_url: 'https://example.com/video-page' } }).catch(() => null);
+        const home = encodeURIComponent('https://example.com/');
         const prm = utils.parseQS(parse(server.requests[0].url).query);
-        expect(prm.url).to.eql(reduce ? encodeURIComponent('https://example.com/') : '__page-url__');
-        expect(prm.description_url).to.eql(reduce ? encodeURIComponent('https://example.com/') : 'https://example.com/video-page');
+        expect(prm.url).to.eql(reduce ? home : '__page-url__');
+        expect(prm.description_url).to.eql('https://example.com/video-page');
       } finally {
         config.resetConfig();
       }
