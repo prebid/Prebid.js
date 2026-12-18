@@ -343,6 +343,7 @@ describe('Trion adapter tests', function () {
 
   describe('getUserSyncs', function () {
     const USER_SYNC_URL = 'https://in-appadvertising.com/api/userSync.html';
+    const USER_SYNC_ORIGIN = 'https://in-appadvertising.com';
     const BASE_KEY = '_trion_';
 
     beforeEach(function () {
@@ -418,13 +419,24 @@ describe('Trion adapter tests', function () {
       expect(syncs[0]).to.deep.equal({ type: 'iframe', url: USER_SYNC_URL + syncString });
     });
 
-    it('should except posted messages from user sync script', function () {
+    it('should accept posted messages from user sync script', function () {
       const testId = 'testId';
       const message = BASE_KEY + 'userId=' + testId;
       setStorageData(BASE_KEY + 'int_t', null);
-      acceptPostMessage({ data: message });
+      acceptPostMessage({ data: message, origin: USER_SYNC_ORIGIN });
       const newKey = getStorageData(BASE_KEY + 'int_t');
       expect(newKey).to.equal(testId);
+    });
+
+    it('should ignore user id messages that do not come from the user sync origin', function () {
+      const storedId = 'storedId';
+      const message = BASE_KEY + 'userId=otherId';
+      setStorageData(BASE_KEY + 'int_t', storedId);
+      acceptPostMessage({ data: message, origin: 'https://example.com' });
+      acceptPostMessage({ data: message, origin: window.location.origin });
+      acceptPostMessage({ data: message });
+      const newKey = getStorageData(BASE_KEY + 'int_t');
+      expect(newKey).to.equal(storedId);
     });
 
     it('should not try to post messages not from trion', function () {
@@ -432,7 +444,7 @@ describe('Trion adapter tests', function () {
       const badId = 'badId';
       const message = 'Not Trion: userId=' + testId;
       setStorageData(BASE_KEY + 'int_t', badId);
-      acceptPostMessage({ data: message });
+      acceptPostMessage({ data: message, origin: USER_SYNC_ORIGIN });
       const newKey = getStorageData(BASE_KEY + 'int_t');
       expect(newKey).to.equal(badId);
     });
