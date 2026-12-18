@@ -19,6 +19,7 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
  * @typedef {import('../modules/userId/index.js').SubmoduleConfig} SubmoduleConfig
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/index.js').IdResponse} IdResponse
+ * @typedef {import('../modules/userId/spec.ts').IdHandle} IdHandle
  * @typedef {import('./connectIdSystem.d.ts').ConnectIdParams} ConnectIdParams
  */
 
@@ -166,7 +167,12 @@ function getIdFromLocalStorage() {
       try {
         storedIdData = JSON.parse(storedIdData);
       } catch (e) {
-        logError(`${MODULE_NAME} module: error while reading the local storage data.`);
+        try {
+          // the User ID module URI-encodes the values it stores, when its `storage.name` is `connectId`
+          storedIdData = JSON.parse(decodeURIComponent(storedIdData));
+        } catch (e) {
+          logError(`${MODULE_NAME} module: error while reading the local storage data.`);
+        }
       }
       if (isPlainObject(storedIdData) && storedIdData.__expires &&
           storedIdData.__expires <= Date.now()) {
@@ -269,9 +275,11 @@ export const connectIdSubmodule = {
    * @function
    * @param {SubmoduleConfig} [config]
    * @param {ConsentData} [consentData]
+   * @param {*} [storedId]
+   * @param {IdHandle} [handle]
    * @returns {IdResponse|undefined}
    */
-  getId(config, consentData) {
+  getId(config, consentData, storedId, handle) {
     if (connectIdSubmodule.userHasOptedOut()) {
       return;
     }
@@ -282,8 +290,14 @@ export const connectIdSubmodule = {
       logError(`${MODULE_NAME} module: configuration requires the 'pixelId'.`);
       return;
     }
+    // With serverSet the User ID module keeps no copy of the ID (nor its consent record), so it calls getId on every
+    // page view, as it does without `storage`, and the module's own refresh checks apply.
+    const manageStorage = storageConfig.serverSet === true;
+    if (manageStorage) {
+      handle?.manage();
+    }
 
-    let storedId = getStoredId(storageConfig);
+    storedId = getStoredId(storageConfig);
 
     let shouldResync = isStale(storedId);
 
@@ -342,10 +356,13 @@ export const connectIdSubmodule = {
       data.puid = storedId.puid;
     }
 
+    // a managed ID that the callback reports as empty is cleared, so report the stored ID when the fetch fails
+    const fallbackId = manageStorage && shouldResync && storedId ? storedId : undefined;
     const resp = function (callback) {
       const callbacks = {
         success: response => {
           let responseObj;
+          let fetched = false;
           if (response) {
             try {
               responseObj = JSON.parse(response);
@@ -362,6 +379,7 @@ export const connectIdSubmodule = {
                   responseObj.ttl = validTTLMiliseconds;
                 }
                 storeObject(responseObj, Date.now(), storageConfig);
+                fetched = true;
               } else {
                 logError(`${MODULE_NAME} module: UPS response returned an invalid payload ${response}`);
               }
@@ -369,11 +387,11 @@ export const connectIdSubmodule = {
               logError(error);
             }
           }
-          callback(responseObj);
+          callback(fetched || !manageStorage ? responseObj : fallbackId);
         },
         error: error => {
           logError(`${MODULE_NAME} module: ID fetch encountered an error`, error);
-          callback();
+          callback(fallbackId);
         }
       };
       const endpoint = UPS_ENDPOINT.replace(PLACEHOLDER, params.pixelId);
@@ -389,16 +407,20 @@ export const connectIdSubmodule = {
   },
 
   /**
-   * Invoked instead of getId when the User ID module holds its own stored copy of the ID. With `storage.serverSet`,
-   * runs getId so that the module's refresh checks and its `connectId_lastUsed` update still apply on each page view.
+   * Invoked instead of getId when the User ID module holds a current copy of the ID, which it does not keep with
+   * `storage.serverSet`. With `storage.serverSet`, removes that copy, without a request, so that getId runs on the
+   * next page view.
    * @function
    * @param {SubmoduleConfig} config
    * @param {ConsentData} consentData
+   * @param {*} storedId - The User ID module's copy of the ID
+   * @param {IdHandle} [handle]
    * @returns {IdResponse|undefined}
    */
-  extendId(config, consentData) {
-    if (config.storage?.serverSet === true) {
-      return connectIdSubmodule.getId(config, consentData);
+  extendId(config, consentData, storedId, handle) {
+    if (config.storage?.serverSet === true && handle) {
+      handle.remove();
+      return { id: storedId };
     }
   },
 

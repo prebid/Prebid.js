@@ -1096,6 +1096,18 @@ describe('Yahoo ConnectID Submodule', () => {
           expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify({ connectId: 'new', lastSynced: now }));
         });
 
+        it('reads the ID from a URI-encoded localStorage value, as the User ID module stores it, when the cookie is gone', () => {
+          getCookieStub.withArgs(STORAGE_KEY).returns(null);
+          getLocalStorageStub.withArgs(STORAGE_KEY).returns(encodeURIComponent(JSON.stringify(storedIdData())));
+          const result = invokeGetIdAPI({ he: HASHED_EMAIL, pixelId: PIXEL_ID }, consentData, { ...SERVER_SET, name: STORAGE_KEY });
+
+          expect(result).to.have.all.keys('id');
+          expect(result.id).to.deep.equal(storedIdData());
+          expect(connectIdSubmodule.decode(result.id)).to.deep.equal({ connectId: 'foobar' });
+          expect(cookieWritesOf(STORAGE_KEY).pop()[1]).to.equal(JSON.stringify(storedIdData()));
+          expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(storedIdData())]]);
+        });
+
         it('writes the ID when the cookie cannot be read back for comparison', () => {
           getCookieStub.withArgs(STORAGE_KEY)
             .onFirstCall().returns(JSON.stringify(storedIdData()))
@@ -1274,11 +1286,51 @@ describe('Yahoo ConnectID Submodule', () => {
       init(config);
     });
 
-    it('applies the module refresh checks with storage.serverSet', async () => {
-      startUserId({ name: CORE_STORAGE_NAME, type: 'cookie', expires: 365, serverSet: true });
-      await new Promise(resolve => setTimeout(resolve));
-      expect(ajaxStub.callCount).to.equal(1);
-      expect(ajaxStub.firstCall.args[0].indexOf(`${PROD_ENDPOINT}?`)).to.equal(0);
+    const SERVER_SET = { name: CORE_STORAGE_NAME, type: 'cookie', expires: 365, serverSet: true };
+
+    async function waitForRequest() {
+      for (let i = 0; i < 20 && !ajaxStub.called; i++) {
+        await new Promise(resolve => setTimeout(resolve));
+      }
+    }
+
+    function expectNoCoreCopy() {
+      expect(coreStorage.getCookie(CORE_STORAGE_NAME)).to.not.be.ok;
+      expect(coreStorage.getCookie(`${CORE_STORAGE_NAME}_cst`)).to.not.be.ok;
+    }
+
+    describe('with storage.serverSet', () => {
+      it('removes the copy without a request, so that the module checks the ID on the next page view', async () => {
+        await startUserId(SERVER_SET);
+
+        expect(ajaxStub.called).to.be.false;
+        expect(getGlobal().getUserIds().connectId).to.equal('stale');
+        expectNoCoreCopy();
+
+        const ids = startUserId(SERVER_SET);
+        await waitForRequest();
+        expect(ajaxStub.callCount).to.equal(1);
+        expect(ajaxStub.firstCall.args[0].indexOf(`${PROD_ENDPOINT}?`)).to.equal(0);
+        ajaxStub.firstCall.args[1].success(JSON.stringify({ connectId: 'fresh' }));
+        await ids;
+
+        expect(getGlobal().getUserIds().connectId).to.equal('fresh');
+        expectNoCoreCopy();
+      });
+
+      describe('and no copy', () => {
+        beforeEach(clearCoreCopy);
+
+        it('keeps the stored ID when the refresh fails', async () => {
+          const ids = startUserId(SERVER_SET);
+          await waitForRequest();
+          ajaxStub.firstCall.args[1].error('failed');
+          await ids;
+
+          expect(getGlobal().getUserIds().connectId).to.equal('stale');
+          expectNoCoreCopy();
+        });
+      });
     });
 
     it('uses the stored copy without calling the module when storage.serverSet is not set', async () => {
