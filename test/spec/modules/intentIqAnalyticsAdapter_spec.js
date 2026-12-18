@@ -1201,7 +1201,14 @@ describe("IntentIQ tests all", function () {
   });
 
   describe('identity removed after a report in the same session', function () {
+    let installedModules;
+
     beforeEach(function () {
+      // With the ID module configured, the adapter must not fall back to a first-party ID of its own.
+      installedModules = getGlobal().installedModules;
+      getGlobal().installedModules = [...installedModules, 'intentIqIdSystem'];
+      getConfigStub = sinon.stub(config, 'getConfig').callThrough();
+      getConfigStub.withArgs('userSync.userIds').returns([{ name: 'intentIqId' }]);
       Object.assign(window[identityName], {
         rrtt: 250,
         eidt: 1700000000000,
@@ -1211,6 +1218,10 @@ describe("IntentIQ tests all", function () {
       });
       window[identityName].partnerData.siteId = 77;
       window[identityName].partnerData.data = 'encrypted';
+    });
+
+    afterEach(function () {
+      getGlobal().installedModules = installedModules;
     });
 
     it('does not reuse the identity data of the earlier report', function () {

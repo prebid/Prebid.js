@@ -47,3 +47,9 @@ export function areCmpValuesEqual(a: unknown, b: unknown): boolean {
 
   return a === b;
 }
+
+export function isCMPStringTheSame(fpData: any, cmpData: any): boolean {
+  return ['gdprString', 'gppString', 'uspString'].every((field: string) =>
+    areCmpValuesEqual(fpData[field], cmpData[field])
+  );
+}
