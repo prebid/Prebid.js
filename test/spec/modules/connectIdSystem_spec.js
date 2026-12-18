@@ -3,11 +3,18 @@ import { connectIdSubmodule, storage } from 'modules/connectIdSystem.js';
 import { server } from '../../mocks/xhr.js';
 import { parseQS, parseUrl, getWindowTop } from 'src/utils.js';
 import * as refererDetection from '../../../src/refererDetection.js';
+import { coreStorage, getConsentHash, init, setSubmoduleRegistry } from '../../../modules/userId/index.js';
+import { config } from 'src/config.js';
+import { hook } from 'src/hook.js';
+import { getGlobal } from 'src/prebidGlobal.js';
+import { allConsent } from 'src/consentHandler.js';
+import 'src/prebid.js';
 
 const TEST_SERVER_URL = getWindowTop().location.href.split('?')[0];
 
 // The module writes its cookie on the broadest domain that takes it ('.com' before '.bs-local.com'), checking each
-// write by reading it back, which getCookieStub never confirms: so one write per level of the page's host.
+// write by reading it back. Unless getCookieStub returns the value written, that check never succeeds: so one write
+// per level of the page's host.
 function expectedCookieWrites(key, value, expires) {
   const levels = new URL(TEST_SERVER_URL).hostname.split('.');
   return levels.map((_, i) => [key, value, expires, null, '.' + levels.slice(levels.length - i - 1).join('.')]);
@@ -207,7 +214,8 @@ describe('Yahoo ConnectID Submodule', () => {
           const expiryDelta = new Date(20 + 60 * 60 * 24 * 365 * 1000).toUTCString();
           expect(result).to.be.an('object').that.has.all.keys('id');
           expect(result.id).to.deep.equal(cookieData);
-          expect(cookieWritesOf(STORAGE_KEY)).to.eql(expectedCookieWrites(STORAGE_KEY, JSON.stringify(cookieData), expiryDelta));
+          // getCookieStub already holds the value written, so the first write's read-back confirms it
+          expect(cookieWritesOf(STORAGE_KEY)).to.eql(expectedCookieWrites(STORAGE_KEY, JSON.stringify(cookieData), expiryDelta).slice(0, 1));
           expect(cookieWritesOf(LAST_USED_KEY)).to.eql(expectedCookieWrites(LAST_USED_KEY, '20', expiryDelta));
           expect(localStorageWritesOf(STORAGE_KEY)).to.eql([[STORAGE_KEY, JSON.stringify(cookieData)]]);
           expect(localStorageWritesOf(LAST_USED_KEY)).to.eql([[LAST_USED_KEY, '20']]);
@@ -1208,6 +1216,75 @@ describe('Yahoo ConnectID Submodule', () => {
       expect(connectIdSubmodule.isEUConsentRequired({
         gdprApplies: true
       })).to.be.true;
+    });
+  });
+
+  describe('through the User ID module, with a copy of the ID stored by the User ID module', () => {
+    const CORE_STORAGE_NAME = 'connectIdCore';
+    const DAY = 60 * 60 * 24 * 1000;
+    let ajaxStub;
+    let storageStubs;
+
+    function clearCoreCopy() {
+      const past = new Date(0).toUTCString();
+      ['', '_cst', '_last'].forEach(suffix => coreStorage.setCookie(CORE_STORAGE_NAME + suffix, '', past));
+    }
+
+    function startUserId(storage) {
+      init(config);
+      setSubmoduleRegistry([connectIdSubmodule]);
+      config.setConfig({
+        userSync: {
+          syncDelay: 0,
+          auctionDelay: 100,
+          userIds: [{ name: 'connectId', params: { pixelId: PIXEL_ID }, storage }]
+        }
+      });
+      return getGlobal().getUserIdsAsync();
+    }
+
+    before(() => {
+      hook.ready();
+    });
+
+    beforeEach(() => {
+      allConsent.reset();
+      ajaxStub = sinon.stub();
+      sinon.stub(connectIdSubmodule, 'getAjaxFn').returns(ajaxStub);
+      // the module's own stored ID is older than its 14-day TTL
+      const staleId = JSON.stringify({ connectId: 'stale', lastSynced: Date.now() - 15 * DAY });
+      storageStubs = [
+        sinon.stub(storage, 'cookiesAreEnabled').returns(true),
+        sinon.stub(storage, 'localStorageIsEnabled').returns(true),
+        sinon.stub(storage, 'getCookie').callsFake(key => key === STORAGE_KEY ? staleId : null),
+        sinon.stub(storage, 'setCookie'),
+        sinon.stub(storage, 'getDataFromLocalStorage').returns(null),
+        sinon.stub(storage, 'setDataInLocalStorage'),
+      ];
+      const future = new Date(Date.now() + DAY).toUTCString();
+      coreStorage.setCookie(CORE_STORAGE_NAME, JSON.stringify({ connectId: 'stale' }), future);
+      coreStorage.setCookie(`${CORE_STORAGE_NAME}_cst`, getConsentHash(), future);
+    });
+
+    afterEach(() => {
+      connectIdSubmodule.getAjaxFn.restore();
+      storageStubs.forEach(stub => stub.restore());
+      clearCoreCopy();
+      config.resetConfig();
+      init(config);
+    });
+
+    it('applies the module refresh checks with storage.serverSet', async () => {
+      startUserId({ name: CORE_STORAGE_NAME, type: 'cookie', expires: 365, serverSet: true });
+      await new Promise(resolve => setTimeout(resolve));
+      expect(ajaxStub.callCount).to.equal(1);
+      expect(ajaxStub.firstCall.args[0].indexOf(`${PROD_ENDPOINT}?`)).to.equal(0);
+    });
+
+    it('uses the stored copy without calling the module when storage.serverSet is not set', async () => {
+      await startUserId({ name: CORE_STORAGE_NAME, type: 'cookie', expires: 365 });
+      expect(ajaxStub.called).to.be.false;
+      expect(getGlobal().getUserIds().connectId).to.equal('stale');
     });
   });
 });

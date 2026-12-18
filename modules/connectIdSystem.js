@@ -389,6 +389,20 @@ export const connectIdSubmodule = {
   },
 
   /**
+   * Invoked instead of getId when the User ID module holds its own stored copy of the ID. With `storage.serverSet`,
+   * runs getId so that the module's refresh checks and its `connectId_lastUsed` update still apply on each page view.
+   * @function
+   * @param {SubmoduleConfig} config
+   * @param {ConsentData} consentData
+   * @returns {IdResponse|undefined}
+   */
+  extendId(config, consentData) {
+    if (config.storage?.serverSet === true) {
+      return connectIdSubmodule.getId(config, consentData);
+    }
+  },
+
+  /**
    * Utility function that returns a boolean flag indicating if the opportunity
    * is subject to GDPR
    * @returns {Boolean}
