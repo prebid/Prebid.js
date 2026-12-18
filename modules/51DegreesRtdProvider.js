@@ -209,6 +209,7 @@ export const getHighEntropyValues = async (hints) => {
  * @returns {boolean} False if 51Degrees meta is not present
  */
 export const is51DegreesMetaPresent = () => {
+  // eslint-disable-next-line prebid/no-direct-page-detail-read -- checks the page for the Delegate-CH tag; nothing read here is sent
   const meta51 = document.head.querySelectorAll('meta[http-equiv="Delegate-CH"]');
   if (!meta51.length) {
     return false;

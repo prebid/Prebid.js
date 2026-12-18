@@ -17,6 +17,8 @@ import { config } from '../src/config.js';
 import { getPriceBucketString } from '../src/cpmBucketManager.js';
 import { Renderer } from '../src/Renderer.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { toOrtb25 } from '../libraries/ortb2.5Translator/translator.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 
@@ -187,7 +189,7 @@ export const spec = {
       const placementId = placementIdOverrideFromGetParam || this.getPlacementId(ozoneBidRequest);
       obj.id = ozoneBidRequest.bidId;
       obj.tagid = placementId;
-      obj.secure = parseUrl(getRefererInfo().page).protocol === 'https' ? 1 : 0;
+      obj.secure = parseUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).page).protocol === 'https' ? 1 : 0;
       let arrBannerSizes = [];
       if (!ozoneBidRequest.hasOwnProperty('mediaTypes')) {
         if (ozoneBidRequest.hasOwnProperty('sizes')) {
@@ -317,7 +319,7 @@ export const spec = {
     const userExtEids = deepAccess(validBidRequests, '0.userIdAsEids', []);
     mergeDeep(ozoneRequest.site, {
       'publisher': { 'id': htmlParams.publisherId },
-      'page': getRefererInfo().page,
+      'page': bidderRequest?.refererInfo?.page,
       'id': htmlParams.siteId
     });
     ozoneRequest.test = config.getConfig('debug') ? 1 : 0;
@@ -692,7 +694,7 @@ export const spec = {
     return null;
   },
   getGetParametersAsObject() {
-    const parsed = parseUrl(getRefererInfo().location);
+    const parsed = parseUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).location);
     logInfo('getGetParametersAsObject found:', parsed.search);
     return parsed.search;
   },

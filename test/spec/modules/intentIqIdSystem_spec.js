@@ -24,6 +24,8 @@ import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
 import { ACTIVITY_PARAM_COMPONENT_NAME } from '../../../src/activities/params.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
+import * as refererDetection from '../../../src/refererDetection.js';
+import { config } from '../../../src/config.js';
 
 const partner = 10;
 const pai = '11';
@@ -316,6 +318,25 @@ describe('IntentIQ tests', function () {
     expect(request.url).to.contain(`&source=${PREBID}`);
   });
 
+  it('should send the page URL from refererInfo as vrref', async function () {
+    const getRefererInfo = refererDetection.getRefererInfo;
+    sandbox.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({ ...getRefererInfo(params), frameLocation: 'https://publisher.example/page' }));
+    intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+    await waitForClientHints();
+    expect(new URL(server.requests[0].url).searchParams.get('vrref')).to.equal('https://publisher.example/page');
+  });
+
+  it('should send only the origin as vrref when transmitPageDetail is denied', async function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+      await waitForClientHints();
+      expect(new URL(server.requests[0].url).searchParams.get('vrref')).to.equal(`${window.location.origin}/`);
+    } finally {
+      config.setConfig({ pageDetail: { reduce: false } });
+    }
+  });
+
   it('should call the IntentIQ endpoint with only partner, pai', async function () {
     const callBackSpy = sinon.spy();
     const submoduleCallback = intentIqIdSubmodule.getId(paiConfigParams).callback;
@@ -368,7 +389,7 @@ describe('IntentIQ tests', function () {
   it('should set GAM targeting to B initially and update to A after server response', async function () {
     const callBackSpy = sinon.spy();
     const mockGamObject = mockGAM();
-    const expectedGamParameterName = 'intent_iq_group';
+    const expectedGamParameterName = `iiq_group_${partner}`;
     defaultConfigParams.params.abPercentage = 0; // "B" provided percentage by user
 
     const setTargetingSpy = sinon.spy(mockGamObject, 'setConfig');
@@ -395,7 +416,8 @@ describe('IntentIQ tests', function () {
     expect(request.url).to.contain('https://api.intentiq.com/profiles_engine/ProfilesEngineServlet?at=39');
     expect(groupBeforeResponse).to.deep.equal([WITHOUT_IIQ]);
     expect(groupAfterResponse).to.deep.equal([WITH_IIQ]);
-    expect(setTargetingSpy.calledTwice).to.be.true;
+    expect(getGamTargeting(mockGamObject, 'intent_iq_group')).to.deep.equal([WITH_IIQ]);
+    expect(setTargetingSpy.callCount).to.equal(4);
   });
 
   it('should set GAM targeting to B when server tc=41', async () => {
@@ -410,11 +432,11 @@ describe('IntentIQ tests', function () {
 
     const req = server.requests[0];
     mockGam.cmd.forEach(fn => fn());
-    const before = getGamTargeting(mockGam, 'intent_iq_group');
+    const before = getGamTargeting(mockGam, `iiq_group_${partner}`);
 
     req.respond(200, responseHeader, JSON.stringify({ tc: 41 }));
     mockGam.cmd.forEach(fn => fn());
-    const after = getGamTargeting(mockGam, 'intent_iq_group');
+    const after = getGamTargeting(mockGam, `iiq_group_${partner}`);
 
     expect(before).to.deep.equal([WITH_IIQ]);
     expect(after).to.deep.equal([WITHOUT_IIQ]);
@@ -434,7 +456,7 @@ describe('IntentIQ tests', function () {
     await waitForClientHints();
 
     mockGam.cmd.forEach(fn => fn());
-    const group = getGamTargeting(mockGam, 'intent_iq_group');
+    const group = getGamTargeting(mockGam, `iiq_group_${partner}`);
 
     expect(group).to.deep.equal([WITHOUT_IIQ]);
   });
@@ -453,6 +475,8 @@ describe('IntentIQ tests', function () {
     const targetingKeys = getGamTargetingKeys(mockGamObject);
 
     expect(targetingKeys).to.include(customParamName);
+    expect(targetingKeys).to.not.include('intent_iq_group');
+    expect(targetingKeys).to.not.include(`iiq_group_${partner}`);
   });
 
   it('should NOT call GAM setTargeting when current browser is in browserBlackList', function () {
@@ -644,6 +668,253 @@ describe('IntentIQ tests', function () {
       const callBackSpy = await callWithCache();
       server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 41 }));
       expect(callBackSpy.args[0][0]).to.deep.equal([]);
+    });
+
+    describe('when getId runs again before an opt-out is answered', function () {
+      async function twoOverlappingCalls() {
+        setDueCache();
+        const first = intentIqIdSubmodule.getId(defaultConfigParams);
+        const second = intentIqIdSubmodule.getId(defaultConfigParams);
+        expect(second.id).to.deep.equal(cachedEids);
+        const firstSpy = sinon.spy();
+        const secondSpy = sinon.spy();
+        first.callback(firstSpy);
+        second.callback(secondSpy);
+        await waitForClientHints();
+        expect(server.requests.length).to.equal(2);
+        return { firstSpy, secondSpy };
+      }
+
+      it('serves an empty array on the next getId when the opt-out arrives after the other call finished', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        expect(secondSpy.args[0][0]).to.deep.equal(['new-iiq-id']);
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        expect(server.requests.length).to.equal(2);
+        expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal([]);
+      });
+
+      [
+        ['a network error', (req) => req.error()],
+        ['an answer without eids', (req) => req.respond(200, responseHeader, JSON.stringify({ tc: 20 }))]
+      ].forEach(([what, answer]) => {
+        it(`passes an empty array, not the cache, on ${what} after the other call opted out`, async function () {
+          const { secondSpy } = await twoOverlappingCalls();
+          server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+          answer(server.requests[1]);
+          expect(secondSpy.calledOnce).to.be.true;
+          expect(secondSpy.args[0][0]).to.deep.equal([]);
+        });
+
+        it(`keeps the stored opt-out and drops the cache on ${what} after the other call opted out`, async function () {
+          await twoOverlappingCalls();
+          server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+          answer(server.requests[1]);
+          const storedFpd = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY));
+          expect(storedFpd.isOptedOut).to.be.true;
+          expect(storedFpd).to.not.have.property('pcid');
+          expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner))).to.not.have.property('data');
+          expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal([]);
+        });
+      });
+
+      it('passes an empty array, not new eids, when the other call opted out first', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        expect(secondSpy.args[0][0]).to.deep.equal([]);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).isOptedOut).to.be.true;
+      });
+
+      it('keeps the other call\'s newer data and updates only the counters on a network error', async function () {
+        await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        server.requests[1].error();
+        const stored = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner));
+        expect(stored.terminationCause).to.equal(20);
+        expect(JSON.parse(decryptData(stored.data))).to.deep.equal({ eids: ['new-iiq-id'] });
+        expect(stored.failCount).to.equal(1);
+        expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal(['new-iiq-id']);
+      });
+
+      it('keeps the other call\'s newer state in the identity global on a non-JSON answer', async function () {
+        await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, pid: 'new-pid', data: { eids: ['new-iiq-id'] } }));
+        server.requests[1].respond(200, responseHeader, 'not json');
+        const globalObj = window[`iiq_identity_${partner}`];
+        expect(globalObj.partnerData.terminationCause).to.equal(20);
+        expect(globalObj.firstPartyData.pid).to.equal('new-pid');
+      });
+
+      it('keeps the other call\'s newer state in the identity global when the callback timeout fires', async function () {
+        setDueCache();
+        intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+        intentIqIdSubmodule.getId(defaultConfigParams).callback(sinon.spy());
+        await clock.tickAsync(50);
+        expect(server.requests.length).to.equal(2);
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, pid: 'new-pid', data: { eids: ['new-iiq-id'] } }));
+        await clock.tickAsync(1000);
+        const globalObj = window[`iiq_identity_${partner}`];
+        expect(globalObj.partnerData.terminationCause).to.equal(20);
+        expect(globalObj.firstPartyData.pid).to.equal('new-pid');
+      });
+
+      it('keeps the other call\'s newer pid and eids when a later answer leaves them out', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, pid: 'new-pid', data: { eids: ['new-iiq-id'] } }));
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ tc: 21 }));
+        expect(secondSpy.args[0][0]).to.deep.equal(['new-iiq-id']);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).pid).to.equal('new-pid');
+        const stored = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner));
+        expect(stored.terminationCause).to.equal(21);
+        expect(JSON.parse(decryptData(stored.data))).to.deep.equal({ eids: ['new-iiq-id'] });
+        expect(window[`iiq_identity_${partner}`].firstPartyData.pid).to.equal('new-pid');
+        expect(intentIqIdSubmodule.getId(defaultConfigParams).id).to.deep.equal(['new-iiq-id']);
+      });
+
+      it('keeps the other call\'s newer data when resetting the counters at the start of its request', async function () {
+        setDueCache();
+        const first = intentIqIdSubmodule.getId(defaultConfigParams);
+        const second = intentIqIdSubmodule.getId(defaultConfigParams);
+        first.callback(sinon.spy());
+        await waitForClientHints();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        second.callback(sinon.spy());
+        const stored = JSON.parse(localStorage.getItem(FIRST_PARTY_KEY + '_' + partner));
+        expect(stored.terminationCause).to.equal(20);
+        expect(JSON.parse(decryptData(stored.data))).to.deep.equal({ eids: ['new-iiq-id'] });
+        expect(stored.callCount).to.equal(0);
+      });
+
+      it('does not store fresh client hints after the other call opted out', async function () {
+        let resolveCH;
+        getHighEntropyValuesStub.returns(new Promise(resolve => { resolveCH = resolve; }));
+        localStorage.setItem(CLIENT_HINTS_KEY, 'cached-hints');
+        setDueCache();
+        const first = intentIqIdSubmodule.getId(defaultConfigParams);
+        const second = intentIqIdSubmodule.getId(defaultConfigParams);
+        first.callback(sinon.spy());
+        second.callback(sinon.spy());
+        expect(server.requests.length).to.equal(2);
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        expect(localStorage.getItem(CLIENT_HINTS_KEY)).to.equal(null);
+        resolveCH(testClientHints);
+        await waitForClientHints();
+        expect(localStorage.getItem(CLIENT_HINTS_KEY)).to.equal(null);
+      });
+
+      it('keeps an explicit isOptedOut=false answer over the other call\'s opt-out', async function () {
+        const { secondSpy } = await twoOverlappingCalls();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({ isOptedOut: true, tc: 5 }));
+        server.requests[1].respond(200, responseHeader, JSON.stringify({ isOptedOut: false, ls: true, tc: 20, data: { eids: ['new-iiq-id'] } }));
+        expect(secondSpy.args[0][0]).to.deep.equal(['new-iiq-id']);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).isOptedOut).to.be.false;
+      });
+    });
+  });
+
+  describe('partner callback', function () {
+    it('reports an invalid partner through the callback instead of throwing', function () {
+      const partnerCallback = sinon.spy();
+      let result;
+      expect(() => {
+        result = intentIqIdSubmodule.getId({ params: { callback: partnerCallback } });
+      }).to.not.throw();
+      expect(result).to.be.undefined;
+      expect(logErrorStub.calledOnce).to.be.true;
+      expect(partnerCallback.calledOnce).to.be.true;
+    });
+
+    it('fires the callback once for a blacklisted browser, even after the timeout', function () {
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+
+    it('fires the callback once for a blacklisted browser when the user is opted out', function () {
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
+        pcid: 'test-pcid-blacklist', pcidDate: Date.now(), isOptedOut: true, sCal: Date.now()
+      }));
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+
+    it('fires the callback once with an empty result for a blacklisted browser with cached IDs', function () {
+      localStorage.setItem('_iiq_fdata_' + partner, JSON.stringify(testLSValueWithData));
+      const partnerCallback = sinon.spy();
+      intentIqIdSubmodule.getId({
+        params: { partner, browserBlackList: detectBrowser(), callback: partnerCallback, timeoutInMillis: 100 }
+      });
+      clock.tick(200);
+      expect(partnerCallback.calledOnce).to.be.true;
+      expect(partnerCallback.args[0][0]).to.equal('');
+    });
+  });
+
+  describe('overlapping lookups for different partners', function () {
+    const partnerKey = (p) => `${FIRST_PARTY_KEY}_${p}`;
+
+    afterEach(function () {
+      [101, 202].forEach(p => { delete window[`iiq_identity_${p}`]; });
+    });
+
+    async function overlappingLookups() {
+      const first = intentIqIdSubmodule.getId({ params: { partner: 101 } });
+      const second = intentIqIdSubmodule.getId({ params: { partner: 202 } });
+      first.callback(() => {});
+      second.callback(() => {});
+      await waitForClientHints();
+      expect(server.requests.length).to.equal(2);
+      expect(server.requests[0].url).to.contain('dpi=101');
+      expect(server.requests[1].url).to.contain('dpi=202');
+    }
+
+    it('stores each response under the partner that requested it', async function () {
+      await overlappingLookups();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, data: 'eid-for-101', ct: 2 }));
+
+      const stored101 = JSON.parse(localStorage.getItem(partnerKey(101)));
+      const stored202 = JSON.parse(localStorage.getItem(partnerKey(202)));
+      expect(JSON.parse(decryptData(stored101.data))).to.deep.equal({ eids: ['eid-for-101'] });
+      expect(stored101.clientType).to.equal(2);
+      expect(stored202.data).to.be.undefined;
+      expect(stored202.clientType).to.be.undefined;
+    });
+
+    it('writes each partner to its own identity global', async function () {
+      await overlappingLookups();
+      server.requests[0].respond(200, responseHeader, JSON.stringify({ ls: true, data: 'eid-for-101', ct: 2 }));
+      server.requests[1].respond(200, responseHeader, JSON.stringify({ ls: true, data: 'eid-for-202', ct: 3 }));
+
+      expect(window.iiq_identity_101.partnerData.clientType).to.equal(2);
+      expect(window.iiq_identity_202.partnerData.clientType).to.equal(3);
+      expect(window.iiq_identity_202.wsrvcll).to.be.true;
+    });
+
+    it('does not carry one partner\'s counters into another partner\'s request', async function () {
+      localStorage.setItem(partnerKey(101), JSON.stringify({
+        date: Date.now(), cttl: 3600000, callCount: 7, failCount: 3, noDataCounter: 2
+      }));
+      await overlappingLookups();
+
+      expect(server.requests[0].url).to.contain('&jaesc=7&jafc=3&jaensc=2');
+      expect(server.requests[1].url).to.contain('&jaesc=0&jafc=0&jaensc=0');
+    });
+
+    it('builds the sync pixel from the AB group it is given', function () {
+      const url = createPixelUrl({}, undefined, { partner: 101 }, {}, {}, WITH_IIQ);
+      expect(url).to.contain('&testGroup=' + encodeURIComponent(WITH_IIQ));
+      expect(url).to.contain('&isInTestGroup=true');
+      expect(createPixelUrl({}, undefined, { partner: 101 }, {}, {})).to.contain('&isInTestGroup=false');
     });
   });
 
@@ -1208,9 +1479,36 @@ describe('IntentIQ tests', function () {
       // CMP not loaded yet — all strings are null
       // (no consent handler stubs → getCmpData returns null for all strings)
 
+      const result = intentIqIdSubmodule.getId(defaultConfigParams);
+      result?.callback?.(sinon.spy());
       await waitForClientHints();
 
+      expect(result?.callback, 'VR callback').to.be.undefined;
       expect(server.requests.length).to.equal(0);
+      expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).gdprString).to.equal('stored_gdpr_consent');
+    });
+
+    it('should call the server when one consent string is cleared while other CMP data is present', async function () {
+      const partnerDataKey = `${FIRST_PARTY_KEY}_${partner}`;
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({
+        pcid: 'test-pcid-cleared',
+        pcidDate: Date.now(),
+        sCal: Date.now(),
+        gdprString: null,
+        gppString: 'stored_gpp',
+        uspString: '1YNN'
+      }));
+      localStorage.setItem(partnerDataKey, JSON.stringify({ date: Date.now(), cttl: 3600000 }));
+      const uspStub = sinon.stub(uspDataHandler, 'getConsentData').returns('1YNN');
+      try {
+        const result = intentIqIdSubmodule.getId(defaultConfigParams);
+        result.callback(() => {});
+        await waitForClientHints();
+        expect(server.requests.length).to.equal(1);
+        expect(JSON.parse(localStorage.getItem(FIRST_PARTY_KEY)).gppString).to.equal(null);
+      } finally {
+        uspStub.restore();
+      }
     });
 
     it('should NOT call the server for opted-out user when partner data has no cttl (e.g. only terminationCause stored)', async function () {
