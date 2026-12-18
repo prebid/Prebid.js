@@ -81,21 +81,28 @@ describe('mobkoiIdSystem', function () {
       expect(result).to.have.property('callback').that.is.a('function');
     });
 
-    it('should the callback function should return a SAS ID', function () {
+    function runCallbackWith(sasId) {
       cookiesAreEnabledStub.returns(true);
       getCookieStub.returns(null);
+      sandbox.stub(mobkoiUtils, 'requestEquativSasId')
+        .callsFake((_syncUserOptions, _consentObject, onCompleteCallback) => onCompleteCallback(sasId));
+      const done = sinon.spy();
+      mobkoiIdSubmodule.getId(userSyncOptions).callback(done);
+      return done;
+    }
 
-      const requestEquativSasIdStub = sandbox.stub(mobkoiUtils, 'requestEquativSasId')
-        .callsFake((_syncUserOptions, _gdprConsent, onCompleteCallback) => {
-          onCompleteCallback(TEST_SAS_ID);
-          return TEST_SAS_ID;
-        });
+    it('should pass the fetched SAS ID to the callback and store it', function () {
+      const done = runCallbackWith(TEST_SAS_ID);
+      expect(done.calledOnceWithExactly(TEST_SAS_ID)).to.be.true;
+      expect(setCookieStub.calledOnceWith(userSyncOptions.storage.name, TEST_SAS_ID)).to.be.true;
+    });
 
-      const callback = mobkoiIdSubmodule.getId(userSyncOptions).callback;
-      return callback().then(result => {
-        expect(setCookieStub.calledOnce).to.be.true;
-        expect(result).to.deep.equal({ id: TEST_SAS_ID });
-        expect(requestEquativSasIdStub.calledOnce).to.be.true;
+    [null, undefined, ''].forEach(sasId => {
+      it(`should call the callback once with no ID when the SAS ID is ${JSON.stringify(sasId)}`, function () {
+        const done = runCallbackWith(sasId);
+        expect(done.calledOnce).to.be.true;
+        expect(done.firstCall.args[0]).to.be.undefined;
+        expect(setCookieStub.called).to.be.false;
       });
     });
   });
