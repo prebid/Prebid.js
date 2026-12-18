@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { spec, ENDPOINTS, SYNC_URL, TEST_SID } from 'modules/tunnlBidAdapter.ts';
+import { spec, ENDPOINTS, SYNC_URL, SYNC_SID, TEST_SID } from 'modules/tunnlBidAdapter.ts';
 import * as utils from 'src/utils.js';
 
 // load modules that register ORTB processors
@@ -63,6 +63,7 @@ describe('Tunnl bid adapter', () => {
       ap: 'https://ap1.rapidtag.net/api/v1/bid'
     });
     expect(SYNC_URL).to.equal('https://us1rtb-user-sync.rapidtag.net/api/v1/sync/start');
+    expect(SYNC_SID).to.equal('prebid');
     expect(TEST_SID).to.equal('test-tunnl-prebidjs');
   });
 

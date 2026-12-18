@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { spec, ENDPOINTS, SYNC_URL, TEST_SID } from 'modules/azberryBidAdapter.ts';
+import { spec, ENDPOINTS, SYNC_URL, SYNC_SID, TEST_SID } from 'modules/azberryBidAdapter.ts';
 import * as utils from 'src/utils.js';
 
 // load modules that register ORTB processors
@@ -63,6 +63,7 @@ describe('Azberry bid adapter', () => {
       ap: 'https://ap1rtb.oneadtag.com/api/v1/bid'
     });
     expect(SYNC_URL).to.equal('https://us1rtb-user-sync.oneadtag.com/api/v1/sync/start');
+    expect(SYNC_SID).to.equal('prebidaz');
     expect(TEST_SID).to.equal('test-azberry-prebidjs');
   });
 
@@ -125,7 +126,7 @@ describe('Azberry bid adapter', () => {
   it('syncs through the Azberry sync host', () => {
     expect(spec.getUserSyncs({ iframeEnabled: true }, [], { gdprApplies: true, consentString: 'CONSENT' })).to.deep.equal([{
       type: 'iframe',
-      url: 'https://us1rtb-user-sync.oneadtag.com/api/v1/sync/start?sid=prebid&gdpr=1&consent=CONSENT'
+      url: 'https://us1rtb-user-sync.oneadtag.com/api/v1/sync/start?sid=prebidaz&gdpr=1&consent=CONSENT'
     }]);
   });
 

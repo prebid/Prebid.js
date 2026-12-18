@@ -15,10 +15,11 @@ const ENDPOINTS = {
   ap: 'https://ap.example.com/bid'
 };
 const SYNC_URL = 'https://sync.example.com/start';
+const SYNC_SID = 'sync-sid-x';
 const TEST_SID = 'test-sid';
 const SID = 'publisher-sid';
 
-const spec = createTazBidderSpec({ code: CODE, gvlid: GVLID, endpoints: ENDPOINTS, syncUrl: SYNC_URL, testSid: TEST_SID });
+const spec = createTazBidderSpec({ code: CODE, gvlid: GVLID, endpoints: ENDPOINTS, syncUrl: SYNC_URL, syncSid: SYNC_SID, testSid: TEST_SID });
 
 function makeBidRequest(overrides = {}) {
   return {
@@ -68,12 +69,14 @@ describe('tazUtils bidderUtils', () => {
         code: 'otherbidder',
         gvlid: 1,
         endpoints: { us: 'https://other.example.com/us', eu: 'https://other.example.com/eu', ap: 'https://other.example.com/ap' },
-        syncUrl: 'https://other.example.com/sync'
+        syncUrl: 'https://other.example.com/sync',
+        syncSid: 'other-sid'
       });
       const bids = [makeBidRequest()];
       expect(other.buildRequests(bids, makeBidderRequest(bids))[0].url).to.match(/^https:\/\/other\.example\.com\/(us|eu|ap)\?/);
       expect(spec.buildRequests(bids, makeBidderRequest(bids))[0].url).to.match(/^https:\/\/(us|eu|ap)\.example\.com\/bid\?/);
-      expect(other.getUserSyncs({ iframeEnabled: true }, [])[0].url).to.equal('https://other.example.com/sync?sid=prebid');
+      expect(other.getUserSyncs({ iframeEnabled: true }, [])[0].url).to.equal('https://other.example.com/sync?sid=other-sid');
+      expect(spec.getUserSyncs({ iframeEnabled: true }, [])[0].url).to.equal(`${SYNC_URL}?sid=${SYNC_SID}`);
     });
   });
 
@@ -282,7 +285,7 @@ describe('tazUtils bidderUtils', () => {
     });
 
     it('does not flag any sid as a test when no test sid is configured', () => {
-      const noTest = createTazBidderSpec({ code: CODE, gvlid: GVLID, endpoints: ENDPOINTS, syncUrl: SYNC_URL });
+      const noTest = createTazBidderSpec({ code: CODE, gvlid: GVLID, endpoints: ENDPOINTS, syncUrl: SYNC_URL, syncSid: SYNC_SID });
       const bids = [makeBidRequest({ params: { sid: TEST_SID } })];
       expect(noTest.buildRequests(bids, makeBidderRequest(bids))[0].data.test).to.equal(0);
     });
@@ -621,14 +624,14 @@ describe('tazUtils bidderUtils', () => {
 
     it('returns an iframe sync without consent params when there is no GDPR data', () => {
       const syncs = spec.getUserSyncs({ iframeEnabled: true }, []);
-      expect(syncs).to.deep.equal([{ type: 'iframe', url: `${SYNC_URL}?sid=prebid` }]);
+      expect(syncs).to.deep.equal([{ type: 'iframe', url: `${SYNC_URL}?sid=${SYNC_SID}` }]);
     });
 
     it('passes GDPR applicability and the consent string', () => {
       const syncs = spec.getUserSyncs({ iframeEnabled: true }, [], { gdprApplies: true, consentString: 'CONSENT' });
       const url = new URL(syncs[0].url);
       expect(url.origin + url.pathname).to.equal(SYNC_URL);
-      expect(url.searchParams.get('sid')).to.equal('prebid');
+      expect(url.searchParams.get('sid')).to.equal(SYNC_SID);
       expect(url.searchParams.get('gdpr')).to.equal('1');
       expect(url.searchParams.get('consent')).to.equal('CONSENT');
     });
