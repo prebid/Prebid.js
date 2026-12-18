@@ -4,6 +4,7 @@ import {
   storage,
   PROD_PREBID_JS_INTEGRATION_BASE_URL,
   EQUATIV_NETWORK_ID,
+  EQUATIV_SAS_ID_TIMEOUT_MS,
   utils as mobkoiUtils
 } from 'modules/mobkoiIdSystem';
 import * as prebidUtils from 'src/utils';
@@ -114,9 +115,10 @@ describe('mobkoiIdSystem', function () {
       buildEquativPixelUrlStub = sandbox.stub(mobkoiUtils, 'buildEquativPixelUrl');
     });
 
-    let insertElementStub, onCompleteCallback;
+    let insertElementStub, onCompleteCallback, clock;
 
     beforeEach(function () {
+      clock = sandbox.useFakeTimers();
       buildEquativPixelUrlStub.returns('https://equativ.test.pixel.url?uid=[sas_uid]');
       // swap in about:blank so the frame gets a contentWindow without hitting the network
       insertElementStub = sandbox.stub(prebidUtils, 'insertElement').callsFake((iframe) => {
@@ -202,6 +204,34 @@ describe('mobkoiIdSystem', function () {
       postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_COMPLETE', syncData: TEST_SAS_ID });
       getIframe().dispatchEvent(new Event('error'));
       expect(onCompleteCallback.calledOnce).to.be.true;
+    });
+
+    it('should complete with null and remove the iframe if the frame never answers', function () {
+      clock.tick(EQUATIV_SAS_ID_TIMEOUT_MS - 1);
+      expect(onCompleteCallback.called).to.be.false;
+      clock.tick(1);
+      expect(onCompleteCallback.calledOnceWithExactly(null)).to.be.true;
+      expect(getIframe().parentNode).to.be.null;
+    });
+
+    it('should ignore a late answer after the timeout', function () {
+      const contentWindow = getIframe().contentWindow;
+      clock.tick(EQUATIV_SAS_ID_TIMEOUT_MS);
+      postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_COMPLETE', syncData: TEST_SAS_ID }, contentWindow);
+      expect(onCompleteCallback.calledOnceWithExactly(null)).to.be.true;
+    });
+
+    [
+      ['sync complete', () => postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_COMPLETE', syncData: TEST_SAS_ID })],
+      ['sync error', () => postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_ERROR', error: 'boom' })],
+      ['iframe load error', () => getIframe().dispatchEvent(new Event('error'))]
+    ].forEach(([outcome, settle]) => {
+      it(`should clear the timeout after ${outcome}`, function () {
+        settle();
+        expect(clock.countTimers()).to.equal(0);
+        clock.tick(EQUATIV_SAS_ID_TIMEOUT_MS);
+        expect(onCompleteCallback.calledOnce).to.be.true;
+      });
     });
   });
 
