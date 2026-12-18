@@ -8,6 +8,8 @@
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getReferrerPolicy } from '../src/activities/pageDetail.js';
 import { logError, logInfo, deepAccess, createInvisibleIframe, insertElement } from '../src/utils.js';
 
 const GVL_ID = 898;
@@ -115,7 +117,9 @@ export const utils = {
       'pixelUrl=' + encodeURIComponent(equativPixelUrl) +
       '&cookieName=sas_uid';
 
+    const referrerPolicy = getReferrerPolicy(activityParams(MODULE_TYPE_UID, MODULE_NAME));
     const iframe = createInvisibleIframe(document, {
+      ...(referrerPolicy ? { referrerPolicy } : {}),
       src: url,
       sandbox: 'allow-scripts allow-same-origin',
     });

@@ -1,6 +1,6 @@
 import {
-  deepClone, isPlainObject, logError, shuffle, logMessage, triggerPixel, isArray, isFn,
-  logWarn, isStr, isSafariBrowser, isFirefoxBrowser, isChromeIOSBrowser, politeTriggerPixel,
+  deepClone, isPlainObject, logError, shuffle, logMessage, isArray, isFn,
+  logWarn, isStr, isSafariBrowser, isFirefoxBrowser, isChromeIOSBrowser,
   createInvisibleIframe, insertElement, runBackgroundTask, waitForElementToLoad
 } from './utils.js';
 import { config } from './config.js';
@@ -16,6 +16,7 @@ import {
 import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { activityParams } from './activities/activityParams.js';
 import { getReferrerPolicy } from './activities/pageDetail.js';
+import { qualifiedPoliteTriggerPixel, qualifiedTriggerPixel } from './pixels.js';
 import type { BidderCode } from "./types/common.d.ts";
 
 export type SyncType = 'image' | 'iframe';
@@ -378,12 +379,8 @@ export function newUserSync(deps) {
     forEachFire(queue.image, (sync) => {
       const [bidderName, trackingPixelUrl] = sync;
       logMessage(`Invoking image pixel user sync for bidder: ${bidderName}`);
-      const referrerPolicy = syncReferrerPolicy(bidderName);
-      if (usConfig.usePoliteSync) {
-        politeTriggerPixel(trackingPixelUrl, undefined, undefined, referrerPolicy);
-      } else {
-        triggerPixel(trackingPixelUrl, undefined, undefined, referrerPolicy);
-      }
+      const firePixel = usConfig.usePoliteSync ? qualifiedPoliteTriggerPixel : qualifiedTriggerPixel;
+      firePixel(MODULE_TYPE_BIDDER, bidderName)(trackingPixelUrl);
     });
   }
 
@@ -412,7 +409,7 @@ export function newUserSync(deps) {
   }
 
   /**
-   * The referrer policy for a bidder's user syncs: restrictive if `transmitPageDetail` is denied to the bidder,
+   * The referrer policy for a bidder's iframe syncs: restrictive if `transmitPageDetail` is denied to the bidder,
    * otherwise undefined (the page's policy applies).
    */
   function syncReferrerPolicy(bidderName) {

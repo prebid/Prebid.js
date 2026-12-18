@@ -5,6 +5,8 @@ import deepAccess from 'dlv/index.js';
 import { isArray, isFn, isPlainObject, isStr } from './utils/objects.js';
 import * as logging from './utils/logging.js';
 import * as debug from './utils/debug.js';
+import { sendPixel, sendPolitePixel, writeHtmlIntoIframe } from './utils/pixels.js';
+import { getUnknownCallerReferrerPolicy } from './activities/pageDetail.js';
 
 export { deepAccess };
 export { dset as deepSetValue } from 'dset';
@@ -366,34 +368,11 @@ export function waitForElementToLoad(element, timeout) {
  * @param {string} [credentials='include'] fetch credentials mode (e.g. `'include'`, `'omit'`); pass
  *   `'omit'` for a cookieless request — the image fallback (which cannot omit cookies) is then skipped.
  * @param {boolean} [immediate=false] fire now instead of on the background task queue
- * @param {string} [referrerPolicy] referrer policy for the request; if omitted, the page's applies
+ *
+ * Prefer `qualifiedPoliteTriggerPixel` (src/pixels.ts), which applies activity rules for the component using it.
  */
-
-export function politeTriggerPixel(url, credentials = 'include', immediate = false, referrerPolicy = undefined) {
-  const triggerSync = () => {
-    // eslint-disable-next-line no-restricted-properties
-    if (window.fetch && window.Request) {
-      try {
-        const request = new Request(url, {
-          method: 'GET',
-          mode: 'no-cors',
-          credentials,
-          keepalive: true,
-          ...(referrerPolicy ? { referrerPolicy } : {})
-        });
-        // eslint-disable-next-line no-restricted-properties
-        window.fetch(request).catch(() => { if (credentials !== 'omit') triggerPixel(url, undefined, undefined, referrerPolicy); });
-        return;
-      } catch (e) {}
-    }
-    if (credentials !== 'omit') triggerPixel(url, undefined, undefined, referrerPolicy);
-  };
-
-  if (immediate) {
-    triggerSync();
-  } else {
-    runBackgroundTask(triggerSync);
-  }
+export function politeTriggerPixel(url, credentials, immediate) {
+  sendPolitePixel(url, { credentials, immediate, referrerPolicy: getUnknownCallerReferrerPolicy() });
 }
 
 /**
@@ -401,17 +380,11 @@ export function politeTriggerPixel(url, credentials = 'include', immediate = fal
  * @param {string} url URL to request
  * @param {function} [done] called once the image loads or fails, or after `timeout`
  * @param {number} [timeout] maximum time in milliseconds to wait before calling `done`
- * @param {string} [referrerPolicy] referrer policy for the request; if omitted, the page's applies
+ *
+ * Prefer `qualifiedTriggerPixel` (src/pixels.ts), which applies activity rules for the component using it.
  */
-export function triggerPixel(url, done, timeout, referrerPolicy) {
-  const img = new Image();
-  if (referrerPolicy) {
-    img.referrerPolicy = referrerPolicy;
-  }
-  if (done && isFn(done)) {
-    waitForElementToLoad(img, timeout).then(done);
-  }
-  img.src = url;
+export function triggerPixel(url, done, timeout) {
+  sendPixel(url, { done, timeout, referrerPolicy: getUnknownCallerReferrerPolicy() });
 }
 
 /**
@@ -435,19 +408,11 @@ export function runBackgroundTask(task) {
  * Inserts an empty iframe with the specified `html`, primarily used for tracking purposes
  * (though could be for other purposes)
  * @param {string} htmlCode snippet of HTML code used for tracking purposes
+ *
+ * Prefer `qualifiedInsertHtmlIntoIframe` (src/pixels.ts), which applies activity rules for the component using it.
  */
 export function insertHtmlIntoIframe(htmlCode) {
-  if (!htmlCode) {
-    return;
-  }
-  const iframe = createInvisibleIframe();
-  insertElement(iframe, document, 'body');
-
-  ((doc) => {
-    doc.open();
-    doc.write(htmlCode);
-    doc.close();
-  })(iframe.contentWindow.document);
+  writeHtmlIntoIframe(htmlCode, getUnknownCallerReferrerPolicy());
 }
 
 /**
