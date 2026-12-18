@@ -20,6 +20,7 @@ const MODULE_NAME = 'mobkoiId';
 export const PROD_PREBID_JS_INTEGRATION_BASE_URL = 'https://pbjs.mobkoi.com';
 export const EQUATIV_BASE_URL = 'https://sync.smartadserver.com';
 export const EQUATIV_NETWORK_ID = '5290';
+export const EQUATIV_SAS_ID_TIMEOUT_MS = 8000;
 
 /**
  * The parameters that the publisher defined in the userSync.userIds[].params
@@ -121,11 +122,13 @@ export const utils = {
     });
     let completed = false;
     let messageHandler;
+    let timeoutId;
     const complete = function(sasUid) {
       if (completed) {
         return;
       }
       completed = true;
+      clearTimeout(timeoutId);
       window.removeEventListener('message', messageHandler);
       iframe.parentNode?.removeChild(iframe);
       onCompleteCallback(sasUid);
@@ -148,6 +151,10 @@ export const utils = {
       }
     };
 
+    timeoutId = setTimeout(() => {
+      logError('Equativ SAS ID sync timed out');
+      complete(null);
+    }, EQUATIV_SAS_ID_TIMEOUT_MS);
     window.addEventListener('message', messageHandler);
     iframe.addEventListener('error', () => {
       logError('Equativ SAS ID iframe failed to load');
