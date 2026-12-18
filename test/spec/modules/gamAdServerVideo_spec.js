@@ -917,7 +917,7 @@ describe('The DFP video support module', function () {
       `</VAST>`
     );
 
-    const dataUrl = `data://text/xml;base64,${btoa(blobContent)}`;
+    const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(blobContent)}`;
     const expectedOutput = (
       `<VAST version="3.0">` +
         `<Ad>` +
@@ -935,6 +935,42 @@ describe('The DFP video support module', function () {
     getVastXml({ url, adUnit: {}, bid: {} }, localMap)
       .then((vastXml) => {
         expect(vastXml).to.deep.eql(expectedOutput);
+        done();
+      })
+      .finally(config.resetConfig);
+
+    respondToAdServerThenBlob();
+  });
+
+  it('should substitue vast ad tag uri with utf-8 blob content when the vast contains non latin-1 characters', (done) => {
+    config.setConfig({ cache: { useLocal: true } });
+    const url = 'https://pubads.g.doubleclick.net/gampad/ads';
+    const blobContent = '<VAST version="3.0"><Ad><InLine><AdTitle>It’s café — 広告</AdTitle></InLine></Ad></VAST>';
+    const blobUrl = URL.createObjectURL(new Blob([blobContent], { type: 'text/xml' }));
+    const uuid = generateUUID();
+    const localMap = new Map([[uuid, blobUrl]]);
+
+    const bidCacheUrl = 'https://prebid-test-cache-server.org/cache?uuid=' + uuid;
+    const gamWrapper = (
+      `<VAST version="3.0">` +
+        `<Ad>` +
+          `<Wrapper>` +
+           `<AdSystem>prebid.org wrapper</AdSystem>` +
+            `<VASTAdTagURI><![CDATA[${bidCacheUrl}]]></VASTAdTagURI>` +
+          `</Wrapper>` +
+       `</Ad>` +
+      `</VAST>`
+    );
+
+    server.respondWith(/^https:\/\/pubads.*/, gamWrapper);
+    server.respondWith(/^blob:http:*/, blobContent);
+
+    getVastXml({ url, adUnit: {}, bid: {} }, localMap)
+      .then((vastXml) => {
+        const match = vastXml.match(/data:\/\/text\/xml;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
+        expect(match, 'data url').to.not.equal(null);
+        const bytes = Uint8Array.from(atob(match[1]), c => c.charCodeAt(0));
+        expect(new TextDecoder().decode(bytes)).to.equal(blobContent);
         done();
       })
       .finally(config.resetConfig);
