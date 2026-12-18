@@ -658,6 +658,18 @@ describe('Nexus Bid Adapter', function () {
     expect(spec.interpretResponse()).to.deep.equal([]);
   });
 
+  it('rejects unsolicited deals before ranking open bids across seats', function () {
+    const deal = { ...winningBid(), dealid: 'private', crid: 'deal', price: 5 };
+    for (const dealid of ['private', '', null]) {
+      expect(spec.interpretResponse({ body: body({ ...deal, dealid }) }, call())).to.deep.equal([]);
+    }
+    const response = body(deal);
+    response.seatbid.push({ bid: [winningBid()] });
+    const bids = spec.interpretResponse({ body: response }, call());
+    expect(bids).to.have.lengthOf(1);
+    expect(bids[0]).to.include({ creativeId: 'review', cpm: 2 });
+  });
+
   it('maps a matched USD response to a net bid and caps lifetime', function () {
     const request = call();
     const [bid] = spec.interpretResponse({ body: body(winningBid()) }, request);

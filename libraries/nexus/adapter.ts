@@ -153,7 +153,7 @@ function responsePlacement(nexus: RequestContext, placementId?: string): (Priced
 }
 
 function usableBid(bid: ORTBBid, request: PricedPlacement & { id: string }): bid is Creative {
-  return bid?.impid === request.id && sameSize(request.size, [bid.w, bid.h]) &&
+  return bid?.impid === request.id && bid.dealid === undefined && sameSize(request.size, [bid.w, bid.h]) &&
     Number.isFinite(bid.price) && bid.price > 0 && bid.price >= request.floor && !bid.nurl &&
     typeof bid.crid === 'string' && !!bid.crid.trim() && typeof bid.adm === 'string' && !!bid.adm.trim() &&
     !/^\s*<(?:\?xml\b|VAST\b)/i.test(bid.adm) &&
