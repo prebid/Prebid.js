@@ -20,6 +20,8 @@ export const ENDPOINTS = {
 
 export const SYNC_URL = 'https://us1rtb-user-sync.oneadtag.com/api/v1/sync/start';
 
+export const SYNC_SID = 'prebidaz';
+
 export const TEST_SID = 'test-azberry-prebidjs';
 
 export const spec = createTazBidderSpec({
@@ -27,6 +29,7 @@ export const spec = createTazBidderSpec({
   gvlid: GVLID,
   endpoints: ENDPOINTS,
   syncUrl: SYNC_URL,
+  syncSid: SYNC_SID,
   testSid: TEST_SID
 });
 
