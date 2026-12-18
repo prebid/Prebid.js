@@ -14,7 +14,7 @@ import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
 import adapterManager from 'src/adapterManager.js';
 import { registerActivityControl } from 'src/activities/rules.js';
-import { ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
+import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
 
 const responseHeader = {
   'Content-Type': 'application/json'
@@ -3959,6 +3959,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     sandbox.restore();
     unregisterRules.forEach((unregister) => unregister());
     delete adapterManager.aliasRegistry.equativAlias;
+    config.resetConfig();
   });
 
   function stubLocalStorage(entries) {
@@ -4165,6 +4166,72 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     expect(reqBidsConfigObj.ortb2Fragments.bidder.equativAlias.site.keywords).to.equal(
       'webo_ctx=foo;webo_ctx=bar;webo_ds=baz;webo_cs=12;webo_cs=345;webo_audiences=qux'
     );
+  });
+
+  describe('should not send wam profile as site.keywords if ufpd activities are denied', function() {
+    const testcases = {
+      'enrichUfpd for the module': () => registerActivityControl(ACTIVITY_ENRICH_UFPD, 'weborama test', (params) => {
+        return params.componentName === 'weborama' ? { allow: false } : undefined;
+      }),
+      'transmitUfpd for a prebid server routing the bidder': () => {
+        config.setConfig({
+          s2sConfig: [{ enabled: true, bidders: ['equativ'] }, { enabled: false, bidders: ['equativAlias'] }],
+        });
+        return registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'weborama test', (params) => {
+          return params.componentType === 'prebid' ? { allow: false } : undefined;
+        });
+      },
+    };
+
+    Object.entries(testcases).forEach(([label, denyRule]) => {
+      it(`check ${label}`, function() {
+        stubLocalStorage({
+          [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+        });
+        unregisterRules.push(denyRule());
+        const moduleConfig = {
+          params: {
+            equativSiteKeywords: true,
+            weboCtxConf: {
+              token: 'foo',
+              targetURL: 'https://prebid.org',
+            },
+            weboUserDataConf: {
+              accountId: 12345,
+            },
+          },
+        };
+        const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ']);
+
+        runAuction(moduleConfig, reqBidsConfigObj);
+
+        expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal(
+          'webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+        );
+      });
+    });
+
+    it('check transmitUfpd only for prebid servers routing the bidder', function() {
+      stubLocalStorage({
+        [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+      });
+      unregisterRules.push(testcases['transmitUfpd for a prebid server routing the bidder']());
+      const moduleConfig = {
+        params: {
+          equativSiteKeywords: true,
+          weboUserDataConf: {
+            accountId: 12345,
+          },
+        },
+      };
+      const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativAlias']);
+
+      runAuction(moduleConfig, reqBidsConfigObj);
+
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.equativAlias.site.keywords).to.equal(
+        'webo_cs=12;webo_cs=345;webo_audiences=qux'
+      );
+    });
   });
 
   it('should not send sfbx lite profile as site.keywords', function() {

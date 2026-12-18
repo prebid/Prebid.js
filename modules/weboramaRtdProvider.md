@@ -618,7 +618,7 @@ will send `site.keywords` such as `news,sport;webo_ctx=foo;webo_ds=bar;webo_audi
 * the keywords already on the page (or already set for this bidder) are kept, and the profile pairs are added after them;
 * a profile value is sent as one `key=value` pair per value; values containing `;` are skipped;
 * `site` is shared by every ad unit of the request, so if `sendToBidders` selects Equativ for at least one ad unit, the profile is sent for the whole request;
-* the user profile is sent only if the `transmitUfpd` activity is allowed for the bidder, in addition to the user consent check of the `weboUserDataConf` section;
+* the user profile is sent only if the `enrichUfpd` activity is allowed for the `weborama` RTD module and the `transmitUfpd` activity is allowed for the bidder (and for every enabled Prebid Server configuration listing it), in addition to the user consent check of the `weboUserDataConf` section;
 * the Sfbx LiTE profile is never sent as `site.keywords`.
 
 The profiles are still sent as `site.ext.data` and `user.ext.data`, as for other bidders.
