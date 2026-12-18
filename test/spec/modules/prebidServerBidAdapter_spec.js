@@ -843,32 +843,6 @@ describe('S2S Adapter', function () {
       });
     });
 
-    describe('browsingTopics', () => {
-      const sandbox = sinon.createSandbox();
-      afterEach(() => {
-        sandbox.restore();
-      });
-      Object.entries({
-        'allowed': true,
-        'not allowed': false,
-      }).forEach(([t, allow]) => {
-        it(`should be set to ${allow} when transmitUfpd is ${t}`, () => {
-          sandbox.stub(activityRules, 'isActivityAllowed').callsFake((activity, params) => {
-            if (activity === ACTIVITY_TRANSMIT_UFPD && params.component === `${MODULE_TYPE_PREBID}.${PBS_ADAPTER_NAME}`) {
-              return allow;
-            }
-            return false;
-          });
-          config.setConfig({ s2sConfig: CONFIG });
-          const ajax = sinon.stub();
-          adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
-          sinon.assert.calledWith(ajax, sinon.match.any, sinon.match.any, sinon.match.any, sinon.match({
-            browsingTopics: allow
-          }));
-        });
-      });
-    });
-
     it('should set tmaxmax correctly when publisher has specified it', () => {
       const cfg = { ...CONFIG };
       config.setConfig({ s2sConfig: cfg });

@@ -132,8 +132,7 @@
       "stackupRtdProvider"
     ],
     "fpdModule": [
-      "validationFpdModule",
-      "topicsFpdModule"
+      "validationFpdModule"
     ],
     "videoModule": [
       "jwplayerVideoProvider",

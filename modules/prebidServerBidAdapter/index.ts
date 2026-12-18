@@ -31,8 +31,6 @@ import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { hasVendorPurposeConsent } from '../../libraries/consentManagement/consentUtils.js';
 import { buildPBSRequest, interpretPBSResponse } from './ortbConverter.js';
 import { useMetrics } from '../../src/utils/perfMetrics.js';
-import { isActivityAllowed } from '../../src/activities/rules.js';
-import { ACTIVITY_TRANSMIT_UFPD } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 import { getReferrerPolicy } from '../../src/activities/pageDetail.js';
@@ -664,7 +662,6 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
         {
           contentType: 'text/plain',
           withCredentials: true,
-          browsingTopics: isActivityAllowed(ACTIVITY_TRANSMIT_UFPD, s2sActivityParams(s2sBidRequest.s2sConfig)),
           // the caller context names the PBS adapter but not the s2sConfig, so config-scoped denials are checked here
           referrerPolicy: getReferrerPolicy(s2sActivityParams(s2sBidRequest.s2sConfig)),
           customHeaders: requestData.customHeaders

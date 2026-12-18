@@ -79,10 +79,6 @@ describe('ProxistoreBidAdapter', function () {
       expect(spec.supportedMediaTypes).to.deep.equal([BANNER]);
     });
 
-    it('should have browsingTopics enabled', function () {
-      expect(spec.browsingTopics).to.be.true;
-    });
-
     it('should have getUserSyncs function', function () {
       expect(spec.getUserSyncs).to.be.a('function');
     });

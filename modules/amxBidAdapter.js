@@ -376,7 +376,6 @@ export const spec = {
     return {
       data: payload,
       method: 'POST',
-      browsingTopics: true,
       url: bidRequests[0]?.params?.endpoint ?? DEFAULT_ENDPOINT,
       withCredentials: true,
     };
