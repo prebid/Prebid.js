@@ -236,7 +236,8 @@ describe('interpretResponse', function () {
       ],
     };
 
-    // mock
+    // mock (saved/restored so it does not leak into other suites)
+    const originalGetAdUnitData = spec.getAdUnitData;
     spec.getAdUnitData = () => {
       return {
         bidId: 123456,
@@ -245,6 +246,7 @@ describe('interpretResponse', function () {
     };
 
     const result = spec.interpretResponse({ body: response }, { bidderRequest });
+    spec.getAdUnitData = originalGetAdUnitData;
     expect(Object.keys(result[0])).to.have.deep.members(
       Object.keys(expectedResponse[0])
     );
@@ -256,6 +258,208 @@ describe('interpretResponse', function () {
 
     const result = spec.interpretResponse({ body: response }, { bidderRequest });
     expect(result.length).to.equal(0);
+  });
+});
+
+describe('interpretResponse media type resolution', function () {
+  // Three requests in a single bidder request, each a different media type.
+  const videoBidRequest = {
+    bidder: 'nativo',
+    params: { placementId: 'ntv-video' },
+    adUnitCode: 'video-adunit',
+    sizes: [[640, 480]],
+    mediaTypes: {
+      video: {
+        context: 'instream',
+        playerSize: [[640, 480]],
+        mimes: ['video/mp4'],
+      },
+    },
+    bidId: 'bid-video',
+    bidderRequestId: 'req-multi',
+    auctionId: 'auction-multi',
+    transactionId: 'tx-video',
+  };
+  const nativeBidRequest = {
+    bidder: 'nativo',
+    params: { placementId: 'ntv-native' },
+    adUnitCode: 'native-adunit',
+    sizes: [[300, 250]],
+    mediaTypes: {
+      native: {
+        title: { required: true },
+        image: { required: true, sizes: [300, 250] },
+      },
+    },
+    bidId: 'bid-native',
+    bidderRequestId: 'req-multi',
+    auctionId: 'auction-multi',
+    transactionId: 'tx-native',
+  };
+  const bannerBidRequest = {
+    bidder: 'nativo',
+    params: { placementId: 'ntv-banner' },
+    adUnitCode: 'banner-adunit',
+    sizes: [[300, 250]],
+    mediaTypes: { banner: { sizes: [[300, 250]] } },
+    bidId: 'bid-banner',
+    bidderRequestId: 'req-multi',
+    auctionId: 'auction-multi',
+    transactionId: 'tx-banner',
+  };
+
+  // bids array is intentionally banner-first. The old code indexed into
+  // bidderRequest.bids by *seat* index, so the video/native bids would all
+  // have been misclassified as banner.
+  const bidderRequest = {
+    bidderRequestId: 'req-multi',
+    refererInfo: { location: 'https://www.test.com' },
+    bids: [bannerBidRequest, videoBidRequest, nativeBidRequest],
+  };
+
+  const videoResponseBid = {
+    id: 'deal-video',
+    impid: 'ntv-video',
+    ext: { ad_unit_id: 'video-adunit' },
+    price: 1.11,
+    adm: 'https://vast.example.com/video.xml',
+    crid: 'crid-video',
+    adomain: ['video.com'],
+    w: 640,
+    h: 480,
+  };
+  const nativeResponseBid = {
+    id: 'deal-native',
+    impid: 'ntv-native',
+    ext: { ad_unit_id: 'native-adunit' },
+    price: 2.22,
+    adm: '{"native":{"ver":"1.2","assets":[]}}',
+    crid: 'crid-native',
+    adomain: ['native.com'],
+    w: 300,
+    h: 250,
+  };
+  const bannerResponseBid = {
+    id: 'deal-banner',
+    impid: 'ntv-banner',
+    ext: { ad_unit_id: 'banner-adunit' },
+    price: 3.33,
+    adm: '<div>banner</div>',
+    crid: 'crid-banner',
+    adomain: ['banner.com'],
+    w: 300,
+    h: 250,
+  };
+
+  function mediaTypeByRequestId(result) {
+    const map = {};
+    result.forEach((bid) => {
+      map[bid.requestId] = bid.mediaType;
+    });
+    return map;
+  }
+
+  beforeEach(() => {
+    // Populate the real bid request map (also exercises buildRequests carrying
+    // mediaTypes through into the stored bid data).
+    spec.buildRequests(
+      [videoBidRequest, nativeBidRequest, bannerBidRequest],
+      bidderRequest
+    );
+  });
+
+  it('assigns each bid its own media type for a multi-bid seat', () => {
+    const response = {
+      id: 'req-multi',
+      cur: 'USD',
+      seatbid: [
+        {
+          seat: 'multi-seat',
+          bid: [videoResponseBid, nativeResponseBid, bannerResponseBid],
+        },
+      ],
+    };
+
+    const result = spec.interpretResponse(
+      { body: response },
+      spec.buildRequests(
+        [videoBidRequest, nativeBidRequest, bannerBidRequest],
+        bidderRequest
+      )
+    );
+
+    const byId = mediaTypeByRequestId(result);
+    expect(byId['bid-video']).to.equal('video');
+    expect(byId['bid-native']).to.equal('native');
+    expect(byId['bid-banner']).to.equal('banner');
+  });
+
+  it('assigns correct media type when seatbids are reordered vs request order', () => {
+    const response = {
+      id: 'req-multi',
+      cur: 'USD',
+      // Seat order (native, banner, video) differs from request order.
+      seatbid: [
+        { seat: 'seat-native', bid: [nativeResponseBid] },
+        { seat: 'seat-banner', bid: [bannerResponseBid] },
+        { seat: 'seat-video', bid: [videoResponseBid] },
+      ],
+    };
+
+    const result = spec.interpretResponse(
+      { body: response },
+      spec.buildRequests(
+        [videoBidRequest, nativeBidRequest, bannerBidRequest],
+        bidderRequest
+      )
+    );
+
+    const byId = mediaTypeByRequestId(result);
+    expect(byId['bid-video']).to.equal('video');
+    expect(byId['bid-native']).to.equal('native');
+    expect(byId['bid-banner']).to.equal('banner');
+  });
+
+  it('still classifies a single video bid correctly', () => {
+    const response = {
+      id: 'req-multi',
+      cur: 'USD',
+      seatbid: [{ seat: 'seat-video', bid: [videoResponseBid] }],
+    };
+
+    const result = spec.interpretResponse(
+      { body: response },
+      spec.buildRequests(
+        [videoBidRequest, nativeBidRequest, bannerBidRequest],
+        bidderRequest
+      )
+    );
+
+    expect(result).to.have.lengthOf(1);
+    expect(result[0].requestId).to.equal('bid-video');
+    expect(result[0].mediaType).to.equal('video');
+    expect(result[0].vastUrl).to.equal(videoResponseBid.adm);
+  });
+
+  it('still classifies a single native bid correctly', () => {
+    const response = {
+      id: 'req-multi',
+      cur: 'USD',
+      seatbid: [{ seat: 'seat-native', bid: [nativeResponseBid] }],
+    };
+
+    const result = spec.interpretResponse(
+      { body: response },
+      spec.buildRequests(
+        [videoBidRequest, nativeBidRequest, bannerBidRequest],
+        bidderRequest
+      )
+    );
+
+    expect(result).to.have.lengthOf(1);
+    expect(result[0].requestId).to.equal('bid-native');
+    expect(result[0].mediaType).to.equal('native');
+    expect(result[0].native).to.exist;
   });
 });
 
@@ -290,9 +494,10 @@ describe('getUserSyncs', function () {
     consentString: '111111',
   };
 
-  const uspConsent = {
-    uspConsent: '1YYY',
-  };
+  // Prebid core passes the us_privacy consent to getUserSyncs as a string
+  // (see buildRequests which uses bidderRequest.uspConsent directly), not as
+  // an object. Using a string here exercises the real callback contract.
+  const uspConsent = '1YYY';
 
   it('Returns empty array if no supported user syncs', function () {
     const userSync = spec.getUserSyncs(
@@ -324,6 +529,9 @@ describe('getUserSyncs', function () {
     expect(userSync[0].url).to.contain(
       'gdpr=1&gdpr_consent=111111&us_privacy=1YYY'
     );
+    // Guard against regressing to us_privacy=undefined (reading .uspConsent
+    // off the string consent value).
+    expect(userSync[0].url).to.not.contain('us_privacy=undefined');
   });
 
   it('Returns valid URL and type', function () {
@@ -347,43 +555,40 @@ describe('getUserSyncs', function () {
 });
 
 describe('getAdUnitData', () => {
-  afterEach(() => {
-    if (window.bidRequestMap) delete window.bidRequestMap;
+  // Populate the real (module-internal) bid request map via buildRequests so
+  // we exercise the actual resolution logic rather than a leaked mock.
+  const bidRequest = {
+    bidder: 'nativo',
+    params: { placementId: 'pid-123' },
+    adUnitCode: 'au-code',
+    sizes: [[300, 250]],
+    mediaTypes: { banner: { sizes: [[300, 250]] } },
+    bidId: 'bid-xyz',
+    bidderRequestId: 'brq-1',
+    auctionId: 'a1',
+    transactionId: 't1',
+  };
+  const bidderRequest = {
+    bidderRequestId: 'brq-1',
+    refererInfo: { location: 'https://www.test.com' },
+    bids: [bidRequest],
+  };
+
+  beforeEach(() => {
+    spec.buildRequests([bidRequest], bidderRequest);
   });
 
-  it('Matches placementId value', () => {
-    const adUnitData = {
-      bidId: 123456,
-      sizes: [300, 250],
-    };
-
-    window.bidRequestMap = {
-      9876543: {
-        12345: adUnitData,
-      },
-    };
-
-    const data = spec.getAdUnitData(9876543, { impid: 12345 });
-    expect(Object.keys(data)).to.have.deep.members(Object.keys(adUnitData));
+  it('Matches placementId value (bid.impid)', () => {
+    const data = spec.getAdUnitData('brq-1', { impid: 'pid-123' });
+    expect(data.bidId).to.equal('bid-xyz');
   });
 
-  it('Falls back to ad unit code value', () => {
-    const adUnitData = {
-      bidId: 123456,
-      sizes: [300, 250],
-    };
-
-    window.bidRequestMap = {
-      9876543: {
-        '#test-code': adUnitData,
-      },
-    };
-
-    const data = spec.getAdUnitData(9876543, {
-      impid: 12345,
-      ext: { ad_unit_code: '#test-code' },
+  it('Falls back to ad unit code value (bid.ext.ad_unit_id)', () => {
+    const data = spec.getAdUnitData('brq-1', {
+      impid: 'unknown-placement',
+      ext: { ad_unit_id: 'au-code' },
     });
-    expect(Object.keys(data)).to.have.deep.members(Object.keys(adUnitData));
+    expect(data.bidId).to.equal('bid-xyz');
   });
 });
 
@@ -444,13 +649,20 @@ describe('Response to Request Filter Flow', () => {
     ],
   };
 
-  // mock
-  spec.getAdUnitData = () => {
-    return {
-      bidId: 123456,
-      size: [300, 250],
+  // mock (saved/restored so it does not leak into other suites)
+  let originalGetAdUnitData;
+  beforeEach(() => {
+    originalGetAdUnitData = spec.getAdUnitData;
+    spec.getAdUnitData = () => {
+      return {
+        bidId: 123456,
+        size: [300, 250],
+      };
     };
-  };
+  });
+  afterEach(() => {
+    spec.getAdUnitData = originalGetAdUnitData;
+  });
 
   it('Appends NO filter based on previous response', () => {
     // Getting the mock response
