@@ -1,4 +1,4 @@
-import { justIdSubmodule, ConfigWrapper, jtUtils, EX_URL_REQUIRED, EX_INVALID_MODE } from 'modules/justIdSystem.js';
+import { justIdSubmodule, ConfigWrapper, jtUtils, EX_URL_REQUIRED, EX_INVALID_MODE, JUST_ID_TIMEOUT_MS } from 'modules/justIdSystem.js';
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
 import * as utils from 'src/utils.js';
 
@@ -168,7 +168,7 @@ describe('JustIdSystem', function () {
       const callbackSpy = sinon.spy();
       justIdSubmodule.getId(configModeCombined(url)).callback(callbackSpy);
 
-      scriptTagCallback();
+      scriptTagCallback.success();
 
       expect(callbackSpy.lastCall.lastArg.uid).to.equal('user123');
     });
@@ -178,7 +178,7 @@ describe('JustIdSystem', function () {
 
       justIdSubmodule.getId(configModeCombined(url), undefined, { uid: 'userABC' }).callback(callbackSpy);
 
-      scriptTagCallback();
+      scriptTagCallback.success();
 
       expect(callbackSpy.lastCall.lastArg.uid).to.equal('userABC-x');
     });
@@ -192,9 +192,81 @@ describe('JustIdSystem', function () {
 
       justIdSubmodule.getId(a, { gdpr: b }, c).callback(callbackSpy);
 
-      scriptTagCallback();
+      scriptTagCallback.success();
 
       expect(onPrebidGetId.lastCall.lastArg.detail).to.deep.eq({ config: a, consentData: b, cacheIdObj: c });
+    });
+  });
+
+  describe('getId callback settles', function() {
+    let sandbox, clock, scriptTag, scriptCallbacks, callbackSpy;
+
+    beforeEach(function() {
+      sandbox = sinon.createSandbox();
+      clock = sandbox.useFakeTimers();
+      sandbox.stub(utils, 'logError');
+      scriptTag = document.createElement('script');
+      scriptTag.addEventListener('prebidGetId', () => {
+        scriptTag.dispatchEvent(new CustomEvent('justIdReady', { detail: { justId: 'user123' } }));
+      });
+      loadExternalScriptStub.callsFake((url, moduleType, moduleCode, callback) => {
+        scriptCallbacks = callback;
+        return scriptTag;
+      });
+      callbackSpy = sinon.spy();
+    });
+
+    afterEach(function() {
+      sandbox.restore();
+    });
+
+    it('calls back once with no id when the script fails to load', function() {
+      justIdSubmodule.getId(configModeCombined(url)).callback(callbackSpy);
+      scriptCallbacks.error(new Error('load failed'));
+      expect(callbackSpy.calledOnceWithExactly()).to.be.true;
+      expect(clock.countTimers()).to.equal(0);
+    });
+
+    it('calls back once with no id when loading the script is not allowed', function() {
+      loadExternalScriptStub.callsFake((url, moduleType, moduleCode, callback) => {
+        callback.error(new Error('Denied'));
+      });
+      justIdSubmodule.getId(configModeCombined(url)).callback(callbackSpy);
+      expect(callbackSpy.calledOnceWithExactly()).to.be.true;
+    });
+
+    it('calls back with no id after the timeout when the script never answers', function() {
+      justIdSubmodule.getId(configModeCombined(url)).callback(callbackSpy);
+      clock.tick(JUST_ID_TIMEOUT_MS - 1);
+      expect(callbackSpy.called).to.be.false;
+      clock.tick(1);
+      expect(callbackSpy.calledOnceWithExactly()).to.be.true;
+    });
+
+    it('calls back with no id after the timeout when ATM is never ready', function() {
+      jtUtils.getAtm.withArgs('__neverReadyAtm').returns(() => {});
+      justIdSubmodule.getId({ params: { atmVarName: '__neverReadyAtm' } }).callback(callbackSpy);
+      clock.tick(JUST_ID_TIMEOUT_MS - 1);
+      expect(callbackSpy.called).to.be.false;
+      clock.tick(1);
+      expect(callbackSpy.calledOnceWithExactly()).to.be.true;
+    });
+
+    it('ignores an answer that arrives after the timeout', function() {
+      justIdSubmodule.getId(configModeCombined(url)).callback(callbackSpy);
+      clock.tick(JUST_ID_TIMEOUT_MS);
+      scriptCallbacks.success();
+      expect(callbackSpy.calledOnceWithExactly()).to.be.true;
+    });
+
+    it('clears the timeout when the script answers', function() {
+      justIdSubmodule.getId(configModeCombined(url)).callback(callbackSpy);
+      scriptCallbacks.success();
+      expect(callbackSpy.calledOnce).to.be.true;
+      expect(callbackSpy.firstCall.args[0]).to.eql({ uid: 'user123' });
+      expect(clock.countTimers()).to.equal(0);
+      clock.tick(JUST_ID_TIMEOUT_MS);
+      expect(callbackSpy.calledOnce).to.be.true;
     });
   });
 });

@@ -26,6 +26,7 @@ const LOCAL_STORAGE_EXP_DAYS = 30;
 const LOCAL_STORAGE = 'html5';
 const FTRACK_STORAGE_NAME = 'ftrackId';
 const FTRACK_PRIVACY_STORAGE_NAME = `${FTRACK_STORAGE_NAME}_privacy`;
+export const FTRACK_TIMEOUT_MS = 8000;
 const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
 const consentInfo = {
@@ -105,6 +106,15 @@ export const ftrackIdSubmodule = {
 
     return {
       callback: function (cb) {
+        let completed = false;
+        let timeoutId;
+        const complete = function (response) {
+          if (completed) return;
+          completed = true;
+          clearTimeout(timeoutId);
+          if (typeof cb === 'function') cb(response);
+        };
+
         window.D9v = {
           UserID: '99999999999999',
           CampID: '3175',
@@ -120,7 +130,7 @@ export const ftrackIdSubmodule = {
               storage.setDataInLocalStorage(`${FTRACK_PRIVACY_STORAGE_NAME}`, JSON.stringify(consentInfo));
             };
 
-            if (typeof cb === 'function') cb(response);
+            complete(response);
 
             return response;
           }
@@ -142,8 +152,17 @@ export const ftrackIdSubmodule = {
           }
         }
 
+        timeoutId = setTimeout(() => {
+          utils.logError(LOG_PREFIX + 'timed out waiting for the D9 script');
+          complete();
+        }, FTRACK_TIMEOUT_MS);
         // Creates an async script element and appends it to the document
-        loadExternalScript(config.params.url, MODULE_TYPE_UID, MODULE_NAME);
+        loadExternalScript(config.params.url, MODULE_TYPE_UID, MODULE_NAME, {
+          error: () => {
+            utils.logError(LOG_PREFIX + 'failed to load the D9 script');
+            complete();
+          }
+        });
       }
     };
   },
