@@ -69,25 +69,23 @@ export const mobkoiIdSubmodule = {
 
     logInfo(`Cannot found "${storageName}" in local cookie with name.`);
     return {
-      callback: () => {
-        return new Promise((resolve, _reject) => {
-          utils.requestEquativSasId(
-            userSyncOptions,
-            consentObject,
-            (sasId) => {
-              if (!sasId) {
-                logError('Equativ SAS ID is empty');
-                resolve({ id: null });
-                return;
-              }
-
-              logInfo(`Fetched Equativ SAS ID: "${sasId}"`);
-              storage.setCookie(storageName, sasId, userSyncOptions.storage.expires);
-              logInfo(`Stored Equativ SAS ID in local cookie with name: "${storageName}"`);
-              resolve({ id: sasId });
+      callback: (done) => {
+        utils.requestEquativSasId(
+          userSyncOptions,
+          consentObject,
+          (sasId) => {
+            if (!sasId) {
+              logError('Equativ SAS ID is empty');
+              done();
+              return;
             }
-          );
-        });
+
+            logInfo(`Fetched Equativ SAS ID: "${sasId}"`);
+            storage.setCookie(storageName, sasId, userSyncOptions.storage.expires);
+            logInfo(`Stored Equativ SAS ID in local cookie with name: "${storageName}"`);
+            done(sasId);
+          }
+        );
       }
     };
   },
