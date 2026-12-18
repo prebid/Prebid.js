@@ -257,6 +257,57 @@ describe('Referer detection', () => {
         domain: 'example.com'
       });
     });
+
+    describe('when a cross-origin frame has navigated itself', () => {
+      // its referrer is then its own previous page, not the window above it
+      function selfNavigatedFrame(ancestorOrigins) {
+        const testWindow = buildWindowTree(['https://news.example.com/some/page', 'https://ads.example.com/slot-b'], 'https://othersite.com/', null, ancestorOrigins);
+        testWindow.document.referrer = 'https://ads.example.com/slot-a';
+        return testWindow;
+      }
+
+      it('Should use the origin the browser lists for the window above it, not the referrer', () => {
+        const result = detectReferer(selfNavigatedFrame(true))();
+
+        sinon.assert.match(result, {
+          topmostLocation: 'https://news.example.com/',
+          location: 'https://news.example.com/',
+          reachedTop: false,
+          numIframes: 1,
+          stack: [
+            'https://news.example.com/',
+            'https://ads.example.com/slot-b'
+          ],
+          page: 'https://news.example.com/',
+        });
+      });
+
+      it('Should still use the referrer when it is on the origin the browser lists', () => {
+        const testWindow = buildWindowTree(['https://news.example.com/some/page', 'https://ads.example.com/slot-b'], 'https://othersite.com/', null, true);
+        const result = detectReferer(testWindow)();
+
+        sinon.assert.match(result, {
+          topmostLocation: 'https://news.example.com/some/page',
+          location: 'https://news.example.com/some/page',
+          reachedTop: true,
+          stack: [
+            'https://news.example.com/some/page',
+            'https://ads.example.com/slot-b'
+          ],
+          page: 'https://news.example.com/some/page',
+        });
+      });
+
+      it('Should use the referrer when the browser lists no origin to check it against', () => {
+        const unlisted = selfNavigatedFrame(false);
+        const opaque = selfNavigatedFrame(true);
+        opaque.location.ancestorOrigins = ['null'];
+
+        [unlisted, opaque].forEach(testWindow => {
+          expect(detectReferer(testWindow)().topmostLocation).to.equal('https://ads.example.com/slot-a');
+        });
+      });
+    });
   });
 
   describe('Cross-origin AMP page scenarios', () => {
