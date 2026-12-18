@@ -158,6 +158,19 @@ describe('Nexus Bid Adapter', function () {
     }
   });
 
+  it('rejects malformed DSA signals in either location and accepts optional flags', function () {
+    const build = (root, regs) => spec.buildRequests([publishedSlot()], {
+      ...auction(), ortb2: { ext: { dsa: root }, regs: { ext: { dsa: regs } } }
+    });
+    const optional = { dsarequired: 0, datatopub: 0 };
+    expect(build(optional, { dsarequired: 1 })).to.have.lengthOf(1);
+    expect(build({ datatopub: 1 }, undefined)).to.have.lengthOf(1);
+    for (const invalid of ['invalid', null, [], 0, { dsarequired: '1' }, { datatopub: '2' }, { datatopub: -1 }]) {
+      expect(build(invalid, optional)).to.deep.equal([]);
+      expect(build(optional, invalid)).to.deep.equal([]);
+    }
+  });
+
   it('validates seller domains and IDs on every SupplyChain node before sending', function () {
     const node = { asi: 'Seller-1.Example', sid: 'a:b.c-123', hp: 1 };
     const build = patch => spec.buildRequests([publishedSlot()], {

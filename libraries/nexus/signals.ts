@@ -90,15 +90,19 @@ function optedOut(value: unknown): boolean {
   return value === true || value === 1 || value === '1';
 }
 
-function needsDisclosure(dsa?: DSARequest): boolean {
-  return (dsa?.dsarequired ?? 0) >= 2 || dsa?.datatopub === 2;
+function unsupportedDsa(dsa?: DSARequest): boolean {
+  if (dsa === undefined) return false;
+  if (!dsa || typeof dsa !== 'object' || Array.isArray(dsa)) return true;
+  const { dsarequired, datatopub } = dsa;
+  return (dsarequired !== undefined && dsarequired !== 0 && dsarequired !== 1) ||
+    (datatopub !== undefined && datatopub !== 0 && datatopub !== 1);
 }
 
 export function privacySignals(request: Auction, { coppa, gvlId }: { coppa?: boolean; gvlId?: number }): Privacy | undefined {
   const regs: Regulations = request.ortb2?.regs || {};
   if (coppa || regs.coppa || optedOut(regs.gpc) || optedOut(regs.ext?.gpc) ||
       request.uspConsent || regs.us_privacy || regs.ext?.us_privacy ||
-      needsDisclosure(regs.ext?.dsa) || needsDisclosure(request.ortb2?.ext?.dsa)) return;
+      unsupportedDsa(regs.ext?.dsa) || unsupportedDsa(request.ortb2?.ext?.dsa)) return;
   const gdpr = explicitGdpr(request, regs);
   if (gdpr === undefined) return;
   const tc = readTcf(request, gdpr, gvlId);
