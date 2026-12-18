@@ -30,9 +30,6 @@ export interface TazBidderSpecConfig<C extends BidderCode> {
    * A single sync host serves every region.
    */
   syncUrl: string;
-  /**
-   * The sid sent on the user sync URL. Each bidder sets its own.
-   */
   syncSid: string;
   /**
    * The endpoint returns test bids for this sid only when the request is flagged as a test.
