@@ -7,7 +7,6 @@ import type { Bid } from "./bidfactory.ts";
 import type { StorageType } from "./storageManager.ts";
 import type { BidderParams } from "./adUnits.ts";
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export interface BidderSettings<B extends BidderCode> {
   /**
    * If true, allow bids with CPM 0to be accepted by Prebid.js and sent to the ad server.
@@ -49,6 +48,22 @@ export interface BidderSettings<B extends BidderCode> {
    * @deprecated - see
    */
   topicsHeader?: boolean;
+  /**
+   * Custom CPM adjustment function. Could, for example, adjust a bidder’s gross-price bid to net price.
+   */
+  bidCpmAdjustment?: (cpm: number, bid: Bid, bidRequest: BidRequest<B>) => number;
+  /**
+   * Optional score used when sorting bids for targeting / winners.
+   * Should return a comparable number; higher is preferred. Defaults to `cpm`.
+   */
+  bidDesirabilityAdjustment?: (cpm: number, bid: Bid, bidRequest: BidRequest<B>) => number;
+  /**
+   * Define which key/value pairs are sent to the ad server.
+   */
+  adserverTargeting?: ({
+    key: string;
+    val(bid: Bid, bidRequest: BidRequest<B>): string;
+  })[];
 }
 
 export interface BidderScopedSettings<B extends BidderCode> extends BidderSettings<B> {
@@ -68,22 +83,6 @@ export interface BidderScopedSettings<B extends BidderCode> extends BidderSettin
    * applies to bids from Prebid Server, as `allowZeroCpmBids` does (they still need `s2sConfig.allowPriorityBids`).
    */
   allowHouseBids?: boolean;
-  /**
-   * Custom CPM adjustment function. Could, for example, adjust a bidder’s gross-price bid to net price.
-   */
-  bidCpmAdjustment?: (cpm: number, bid: Bid, bidRequest: BidRequest<B>) => number;
-  /**
-   * Optional score used when sorting bids for targeting / winners.
-   * Should return a comparable number; higher is preferred. Defaults to `cpm`.
-   */
-  bidDesirabilityAdjustment?: (cpm: number, bid: Bid, bidRequest: BidRequest<B>) => number;
-  /**
-   * Define which key/value pairs are sent to the ad server.
-   */
-  adserverTargeting?: ({
-    key: string;
-    val(bid: Bid, bidRequest: BidRequest<B>): string;
-  })[];
 }
 
 type BivariantCallback<T> = T extends (...args: infer A) => infer R ? { callback(...args: A): R }['callback'] : T;
@@ -94,17 +93,9 @@ type OpenBidderSettings = {
   [K in keyof BidderScopedSettings<BidderCode>]: BivariantCallback<BidderScopedSettings<BidderCode>[K]>
 };
 
-/**
- * Settings under `standard`, the fallback for every bidder: the shared settings, plus the callbacks and targeting
- * that a bidder without its own falls back to. `allowPriorityBids` and `allowHouseBids` are read only under the
- * adapter's own code, so they are not available here.
- */
-export type StandardBidderSettings = BidderSettings<BidderCode> &
-  Pick<BidderScopedSettings<BidderCode>, 'bidCpmAdjustment' | 'bidDesirabilityAdjustment' | 'adserverTargeting'>;
-
 /** Known bidders receive their own request types; custom bidders retain an open params object. */
 export type BidderSettingsMap = {
-  standard?: StandardBidderSettings
+  standard?: BidderSettings<BidderCode>
 } & {
   [bidder: BidderCode]: OpenBidderSettings | undefined
 } & {
