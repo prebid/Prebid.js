@@ -82,3 +82,68 @@ describe('Zeta Bid Adapter', function() {
     expect(bid.requestId).to.equal(receivedBid.impid);
   });
 });
+
+describe('Zeta Global alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(469);
+    expect(spec.aliases).to.deep.include({ code: 'zeta', gvlid: 469 });
+  });
+});
+
+describe('Zeta Global bid validation, endpoint and user syncs', function () {
+  function makeBid(params) {
+    return {
+      bidId: 'bid-1',
+      mediaTypes: { banner: { sizes: [[300, 250]] } },
+      params: {
+        user: { buyeruid: 'buyer-1' },
+        device: { ip: '111.222.33.44' },
+        definerId: '44253',
+        ...params
+      }
+    };
+  }
+
+  it('rejects bids without a buyeruid, a device IP or a definerId', function () {
+    expect(spec.isBidRequestValid(makeBid({ user: {} }))).to.equal(false);
+    expect(spec.isBidRequestValid(makeBid({ device: {} }))).to.equal(false);
+    expect(spec.isBidRequestValid(makeBid({ definerId: '' }))).to.equal(false);
+    expect(spec.isBidRequestValid(makeBid({}))).to.equal(true);
+  });
+
+  it('posts to the shared endpoint for the Prebid definer and to a definer path otherwise', function () {
+    const bidderRequest = { bidderRequestId: 'req-1', refererInfo: { page: 'https://example.com/' } };
+    expect(spec.buildRequests([makeBid({})], bidderRequest).url).to.equal('https://prebid.rfihub.com/prebid');
+    expect(spec.buildRequests([makeBid({ definerId: '777' })], bidderRequest).url).to.equal('https://prebid.rfihub.com/prebid/777');
+  });
+
+  it('sends the definerId, page and test flag in the payload', function () {
+    const request = spec.buildRequests([makeBid({ definerId: '777', test: 1 })], { bidderRequestId: 'req-1', refererInfo: { page: 'https://example.com/' } });
+    const payload = JSON.parse(request.data);
+    expect(payload.id).to.equal('req-1');
+    expect(payload.ext.definerId).to.equal('777');
+    expect(payload.site.page).to.equal('https://example.com/');
+    expect(payload.test).to.equal(1);
+    expect(payload.imp[0].id).to.equal('bid-1');
+  });
+
+  it('returns no bids for an empty response body', function () {
+    expect(spec.interpretResponse({ body: {} })).to.deep.equal([]);
+  });
+
+  it('returns an iframe sync for the definer when iframes are enabled', function () {
+    expect(spec.getUserSyncs({ iframeEnabled: true }, [], '777')).to.deep.equal([
+      { type: 'iframe', url: 'https://p.rfihub.com/cm?in=1&pub=777' }
+    ]);
+  });
+
+  it('uses the Prebid definer for the sync when none is given', function () {
+    expect(spec.getUserSyncs({ iframeEnabled: true }, [], '')).to.deep.equal([
+      { type: 'iframe', url: 'https://p.rfihub.com/cm?in=1&pub=44253' }
+    ]);
+  });
+
+  it('returns no syncs when iframes are not enabled', function () {
+    expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: true }, [], '777')).to.deep.equal([]);
+  });
+});
