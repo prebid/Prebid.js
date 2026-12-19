@@ -1,5 +1,9 @@
-import { _each, isArray, deepClone, getUniqueIdentifierStr, getBidIdParameter, getWindowTop, getParentWindow, getWinDimensions } from '../src/utils.js';
+import { _each, isArray, deepClone, getUniqueIdentifierStr, getBidIdParameter, getWindowTop, getParentWindow, getWinDimensions, sizesToSizeTuples } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -33,7 +37,9 @@ function disclosed(url, ancestorOrigin) {
  *  2. what the browser disclosed about a document that cannot be read: see `disclosed`
  *  3. the documents passed over in 1 for being ad-slot sized
  * Every URL comes from `bidderRequest.refererInfo` (`frameLocation`, `stack`), so the list follows
- * `transmitPageDetail`. Window sizes are only compared here; none is sent.
+ * `transmitPageDetail`. Where that activity is denied, each URL has been replaced with its
+ * site's home page; the bare origin is sent instead, so the home page is not credited with visits to other pages.
+ * Window sizes are only compared here; none is sent.
  *
  * @param {BidderRequest} [bidderRequest]
  * @param {number[]} adSize [width, height] of the largest ad in the request
@@ -45,6 +51,7 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
   const stack = refererInfo?.stack ?? [];
   const top = getWindowTop(win);
   const adArea = adSize[0] * adSize[1];
+  const pageWithheld = !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
   const pages = [];
   const slots = [];
   let ancestorOrigins;
@@ -71,12 +78,23 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
       // in AMP this entry comes from the AMP runtime, not from the browser
       if (url && !refererInfo.isAmp) pages.push(disclosed(url, ancestorOrigins?.[level - 1]));
     } else if (/^https?:/i.test(url)) {
-      (isPage ? pages : slots).push(url);
+      (isPage ? pages : slots).push(pageWithheld ? originOf(url) : url);
     }
     frame = getParentWindow(frame);
   }
 
   return [...new Set(pages.concat(slots))];
+}
+
+/**
+ * [width, height] of the largest ad any of the bids can show; [0, 0] when none names a size.
+ *
+ * @param {{sizes: *}[]} bids
+ * @return {number[]}
+ */
+export function largestAdSize(bids) {
+  return bids.flatMap(bid => sizesToSizeTuples(bid.sizes))
+    .reduce((largest, size) => size[0] * size[1] > largest[0] * largest[1] ? size : largest, [0, 0]);
 }
 
 export const spec = {
@@ -167,9 +185,7 @@ export const spec = {
       });
     });
 
-    const largestSize = imps.flatMap(imp => imp.sizes)
-      .reduce((largest, size) => size[0] * size[1] > largest[0] * largest[1] ? size : largest, [0, 0]);
-    const refs = getRefererCandidates(bidderRequest, largestSize);
+    const refs = getRefererCandidates(bidderRequest, largestAdSize(imps));
 
     // Consent data
     const gdprConsentObj = bidderRequest && bidderRequest.gdprConsent;

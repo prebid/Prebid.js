@@ -1,8 +1,8 @@
 import { expect } from 'chai';
-import { spec, getRefererCandidates } from 'modules/bidglassBidAdapter.js';
+import { spec, getRefererCandidates, largestAdSize } from 'modules/bidglassBidAdapter.js';
 import { config } from 'src/config.js';
 import { detectReferer } from 'src/refererDetection.js';
-import { redactor, getHomePage } from 'src/activities/redactor.js';
+import { redactor } from 'src/activities/redactor.js';
 import { activityParams } from 'src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
 import { deepClone } from 'src/utils.js';
@@ -244,16 +244,20 @@ describe('Bid Glass Adapter', function () {
       });
 
       LAYOUTS.forEach(([name, frames, , , options]) => {
-        it(`lists no more than home pages when Prebid runs in ${name}`, function () {
+        it(`lists no more than sites when Prebid runs in ${name}`, function () {
           const candidates = candidatesFor(frames, options);
           expect(candidates).to.not.be.empty;
-          candidates.forEach(url => expect(url === originOf(url) || url === getHomePage(url), url).to.equal(true));
+          candidates.forEach(url => expect(url).to.equal(originOf(url)));
         });
       });
 
-      it('still lets Bid Glass record the site', function () {
-        expect(recorded([HOME], PUB)).to.equal(`${PUB}/`);
-        expect(recorded([page(WRAPPER, '/home'), contentFrame(FORUM, '/page-2', `${FORUM}/page-1`)], FORUM)).to.equal(`${FORUM}/`);
+      it('still lets Bid Glass record the site, as one whose page is not known', function () {
+        expect(recorded([HOME], PUB)).to.equal(PUB);
+        expect(recorded([page(WRAPPER, '/home'), contentFrame(FORUM, '/page-2', `${FORUM}/page-1`)], FORUM)).to.equal(FORUM);
+      });
+
+      it('does not send the home page it was given in place of the page', function () {
+        expect(candidatesFor([page(PUB, '/')])).to.eql([PUB]);
       });
 
       it('lists full URLs when the publisher exempts Bid Glass with allowActivities', function () {
@@ -278,6 +282,23 @@ describe('Bid Glass Adapter', function () {
         expect(data.refs).to.eql(getRefererCandidates(bidderRequest, [300, 600], window));
         expect(data.refs).to.not.be.empty;
         expect(data.ref).to.equal(data.refs[0]);
+      });
+
+      it('measures the ad by its largest size, however the sizes are written', function () {
+        expect(largestAdSize([{ sizes: [[300, 250], [970, 250]] }])).to.eql([970, 250]);
+        expect(largestAdSize([{ sizes: [970, 250] }])).to.eql([970, 250]);
+        expect(largestAdSize([{ sizes: '300x250,970x250' }])).to.eql([970, 250]);
+        expect(largestAdSize([{ sizes: [[300, 250]] }, { sizes: [728, 90] }, { sizes: [[300, 600]] }])).to.eql([300, 600]);
+        expect(largestAdSize([{ sizes: undefined }, { sizes: null }, { sizes: [] }, {}])).to.eql([0, 0]);
+        expect(largestAdSize([])).to.eql([0, 0]);
+      });
+
+      it('builds a request when a bid has no sizes', function () {
+        const bidderRequest = bidderRequestFor(window);
+        [undefined, null, []].forEach(sizes => {
+          const data = JSON.parse(spec.buildRequests([{ bidder: 'bidglass', params: { adUnitId: '3' }, sizes, bidId: '30b31c1838de1e' }], bidderRequest).data);
+          expect(data.refs).to.eql(getRefererCandidates(bidderRequest, [0, 0], window));
+        });
       });
 
       it('sends no candidates without a bidder request', function () {
