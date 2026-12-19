@@ -260,7 +260,9 @@ export function configParser(
         cmpTimeout = null;
         setupCmp = () => new PbPromise(resolve => resolve(consentDataHandler.setConsentData(parseConsentData(staticConsentData))));
       } else {
-        logError(msg(`config with cmpApi: 'static' did not specify consentData. No consents will be available to adapters.`));
+        const message = msg(`config with cmpApi: 'static' did not specify consentData. No consents will be available to adapters.`);
+        logError(message);
+        setupCmp = () => PbPromise.reject(new Error(message));
       }
     } else if (!cmpHandlers.hasOwnProperty(cmpHandler)) {
       consentDataHandler.setConsentData(null);
