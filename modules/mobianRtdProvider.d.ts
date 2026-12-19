@@ -61,9 +61,16 @@ export interface MobianRtdProviderParams {
    */
   includeViewabilityTargeting?: boolean;
   /**
-   * Placement source sent to the viewability endpoint.
+   * Also write `vp` keys straight to the GPT slots.
+   * Defaults to `false`.
    */
-  viewabilityTargetingPlacementSource?: string;
+  viewabilityGptTargeting?: boolean;
+  /**
+   * Also write the 4 `vp` prediction keys to each ad unit's `ortb2Imp.ext.data`,
+   * so bidders get them in the bid request.
+   * Defaults to `false`.
+   */
+  viewabilityBidderTargeting?: boolean;
 }
 
 export interface MobianRtdProviderConfig {
@@ -89,7 +96,6 @@ export interface MobianResolvedConfig {
   prefix: string;
   publisherTargeting: MobianTargetingKey[];
   advertiserTargeting: MobianTargetingKey[];
-  viewabilityTargetingPlacementSource?: string;
 }
 
 /**
@@ -117,17 +123,6 @@ export interface MobianContextData {
   themes?: string[];
   tones?: string[];
   tq?: number;
-}
-
-/**
- * Viewability targeting values returned by the viewability endpoint after
- * conversion to strings for GPT.
- */
-export interface MobianViewabilityData {
-  likely_viewable?: string;
-  probability?: string;
-  bucket_percent?: string;
-  confidence?: string;
 }
 
 declare module './rtdModule/spec' {
