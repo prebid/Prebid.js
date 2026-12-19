@@ -12,6 +12,9 @@ import { hook } from 'src/hook.js';
 import { uninstall as uninstallTcfControl } from 'modules/tcfControl.js';
 import { server } from 'test/mocks/xhr';
 import { createEidsArray } from '../../../modules/userId/eids.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
+import { MODULE_TYPE_UID } from 'src/activities/modules.js';
 
 const expect = require('chai').expect;
 
@@ -233,6 +236,24 @@ describe(`UID2 module`, function () {
       await runAuction();
       expect(server.requests[0]?.url).to.have.string('https://operator-integ.uidapi.com/v2/token/refresh');
     });
+
+    [true, false].forEach((expired) => {
+      it(`attributes ${expired ? 'expired-token' : 'background'} refresh requests to uid2`, async function () {
+        const pageDetailRule = sinon.spy();
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'UID2 refresh test', pageDetailRule);
+        try {
+          configureUid2ApiSuccessResponse(refreshApiUrl, refreshedToken);
+          const uid2Token = apiHelpers.makeTokenResponse(initialToken, true, expired);
+          const result = uid2IdSubmodule.getId({ params: { uid2Token } });
+          const refreshed = new Promise(resolve => result.callback(resolve));
+          await respondWhenRequested(refreshApiUrl);
+          await refreshed;
+          sinon.assert.calledWithMatch(pageDetailRule, { componentType: MODULE_TYPE_UID, componentName: 'uid2' });
+        } finally {
+          unregister();
+        }
+      });
+    });
   });
 
   it('When a legacy value is provided directly in configuration, it is passed on', async function() {
@@ -334,6 +355,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(refreshedToken);
               expectModuleStorageToContain(initialToken, refreshedToken);
             } else {
               expectModuleStorageEmptyOrMissing();
@@ -531,6 +553,7 @@ describe(`UID2 module`, function () {
 
                 await runAuction();
                 if (apiSucceeds) {
+                  await waitForStoredToken(clientSideGeneratedToken);
                   expectModuleStorageToContain(undefined, clientSideGeneratedToken, scenario.identity);
                 } else {
                   expectModuleStorageEmptyOrMissing();
@@ -541,7 +564,7 @@ describe(`UID2 module`, function () {
         });
       });
       const expectRefreshRejection = async (responseBody) => {
-        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com' }, 'test-client', () => {}, () => {});
+        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com', moduleName: 'uid2' }, 'test-client', () => {}, () => {});
         configureUid2Response(refreshApiUrl, 200, responseBody);
         const response = respondWhenRequested(refreshApiUrl);
         // The rejection handler is attached before waiting, so the promise is never rejected without one.
@@ -712,6 +735,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(clientSideGeneratedToken);
               expectModuleStorageToContain(undefined, clientSideGeneratedToken, { email: testCase.normalizedEmail });
             } else {
               expectModuleStorageEmptyOrMissing();
@@ -795,7 +819,7 @@ describe(`UID2 module`, function () {
       refresh_response_key: 'wR5t6HKMfJ2r4J7fEGX9Gw==',
     });
     const expiredToken = (advertisingToken) => makeToken(advertisingToken, { identityExpires: now - 1000, refreshFrom: now - 2000 });
-    const getId = (params) => Uid2GetId({ apiBaseUrl: 'https://prod.uidapi.com', clientId: 'test-client', internalStorage: storageName, storage: 'localStorage', ...params }, prebidStorage, () => {}, logWarn);
+    const getId = (params) => Uid2GetId({ apiBaseUrl: 'https://prod.uidapi.com', clientId: 'test-client', moduleName: 'uid2', internalStorage: storageName, storage: 'localStorage', ...params }, prebidStorage, () => {}, logWarn);
     const runCallback = (result) => new Promise((resolve) => result.callback(resolve));
     const respondToRefresh = (index, identity) => refreshes[index].resolve({ status: 'success', identity });
 

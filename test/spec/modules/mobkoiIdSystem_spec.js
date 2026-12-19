@@ -4,9 +4,12 @@ import {
   storage,
   PROD_PREBID_JS_INTEGRATION_BASE_URL,
   EQUATIV_NETWORK_ID,
+  EQUATIV_SAS_ID_TIMEOUT_MS,
   utils as mobkoiUtils
 } from 'modules/mobkoiIdSystem';
 import * as prebidUtils from 'src/utils';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 
 const TEST_SAS_ID = 'test-sas-id';
 const TEST_INTEGRATION_ENDPOINT = 'https://mocha.test.integration.com';
@@ -79,21 +82,28 @@ describe('mobkoiIdSystem', function () {
       expect(result).to.have.property('callback').that.is.a('function');
     });
 
-    it('should the callback function should return a SAS ID', function () {
+    function runCallbackWith(sasId) {
       cookiesAreEnabledStub.returns(true);
       getCookieStub.returns(null);
+      sandbox.stub(mobkoiUtils, 'requestEquativSasId')
+        .callsFake((_syncUserOptions, _consentObject, onCompleteCallback) => onCompleteCallback(sasId));
+      const done = sinon.spy();
+      mobkoiIdSubmodule.getId(userSyncOptions).callback(done);
+      return done;
+    }
 
-      const requestEquativSasIdStub = sandbox.stub(mobkoiUtils, 'requestEquativSasId')
-        .callsFake((_syncUserOptions, _gdprConsent, onCompleteCallback) => {
-          onCompleteCallback(TEST_SAS_ID);
-          return TEST_SAS_ID;
-        });
+    it('should pass the fetched SAS ID to the callback and store it', function () {
+      const done = runCallbackWith(TEST_SAS_ID);
+      expect(done.calledOnceWithExactly(TEST_SAS_ID)).to.be.true;
+      expect(setCookieStub.calledOnceWith(userSyncOptions.storage.name, TEST_SAS_ID)).to.be.true;
+    });
 
-      const callback = mobkoiIdSubmodule.getId(userSyncOptions).callback;
-      return callback().then(result => {
-        expect(setCookieStub.calledOnce).to.be.true;
-        expect(result).to.deep.equal({ id: TEST_SAS_ID });
-        expect(requestEquativSasIdStub.calledOnce).to.be.true;
+    [null, undefined, ''].forEach(sasId => {
+      it(`should call the callback once with no ID when the SAS ID is ${JSON.stringify(sasId)}`, function () {
+        const done = runCallbackWith(sasId);
+        expect(done.calledOnce).to.be.true;
+        expect(done.firstCall.args[0]).to.be.undefined;
+        expect(setCookieStub.called).to.be.false;
       });
     });
   });
@@ -105,9 +115,10 @@ describe('mobkoiIdSystem', function () {
       buildEquativPixelUrlStub = sandbox.stub(mobkoiUtils, 'buildEquativPixelUrl');
     });
 
-    let insertElementStub, onCompleteCallback;
+    let insertElementStub, onCompleteCallback, clock;
 
     beforeEach(function () {
+      clock = sandbox.useFakeTimers();
       buildEquativPixelUrlStub.returns('https://equativ.test.pixel.url?uid=[sas_uid]');
       // swap in about:blank so the frame gets a contentWindow without hitting the network
       insertElementStub = sandbox.stub(prebidUtils, 'insertElement').callsFake((iframe) => {
@@ -122,12 +133,33 @@ describe('mobkoiIdSystem', function () {
       return insertElementStub.firstCall.args[0];
     }
 
+    // `source` is set on the event rather than passed to the constructor: Safari's MessageEvent constructor throws
+    // a TypeError for the window of an iframe that has been removed from the page.
     function postFromFrame(data, source = getIframe().contentWindow) {
-      window.dispatchEvent(new MessageEvent('message', { data, source }));
+      const event = new MessageEvent('message', { data });
+      Object.defineProperty(event, 'source', { value: source });
+      window.dispatchEvent(event);
     }
 
     afterEach(function () {
       getIframe().remove();
+    });
+
+    it('should leave the page referrer policy by default', function () {
+      expect(getIframe().hasAttribute('referrerpolicy')).to.be.false;
+    });
+
+    it('should send no Referer when transmitPageDetail is denied', function () {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+        ({ component }) => component === 'userId.mobkoiId' ? { allow: false } : undefined);
+      try {
+        mobkoiUtils.requestEquativSasId({}, {}, sinon.spy());
+        const iframe = insertElementStub.secondCall.args[0];
+        iframe.remove();
+        expect(iframe.getAttribute('referrerpolicy')).to.equal('no-referrer');
+      } finally {
+        unregister();
+      }
     });
 
     it('should return the URL containing the encoded pixel URL', function () {
@@ -176,6 +208,34 @@ describe('mobkoiIdSystem', function () {
       postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_COMPLETE', syncData: TEST_SAS_ID });
       getIframe().dispatchEvent(new Event('error'));
       expect(onCompleteCallback.calledOnce).to.be.true;
+    });
+
+    it('should complete with null and remove the iframe if the frame never answers', function () {
+      clock.tick(EQUATIV_SAS_ID_TIMEOUT_MS - 1);
+      expect(onCompleteCallback.called).to.be.false;
+      clock.tick(1);
+      expect(onCompleteCallback.calledOnceWithExactly(null)).to.be.true;
+      expect(getIframe().parentNode).to.be.null;
+    });
+
+    it('should ignore a late answer after the timeout', function () {
+      const contentWindow = getIframe().contentWindow;
+      clock.tick(EQUATIV_SAS_ID_TIMEOUT_MS);
+      postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_COMPLETE', syncData: TEST_SAS_ID }, contentWindow);
+      expect(onCompleteCallback.calledOnceWithExactly(null)).to.be.true;
+    });
+
+    [
+      ['sync complete', () => postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_COMPLETE', syncData: TEST_SAS_ID })],
+      ['sync error', () => postFromFrame({ type: 'MOBKOI_PIXEL_SYNC_ERROR', error: 'boom' })],
+      ['iframe load error', () => getIframe().dispatchEvent(new Event('error'))]
+    ].forEach(([outcome, settle]) => {
+      it(`should clear the timeout after ${outcome}`, function () {
+        settle();
+        expect(clock.countTimers()).to.equal(0);
+        clock.tick(EQUATIV_SAS_ID_TIMEOUT_MS);
+        expect(onCompleteCallback.calledOnce).to.be.true;
+      });
     });
   });
 

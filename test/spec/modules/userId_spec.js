@@ -23,6 +23,7 @@ import { UID1_EIDS } from 'libraries/uid1Eids/uid1Eids.js';
 import { createEidsArray, EID_CONFIG } from 'modules/userId/eids.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
+import * as promises from 'src/utils/promise.js';
 import * as events from 'src/events.js';
 import { EVENTS } from 'src/constants.js';
 import { getGlobal } from 'src/prebidGlobal.js';
@@ -176,7 +177,8 @@ describe('User ID', function () {
 
   function expectImmediateBidHook(...args) {
     return runBidsHook(...args).then(() => {
-      startDelay.calledWith(0);
+      // resolving `startDelay` simulates the auction delay timing out
+      sinon.assert.calledWith(startDelay, auctionDelay);
       return startDelay.resolve();
     });
   }
@@ -292,6 +294,20 @@ describe('User ID', function () {
           expect(getValidSubmoduleConfigs([mockConfig()])[0].storage[param]).to.not.exist;
           sinon.assert.notCalled(utils.logWarn);
         });
+      });
+    });
+
+    describe('serverSet parameter', () => {
+      [true, false].forEach(value => {
+        it(`should accept ${value}`, () => {
+          expect(getValidSubmoduleConfigs([mockConfig({ serverSet: value })])[0].storage.serverSet).to.equal(value);
+          sinon.assert.notCalled(utils.logWarn);
+        });
+      });
+
+      it('should log a warning and be ignored when not a boolean', () => {
+        expect(getValidSubmoduleConfigs([mockConfig({ serverSet: 'true' })])[0].storage.serverSet).to.not.exist;
+        sinon.assert.called(utils.logWarn);
       });
     });
   });
@@ -1821,6 +1837,86 @@ describe('User ID', function () {
         });
       });
 
+      it('should ignore a callback that completes after a refresh returned an id without a callback', () => {
+        startInit();
+        return clearStack().then(() => {
+          sinon.assert.calledOnce(mockIdCallback); // still pending
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ id: { MOCKID: 'fresh' } }));
+          return getGlobal().refreshUserIds().then(clearStack);
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          // the first callback completes late, with an older id
+          mockIdCallback.callArg(0, { MOCKID: 'stale' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          expect(coreStorage.getCookie('MOCKID')).to.include('fresh');
+        });
+      });
+
+      it('should keep a callback in flight when the same config is applied again', () => {
+        startInit();
+        return clearStack().then(() => {
+          config.setConfig({
+            userSync: {
+              auctionDelay: 10,
+              userIds: [{
+                name: 'mockId',
+                storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          mockIdCallback.callArg(0, { MOCKID: 'kept' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('kept');
+          expect(coreStorage.getCookie('MOCKID')).to.include('kept');
+        });
+      });
+
+      it('should ignore a callback from before a config update once a refresh supersedes it', () => {
+        startInit();
+        return clearStack().then(() => {
+          // this creates a new submodule container, but the pending callback belongs to the old one
+          config.setConfig({
+            userSync: {
+              auctionDelay: 10,
+              userIds: [{
+                name: 'mockId',
+                storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ id: { MOCKID: 'fresh' } }));
+          return getGlobal().refreshUserIds().then(clearStack);
+        }).then(() => {
+          mockIdCallback.callArg(0, { MOCKID: 'stale' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          expect(coreStorage.getCookie('MOCKID')).to.include('fresh');
+        });
+      });
+
+      it('should not wait on the callback a filtered refresh superseded for the submodule it names', () => {
+        startInit();
+        const refreshedCallback = sinon.stub();
+        let resolved = false;
+        return clearStack().then(() => {
+          // the original callback never completes
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ callback: refreshedCallback }));
+          getGlobal().refreshUserIds({ submoduleNames: ['mockId'] }).then(() => { resolved = true; });
+          return clearStack();
+        }).then(() => {
+          expect(resolved).to.be.false; // the replacement is still pending
+          refreshedCallback.callArg(0, { MOCKID: 'fresh' });
+          return clearStack();
+        }).then(() => {
+          expect(resolved).to.be.true;
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+        });
+      });
+
       it('should ignore a callback that completes after the ID system was reinitialized', () => {
         startInit();
         return clearStack().then(() => {
@@ -2018,7 +2114,7 @@ describe('User ID', function () {
         startInit();
         startAuctionHook(() => {
           done();
-        }, { adUnits: [getAdUnitMock()] }, { delay: delay() });
+        }, { adUnits: [getAdUnitMock()] }, { mkDelay: delay() }); // the auction delay never times out, so only the IDs can start the auction
         getGlobal().refreshUserIds();
         clearStack().then(() => {
           // simulate init complete
@@ -2140,6 +2236,72 @@ describe('User ID', function () {
           });
         });
 
+        it('should wait for the other submodules of a batch, but not for the one a filtered refresh superseded', () => {
+          // mockId and otherId start in the same batch; mockId's original callback never completes
+          startBoth();
+          const refreshedMockCallback = sinon.stub();
+          let resolved = false;
+          return clearStack().then(() => {
+            mockIdSystem.getId = sinon.stub().callsFake(() => ({ callback: refreshedMockCallback }));
+            getGlobal().refreshUserIds({ submoduleNames: ['mockId'] }).then(() => { resolved = true; });
+            return clearStack();
+          }).then(() => {
+            refreshedMockCallback.callArg(0, { MOCKID: 'fresh' });
+            return clearStack();
+          }).then(() => {
+            expect(resolved).to.be.false; // otherId is still fetching
+            otherIdCallback.callArg(0, { OTHERID: 'other' });
+            return clearStack();
+          }).then(() => {
+            expect(resolved).to.be.true;
+            expect(getGlobal().getUserIds()).to.deep.equal({ mid: 'fresh', oid: 'other' });
+          });
+        });
+
+        it('should not let a superseded refresh register work for a submodule added before it ran', () => {
+          // Before the first refresh runs, otherId is configured and a second refresh is requested.
+          // The first refresh still runs, and gets a callback from otherId that never completes. The second
+          // refresh replaces that callback, so a later refresh of mockId alone must not wait for it.
+          const callbacks = { mockId: [], otherId: [] };
+          const recordCallback = (name) => sinon.stub().callsFake(() => {
+            const cb = sinon.stub();
+            callbacks[name].push(cb);
+            return { callback: cb };
+          });
+          init(config);
+          setSubmoduleRegistry([mockIdSystem, otherIdSystem]);
+          const mockIdConfig = { name: 'mockId', storage: { name: 'MOCKID', type: 'cookie' } };
+          config.setConfig({ userSync: { auctionDelay: 10, userIds: [mockIdConfig] } });
+          let resolved = false;
+          return clearStack().then(() => {
+            mockIdCallback.callArg(0, { MOCKID: 'first' });
+            return clearStack();
+          }).then(() => {
+            mockIdSystem.getId = recordCallback('mockId');
+            otherIdSystem.getId = recordCallback('otherId');
+            getGlobal().refreshUserIds();
+            config.setConfig({
+              userSync: {
+                auctionDelay: 10,
+                userIds: [mockIdConfig, { name: 'otherId', storage: { name: 'OTHERID', type: 'cookie' } }]
+              }
+            });
+            getGlobal().refreshUserIds();
+            return clearStack();
+          }).then(() => {
+            // only the latest callback of each submodule ever completes
+            callbacks.mockId[callbacks.mockId.length - 1].callArg(0, { MOCKID: 'second' });
+            callbacks.otherId[callbacks.otherId.length - 1].callArg(0, { OTHERID: 'second' });
+            return clearStack();
+          }).then(() => {
+            mockIdSystem.getId = sinon.stub().callsFake(() => ({ id: { MOCKID: 'third' } }));
+            getGlobal().refreshUserIds({ submoduleNames: ['mockId'] }).then(() => { resolved = true; });
+            return clearStack();
+          }).then(() => {
+            expect(resolved).to.be.true;
+          });
+        });
+
         it('should not inherit a stuck batch that an unfiltered refresh superseded', () => {
           // mockId never calls back. An unfiltered refresh escapes it, and a filtered
           // refresh afterwards must not pick the abandoned batch back up.
@@ -2167,7 +2329,7 @@ describe('User ID', function () {
         },
         { adUnits: [getAdUnitMock()] },
         {
-          delay: delay(),
+          mkDelay: delay(), // the auction delay never times out, so only the failed init can start the auction
           getIds: () => Promise.reject(new Error())
         }
         );
@@ -2679,7 +2841,7 @@ describe('User ID', function () {
 
         return runBidsHook(auctionSpy, { adUnits }).then(() => {
           // check auction was delayed
-          startDelay.calledWith(33);
+          sinon.assert.calledWith(startDelay, 33);
           auctionSpy.calledOnce.should.equal(false);
 
           // check ids were fetched
@@ -2699,6 +2861,33 @@ describe('User ID', function () {
         });
       });
 
+      [
+        ['by default', {}, 'delay'],
+        ['with timer scheduling', { auctionDelayScheduling: 'timer' }, 'delay'],
+        ['with urgent scheduling', { auctionDelayScheduling: 'urgent' }, 'urgentDelay']
+      ].forEach(([scenario, settings, expected]) => {
+        it(`uses ${expected} for auctionDelay ${scenario}`, async function () {
+          config.setConfig({
+            userSync: {
+              ...settings,
+              auctionDelay: 33,
+              userIds: [{
+                name: 'mockId', storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          const timer = sandbox.stub(promises, 'delay').resolves();
+          const urgent = sandbox.stub(promises, 'urgentDelay').resolves();
+
+          startAuctionHook(auctionSpy, { adUnits }, { getIds: () => new Promise(() => {}) });
+          await clearStack();
+
+          sinon.assert.calledOnceWithExactly(promises[expected], 33);
+          sinon.assert.notCalled(expected === 'delay' ? urgent : timer);
+          sinon.assert.calledOnce(auctionSpy);
+        });
+      });
+
       it('delays auction if auctionDelay is set, continuing auction if ids are fetched before timing out', function () {
         config.setConfig({
           userSync: {
@@ -2712,7 +2901,7 @@ describe('User ID', function () {
 
         return runBidsHook(auctionSpy, { adUnits }).then(() => {
           // check auction was delayed
-          startDelay.calledWith(33);
+          sinon.assert.calledWith(startDelay, 33);
           auctionSpy.calledOnce.should.equal(false);
 
           // check ids were fetched
@@ -2755,11 +2944,11 @@ describe('User ID', function () {
             // check user sync is delayed after auction is ended
             mockIdCallback.calledOnce.should.equal(false);
             events.on.calledOnce.should.equal(true);
-            events.on.calledWith(EVENTS.AUCTION_END, sinon.match.func);
+            sinon.assert.calledWith(events.on, EVENTS.AUCTION_END, sinon.match.func);
 
             // once auction is ended, sync user ids after delay
             events.on.callArg(1);
-            callbackDelay.calledWith(77);
+            sinon.assert.calledWith(callbackDelay, 77);
             mockIdCallback.calledOnce.should.equal(false);
 
             return callbackDelay.resolve();
@@ -2788,11 +2977,11 @@ describe('User ID', function () {
             // sync delay after auction is ended
             mockIdCallback.calledOnce.should.equal(false);
             events.on.calledOnce.should.equal(true);
-            events.on.calledWith(EVENTS.AUCTION_END, sinon.match.func);
+            sinon.assert.calledWith(events.on, EVENTS.AUCTION_END, sinon.match.func);
 
             // once auction is ended, if no sync delay, fetch ids
             events.on.callArg(1);
-            callbackDelay.calledWith(0);
+            sinon.assert.calledWith(callbackDelay, 0);
             return callbackDelay.resolve();
           }).then(() => {
             mockIdCallback.calledOnce.should.equal(true);
@@ -3464,6 +3653,210 @@ describe('User ID', function () {
         return runBidsHook((config) => {
         }, { adUnits }).then(() => {
           sinon.assert.calledOnce(mockGetId);
+        });
+      });
+    });
+
+    describe('when getId returns the stored ID', () => {
+      const NAME = 'MOCKID_UNCHANGED';
+      const SUFFIXES = ['', '_exp', '_cst', '_last'];
+      let cookieWrites, mockIdSystem;
+
+      function clear() {
+        SUFFIXES.forEach(suffix => {
+          coreStorage.setCookie(NAME + suffix, '', EXPIRED_COOKIE_DATE);
+          coreStorage.removeDataFromLocalStorage(NAME + suffix);
+        });
+      }
+
+      beforeEach(() => {
+        clear();
+        allConsent.reset();
+        const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+        cookieWrites = [];
+        Object.defineProperty(document, 'cookie', {
+          configurable: true,
+          get: () => cookie.get.call(document),
+          set: (value) => {
+            cookieWrites.push(value);
+            cookie.set.call(document, value);
+          }
+        });
+        sandbox.spy(Storage.prototype, 'setItem');
+        mockIdSystem = {
+          name: 'mockId',
+          getId: sinon.stub(),
+          extendId: sinon.stub(),
+          decode: (value) => ({ mid: value })
+        };
+        init(config);
+        attachIdSystem(mockIdSystem);
+      });
+
+      afterEach(() => {
+        delete document.cookie;
+        config.resetConfig();
+        clear();
+      });
+
+      const writesOf = (suffix) => cookieWrites.filter(write => write.startsWith(`${NAME}${suffix}=`));
+      const html5WritesOf = (suffix) => Storage.prototype.setItem.getCalls().filter(call => call.args[0] === NAME + suffix);
+
+      function storeCookies(value, cst) {
+        const expires = new Date(Date.now() + 60000).toUTCString();
+        coreStorage.setCookie(NAME, value, expires);
+        if (cst != null) coreStorage.setCookie(`${NAME}_cst`, cst, expires);
+        cookieWrites.length = 0;
+      }
+
+      function storeHtml5(value) {
+        coreStorage.setDataInLocalStorage(NAME, encodeURIComponent(value));
+        coreStorage.setDataInLocalStorage(`${NAME}_exp`, new Date(Date.now() + 60000).toUTCString());
+        Storage.prototype.setItem.resetHistory();
+      }
+
+      function run(storage) {
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'mockId', storage: { name: NAME, expires: 30, ...storage } }]
+          }
+        });
+        return getGlobal().getUserIdsAsync();
+      }
+
+      describe('with storage.serverSet', () => {
+        it('does not rewrite the cookie, but renews its consent hash and refresh time', async () => {
+          storeCookies('stored-id');
+          mockIdSystem.getId.returns({ id: 'stored-id' });
+          const ids = await run({ type: 'cookie', refreshInSeconds: 3600, serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(ids).to.eql({ mid: 'stored-id' });
+          expect(writesOf('')).to.eql([]);
+          expect(writesOf('_cst')).to.have.length(1);
+          expect(writesOf('_last')).to.have.length(1);
+          expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
+          expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        });
+
+        it('does not rewrite a stored object that serialises the same', async () => {
+          storeCookies(JSON.stringify({ id: 'stored-id', ext: { a: 1 } }));
+          mockIdSystem.getId.returns({ id: { id: 'stored-id', ext: { a: 1 } } });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.eql([]);
+          expect(writesOf('_cst')).to.have.length(1);
+        });
+
+        it('does not rewrite the cookie when consent changed and the callback returns the same ID', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
+          const ids = await run({ type: 'cookie', serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(ids).to.eql({ mid: 'stored-id' });
+          expect(writesOf('')).to.eql([]);
+          expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
+        });
+
+        it('writes a changed ID', async () => {
+          storeCookies('stored-id');
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          const ids = await run({ type: 'cookie', serverSet: true });
+          expect(ids).to.eql({ mid: 'new-id' });
+          expect(writesOf('')).to.have.length(1);
+          expect(writesOf('')[0]).to.include('expires=');
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('writes a changed ID from the callback', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('new-id') });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('writes an ID when none is stored', async () => {
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('replaces a stored cookie that cannot be decoded', async () => {
+          sandbox.stub(utils, 'logError');
+          document.cookie = `${NAME}=abc%xyz; path=/`;
+          cookieWrites.length = 0;
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          const ids = await run({ type: 'cookie&html5', serverSet: true });
+          expect(ids).to.eql({ mid: 'new-id' });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+          expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
+        });
+
+        it('does not rewrite the cookie when extendId returns the stored ID', async () => {
+          storeCookies('stored-id', getConsentHash());
+          mockIdSystem.extendId.returns({ id: 'stored-id' });
+          await run({ type: 'cookie', serverSet: true });
+          sinon.assert.notCalled(mockIdSystem.getId);
+          sinon.assert.calledOnce(mockIdSystem.extendId);
+          expect(writesOf('')).to.eql([]);
+          expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        });
+
+        it('writes a changed ID that extendId returns', async () => {
+          storeCookies('stored-id', getConsentHash());
+          mockIdSystem.extendId.returns({ id: 'new-id' });
+          await run({ type: 'cookie', serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.extendId);
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('leaves html5 storage as without it', async () => {
+          storeHtml5('stored id');
+          mockIdSystem.getId.returns({ id: 'stored id' });
+          await run({ type: 'html5', serverSet: true });
+          expect(html5WritesOf('')).to.have.length(1);
+          expect(html5WritesOf('_exp')).to.have.length(1);
+          expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal(encodeURIComponent('stored id'));
+        });
+
+        it('applies only to the cookie when both storage types are used', async () => {
+          storeCookies('stored-id');
+          storeHtml5('stored-id');
+          mockIdSystem.getId.returns({ id: 'stored-id' });
+          await run({ type: 'cookie&html5', serverSet: true });
+          expect(writesOf('')).to.eql([]);
+          expect(html5WritesOf('')).to.have.length(1);
+        });
+      });
+
+      describe('without storage.serverSet', () => {
+        [undefined, false].forEach(serverSet => {
+          it(`rewrites the cookie with the same ID (serverSet: ${serverSet})`, async () => {
+            storeCookies('stored-id');
+            mockIdSystem.getId.returns({ id: 'stored-id' });
+            await run({ type: 'cookie', serverSet });
+            expect(writesOf('')).to.have.length(1);
+            expect(writesOf('')[0]).to.include('expires=');
+            expect(writesOf('_cst')).to.have.length(1);
+          });
+        });
+
+        it('rewrites the cookie when consent changed and the callback returns the same ID', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
+          await run({ type: 'cookie' });
+          expect(writesOf('')).to.have.length(1);
+        });
+
+        it('rewrites the html5 value with the same ID', async () => {
+          storeHtml5('stored id');
+          mockIdSystem.getId.returns({ id: 'stored id' });
+          await run({ type: 'html5' });
+          expect(html5WritesOf('')).to.have.length(1);
+          expect(new Date(coreStorage.getDataFromLocalStorage(`${NAME}_exp`)).getTime()).to.be.greaterThan(Date.now() + 29 * 24 * 3600 * 1000);
         });
       });
     });

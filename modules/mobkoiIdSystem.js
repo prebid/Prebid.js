@@ -8,6 +8,8 @@
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getReferrerPolicy } from '../src/activities/pageDetail.js';
 import { logError, logInfo, deepAccess, createInvisibleIframe, insertElement } from '../src/utils.js';
 
 const GVL_ID = 898;
@@ -20,6 +22,7 @@ const MODULE_NAME = 'mobkoiId';
 export const PROD_PREBID_JS_INTEGRATION_BASE_URL = 'https://pbjs.mobkoi.com';
 export const EQUATIV_BASE_URL = 'https://sync.smartadserver.com';
 export const EQUATIV_NETWORK_ID = '5290';
+export const EQUATIV_SAS_ID_TIMEOUT_MS = 8000;
 
 /**
  * The parameters that the publisher defined in the userSync.userIds[].params
@@ -69,25 +72,23 @@ export const mobkoiIdSubmodule = {
 
     logInfo(`Cannot found "${storageName}" in local cookie with name.`);
     return {
-      callback: () => {
-        return new Promise((resolve, _reject) => {
-          utils.requestEquativSasId(
-            userSyncOptions,
-            consentObject,
-            (sasId) => {
-              if (!sasId) {
-                logError('Equativ SAS ID is empty');
-                resolve({ id: null });
-                return;
-              }
-
-              logInfo(`Fetched Equativ SAS ID: "${sasId}"`);
-              storage.setCookie(storageName, sasId, userSyncOptions.storage.expires);
-              logInfo(`Stored Equativ SAS ID in local cookie with name: "${storageName}"`);
-              resolve({ id: sasId });
+      callback: (done) => {
+        utils.requestEquativSasId(
+          userSyncOptions,
+          consentObject,
+          (sasId) => {
+            if (!sasId) {
+              logError('Equativ SAS ID is empty');
+              done();
+              return;
             }
-          );
-        });
+
+            logInfo(`Fetched Equativ SAS ID: "${sasId}"`);
+            storage.setCookie(storageName, sasId, userSyncOptions.storage.expires);
+            logInfo(`Stored Equativ SAS ID in local cookie with name: "${storageName}"`);
+            done(sasId);
+          }
+        );
       }
     };
   },
@@ -115,17 +116,21 @@ export const utils = {
       'pixelUrl=' + encodeURIComponent(equativPixelUrl) +
       '&cookieName=sas_uid';
 
+    const referrerPolicy = getReferrerPolicy(activityParams(MODULE_TYPE_UID, MODULE_NAME));
     const iframe = createInvisibleIframe(document, {
+      ...(referrerPolicy ? { referrerPolicy } : {}),
       src: url,
       sandbox: 'allow-scripts allow-same-origin',
     });
     let completed = false;
     let messageHandler;
+    let timeoutId;
     const complete = function(sasUid) {
       if (completed) {
         return;
       }
       completed = true;
+      clearTimeout(timeoutId);
       window.removeEventListener('message', messageHandler);
       iframe.parentNode?.removeChild(iframe);
       onCompleteCallback(sasUid);
@@ -148,6 +153,10 @@ export const utils = {
       }
     };
 
+    timeoutId = setTimeout(() => {
+      logError('Equativ SAS ID sync timed out');
+      complete(null);
+    }, EQUATIV_SAS_ID_TIMEOUT_MS);
     window.addEventListener('message', messageHandler);
     iframe.addEventListener('error', () => {
       logError('Equativ SAS ID iframe failed to load');

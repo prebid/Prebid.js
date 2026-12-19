@@ -1,6 +1,7 @@
 import { isActivityAllowed } from './rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from './activities.js';
-import type { ActivityParams } from './params.js';
+import { activityParamsBuilder, type ActivityParams } from './params.js';
+import { MODULE_TYPE_PREBID } from './modules.js';
 
 export interface PageDocumentOptions {
   /** When `win`'s document cannot be read (e.g. a cross-origin top window), read this window's instead. */
@@ -64,4 +65,47 @@ export function getMeta(doc: Document, ...selectors: MetaSelector[]): string {
 export function getDocumentTitle(params: ActivityParams, win: Window = window, { ogTitle, fallbackWin }: DocumentTitleOptions = {}): string {
   const doc = getPageDocument(params, win, { fallbackWin });
   return doc ? getTitle(doc, { ogTitle }) : '';
+}
+
+/**
+ * The referrer policy that core sets on requests made for a component that `transmitPageDetail` is denied to: no
+ * Referer header at all. A request's policy replaces the page's rather than combining with it, and this is the only
+ * policy that can't send more than the page's own would (e.g. on a page whose policy is itself 'no-referrer').
+ */
+export const PAGE_DETAIL_DENIED_REFERRER_POLICY: ReferrerPolicy = 'no-referrer';
+
+/**
+ * True if `policy` is 'no-referrer', the only policy a component may set on a request through core (see
+ * `PAGE_DETAIL_DENIED_REFERRER_POLICY`).
+ */
+export function isNoReferrer(policy: unknown): policy is ReferrerPolicy {
+  return typeof policy === 'string' && policy.toLowerCase() === PAGE_DETAIL_DENIED_REFERRER_POLICY;
+}
+
+/** True if `transmitPageDetail` is denied to any of the components in `params`. */
+export function isPageDetailDenied(...params: ActivityParams[]): boolean {
+  return params.some(p => !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, p));
+}
+
+/**
+ * The referrer policy to set on a request made for the components in `params`, given the `policy` it would
+ * otherwise use (if any):
+ *
+ *  - if `transmitPageDetail` is allowed to all of them, `policy`, unchanged (`undefined` leaves the page's
+ *    Referrer-Policy in charge);
+ *  - if it is denied to any of them, `PAGE_DETAIL_DENIED_REFERRER_POLICY`.
+ */
+export function getReferrerPolicy(params: ActivityParams | ActivityParams[], policy?: ReferrerPolicy): ReferrerPolicy | undefined {
+  return isPageDetailDenied(...(Array.isArray(params) ? params : [params])) ? PAGE_DETAIL_DENIED_REFERRER_POLICY : policy;
+}
+
+// not `activityParams`, which imports adapterManager and, through it, utils.js (circular import)
+const prebidActivityParams = activityParamsBuilder((alias) => alias);
+
+/**
+ * The referrer policy for pixels and markup sent through helpers that do not know which component is using them;
+ * `transmitPageDetail` is checked for `prebid.pixel`.
+ */
+export function getUnknownCallerReferrerPolicy(): ReferrerPolicy | undefined {
+  return getReferrerPolicy(prebidActivityParams(MODULE_TYPE_PREBID, 'pixel'));
 }
