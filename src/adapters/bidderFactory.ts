@@ -43,6 +43,7 @@ import type { Ajax, AjaxOptions, XHR } from "../ajax.ts";
 import type { AddBidResponse } from "../auction.ts";
 import type { MediaType } from "../mediaTypes.ts";
 import { CONSENT_GDPR, CONSENT_GPP, CONSENT_USP, coppaDataHandler, type ConsentDataForKey, type GVLIDs } from "../consentHandler.ts";
+import type { SchainVersion } from "../fpd/schain.ts";
 
 /**
  * This file aims to support Adapters during the Prebid 0.x -> 1.x transition.
@@ -169,6 +170,11 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
     coppa: boolean
   ) => UserSync[];
   alwaysHasCapacity?: boolean;
+  /**
+   * Highest SupplyChain version this bidder's endpoint accepts. With '1.0', a 1.1 schain is downgraded
+   * before buildRequests (see `schainVersion` in config, which overrides this). Omit to receive schain unchanged.
+   */
+  schainVersion?: SchainVersion;
 }
 
 export type BidAdapter = {

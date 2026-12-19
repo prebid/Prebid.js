@@ -77,7 +77,7 @@ function serializeSchain(schain) {
   schain.nodes.forEach(node => {
     serializedSchain += `!${encodeURIComponentForRFC3986(node.asi || '')},`;
     serializedSchain += `${encodeURIComponentForRFC3986(node.sid || '')},`;
-    serializedSchain += `${encodeURIComponentForRFC3986(node.hp || '')},`;
+    serializedSchain += `${encodeURIComponentForRFC3986(node.hp ?? '')},`;
     serializedSchain += `${encodeURIComponentForRFC3986(node.rid || '')},`;
     serializedSchain += `${encodeURIComponentForRFC3986(node.name || '')},`;
     serializedSchain += `${encodeURIComponentForRFC3986(node.domain || '')}`;

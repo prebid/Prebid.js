@@ -344,7 +344,15 @@ describe('Adtrgtme Bid Adapter:', () => {
       bidRequest.ortb2 = { source: { ext: { schain: globalSchain } } };
       const { data } = buildFirst(validBR, bidderRequest);
       expect(data.source.schain.nodes).to.have.lengthOf(1);
-      expect(data.source.schain).to.equal(globalSchain);
+      expect(data.source.schain).to.deep.include({ ver: '1.0', complete: 1 });
+      expect(data.source.schain.nodes[0]).to.deep.include({ asi: 'adtarget-partner.com', sid: '1234567890', hp: 1, rid: bidRequest.bidId });
+    });
+
+    it('should set the request id as rid on the first node when it has none', () => {
+      const { bidRequest, validBR, bidderRequest } = createRequestMock();
+      bidRequest.ortb2 = { source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'adtarget-partner.com', sid: '1234567890', hp: 1 }] } } } };
+      const { data } = buildFirst(validBR, bidderRequest);
+      expect(data.source.schain.nodes[0].rid).to.equal(data.id);
     });
   });
 
