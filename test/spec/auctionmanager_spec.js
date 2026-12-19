@@ -271,6 +271,20 @@ describe('auctionmanager.js', function () {
       assert.deepEqual(response, expected);
     });
 
+    it('sets hb_seat from meta.seat', function () {
+      getGlobal().bidderSettings = {};
+      const seatBid = deepClone(DEFAULT_BID);
+      seatBid.meta.seat = 'buyerSeat';
+      const response = getKeyValueTargetingPairs(seatBid.bidderCode, seatBid);
+      expect(response[TARGETING_KEYS.SEAT]).to.equal('buyerSeat');
+    });
+
+    it('should suppress hb_seat if meta.seat is not set', function () {
+      getGlobal().bidderSettings = {};
+      const response = getKeyValueTargetingPairs(DEFAULT_BID.bidderCode, deepClone(DEFAULT_BID));
+      expect(response).to.not.have.property(TARGETING_KEYS.SEAT);
+    });
+
     if (FEATURES.VIDEO) {
       it('No bidder level configuration defined - default for video', function () {
         config.setConfig({

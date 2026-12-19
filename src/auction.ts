@@ -3,6 +3,7 @@ import {
   isEmpty,
   isEmptyStr,
   isFn,
+  isStr,
   logError,
   logInfo,
   logMessage,
@@ -960,6 +961,16 @@ export const getDSP = () => {
 };
 
 /**
+ * This function returns a function to get the original OpenRTB seat from bid response meta
+ * @returns {function}
+ */
+export const getSeat = () => {
+  return (bid) => {
+    return isStr(bid?.meta?.seat) ? bid.meta.seat : '';
+  };
+};
+
+/**
  * This function returns a function to get the primary category id from bid response meta
  * @returns {function}
  */
@@ -1015,6 +1026,10 @@ export interface DefaultTargeting {
    */
   [TARGETING_KEYS.DSP]: Bid['meta']['networkName'];
   /**
+   * Original OpenRTB seat (`seatbid.seat`).
+   */
+  [TARGETING_KEYS.SEAT]: Bid['meta']['seat'];
+  /**
    * Creative ID.
    */
   [TARGETING_KEYS.CRID]: Bid['creativeId'];
@@ -1062,6 +1077,7 @@ function defaultAdserverTargeting() {
     createKeyVal(TARGETING_KEYS.ADOMAIN, getAdvertiserDomain()),
     createKeyVal(TARGETING_KEYS.ACAT, getPrimaryCatId()),
     createKeyVal(TARGETING_KEYS.DSP, getDSP()),
+    createKeyVal(TARGETING_KEYS.SEAT, getSeat()),
     createKeyVal(TARGETING_KEYS.CRID, getCreativeId()),
   ];
 }
@@ -1148,7 +1164,7 @@ function setKeys(keyValues, bidderSettings, custBidObj, bidReq) {
 
     if (
       ((typeof bidderSettings.suppressEmptyKeys !== 'undefined' && bidderSettings.suppressEmptyKeys === true) ||
-        key === TARGETING_KEYS.DEAL || key === TARGETING_KEYS.ACAT || key === TARGETING_KEYS.DSP || key === TARGETING_KEYS.CRID) && // hb_deal & hb_acat are suppressed automatically if not set
+        key === TARGETING_KEYS.DEAL || key === TARGETING_KEYS.ACAT || key === TARGETING_KEYS.DSP || key === TARGETING_KEYS.SEAT || key === TARGETING_KEYS.CRID) && // hb_deal & hb_acat are suppressed automatically if not set
       (
         isEmptyStr(value) ||
         value === null ||
