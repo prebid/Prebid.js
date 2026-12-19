@@ -35,6 +35,7 @@ var adUnits = [
       {
         bidder: 'nativo',
         params: {
+          publisherId: 12345, // optional, your Nativo publisher ID (string or number)
           url: 'https://test-sites.internal.nativo.net/testing/prebid_adpater.html',
         },
       },
