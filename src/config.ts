@@ -34,8 +34,6 @@ const DEFAULT_DEVICE_ACCESS = true;
 const DEFAULT_MAX_NESTED_IFRAMES = 10;
 const DEFAULT_MAXBID_VALUE = 5000;
 
-const DEFAULT_IFRAMES_CONFIG = {};
-
 export const RANDOM = 'random';
 const FIXED = 'fixed';
 
@@ -356,9 +354,7 @@ export function newConfig() {
 
       // default max bid
       maxBid: DEFAULT_MAXBID_VALUE,
-      userSync: {
-        topics: DEFAULT_IFRAMES_CONFIG
-      }
+      userSync: {}
     });
 
     if (config) {
@@ -545,7 +541,10 @@ export function newConfig() {
 
     // save and call this function to remove the listener
     return function unsubscribe() {
-      listeners.splice(listeners.indexOf(nl), 1);
+      const idx = listeners.indexOf(nl);
+      if (idx !== -1) {
+        listeners.splice(idx, 1);
+      }
     };
   }
 

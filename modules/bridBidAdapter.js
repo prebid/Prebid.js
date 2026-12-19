@@ -39,7 +39,7 @@ export const spec = {
       const placementId = bid.params.placementId;
       const bidId = bid.bidId;
 
-      const site = getSiteObj();
+      const site = getSiteObj(bidderRequest);
 
       const postBody = {
         sdk: {

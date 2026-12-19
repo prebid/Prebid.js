@@ -149,6 +149,47 @@ describe('AppStockSSPBidAdapter', function () {
       expect(serverRequest.url).to.equal('https://ortb-apac.al-ad.com/pbjs');
     });
 
+    describe('region fallback', function () {
+      let dtfStub;
+
+      function stubTimezone(tz) {
+        dtfStub = sinon.stub(Intl, 'DateTimeFormat').returns({
+          resolvedOptions: () => ({ timeZone: tz }),
+          format: () => ''
+        });
+      }
+
+      afterEach(function () {
+        if (dtfStub) {
+          dtfStub.restore();
+          dtfStub = null;
+        }
+      });
+
+      [undefined, 'us-west', ''].forEach(region => {
+        it(`Falls back to the EAST URL for an unknown timezone when region is ${JSON.stringify(region)}`, function () {
+          bids[0].params.region = region;
+          stubTimezone('Unknown/Region');
+          serverRequest = spec.buildRequests(bids, bidderRequest);
+          expect(serverRequest.url).to.equal('https://lb.al-ad.com/pbjs');
+        });
+
+        it(`Routes by timezone when region is ${JSON.stringify(region)}`, function () {
+          bids[0].params.region = region;
+          stubTimezone('Europe/London');
+          serverRequest = spec.buildRequests(bids, bidderRequest);
+          expect(serverRequest.url).to.equal('https://ortb-eu.al-ad.com/pbjs');
+        });
+
+        it(`Routes to APAC for Asia-Pacific timezones when region is ${JSON.stringify(region)}`, function () {
+          bids[0].params.region = region;
+          stubTimezone('Asia/Tokyo');
+          serverRequest = spec.buildRequests(bids, bidderRequest);
+          expect(serverRequest.url).to.equal('https://ortb-apac.al-ad.com/pbjs');
+        });
+      });
+    });
+
     it('Returns general data valid', function () {
       const data = serverRequest.data;
       expect(data).to.be.an('object');

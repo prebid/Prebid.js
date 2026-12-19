@@ -21,6 +21,7 @@ import {
   generateUUID,
 } from "../src/utils.js";
 import { getRefererInfo } from "../src/refererDetection.js";
+import { activityParams } from '../src/activities/activityParams.js';
 import {
   recordAuctionEnrichment,
   resetAuctionEnrichments,
@@ -454,7 +455,7 @@ function isValidDataBlock(block: any, allowedSegtaxes: Set<number>): boolean {
 // The domain the API is asked about, which cache entries are keyed by too.
 function requestDomain(params?: StackupRtdParams): string {
   // Use Prebid's referer detection so domain is correct inside iframes.
-  const domain = getRefererInfo().domain ?? "";
+  const domain = getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).domain ?? "";
   return params?.debug ? params.debugDomain ?? domain : domain;
 }
 
@@ -567,7 +568,7 @@ function resolveFromPath(): string | null {
   try {
     // Use Prebid's referer detection — works across iframes and AMP frames
     // where window.location may not reflect the actual publisher page.
-    const ri = getRefererInfo();
+    const ri = getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME));
     const pageUrl = ri.page;
     if (!pageUrl) return null;
 

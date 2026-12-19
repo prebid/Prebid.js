@@ -24,10 +24,10 @@ const SOURCES = {
   'npm.ts': `
 import pbjs from 'prebid.js';
 import 'prebid.js/modules/userId';
-import 'prebid.js/modules/appnexusBidAdapter';
+import 'prebid.js/modules/msftBidAdapter';
 pbjs.processQueue();
 pbjs.getUserIds();
-pbjs.requestBids({adUnits: [{code: 'div', mediaTypes: {banner: {sizes: [[300, 250]]}}, bids: [{bidder: 'appnexus', params: {placementId: 1}}]}]});
+pbjs.requestBids({adUnits: [{code: 'div', mediaTypes: {banner: {sizes: [[300, 250]]}}, bids: [{bidder: 'msft', params: {placement_id: 1}}]}]});
 `,
   // global.d.ts declares the global configured in package.json, and nothing if there is none
   ...(defineGlobal && {
@@ -53,7 +53,7 @@ import type {AdUnitDefinition, Bid, BidRequest, EventPayload} from 'prebid.js';
 const adUnits: AdUnitDefinition[] = [];
 pbjs.requestBids({adUnits});
 export let bid: Bid | undefined;
-export let request: BidRequest<'appnexus'> | undefined;
+export let request: BidRequest<'msft'> | undefined;
 export let payload: EventPayload<'bidWon'> | undefined;
 // @ts-expect-error
 pbjs.notAMethod();
@@ -66,13 +66,13 @@ import pbjs from 'prebid.js';
 import type {BidderParams} from 'prebid.js';
 import 'prebid.js/modules/userId';
 import 'prebid.js/modules/sharedIdSystem';
-import 'prebid.js/modules/appnexusBidAdapter';
+import 'prebid.js/modules/msftBidAdapter';
 export const pubcid: string | undefined = pbjs.getUserIds().pubcid;
 // @ts-expect-error
 export const notANumber: number | undefined = pbjs.getUserIds().pubcid;
-export const params: BidderParams['appnexus'] = {placementId: 1};
+export const params: BidderParams['msft'] = {placement_id: 1};
 // @ts-expect-error
-export const badParams: BidderParams['appnexus'] = {placementId: true};
+export const badParams: BidderParams['msft'] = {placement_id: true};
 `,
   // Literal provider names are inferred at the setter, including through the type-only API.
   'providerConfig.ts': `
@@ -101,14 +101,14 @@ pbjs.setBidderConfig({bidders: [dynamicName], config: {userSync: {userIds: [shar
 // @ts-expect-error - bidder config also infers provider names, independent of bidder names
 pbjs.setBidderConfig({bidders: [dynamicName], config: {userSync: {userIds: [{name: 'sharedId', params: {create: 'invalid'}}]}}});
 // @ts-expect-error - merging bidder config checks RTD params
-pbjs.mergeBidderConfig({bidders: ['appnexus'], config: {realTimeData: {dataProviders: [{name: 'geolocation', params: {requestPermission: 'invalid'}}]}}});
+pbjs.mergeBidderConfig({bidders: ['msft'], config: {realTimeData: {dataProviders: [{name: 'geolocation', params: {requestPermission: 'invalid'}}]}}});
 `,
   'adUnitConfig.ts': `
 import pbjs from 'prebid.js';
 import type {AdUnitDefinition, AdUnitBidDefinition} from 'prebid.js';
 import type {PrebidJS} from 'prebid.js/types.d.ts';
 import 'prebid.js/modules/adapexBidAdapter';
-import 'prebid.js/modules/appnexusBidAdapter';
+import 'prebid.js/modules/msftBidAdapter';
 import 'prebid.js/modules/adfBidAdapter';
 declare const typedPbjs: PrebidJS;
 declare const dynamicBidder: string;
@@ -129,7 +129,7 @@ pbjs.addAdUnits({code: 'slot', bids: [{bidder: 'adapex', params: {}}]});
 // @ts-expect-error - requestBids also infers bidder names
 typedPbjs.requestBids({adUnits: [{code: 'slot', bids: [{bidder: 'custom', params: {}}, {bidder: 'adapex', params: {seat: false}}]}]});
 // @ts-expect-error - declared aliases keep their bidder's types
-pbjs.addAdUnits({code: 'slot', bids: [{bidder: 'appnexusAst', params: {placementId: true}}]});
+pbjs.addAdUnits({code: 'slot', bids: [{bidder: 'oftmedia', params: {placement_id: true}}]});
 // @ts-expect-error - standalone generic definitions validate params too
 const invalid: AdUnitDefinition<'adapex'> = {code: 'slot', bids: [{bidder: 'adapex', params: {seat: 42}}]};
 // @ts-expect-error - mutually exclusive parameter alternatives are preserved
@@ -139,7 +139,7 @@ pbjs.addAdUnits({code: 'slot', bids: [{bidder: 'adf', params: {mid: 1, inv: 1, m
 import pbjs from 'prebid.js';
 import type {BidRequest, BidderScopedSettings, BidderSettings, BidderSettingsMap} from 'prebid.js';
 import 'prebid.js/modules/adapexBidAdapter';
-import 'prebid.js/modules/appnexusBidAdapter';
+import 'prebid.js/modules/msftBidAdapter';
 import 'prebid.js/modules/priceFloors';
 declare function expectType<T>(value: T): void;
 const defaults: BidderSettings<string> = {storageAllowed: false};
@@ -175,9 +175,9 @@ export function assignSettings(owner: typeof pbjs) {
 }
 export function assignInlineSettings(owner: typeof pbjs) {
   owner.bidderSettings = {
-    appnexus: {bidCpmAdjustment(cpm, _bid, request) {
-      expectType<'appnexus'>(request.bidder);
-      expectType<number | string | undefined>(request.params.placementId);
+    msft: {bidCpmAdjustment(cpm, _bid, request) {
+      expectType<'msft'>(request.bidder);
+      expectType<number | undefined>(request.params.placement_id);
       // @ts-expect-error - whole-object assignment keeps callback parameter checking
       expectType<unknown>(request.params.seat);
       return cpm;
@@ -188,7 +188,7 @@ export function assignScopedSettings(owner: typeof pbjs) {
   owner.bidderSettings.adapex = scoped;
 }
 // @ts-expect-error - a callback for a different bidder is rejected
-export const mismatchedBidder: NonNullable<typeof pbjs.bidderSettings.adapex> = {bidCpmAdjustment: (cpm: number, _bid: unknown, _request: BidRequest<'appnexus'>) => cpm};
+export const mismatchedBidder: NonNullable<typeof pbjs.bidderSettings.adapex> = {bidCpmAdjustment: (cpm: number, _bid: unknown, _request: BidRequest<'msft'>) => cpm};
 // @ts-expect-error - a named bidder's callback must accept all of that bidder's requests
 export const narrowCallback: NonNullable<typeof pbjs.bidderSettings.adapex> = {bidCpmAdjustment: (cpm: number, _bid: unknown, _request: BidRequest<'adapex'> & {extraRequiredField: string}) => cpm};
 // @ts-expect-error - known settings values stay typed

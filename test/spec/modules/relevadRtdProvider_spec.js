@@ -2,6 +2,11 @@ import { addRtdData, getBidRequestData, relevadSubmodule, serverData } from 'mod
 import { server } from 'test/mocks/xhr.js';
 import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
+import adapterManager from 'src/adapterManager.js';
+import { hook } from 'src/hook.js';
+import { spec as msftSpec } from 'modules/msftBidAdapter.js';
+import { mergeBidderOrtb2 } from 'src/fpd/merge.js';
+import 'src/prebid.js';
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -53,7 +58,7 @@ const adUnitsCommon = [
     'bids': [
       {
         'bidder': 'appnexus',
-        'params': { 'placementId': '13144370' }
+        'params': { 'placementId': '13144370', 'keywords': {} }
       },
       { bidder: 'other' },
       { bidder: 'rubicon', 'params': { id: 1 } },
@@ -68,6 +73,114 @@ describe('relevadRtdProvider', function() {
   describe('relevadSubmodule', function() {
     it('successfully instantiates', function () {
       expect(relevadSubmodule.init()).to.equal(true);
+    });
+  });
+
+  describe('bidder keywords', function() {
+    const response = {
+      segments: ['segment1', 'segment2'],
+      cats: { category3: 100 },
+      contsegs: { topic1: 100 }
+    };
+    const requestFor = (bid) => ({
+      ...deepClone(reqBidsCommon),
+      adUnits: [{ code: 'slot', bids: [bid] }]
+    });
+    const enrich = (request, data = response, params = {}) => addRtdData(request, data, { params });
+
+    before(function() {
+      hook.ready();
+    });
+
+    afterEach(function() {
+      config.resetConfig();
+    });
+
+    it('preserves publisher keywords and forwards Relevad ORTB data in the Microsoft request', function() {
+      const bid = {
+        bidder: 'msft',
+        bidId: 'bid-1',
+        adUnitCode: 'slot',
+        params: { placement_id: 12345, keywords: 'genre=rock,food=pizza' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      };
+      const request = requestFor(bid);
+      request.ortb2Fragments.global.site.keywords = 'publisher=example';
+      enrich(request, response, { bidders: [{ bidder: 'msft' }] });
+
+      const [bidderRequest] = adapterManager.makeBidRequests(request.adUnits, Date.now(), 'auction-1', 1000, [], request.ortb2Fragments);
+      const [outgoing] = msftSpec.buildRequests(bidderRequest.bids, bidderRequest);
+      expect(outgoing.data.imp[0].ext.appnexus.keywords).to.equal('genre=rock,food=pizza');
+      expect(outgoing.data.site.keywords).to.equal('publisher=example');
+      expect(outgoing.data.site.pagecat).to.deep.equal(['category3']);
+      expect(outgoing.data.user.ext.data.relevad_rtd).to.deep.equal(['segment1', 'segment2']);
+      expect(outgoing.data.site.content.data[0]).to.deep.equal({
+        name: 'relevad', ext: { segtax: 6 }, segment: [{ id: 'topic1' }]
+      });
+    });
+
+    ['msft', 'oftmedia', 'msftstaila', 'projectagora'].forEach(bidder => {
+      it(`does not create a keyword parameter for ${bidder}`, function() {
+        const bid = {
+          bidder,
+          bidId: 'bid-1',
+          adUnitCode: 'slot',
+          params: { placement_id: 12345 },
+          mediaTypes: { banner: { sizes: [[300, 250]] } }
+        };
+        const request = requestFor(bid);
+        enrich(request, response, { bidders: [{ bidder }] });
+        expect(bid.params).to.not.have.property('keywords');
+        const bidderRequest = {
+          bids: [bid],
+          ortb2: mergeBidderOrtb2(request.ortb2Fragments.global, request.ortb2Fragments.bidder[bidder])
+        };
+        const [outgoing] = msftSpec.buildRequests([bid], bidderRequest);
+        expect(outgoing.data.imp[0].ext.appnexus).to.not.have.property('keywords');
+        expect(outgoing.data.user.ext.data.relevad_rtd).to.deep.equal(['segment1', 'segment2']);
+      });
+    });
+
+    it('leaves string keywords unchanged on repeated calls', function() {
+      const bid = { bidder: 'rubicon', params: { keywords: 'genre=rock,relevad_rtd=segment1' } };
+      const request = requestFor(bid);
+      enrich(request);
+      enrich(request);
+      expect(bid.params.keywords).to.equal('genre=rock,relevad_rtd=segment1');
+    });
+
+    it('keeps object-based keyword settings for other bidders', function() {
+      const bid = { bidder: 'other', params: { keywords: { genre: ['rock'], relevad_rtd: ['old'] } } };
+      enrich(requestFor(bid));
+      expect(bid.params.keywords).to.deep.equal({ genre: ['rock'], relevad_rtd: ['segment1', 'segment2', 'category3'] });
+    });
+
+    it('does not create a keyword object for another bidder without one', function() {
+      const bid = { bidder: 'other', params: {} };
+      enrich(requestFor(bid));
+      expect(bid.params).to.not.have.property('keywords');
+    });
+
+    it('does not add a null value when only segments are returned', function() {
+      const bid = { bidder: 'msft', params: { placement_id: 12345 } };
+      const request = requestFor(bid);
+      enrich(request, { segments: ['segment1'] });
+      expect(request.adUnits[0].adserverTargeting.relevad_rtd).to.deep.equal(['segment1']);
+      expect(bid.params).to.not.have.property('keywords');
+    });
+
+    it('leaves keywords untouched when no Relevad data is returned', function() {
+      const bid = { bidder: 'msft', params: { keywords: 'genre=rock' } };
+      const request = requestFor(bid);
+      enrich(request, {});
+      expect(bid.params.keywords).to.equal('genre=rock');
+      expect(request.adUnits[0]).to.not.have.property('adserverTargeting');
+    });
+
+    it('does not change keywords for bidders excluded by the publisher', function() {
+      const bid = { bidder: 'msft', params: { keywords: 'genre=rock' } };
+      enrich(requestFor(bid), response, { bidders: [{ bidder: 'rubicon' }] });
+      expect(bid.params.keywords).to.equal('genre=rock');
     });
   });
 
@@ -190,7 +303,8 @@ describe('relevadRtdProvider', function() {
           bids: [{
             bidder: 'appnexus',
             params: {
-              placementId: 13144370
+              placementId: 13144370,
+              keywords: {}
             }
           }, {
             bidder: 'other'

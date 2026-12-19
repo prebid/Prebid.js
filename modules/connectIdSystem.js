@@ -9,6 +9,7 @@ import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getStorageManager, STORAGE_TYPE_COOKIES, STORAGE_TYPE_LOCALSTORAGE } from '../src/storageManager.js';
 import { formatQS, isNumber, isPlainObject, logError, parseUrl } from '../src/utils.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
@@ -166,12 +167,12 @@ function getStoredId(storageConfig = {}) {
 }
 
 function getSiteHostname() {
-  const pageInfo = parseUrl(getRefererInfo().page);
+  const pageInfo = parseUrl(getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)).page);
   return pageInfo.hostname;
 }
 
 function isOAndOTraffic() {
-  let referer = getRefererInfo().ref;
+  let referer = getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)).ref;
 
   if (referer) {
     referer = parseUrl(referer).hostname;
@@ -261,7 +262,7 @@ export const connectIdSubmodule = {
       }
     }
 
-    const topmostLocation = getRefererInfo().topmostLocation;
+    const topmostLocation = getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)).topmostLocation;
     if (typeof topmostLocation === 'string') {
       data.url = topmostLocation.split('?')[0];
     }

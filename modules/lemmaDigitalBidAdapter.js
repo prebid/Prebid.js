@@ -147,12 +147,8 @@ export var spec = {
    */
   _setRefURL: (refererInfo) => {
     var conf = {};
-    conf.pageURL = (refererInfo && refererInfo.referer) ? refererInfo.referer : window.location.href;
-    if (refererInfo && refererInfo.referer) {
-      conf.refURL = refererInfo.referer;
-    } else {
-      conf.refURL = '';
-    }
+    conf.pageURL = refererInfo?.page || refererInfo?.topmostLocation || '';
+    conf.refURL = refererInfo?.ref || '';
     return conf;
   },
 

@@ -25,7 +25,7 @@ WURFL.js is fully compatible with Chromium's User-Agent Client Hints (UA-CH) ini
 ### Build
 
 ```
-gulp build --modules="wurflRtdProvider,appnexusBidAdapter,..."
+gulp build --modules="wurflRtdProvider,msftBidAdapter,..."
 ```
 
 ### Configuration
@@ -87,7 +87,7 @@ pbjs.setConfig({
 
 To view an example of how the WURFL RTD module works :
 
-`gulp serve --modules=wurflRtdProvider,appnexusBidAdapter`
+`gulp serve --modules=wurflRtdProvider,msftBidAdapter`
 
 and then point your browser at:
 

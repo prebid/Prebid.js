@@ -319,13 +319,13 @@ npm ci
 You can run a local development server with the Neuwo module and a test bid adapter using the following command:
 
 ```bash
-npx gulp serve --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
+npx gulp serve --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
 ```
 
 For a faster build without tests:
 
 ```bash
-npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
+npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
 ```
 
 After starting the server, you can access the example page at:
@@ -352,7 +352,7 @@ npx eslint 'modules/neuwoRtdProvider.js' --cache --cache-strategy content
 To run the module-specific tests:
 
 ```bash
-npx gulp test-only --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
+npx gulp test-only --modules=rtdModule,neuwoRtdProvider,msftBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
 ```
 
 Skip building, if the project has already been built:

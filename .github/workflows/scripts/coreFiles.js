@@ -102,9 +102,9 @@ function moduleName(path) {
 }
 
 /**
- * @param {string} entry name of a dependencies.json entry point (e.g. `appnexusBidAdapter.js` or
- * `appnexusBidAdapter.metadata.js`)
- * @returns {string} the module it builds (e.g. `appnexusBidAdapter`).
+ * @param {string} entry name of a dependencies.json entry point (e.g. `msftBidAdapter.js` or
+ * `msftBidAdapter.metadata.js`)
+ * @returns {string} the module it builds (e.g. `msftBidAdapter`).
  */
 function entryModule(entry) {
   return entry.replace(/\.js$/, '').replace(/\.metadata$/, '');

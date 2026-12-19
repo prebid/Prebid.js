@@ -169,7 +169,7 @@ export const spec = {
         }
       }
 
-      // Google Topics
+      // user segments from ortb2.user.data
       const segments = extractUserSegments(bidderRequest);
       if (segments) {
         assignDefinedValues(payload, {

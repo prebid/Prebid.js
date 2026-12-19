@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <title>StackUP RTD Provider — Integration Example</title>
     <!--
-      Rebuild: gulp build --modules=rtdModule,stackupRtdProvider,appnexusBidAdapter
+      Rebuild: gulp build --modules=rtdModule,stackupRtdProvider,msftBidAdapter
       Serve  : gulp serve
       Open   : http://localhost:9999/integrationExamples/gpt/stackupRtdProvider_example.html
       Test mode: pubId "00000000-0000-0000-0000-000000000000" returns a hardcoded
@@ -36,7 +36,7 @@
               ],
             },
           },
-          bids: [{ bidder: "appnexus", params: { placementId: 13144370 } }],
+          bids: [{ bidder: "msft", params: { placement_id: 13144370 } }],
         },
       ];
 

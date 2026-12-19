@@ -58,7 +58,7 @@ describe('browserstackTargets', () => {
   it('runs only the secure-context specs on safari_16', () => {
     const [{ files }] = helpers.browserstackTargets(['safari_16']);
     expect(files).to.include('test/spec/modules/byDataAnalyticsAdapter_spec.js');
-    expect(files).to.not.include('test/spec/modules/appnexusBidAdapter_spec.js');
+    expect(files).to.not.include('test/spec/modules/msftBidAdapter_spec.js');
   });
 
   it('runs Chrome latest on Windows 11 for --browsers=chrome', () => {

@@ -57,7 +57,7 @@ npm ci
 npx playwright install chromium
 npx gulp precompile
 npm run test:vitest                                             # every spec
-npm run test:vitest -- test/spec/modules/appnexusBidAdapter_spec.js   # some specs (Vitest file filters)
+npm run test:vitest -- test/spec/modules/msftBidAdapter_spec.js   # some specs (Vitest file filters)
 VITEST_PARALLEL=0 npm run test:vitest                           # one page at a time instead of several
 TEST_CHUNKS=8 TEST_CHUNK=1 npm run test:vitest                  # one of the chunks Karma split the suite into
 npm run test:vitest:watch                                       # re-run as dist/src changes
@@ -82,9 +82,9 @@ show up as the `debug` browser instance. Test timeouts are off there, so a test 
 Reloading the page, or its Re-run button, runs them there again; a change to the sources re-runs only the headless ones.
 
 ```sh
-VITEST_DEBUG=1 npm run test:vitest:watch -- test/spec/modules/appnexusBidAdapter_spec.js
-npx gulp test-only --debug --file test/spec/modules/appnexusBidAdapter_spec.js
-npx gulp serve-and-test --debug --file test/spec/modules/appnexusBidAdapter_spec.js   # also re-precompiles
+VITEST_DEBUG=1 npm run test:vitest:watch -- test/spec/modules/msftBidAdapter_spec.js
+npx gulp test-only --debug --file test/spec/modules/msftBidAdapter_spec.js
+npx gulp serve-and-test --debug --file test/spec/modules/msftBidAdapter_spec.js   # also re-precompiles
 ```
 
 The page adds a frame around Vitest's page; specs still see their own window as `getWindowTop()`.

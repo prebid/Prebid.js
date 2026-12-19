@@ -39,7 +39,7 @@ refer to [v9 README](https://github.com/prebid/Prebid.js/blob/9.43.0/README.md).
 ```javascript
 import pbjs from 'prebid.js';
 import 'prebid.js/modules/rubiconBidAdapter'; // imported modules will register themselves automatically with prebid
-import 'prebid.js/modules/appnexusBidAdapter';
+import 'prebid.js/modules/msftBidAdapter';
 pbjs.processQueue();  // required to process existing pbjs.queue blocks and setup any further pbjs.queue execution
 
 pbjs.requestBids({
@@ -96,8 +96,8 @@ pbjs.setConfig({
 });
 pbjs.addAdUnits({
   code: 'slot',
-  // error: `placementId` must be a number or a string
-  bids: [{bidder: 'appnexus', params: {placementId: true}}]
+  // error: `placement_id` must be a number
+  bids: [{bidder: 'msft', params: {placement_id: true}}]
 });
 ```
 
@@ -116,8 +116,8 @@ const config = {
 } satisfies Partial<Config<'sharedId' | 'geolocation'>>;
 
 const adUnits = [
-  {code: 'slot', bids: [{bidder: 'appnexus', params: {placementId: 123}}]}
-] satisfies AdUnitDefinition<'appnexus'>[];
+  {code: 'slot', bids: [{bidder: 'msft', params: {placement_id: 123}}]}
+] satisfies AdUnitDefinition<'msft'>[];
 
 pbjs.setConfig(config);
 pbjs.addAdUnits(adUnits);
@@ -160,7 +160,7 @@ The examples below build this entry file:
 import pbjs from 'prebid.js';
 
 // bid adapters
-import 'prebid.js/modules/appnexusBidAdapter';
+import 'prebid.js/modules/msftBidAdapter';
 import 'prebid.js/modules/rubiconBidAdapter';
 
 // other modules

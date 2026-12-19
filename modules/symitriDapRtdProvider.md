@@ -90,7 +90,7 @@ Use 'hashedid' to pass in single already hashed id. Use 'compositeid' to pass in
 To view an example of available segments returned by dap:
 
 ```bash
-gulp serve --modules=rtdModule,symitriDapRtdProvider,appnexusBidAdapter,sovrnBidAdapter
+gulp serve --modules=rtdModule,symitriDapRtdProvider,msftBidAdapter,sovrnBidAdapter
 ```
 
 and then point your browser at:

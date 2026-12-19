@@ -165,10 +165,7 @@ export const spec = {
     return {
       method: 'POST',
       url: (domain !== undefined ? domain : 'https://prg.smartadserver.com') + '/prebid/v1',
-      data: JSON.stringify(payload),
-      options: {
-        browsingTopics: false
-      }
+      data: JSON.stringify(payload)
     };
   },
 
