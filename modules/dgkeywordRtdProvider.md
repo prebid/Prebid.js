@@ -1,9 +1,9 @@
  ## Integration
 
-1) Compile the Digital Garage Keyword Module and Appnexus Bid Adapter into your Prebid build:  
+1) Compile the Digital Garage Keyword Module and Microsoft Bid Adapter into your Prebid build:  
 
 ```
-gulp build --modules="dgkeywordRtdProvider,appnexusBidAdapter,..."  
+gulp build --modules="dgkeywordRtdProvider,msftBidAdapter,..."  
 ```
 
 2) Use `setConfig` to instruct Prebid.js to initilize the dgkeyword module, as specified below.  

@@ -180,7 +180,9 @@ describe('enrichmentLiftMeasurement', () => {
       init();
 
       const eventType = EVENTS.BID_WON;
+      adapter.enableAnalytics({ provider: 'test' });
       adapter.track({ eventType });
+      adapter.disableAnalytics();
 
       const result = JSON.parse(server.requests[0].requestBody);
 

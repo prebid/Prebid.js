@@ -45,12 +45,12 @@
                     purpose: "storage",
                     enforcePurpose: true,
                     enforceVendor: true,
-                    vendorExceptions: ["appnexus"] //Can work without consent for cookies
+                    vendorExceptions: ["msft"] //Can work without consent for cookies
                   },{
                     purpose: "basicAds",
                     enforcePurpose: true,
                     enforceVendor: true,
-                    vendorExceptions: ["appnexus"]
+                    vendorExceptions: ["msft"]
                   }]
                 },
             }
@@ -75,9 +75,9 @@
                 }
             },
             bids: [{
-                bidder: 'appnexus',
+                bidder: 'msft',
                 params: {
-                    placementId: 13144370
+                    placement_id: 13144370
                 }
             }]
         }

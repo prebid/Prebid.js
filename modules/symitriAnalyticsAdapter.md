@@ -29,7 +29,7 @@ Please reach out to your Symitri account representative(Prebid@symitri.com) to g
 ### Testing
 To view an example of available segments returned by dap:
 ```
-‘gulp serve --modules=rtdModule,symitriDapRtdProvider,symitriAnalyticsAdapter,appnexusBidAdapter,sovrnBidAdapter’
+‘gulp serve --modules=rtdModule,symitriDapRtdProvider,symitriAnalyticsAdapter,msftBidAdapter,sovrnBidAdapter’
 ```
 and then point your browser at:
 "http://localhost:9999/integrationExamples/gpt/symitridap_segments_example.html"

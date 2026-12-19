@@ -24,7 +24,7 @@ Please visit [LiveIntent](https://www.liveIntent.com/) for more information.
 To run the example and test the Rtd provider:
 
 ```sh
-gulp serve --modules=appnexusBidAdapter,rtdModule,liveIntentRtdProvider,userId,liveIntentIdSystem
+gulp serve --modules=msftBidAdapter,rtdModule,liveIntentRtdProvider,userId,liveIntentIdSystem
 ```
 
 Open chrome with this URL:

@@ -14,7 +14,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: test-${{ github.head_ref || github.ref }}
+  group: test-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -160,17 +160,22 @@ jobs:
               sessions: process.env.browserstack ? Object.keys(browsers).length : 0,
             }
 
+  # Builds the ES5 bundle on every run, with or without BrowserStack, and checks that every
+  # module parses as ES5. The browsers in browsers-es5.json all run ES2017+ natively, so only
+  # this catches newer syntax (async/await, **, object spread, ?., ??) leaking into the bundle.
   build-es5:
     name: "Build (ES5)"
     needs: [setup-es5]
-    if: ${{ fromJSON(needs.setup-es5.outputs.sessions) > 0 }}
     uses: ./.github/workflows/build.yml
     with:
-      build-cmd: npx gulp build --ES5
+      build-cmd: >-
+        npx gulp build --ES5 &&
+        npx --yes es-check@9.9.1 es5 'build/dist/*.js' --not 'build/dist/*.metadata.js'
 
   test-es5:
     name: "ES5 E2E tests"
     needs: [setup-es5, build-es5]
+    if: ${{ fromJSON(needs.setup-es5.outputs.sessions) > 0 }}
     uses: ./.github/workflows/run-tests.yml
     with:
       built-key: ${{ needs.build-es5.outputs.linux }}

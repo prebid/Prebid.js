@@ -72,7 +72,7 @@ Free cloud and on-premise solutions can be expanded to support unlimited request
 Compile the 51Degrees RTD Module with other modules and adapters into your Prebid.js build:
 
 ```
-gulp build --modules=rtdModule,51DegreesRtdProvider,appnexusBidAdapter,...
+gulp build --modules=rtdModule,51DegreesRtdProvider,msftBidAdapter,...
 ```
 
 > Note that the 51Degrees RTD module is dependent on the global real-time data module, `rtdModule`.
@@ -188,7 +188,7 @@ pbjs.setConfig({
 If you want to see an example of how the 51Degrees RTD module works,\
 run the following command:
 
-`gulp serve --modules=rtdModule,51DegreesRtdProvider,appnexusBidAdapter`
+`gulp serve --modules=rtdModule,51DegreesRtdProvider,msftBidAdapter`
 
 and then open the following URL in your browser:
 

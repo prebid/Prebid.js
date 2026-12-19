@@ -17,7 +17,7 @@ The Mantis RTD provider module for Prebid.js enables publishers to enrich ad auc
 ### Build
 
 ```bash
-gulp build --modules="rtdModule,mantisRtdProvider,appnexusBidAdapter,..."
+gulp build --modules="rtdModule,mantisRtdProvider,msftBidAdapter,..."
 ```
 
 > Note that the global RTD module `rtdModule` is a prerequisite of the Mantis RTD module.

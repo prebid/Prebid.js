@@ -160,8 +160,6 @@ function mockBidder(bidderCode, bids) {
   return spec;
 }
 
-const TEST_BIDS = [mockBid()];
-
 function mockAjaxBuilder() {
   return function(url, callback) {
     const fakeResponse = sinon.stub();
@@ -1465,7 +1463,7 @@ describe('auctionmanager.js', function () {
         }];
         adUnitCodes = [ADUNIT_CODE];
         auction = auctionModule.newAuction({ adUnits, adUnitCodes, callback: function() {}, cbTimeout: 3000 });
-        bids = TEST_BIDS.slice();
+        bids = [mockBid()];
         bidderRequests = bids.map(b => mockBidRequest(b, { auctionId: auction.getAuctionId() }));
         makeRequestsStub.returns(bidderRequests);
         indexAuctions = [auction];
@@ -1655,7 +1653,10 @@ describe('auctionmanager.js', function () {
               bids: [{ bidder: BIDDER_CODE, params: {}, ...bidProps }],
               ...adUnitProps,
             };
-            const [bidderRequest] = adapterManager.makeBidRequests.wrappedMethod([adUnit], 'precedence-auction', Date.now(), 1000);
+            const auctionStart = Date.now();
+            const [bidderRequest] = adapterManager.makeBidRequests.wrappedMethod([adUnit], auctionStart, 'precedence-auction', 1000);
+            expect(bidderRequest.auctionStart).to.equal(auctionStart);
+            expect(bidderRequest.auctionId).to.equal('precedence-auction');
             return { bidderRequest, adUnit };
           }
 
@@ -1847,18 +1848,22 @@ describe('auctionmanager.js', function () {
           const bid = mockBid();
           const bidRequests = [mockBidRequest(bid, { auctionId: auction.getAuctionId() })];
 
-          bidRequests[0].bids[1] = Object.assign({
-            bidId: utils.getUniqueIdentifierStr()
-          }, bidRequests[0].bids[0]);
+          bidRequests[0].bids[1] = {
+            ...bidRequests[0].bids[0],
+            bidId: utils.getUniqueIdentifierStr(),
+            mediaTypes: { video: { context: 'outstream' } }
+          };
+          bid.requestId = bidRequests[0].bids[1].bidId;
           Object.assign(bidRequests[0].bids[0], {
             adUnitCode: ADUNIT_CODE1,
             adUnitId: ADUNIT_CODE1,
+            mediaTypes: { banner: { sizes: [[300, 250]] } }
           });
 
           makeRequestsStub.returns(bidRequests);
 
           // this should correspond with the second bid in the bidReq because of the ad unit code
-          bid.mediaType = 'video-outstream';
+          bid.mediaType = 'video';
           spec.interpretResponse.returns(bid);
         });
 
@@ -1866,6 +1871,8 @@ describe('auctionmanager.js', function () {
           auction.callBids();
 
           const addedBid = auction.getBidsReceived().find(bid => bid.adUnitCode === ADUNIT_CODE);
+          const matchedRequest = auctionManager.index.getBidRequest(addedBid);
+          expect(matchedRequest).to.equal(auction.getBidRequests()[0].bids[1]);
           assert.equal(addedBid.renderer.url, 'renderer.js');
         });
 
@@ -2099,26 +2106,16 @@ describe('auctionmanager.js', function () {
             },
           }]
         });
+        adUnits[0].mediaTypes = { banner: { sizes: [[300, 250], [300, 600]] } };
         adUnits[0].bids.push({ bidder: 'mock-s2s-1' }, { bidder: 'mock-s2s-2' });
-        const s2sBids = ['1', '2'].map(pbsTid => mockBid({
-          bidderCode: `mock-s2s-${pbsTid}`,
-          src: S2S.SRC,
-          adUnits: deepClone(adUnits),
-          uniquePbsTid: pbsTid
-        }));
-        s2sBids.forEach(bid => Object.assign(bid._ctx.adUnits[0], {
-          mediaTypes: {
-            banner: {
-              sizes: [[300, 250], [300, 600]]
-            }
-          },
-          bids: [{ bidder: bid.bidderCode, bid_id: bid.requestId }]
-        }));
-        bids.unshift(...s2sBids);
+        makeRequestsStub.callThrough();
 
-        const pm = runAuction().then(() => {
+        const pm = new Promise((resolve) => {
+          auctionDone = resolve;
+          auction.callBids();
+        }).then(() => {
           const toBids = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).getCalls()[0].args[1];
-          expect(toBids.map(bid => bid.bidder)).to.eql([
+          expect(toBids.map(bid => bid.bidder)).to.have.members([
             'mock-s2s-2',
             BIDDER_CODE,
             BIDDER_CODE1,
@@ -2155,10 +2152,11 @@ describe('auctionmanager.js', function () {
     let auction;
     let ajaxStub;
 
-    const bids = TEST_BIDS;
-    const bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
+    let bids, bids1;
 
     beforeEach(function () {
+      bids = [mockBid()];
+      bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
       adUnits = [{
         code: ADUNIT_CODE,
         transactionId: ADUNIT_CODE,
@@ -2291,8 +2289,7 @@ describe('auctionmanager.js', function () {
     let logWarnStub;
     let logErrorStub;
 
-    const bids = TEST_BIDS;
-    const bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
+    let bids, bids1;
 
     before(function () {
       logMessageStub = sinon.stub(utils, 'logMessage');
@@ -2309,6 +2306,8 @@ describe('auctionmanager.js', function () {
     });
 
     beforeEach(function () {
+      bids = [mockBid()];
+      bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
       config.setConfig({
         debugging: {
           enabled: true,
@@ -2615,12 +2614,13 @@ describe('auctionmanager.js', function () {
     });
 
     describe('auctionCallbacks', function() {
-      const bids = TEST_BIDS;
+      let bids;
       let bidRequests;
       let doneSpy;
       let auction;
 
       beforeEach(() => {
+        bids = [mockBid()];
         const start = Date.now();
         auction = mockAuction(() => bidRequests, start);
         indexAuctions = [auction];

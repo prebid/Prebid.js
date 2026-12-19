@@ -14,7 +14,7 @@ The 1plusX RTD module appends User and Contextual segments to the bidding object
 
 ### Build
 ```
-gulp build --modules="rtdModule,1plusXRtdProvider,appnexusBidAdapter,..."  
+gulp build --modules="rtdModule,1plusXRtdProvider,msftBidAdapter,..."  
 ```
 
 > Note that the global RTD module, `rtdModule`, is a prerequisite of the 1plusX RTD module.
@@ -35,7 +35,7 @@ pbjs.setConfig({
             waitForIt: true,
             params: {
                 customerId: 'acme',
-                bidders: ['appnexus', 'rubicon'],
+                bidders: ['msft', 'magnite'],
                 timeout: TIMEOUT
             }
         }]
@@ -59,7 +59,7 @@ pbjs.setConfig({
 
 To view an example of how the 1plusX RTD module works :
 
-`gulp serve --modules=rtdModule,1plusXRtdProvider,appnexusBidAdapter,rubiconBidAdapter`
+`gulp serve --modules=rtdModule,1plusXRtdProvider,msftBidAdapter,magniteBidAdapter`
 
 and then point your browser at:
 

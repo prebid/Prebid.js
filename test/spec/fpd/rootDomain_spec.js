@@ -1,6 +1,6 @@
 import { expect } from 'chai/index.js';
 import { findRootDomain, coreStorage } from 'src/fpd/rootDomain.js';
-import { canSetCookie } from '../../../src/storageManager.js';
+import { canSetCookie, enableStorage } from '../../../src/storageManager.js';
 
 describe('findRootDomain', function () {
   let sandbox, cookies, rejectDomain;
@@ -52,6 +52,27 @@ describe('findRootDomain', function () {
     coreStorage.cookiesAreEnabled.returns(false);
     expect(findRootDomain('sub.example.com')).to.eql('sub.example.com');
     sinon.assert.notCalled(coreStorage.setCookie);
+  });
+
+  it('should default to the page hostname, without the port', () => {
+    // the test runner page is served from a port (e.g. localhost:<port>)
+    coreStorage.cookiesAreEnabled.returns(false);
+    const domain = findRootDomain();
+    expect(domain).to.eql(window.location.hostname);
+    expect(domain).to.not.include(':');
+  });
+
+  it('should not memoize results from before storage was enabled', () => {
+    enableStorage(false);
+    try {
+      coreStorage.cookiesAreEnabled.returns(false);
+      expect(findRootDomain('sub.example.com')).to.eql('sub.example.com');
+    } finally {
+      enableStorage();
+    }
+    coreStorage.cookiesAreEnabled.returns(true);
+    rejectDomain = 'com';
+    expect(findRootDomain('sub.example.com')).to.eql('example.com');
   });
 
   it('should memoize default value', () => {

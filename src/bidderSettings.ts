@@ -45,10 +45,6 @@ export interface BidderSettings<B extends BidderCode> {
    * Does not affect Prebid Server; use `s2sConfig.endpointCompression` for that.
    */
   disableGzipCompression?: boolean;
-  /**
-   * @deprecated - see
-   */
-  topicsHeader?: boolean;
 }
 
 export interface BidderScopedSettings<B extends BidderCode> extends BidderSettings<B> {

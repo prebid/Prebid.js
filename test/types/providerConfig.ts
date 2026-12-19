@@ -25,7 +25,7 @@ export function checkProviderConfig(pbjs: PrebidJS, dynamicName: string, existin
   pbjs.setConfig({ debug: true, customSetting: { anything: true } });
   pbjs.setConfig({});
   pbjs.setBidderConfig({ bidders: [dynamicName], config: { userSync: { userIds: [{ name: 'sharedId', params: { create: false } }] } } });
-  pbjs.mergeBidderConfig({ bidders: ['appnexus'], config: { realTimeData: { dataProviders: [{ name: 'geolocation', params: { requestPermission: false } }] } } });
+  pbjs.mergeBidderConfig({ bidders: ['msft'], config: { realTimeData: { dataProviders: [{ name: 'geolocation', params: { requestPermission: false } }] } } });
 
   const explicit: UserIdConfig<'sharedId'> = { name: 'sharedId', params: { create: true } };
   pbjs.setConfig({ userSync: { userIds: [explicit] } });
@@ -59,7 +59,7 @@ export function checkProviderConfig(pbjs: PrebidJS, dynamicName: string, existin
   // @ts-expect-error - bidder-scoped configuration infers ID provider names too
   pbjs.setBidderConfig({ bidders: [dynamicName], config: { userSync: { userIds: [{ name: 'sharedId', params: { create: 'invalid' } }] } } });
   // @ts-expect-error - merging bidder configuration preserves provider validation
-  pbjs.mergeBidderConfig({ bidders: ['appnexus'], config: { realTimeData: { dataProviders: [{ name: 'geolocation', params: { requestPermission: 'invalid' } }] } } });
+  pbjs.mergeBidderConfig({ bidders: ['msft'], config: { realTimeData: { dataProviders: [{ name: 'geolocation', params: { requestPermission: 'invalid' } }] } } });
 
   // Configuration built before the call: naming its providers in the type checks it as if it were inline (README)
   const prebuilt = {

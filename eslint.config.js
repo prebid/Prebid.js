@@ -315,6 +315,19 @@ module.exports = [
     },
     rules: {
       'prebid/no-window-top': 'error',
+      // the GAM video tag goes to the publisher's own ad server; it applies transmitPageDetail only with pageDetail.gamVideo
+      'prebid/referer-info-params': ['error', { allowUnredacted: ['modules/gamAdServerVideo.js'] }],
+    }
+  },
+  {
+    // core may read the DOM (e.g. refererDetection's canonical link); modules and libraries send page detail through
+    // src/activities/pageDetail.ts so that transmitPageDetail applies
+    files: ['modules', 'libraries'].flatMap(sourcePattern),
+    plugins: {
+      prebid,
+    },
+    rules: {
+      'prebid/no-direct-page-detail-read': 'error',
     }
   },
   {

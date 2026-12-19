@@ -8,6 +8,8 @@ import { fetchExternalScriptStub } from 'test/mocks/adloaderStub.js';
 import * as prebidGlobalModule from 'src/prebidGlobal.js';
 import { guardOrtb2Fragments } from 'libraries/objectGuard/ortbGuard.js';
 import { config } from 'src/config.js';
+import * as debug from 'src/utils/debug.js';
+import * as refererDetection from 'src/refererDetection.js';
 
 describe('wurflRtdProvider', function () {
   describe('wurflSubmodule', function () {
@@ -83,6 +85,8 @@ describe('wurflRtdProvider', function () {
     const expectedStatsURL = 'https://stats.prebid.wurflcloud.com/v2/prebid/stats';
 
     let sandbox;
+    // The logger reads debug.js directly; the provider uses the utils.js alias.
+    const silenceDebugLogging = () => sandbox.stub(debug, 'debugTurnedOn').returns(false);
 
     beforeEach(function () {
       sandbox = sinon.createSandbox();
@@ -125,6 +129,48 @@ describe('wurflRtdProvider', function () {
       { auctionId: reqBidsConfigObj.auctionId, ...auctionDetails },
       ...args
     );
+
+    describe('stats beacon page location', () => {
+      afterEach(() => {
+        config.resetConfig();
+      });
+
+      function sendStats(done, check) {
+        const cachedData = { WURFL, wurfl_pbjs };
+        sandbox.stub(storage, 'getDataFromLocalStorage').returns(JSON.stringify(cachedData));
+        sandbox.stub(storage, 'localStorageIsEnabled').returns(true);
+        sandbox.stub(storage, 'hasLocalStorage').returns(true);
+        const sendBeaconStub = sandbox.stub(dep, 'sendBeacon').returns(true);
+        sandbox.stub(prebidGlobalModule, 'getGlobal').returns({
+          getHighestCpmBids: () => []
+        });
+        reqBidsConfigObj.ortb2Fragments.global.device = {};
+        reqBidsConfigObj.ortb2Fragments.bidder = {};
+
+        wurflSubmodule.getBidRequestData(reqBidsConfigObj, () => {
+          endAuction({ bidsReceived: [], adUnits: [] }, { params: {} }, null);
+          expect(sendBeaconStub.calledOnce).to.be.true;
+          check(JSON.parse(sendBeaconStub.getCall(0).args[1]));
+          done();
+        }, { params: {} }, {});
+      }
+
+      it('sends domain and path from refererInfo.frameLocation', (done) => {
+        sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/some/page?x=1' });
+        sendStats(done, (payload) => {
+          expect(payload.domain).to.equal('example.com');
+          expect(payload.path).to.equal('/some/page');
+        });
+      });
+
+      it('sends only the root path when transmitPageDetail is denied', (done) => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        sendStats(done, (payload) => {
+          expect(payload.domain).to.equal(window.location.hostname);
+          expect(payload.path).to.equal('/');
+        });
+      });
+    });
 
     // SUA (Structured User Agent) tests
     describe('SUA support', () => {
@@ -315,6 +361,7 @@ describe('wurflRtdProvider', function () {
 
       it('should create window.WurflRtdDebug when global debug=true', () => {
         config.setConfig({ debug: true });
+        silenceDebugLogging();
         const moduleConfig = { params: {} };
         wurflSubmodule.init(moduleConfig);
         expect(window.WurflRtdDebug).to.exist;
@@ -1040,6 +1087,7 @@ describe('wurflRtdProvider', function () {
 
       // Set global debug flag
       config.setConfig({ debug: true });
+      silenceDebugLogging();
 
       const expectedURL = new URL(altHost);
       expectedURL.searchParams.set('debug', 'true');
