@@ -1,6 +1,7 @@
 import { tncidSubModule } from 'modules/tncIdSystem';
 import { attachIdSystem } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
+import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
 
 const consentData = {
   gdpr: {
@@ -58,6 +59,25 @@ describe('TNCID tests', function () {
 
       await callback(completeCallback);
       expect(completeCallback.calledOnceWithExactly()).to.be.true;
+    });
+
+    describe('when the fallback script fails to load', function () {
+      beforeEach(function () {
+        delete window.__tncPbjs;
+      });
+
+      afterEach(function () {
+        delete window.__tncPbjs;
+      });
+
+      it('Should call back once with no TNCID', async function () {
+        loadExternalScriptStub.callsFake((url, type, code, callbacks) => callbacks?.error?.(new Error('load failed')));
+        const completeCallback = sinon.spy();
+        const { callback } = tncidSubModule.getId({ params: { url: 'https://www.thenewco.tech' } }, consentData);
+
+        await callback(completeCallback);
+        expect(completeCallback.calledOnceWithExactly()).to.be.true;
+      });
     });
 
     it(`Should call external script if TNC is not loaded on page`, async function() {

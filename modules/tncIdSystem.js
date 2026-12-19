@@ -44,7 +44,7 @@ const loadRemoteScript = function(url) {
   return new Promise((resolve, reject) => {
     const endpoint = buildUrl(url);
     logMessage('TNC Endpoint', endpoint);
-    loadExternalScript(endpoint, MODULE_TYPE_UID, MODULE_NAME, resolve);
+    loadExternalScript(endpoint, MODULE_TYPE_UID, MODULE_NAME, { success: resolve, error: reject });
   });
 };
 
