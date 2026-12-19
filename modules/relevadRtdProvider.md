@@ -16,7 +16,7 @@ Our real-time data processing module provides quality contextual IAB categories 
 | Content        | “site.content.data”: {“name”: “relevad”, “ext”: …, “segment”: …} |
 | User Data      | “user.ext.data.relevad_rtd”: {segments}                      |
 
-For Microsoft (`msft` and its aliases), Relevad adds segments and page categories as comma-separated `relevad_rtd` keywords, preserving any publisher-supplied keywords.
+Relevad also adds `relevad_rtd` to bidder keyword maps when the publisher supplies one. String-valued and absent bidder keywords are left unchanged; Relevad data remains available in the ORTB2 fields above.
 
 Publisher may configre minimum relevancy score to restrict the categories and segments we pass to the bidders.
 Relevad service does not use browser cookies and is fully GDPR compliant.

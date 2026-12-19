@@ -3,7 +3,10 @@ import { server } from 'test/mocks/xhr.js';
 import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
 import adapterManager from 'src/adapterManager.js';
+import { hook } from 'src/hook.js';
 import { spec as msftSpec } from 'modules/msftBidAdapter.js';
+import { mergeBidderOrtb2 } from 'src/fpd/merge.js';
+import 'src/prebid.js';
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -55,7 +58,7 @@ const adUnitsCommon = [
     'bids': [
       {
         'bidder': 'appnexus',
-        'params': { 'placementId': '13144370' }
+        'params': { 'placementId': '13144370', 'keywords': {} }
       },
       { bidder: 'other' },
       { bidder: 'rubicon', 'params': { id: 1 } },
@@ -79,18 +82,21 @@ describe('relevadRtdProvider', function() {
       cats: { category3: 100 },
       contsegs: { topic1: 100 }
     };
-    const relevadKeywords = 'relevad_rtd=segment1,relevad_rtd=segment2,relevad_rtd=category3';
     const requestFor = (bid) => ({
       ...deepClone(reqBidsCommon),
       adUnits: [{ code: 'slot', bids: [bid] }]
     });
     const enrich = (request, data = response, params = {}) => addRtdData(request, data, { params });
 
+    before(function() {
+      hook.ready();
+    });
+
     afterEach(function() {
       config.resetConfig();
     });
 
-    it('preserves publisher keywords and sends Relevad keywords in the Microsoft request', function() {
+    it('preserves publisher keywords and forwards Relevad ORTB data in the Microsoft request', function() {
       const bid = {
         bidder: 'msft',
         bidId: 'bid-1',
@@ -99,50 +105,48 @@ describe('relevadRtdProvider', function() {
         mediaTypes: { banner: { sizes: [[300, 250]] } }
       };
       const request = requestFor(bid);
-      enrich(request);
+      request.ortb2Fragments.global.site.keywords = 'publisher=example';
+      enrich(request, response, { bidders: [{ bidder: 'msft' }] });
 
-      const bidderRequest = { bids: [bid], ortb2: request.ortb2Fragments.bidder.msft };
-      const [outgoing] = msftSpec.buildRequests([bid], bidderRequest);
-      expect(outgoing.data.imp[0].ext.appnexus.keywords).to.equal(`genre=rock,food=pizza,${relevadKeywords}`);
+      const [bidderRequest] = adapterManager.makeBidRequests(request.adUnits, Date.now(), 'auction-1', 1000, [], request.ortb2Fragments);
+      const [outgoing] = msftSpec.buildRequests(bidderRequest.bids, bidderRequest);
+      expect(outgoing.data.imp[0].ext.appnexus.keywords).to.equal('genre=rock,food=pizza');
+      expect(outgoing.data.site.keywords).to.equal('publisher=example');
+      expect(outgoing.data.site.pagecat).to.deep.equal(['category3']);
+      expect(outgoing.data.user.ext.data.relevad_rtd).to.deep.equal(['segment1', 'segment2']);
       expect(outgoing.data.site.content.data[0]).to.deep.equal({
         name: 'relevad', ext: { segtax: 6 }, segment: [{ id: 'topic1' }]
       });
     });
 
-    [undefined, '', 'genre=rock,'].forEach(keywords => {
-      it(`uses Microsoft keyword strings when the existing value is ${JSON.stringify(keywords)}`, function() {
-        const bid = { bidder: 'msft', params: { placement_id: 12345, keywords } };
-        enrich(requestFor(bid));
-        expect(bid.params.keywords).to.equal(`${keywords || ''}${relevadKeywords}`);
+    ['msft', 'oftmedia', 'msftstaila', 'projectagora'].forEach(bidder => {
+      it(`does not create a keyword parameter for ${bidder}`, function() {
+        const bid = {
+          bidder,
+          bidId: 'bid-1',
+          adUnitCode: 'slot',
+          params: { placement_id: 12345 },
+          mediaTypes: { banner: { sizes: [[300, 250]] } }
+        };
+        const request = requestFor(bid);
+        enrich(request, response, { bidders: [{ bidder }] });
+        expect(bid.params).to.not.have.property('keywords');
+        const bidderRequest = {
+          bids: [bid],
+          ortb2: mergeBidderOrtb2(request.ortb2Fragments.global, request.ortb2Fragments.bidder[bidder])
+        };
+        const [outgoing] = msftSpec.buildRequests([bid], bidderRequest);
+        expect(outgoing.data.imp[0].ext.appnexus).to.not.have.property('keywords');
+        expect(outgoing.data.user.ext.data.relevad_rtd).to.deep.equal(['segment1', 'segment2']);
       });
     });
 
-    ['oftmedia', 'msftstaila', 'projectagora'].forEach(bidder => {
-      it(`uses Microsoft keyword strings for the ${bidder} alias`, function() {
-        const bid = { bidder, params: { placement_id: 12345 } };
-        enrich(requestFor(bid));
-        expect(bid.params.keywords).to.equal(relevadKeywords);
-      });
-    });
-
-    it('resolves custom aliases of Microsoft aliases', function() {
-      const alias = 'relevadMsftTest';
-      adapterManager.aliasRegistry[alias] = 'oftmedia';
-      try {
-        const bid = { bidder: alias, params: { placement_id: 12345 } };
-        enrich(requestFor(bid));
-        expect(bid.params.keywords).to.equal(relevadKeywords);
-      } finally {
-        delete adapterManager.aliasRegistry[alias];
-      }
-    });
-
-    it('preserves string keywords for other bidders and does not add duplicates on repeated calls', function() {
+    it('leaves string keywords unchanged on repeated calls', function() {
       const bid = { bidder: 'rubicon', params: { keywords: 'genre=rock,relevad_rtd=segment1' } };
       const request = requestFor(bid);
       enrich(request);
       enrich(request);
-      expect(bid.params.keywords).to.equal(`genre=rock,${relevadKeywords}`);
+      expect(bid.params.keywords).to.equal('genre=rock,relevad_rtd=segment1');
     });
 
     it('keeps object-based keyword settings for other bidders', function() {
@@ -151,16 +155,18 @@ describe('relevadRtdProvider', function() {
       expect(bid.params.keywords).to.deep.equal({ genre: ['rock'], relevad_rtd: ['segment1', 'segment2', 'category3'] });
     });
 
-    it('does not overwrite invalid Microsoft keyword values', function() {
-      const bid = { bidder: 'msft', params: { keywords: { genre: ['rock'] } } };
+    it('does not create a keyword object for another bidder without one', function() {
+      const bid = { bidder: 'other', params: {} };
       enrich(requestFor(bid));
-      expect(bid.params.keywords).to.deep.equal({ genre: ['rock'] });
+      expect(bid.params).to.not.have.property('keywords');
     });
 
-    it('does not add a null keyword when only segments are returned', function() {
+    it('does not add a null value when only segments are returned', function() {
       const bid = { bidder: 'msft', params: { placement_id: 12345 } };
-      enrich(requestFor(bid), { segments: ['segment1'] });
-      expect(bid.params.keywords).to.equal('relevad_rtd=segment1');
+      const request = requestFor(bid);
+      enrich(request, { segments: ['segment1'] });
+      expect(request.adUnits[0].adserverTargeting.relevad_rtd).to.deep.equal(['segment1']);
+      expect(bid.params).to.not.have.property('keywords');
     });
 
     it('leaves keywords untouched when no Relevad data is returned', function() {
@@ -297,7 +303,8 @@ describe('relevadRtdProvider', function() {
           bids: [{
             bidder: 'appnexus',
             params: {
-              placementId: 13144370
+              placementId: 13144370,
+              keywords: {}
             }
           }, {
             bidder: 'other'

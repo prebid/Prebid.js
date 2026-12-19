@@ -6,15 +6,13 @@
  * @requires module:modules/realTimeData
  */
 
-import { deepSetValue, isEmpty, logError, mergeDeep } from '../src/utils.js';
+import { deepSetValue, isEmpty, isPlainObject, logError, mergeDeep } from '../src/utils.js';
 import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
-import adapterManager from '../src/adapterManager.js';
-import { mergeKeywords } from '../libraries/keywords/keywords.js';
 
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'RelevadRTDModule';
@@ -206,29 +204,6 @@ function getFiltered(data, minscore) {
   return relevadData;
 }
 
-function setBidKeywords(bid, relevadList) {
-  const keywords = bid.params?.keywords;
-  const isMsft = adapterManager.resolveAlias(bid.bidder) === 'msft';
-  if (typeof keywords === 'string' || (isMsft && keywords == null)) {
-    const current = keywords ?? '';
-    const seen = new Set(mergeKeywords(current));
-    const additional = [];
-    relevadList.forEach(entry => {
-      const keyword = `relevad_rtd=${entry}`;
-      if (!seen.has(keyword)) {
-        seen.add(keyword);
-        additional.push(keyword);
-      }
-    });
-    if (additional.length) {
-      const separator = current.trimEnd() && !current.trimEnd().endsWith(',') ? ',' : '';
-      deepSetValue(bid, 'params.keywords', current + separator + additional.join(','));
-    }
-  } else if (!isMsft) {
-    deepSetValue(bid, 'params.keywords.relevad_rtd', relevadList);
-  }
-}
-
 /**
  * Adds Rtd data to global ORTB structure and bidder requests
  *
@@ -286,7 +261,9 @@ export function addRtdData(reqBids, data, moduleConfig) {
           if (wb && !isEmpty(relevadList)) {
             setBidderSiteAndContent(reqBids.ortb2Fragments?.bidder, bid.bidder, relevadData);
             setBidderSiteAndContent(bid, 'ortb2', relevadData);
-            setBidKeywords(bid, relevadList);
+            if (isPlainObject(bid.params?.keywords)) {
+              deepSetValue(bid, 'params.keywords.relevad_rtd', relevadList);
+            }
             !(bid.params?.target || '').includes('relevad_rtd=') && deepSetValue(bid, 'params.target', [].concat(bid.params?.target ? [bid.params.target] : []).concat(relevadList.map(entry => { return 'relevad_rtd=' + entry; })).join(';'));
             const firstPartyData = {};
             firstPartyData[bid.bidder] = { firstPartyData: { relevad_rtd: relevadList } };
