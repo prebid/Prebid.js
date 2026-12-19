@@ -19,6 +19,7 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
  * @typedef {import('../modules/userId/index.js').SubmoduleConfig} SubmoduleConfig
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/index.js').IdResponse} IdResponse
+ * @typedef {import('../modules/userId/spec.ts').IdHandle} IdHandle
  * @typedef {import('./connectIdSystem.d.ts').ConnectIdParams} ConnectIdParams
  */
 
@@ -32,6 +33,7 @@ const PUID_EXPIRY = 60 * 60 * 24 * 1000 * PUID_EXPIRY_DAYS;
 const VENDOR_ID = 25;
 const PLACEHOLDER = '__PIXEL_ID__';
 const UPS_ENDPOINT = `https://ups.analytics.yahoo.com/ups/${PLACEHOLDER}/fed`;
+const LAST_USED_KEY = `${MODULE_NAME}_lastUsed`;
 const OVERRIDE_OPT_OUT_KEY = 'connectIdOptOut';
 const INPUT_PARAM_KEYS = ['pixelId', 'he', 'puid'];
 const O_AND_O_DOMAINS = [
@@ -47,25 +49,83 @@ const O_AND_O_DOMAINS = [
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
 /**
- * Stores the ConnectID object in browser storage according to storage configuration
+ * Returns the ID object without `lastUsed`, which is stored under its own key so that the stored ID object only
+ * changes when the ID is fetched.
+ * @param {Object} obj
+ * @returns {Object}
+ */
+function withoutLastUsed(obj) {
+  if (!isPlainObject(obj)) {
+    return obj;
+  }
+  const { lastUsed, ...idObj } = obj;
+  return idObj;
+}
+
+/**
+ * With `storage.serverSet`, a first-party server sets the ConnectID cookie for longer than script can (Safari caps
+ * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
+ * @param {string} value - The cookie value to be written
+ * @param {Object} storageConfig - Storage configuration
+ * @returns {boolean} true if the cookie already holds `value` and should not be written again
+ */
+function keepServerSetCookie(value, storageConfig) {
+  if (storageConfig.serverSet !== true) {
+    return false;
+  }
+  try {
+    return storage.getCookie(MODULE_NAME) === value;
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
+  }
+}
+
+/**
+ * Stores the ConnectID object, and the time it was last used, in browser storage according to storage configuration
  * @function
  * @param {Object} obj - The ID object to store
+ * @param {number} lastUsed - When the ID was last used, stored under its own key
  * @param {Object} [storageConfig={}] - Storage configuration
  * @param {string} [storageConfig.type] - Storage type: 'cookie', 'html5', or 'cookie&html5'
+ * @param {boolean} [storageConfig.serverSet] - Don't rewrite a cookie that already holds the ID object
  */
-function storeObject(obj, storageConfig = {}) {
+function storeObject(obj, lastUsed, storageConfig = {}) {
   const expires = Date.now() + STORAGE_DURATION;
   const storageType = storageConfig.type || '';
+  const value = JSON.stringify(withoutLastUsed(obj));
 
   const useCookie = !storageType || storageType.includes(STORAGE_TYPE_COOKIES);
   const useLocalStorage = !storageType || storageType.includes(STORAGE_TYPE_LOCALSTORAGE);
 
   if (useCookie && storage.cookiesAreEnabled()) {
-    setEtldPlusOneCookie(MODULE_NAME, JSON.stringify(obj), new Date(expires), getSiteHostname());
+    if (!keepServerSetCookie(value, storageConfig)) {
+      setEtldPlusOneCookie(MODULE_NAME, value, new Date(expires), getSiteHostname());
+    }
+    setEtldPlusOneCookie(LAST_USED_KEY, String(lastUsed), new Date(expires), getSiteHostname());
   }
   if (useLocalStorage && storage.localStorageIsEnabled()) {
-    storage.setDataInLocalStorage(MODULE_NAME, JSON.stringify(obj));
+    storage.setDataInLocalStorage(MODULE_NAME, value);
+    storage.setDataInLocalStorage(LAST_USED_KEY, String(lastUsed));
   }
+}
+
+/**
+ * Returns when the ID was last used: the latest of the `connectId_lastUsed` cookie and localStorage values and the
+ * `lastUsed` field of an ID object that still holds one.
+ * @param {Object} storedId - The stored ID object
+ * @returns {number|undefined}
+ */
+function getLastUsed(storedId) {
+  const values = [storedId.lastUsed];
+  if (storage.cookiesAreEnabled()) {
+    values.push(Number(storage.getCookie(LAST_USED_KEY)));
+  }
+  if (storage.localStorageIsEnabled()) {
+    values.push(Number(storage.getDataFromLocalStorage(LAST_USED_KEY)));
+  }
+  const timestamps = values.filter(value => isNumber(value) && value > 0);
+  return timestamps.length ? Math.max(...timestamps) : undefined;
 }
 
 /**
@@ -107,7 +167,12 @@ function getIdFromLocalStorage() {
       try {
         storedIdData = JSON.parse(storedIdData);
       } catch (e) {
-        logError(`${MODULE_NAME} module: error while reading the local storage data.`);
+        try {
+          // the User ID module URI-encodes the values it stores, when its `storage.name` is `connectId`
+          storedIdData = JSON.parse(decodeURIComponent(storedIdData));
+        } catch (e) {
+          logError(`${MODULE_NAME} module: error while reading the local storage data.`);
+        }
       }
       if (isPlainObject(storedIdData) && storedIdData.__expires &&
           storedIdData.__expires <= Date.now()) {
@@ -133,7 +198,7 @@ function syncLocalStorageToCookie(storageConfig = {}) {
   if (!useCookie || !storage.cookiesAreEnabled()) {
     return;
   }
-  const value = getIdFromLocalStorage();
+  const value = withoutLastUsed(getIdFromLocalStorage());
   const newCookieExpireTime = Date.now() + STORAGE_DURATION;
   setEtldPlusOneCookie(MODULE_NAME, JSON.stringify(value), new Date(newCookieExpireTime), getSiteHostname());
 }
@@ -210,9 +275,11 @@ export const connectIdSubmodule = {
    * @function
    * @param {SubmoduleConfig} [config]
    * @param {ConsentData} [consentData]
+   * @param {*} [storedId]
+   * @param {IdHandle} [handle]
    * @returns {IdResponse|undefined}
    */
-  getId(config, consentData) {
+  getId(config, consentData, storedId, handle) {
     if (connectIdSubmodule.userHasOptedOut()) {
       return;
     }
@@ -223,24 +290,32 @@ export const connectIdSubmodule = {
       logError(`${MODULE_NAME} module: configuration requires the 'pixelId'.`);
       return;
     }
+    // With serverSet the User ID module keeps no copy of the ID (nor its consent record), so it calls getId on every
+    // page view, as it does without `storage`, and the module's own refresh checks apply.
+    const manageStorage = storageConfig.serverSet === true;
+    if (manageStorage) {
+      handle?.manage();
+    }
 
-    const storedId = getStoredId(storageConfig);
+    storedId = getStoredId(storageConfig);
 
     let shouldResync = isStale(storedId);
 
     if (storedId) {
-      if (isPlainObject(storedId) && storedId.puid && storedId.lastUsed && !params.puid &&
-        (storedId.lastUsed + PUID_EXPIRY) <= Date.now()) {
-        delete storedId.puid;
-        shouldResync = true;
+      if (isPlainObject(storedId)) {
+        const lastUsed = getLastUsed(storedId);
+        storedId = withoutLastUsed(storedId);
+        if (storedId.puid && lastUsed && !params.puid && (lastUsed + PUID_EXPIRY) <= Date.now()) {
+          delete storedId.puid;
+          shouldResync = true;
+        }
       }
       if ((params.he && params.he !== storedId.he) ||
         (params.puid && params.puid !== storedId.puid)) {
         shouldResync = true;
       }
       if (!shouldResync) {
-        storedId.lastUsed = Date.now();
-        storeObject(storedId, storageConfig);
+        storeObject(storedId, Date.now(), storageConfig);
         return { id: storedId };
       }
     }
@@ -281,10 +356,13 @@ export const connectIdSubmodule = {
       data.puid = storedId.puid;
     }
 
+    // a managed ID that the callback reports as empty is cleared, so report the stored ID when the fetch fails
+    const fallbackId = manageStorage && shouldResync && storedId ? storedId : undefined;
     const resp = function (callback) {
       const callbacks = {
         success: response => {
           let responseObj;
+          let fetched = false;
           if (response) {
             try {
               responseObj = JSON.parse(response);
@@ -293,7 +371,6 @@ export const connectIdSubmodule = {
                 responseObj.he = params.he;
                 responseObj.puid = params.puid || responseObj.puid;
                 responseObj.lastSynced = Date.now();
-                responseObj.lastUsed = Date.now();
                 if (isNumber(responseObj.ttl)) {
                   let validTTLMiliseconds = responseObj.ttl * 60 * 60 * 1000;
                   if (validTTLMiliseconds > VALID_ID_DURATION) {
@@ -301,7 +378,8 @@ export const connectIdSubmodule = {
                   }
                   responseObj.ttl = validTTLMiliseconds;
                 }
-                storeObject(responseObj, storageConfig);
+                storeObject(responseObj, Date.now(), storageConfig);
+                fetched = true;
               } else {
                 logError(`${MODULE_NAME} module: UPS response returned an invalid payload ${response}`);
               }
@@ -309,11 +387,11 @@ export const connectIdSubmodule = {
               logError(error);
             }
           }
-          callback(responseObj);
+          callback(fetched || !manageStorage ? responseObj : fallbackId);
         },
         error: error => {
           logError(`${MODULE_NAME} module: ID fetch encountered an error`, error);
-          callback();
+          callback(fallbackId);
         }
       };
       const endpoint = UPS_ENDPOINT.replace(PLACEHOLDER, params.pixelId);
@@ -326,6 +404,24 @@ export const connectIdSubmodule = {
     }
 
     return result;
+  },
+
+  /**
+   * Invoked instead of getId when the User ID module holds a current copy of the ID, which it does not keep with
+   * `storage.serverSet`. With `storage.serverSet`, removes that copy, without a request, so that getId runs on the
+   * next page view.
+   * @function
+   * @param {SubmoduleConfig} config
+   * @param {ConsentData} consentData
+   * @param {*} storedId - The User ID module's copy of the ID
+   * @param {IdHandle} [handle]
+   * @returns {IdResponse|undefined}
+   */
+  extendId(config, consentData, storedId, handle) {
+    if (config.storage?.serverSet === true && handle) {
+      handle.remove();
+      return { id: storedId };
+    }
   },
 
   /**
