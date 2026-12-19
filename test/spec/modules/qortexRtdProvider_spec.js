@@ -364,11 +364,72 @@ describe('qortexRtdProvider', () => {
     });
 
     it('processes incoming qortex component "initialize" message', () => {
-      windowPostMessageReceived({ data: QortexPostMessageInitialized });
+      windowPostMessageReceived({ data: QortexPostMessageInitialized, source: window });
     });
 
     it('processes incoming qortex component "context" message', () => {
-      windowPostMessageReceived({ data: QortexPostMessageContext });
+      windowPostMessageReceived({ data: QortexPostMessageContext, source: window });
+    });
+
+    describe('message source and shape', () => {
+      const zeroPercentInitialized = {
+        ...QortexPostMessageInitialized,
+        params: { groupConfig: { ...validGroupConfigResponseObj, prebidBidEnrichmentPercentage: 0 } }
+      };
+      let postMessageStub;
+
+      beforeEach(() => {
+        postMessageStub = sinon.stub(window, 'postMessage');
+      });
+
+      afterEach(() => {
+        postMessageStub.restore();
+      });
+
+      function rtdInitializedPosted() {
+        return postMessageStub.getCalls().some(call => call.args[0]?.message === 'RTD-INITIALIZED');
+      }
+
+      it('sets context from a message posted by the same window', () => {
+        windowPostMessageReceived({ data: QortexPostMessageContext, source: window });
+        addContextToRequests(reqBidsConfig);
+        expect(reqBidsConfig.ortb2Fragments.bidder.qortex).to.eql({ data: true });
+      });
+
+      it('sets group config from an initialize message posted by the same window', () => {
+        windowPostMessageReceived({ data: zeroPercentInitialized, source: window });
+        expect(rtdInitializedPosted()).to.be.true;
+        setContextData(contextResponseObj);
+        addContextToRequests(reqBidsConfig);
+        expect(reqBidsConfig.ortb2Fragments.bidder).to.eql({});
+      });
+
+      it('ignores a context message posted by another window', () => {
+        windowPostMessageReceived({ data: QortexPostMessageContext, source: {} });
+        addContextToRequests(reqBidsConfig);
+        expect(reqBidsConfig.ortb2Fragments.bidder).to.eql({});
+      });
+
+      it('ignores a context message without a source', () => {
+        windowPostMessageReceived({ data: QortexPostMessageContext, source: null });
+        addContextToRequests(reqBidsConfig);
+        expect(reqBidsConfig.ortb2Fragments.bidder).to.eql({});
+      });
+
+      it('ignores an initialize message posted by another window', () => {
+        windowPostMessageReceived({ data: zeroPercentInitialized, source: {} });
+        expect(rtdInitializedPosted()).to.be.false;
+        setContextData(contextResponseObj);
+        addContextToRequests(reqBidsConfig);
+        expect(reqBidsConfig.ortb2Fragments.bidder.qortex).to.eql(contextResponseObj);
+      });
+
+      [null, undefined, 'QORTEX-PREBIDJS-RTD-MODULE', 42].forEach(data => {
+        it(`does not throw on non-object data (${String(data)})`, () => {
+          expect(() => windowPostMessageReceived({ data, source: window })).to.not.throw();
+          expect(rtdInitializedPosted()).to.be.false;
+        });
+      });
     });
   });
 });
