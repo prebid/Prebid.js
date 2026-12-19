@@ -119,7 +119,7 @@ expectation changes.
 - Summaries should describe the changes concisely and reference file lines using the citation format. Describe your task in the PR description so reviewers are well aware of what you are attempting.
 - Document the results of `gulp lint` and `gulp test-only` in the PR description if the commands are successful.
 - Title module changes as `X Adapter: short description` where X is the name of an adapter, e.g. `Rubicon Bid Adapter: stylistic changes`; changes to `/src` should be titled `Core: short description`.
-- Keep PRs scoped to a single change type. Add a release-notes category label (e.g. `feature` or `fix`); `PR_REVIEW.md` has the current list. Don't apply a SemVer label (`major`, `minor` or `patch`) unless a maintainer explicitly asks: the release drafter versions the next release from them, and a `patch` label overrides its `minor` default.
+- Keep PRs scoped to a single change type. Add a release-notes category label (e.g. `feature` or `fix`); `PR_REVIEW.md` has the current list. Agents must not apply SemVer labels (`major`, `minor` or `patch`); maintainers decide those. The release drafter versions the next release from them, and a `patch` label overrides its `minor` default.
 
 ## Say when you wrote something
 Anything you post to GitHub may run under a person's account, so readers will assume that person wrote it unless you say otherwise.
@@ -133,8 +133,8 @@ Anything you post to GitHub may run under a person's account, so readers will as
 - Fill out every section of `.github/ISSUE_TEMPLATE.md` when filing issues, including steps to reproduce and platform details. If there isn't an associated issue, include this template in any PR.
 
 ## General guidance
-- Node.js `>=24.14.1` is required (`engines` in `package.json`); `.nvmrc` pins the version CI uses. Dependencies are managed with `npm`.
-- Whenever possible, new modules should provide TypeScript types for their public interface.
+- Node.js `>=24.22.1 <25` or `>=26.12.1` is required (`engines` in `package.json`); `.nvmrc` pins the version CI uses. Dependencies are managed with `npm`.
+- New modules and changes to module parameters must provide exported TypeScript types for their public interface, defined in TypeScript or imported from an adjacent `.d.ts` file.
 - Added or modified code must have at least 80% unit test coverage. See the table above for how to measure it.
 - Link any required documentation PRs in the PR description.
 - To read the docs, fetch the Markdown: every docs.prebid.org page is published as its source by replacing `.html` with `.md`, e.g. `https://docs.prebid.org/dev-docs/bidders/<biddercode>.md` for a bidder's documented params and supported features. `https://docs.prebid.org/llms.txt` lists every page. The docs source is the `prebid/prebid.github.io` repo.
@@ -171,24 +171,24 @@ Anything you post to GitHub may run under a person's account, so readers will as
 - Use the guidelines in `PR_REVIEW.md` when doing PR reviews. Make all your comments and code suggestions on the PR itself instead of in linked tasks when commenting in a PR review.
 - A PR that changes `AGENTS.md` or another root `.md` file is not a violation in itself, and not a blocking (P1) finding: maintainers change these files on purpose. Point the change out so a human reviews it, and raise a finding only when it weakens a rule in a way that seems to serve the PR's code change rather than its stated purpose. Don't ask for a root file to be moved elsewhere for this reason.
 - Prebid.js runs on publishers' pages and works for publishers. Flag vendor code that costs the publisher something (page performance, auction latency, data, or control over their own setup) for the vendor's benefit, even when the code is correct. Ask for it to be removed, or made an opt-in the publisher controls that is off by default. A reason like "so we don't lose data" or "for our reporting" doesn't justify the cost. Examples, several with their own rules below: telemetry sent urgently instead of deferred, network requests or storage beyond what the auction needs, overriding or ignoring publisher settings (timeouts, floors, price granularity, preferred formats), and quietly changing a default in the vendor's favour.
-- If a module change requires a new parameter or invalidates previously valid parameter values (e.g. stricter typing or range checks on existing params), flag it as a breaking change and hold it for a major release version. This does not apply when a bidder's service has shut down and its adapter is replaced with a no-op stub: the bidder no longer returns bids, so there are no working configurations to break.
+- If a module change requires a new parameter or invalidates previously valid parameter values (e.g. stricter typing or range checks on existing params), flag it as a breaking change and hold it for a major release version. An exception may be made when a reviewer independently validates that a module has no users, which can happen shortly after release; a module maintainer's assertion alone is not enough. Replacing a defunct bidder's adapter with a no-op stub also does not break a working configuration.
 - Use the module rules at https://docs.prebid.org/dev-docs/module-rules.html.
 - Discourage `application/json` calls: they cause preflight `OPTIONS` calls, which add delay that `text/plain` avoids.
 - Make sure people are importing from libraries and our methods whenever possible, e.g. on viewability or accessing navigator.
 - Bidder params should always only override that information coming on the request; bidders should never make someone specify something that is generally available in an ortb2 field on the request in bidder params unless they need an override.
 - Bid adapters should not import the global `config` from `src/config.js`. For the bidder's own settings, use bid params (per ad unit) or bidder settings (`bidderSettings.get(bidderCode, key)` from `src/bidderSettings.js`, set by the publisher in `pbjs.bidderSettings`); for publisher data, read the bidder config that `setBidderConfig` merges into the request (`bidderRequest.ortb2`, `bidRequest.ortb2`). Read everything else the request already carries from the request: the timeout from `bidderRequest.timeout`, the currency with `getCurrencyFromBidderRequest`, the page from `bidderRequest.refererInfo`, and sync settings from the `syncOptions` passed to `getUserSyncs`; check debug mode with `debugTurnedOn()` from `src/utils.js`. Flag a new bidder-named `setConfig` key (e.g. `pbjs.setConfig({ mybidder: { endpoint } })`) and the `declare module '../src/config'` augmentation that types it, and any adapter that writes global config (`setConfig`, `mergeConfig`, `setDefaults`). Moving an existing adapter off a documented `setConfig` key changes what publishers configure, so keep reading the old key, with a deprecation warning, until a major release.
 - Bid adapters must take the page URL, referrer and domain from the request: `bidderRequest.refererInfo` (`page`, `ref`, `domain`, `topmostLocation`) or `bidderRequest.ortb2.site` / `bidRequest.ortb2.site`. Where `page` is null, fall back to `topmostLocation`. Only an adapter that genuinely needs the URL of the frame Prebid runs in (what `window.location.href` returns), as distinct from the page, reads `refererInfo.frameLocation`; flag adapters that use `frameLocation` where they mean the page. Use `ref` for the referrer, never the frame's `document.referrer`. Flag reads of `window.location`, `window.top.location`, `location.href`, `document.referrer`, `getWindowLocation()`, `getWindowTop().location` or the global `getRefererInfo()` in request building, user-sync URLs or other data sent to the bidder. The `pageUrl` setting and the `transmitPageDetail` activity (which `pageDetail` denies) apply to the request's copies only, so a direct read bypasses them; when a request carries only the site's home page, don't try to recover the full URL another way. Don't add a fallback to `window.location` when a request field is null. Reads that never leave the page (the scheme, a local frame check, a debug flag) are fine.
-- Bidders asking for storage access and setting an id in local storage redundant with the shared id is discouraged; they should document why they need to do this odious behavior.
+- Discourage bidder adapters from storing their own first-party identifiers when shared ID or another User ID module can provide them. Redundant identifiers add disclosure and compliance burdens; an adapter that needs one must explain why and disclose its storage.
 - A submodule of `userId`, `rtdModule`, `fpdModule` or `videoModule` must be registered under the matching key in `modules/.submodules.json`.
 - Modules that send a page title read it with `getDocumentTitle(params, win)` from `src/activities/pageDetail.ts`, passing their own activity params (for a bid adapter, `activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode)`); it is empty when the publisher withholds page detail (`transmitPageDetail`). The title is not on the bid request, so that an adapter forwarding the whole request never starts sending it. Flag any direct `document.title` access in a module, and any adapter that starts sending a title it did not send before.
 - Page detail a module sends beyond the title (meta tags such as `description`, `keywords`, `og:*`, or anything else in the document) is read from `getPageDocument(params, win, { fallbackWin })` in `src/activities/pageDetail.ts`, with the module's own activity params; it returns `null` when `transmitPageDetail` is denied, and handles cross-origin windows through `fallbackWin`. Prefer its helpers for common lookups: `getTitle(doc, { ogTitle })` and `getMeta(doc, ...selectors)`, where each selector names its attribute (`{ name: 'description' }`, `{ property: 'og:description' }`). Flag `<meta>`, `<title>` or `document.title` reads on the global `document` (or `window.top.document`, `getWindowTop().document`) in code that builds requests, pixels or other data sent off the page; reads that stay on the page (local classification) are fine. The `prebid/no-direct-page-detail-read` lint rule flags these reads in `modules/` and `libraries/`; a read that stays on the page disables it inline, saying why. Use `getPageDocument` only for reading. A module moved onto it must send the same values as before when the activity is allowed: no new fields, tags or fallbacks.
 - No one should be accessing navigator from vendor modules; if navigator needs to be accessed, it should be in a common method or library.
 - Low priority calls should import the ajax method and use fetch keepalive; they shouldn't use `triggerPixel` when it can be avoided or fail to specify keepalive.
 - Telemetry that doesn't affect the auction or rendering (timeout, error, win/loss, latency or debug beacons) must stay off the critical path: send it with `politeTriggerPixel` (a keepalive fetch on the background task queue) or schedule it with `runBackgroundTask`, not immediately with `fetch`, `ajax` or `triggerPixel`, and never one request per bid or seat in a burst. Flag PRs that move such beacons from deferred to immediate, for example "so they aren't lost on busy pages": a page that times out usually has a busy main thread, and reporting the timeout is the least urgent work on it. If delivery on unload matters, queue the unsent beacons and flush them on `visibilitychange` to `hidden` or `pagehide` with `sendBeacon` or a keepalive fetch, removing each from the queue once sent so none goes twice.
-- Analytics modules must provide a `disableAnalytics` method.
+- Analytics adapters inherit `disableAnalytics` from the base adapter. If an adapter overrides `enableAnalytics` or adds its own listeners, timers or queued data, make sure disabling cleans those up and calls the base implementation where needed.
 - Metadata files that say do not edit in the comments should not be edited; the build process is responsible for updating the metadata files.
 - PRs should not need to modify https://github.com/prebid/Prebid.js/blob/master/metadata/overrides.mjs as module codes and module names should generally match.
-- Make sure any uses of storage have a device disclosure file declared with appropriate identifier description fields set following https://github.com/InteractiveAdvertisingBureau/GDPR-Transparency-and-Consent-Framework/blob/master/TCFv2/Vendor%20Device%20Storage%20%26%20Operational%20Disclosures.md#example-1 in the https://vendor-list.consensu.org/v3/vendor-list.json if they have a gvlid, if they do not have a gvlid, encourage storage disclosure metadata is committed. Also encourage any use of storage is well described in the module md file.
+- Check that every storage key the module reads or writes is disclosed in its GVL device storage disclosure or an appropriate local disclosure, and describe the use in the module's `.md` file. Do not add empty disclosures. The `storageControl` module blocks undisclosed keys when strict enforcement is enabled, which is its default.
 - Bidders should not disincentivize multiformat ad units. A bidder that supports multiple formats on an ad unit but is only capable of sending one format on a request to their endpoint should defer to publisher choices, and should not change the default preferred ad format suddenly, e.g. by adding support for video or native and suddenly preferring it. The possible outcome of this is that publishers would need to drop native declarations from units to continue to transact in banner, a bad outcome for the publisher.
 - Make sure any module params are typed in a `.d.ts` file and imported into the JS, or defined inline in the TS file. Also make sure bidder or other module params are exported so anyone importing prebid's types via npm will have access to them.
 
@@ -218,18 +218,20 @@ example, the guide's examples import `config`), follow this section: it reflects
   `generateUUID`, `getWinDimensions`…), `libraries/` and the adapters built on the same platform. Code that two modules
   share goes into `libraries/<name>Utils/` and both import it. Don't re-implement what core or a core module does for
   you: floors (`priceFloors`), currency (`currency`), sizes, `schain`, first-party data and consent all reach the request
-  without module code.
-- **Read from the request, not from the page or the global.** Page URL, referrer, title, device data, consent and
-  first-party data are on the request: see [Review guidelines](#review-guidelines). Modules never call the public `pbjs`
+  without module code. For fixed paths, use optional chaining rather than importing `deepAccess`; lint warns on that import.
+- **Read from the request, not from the page or the global.** Page URL, referrer, device data, consent and first-party
+  data are on the request. For page titles and other page detail, use the activity-aware helpers in
+  [Review guidelines](#review-guidelines). Modules never call the public `pbjs`
   API (`getGlobal()`, `pbjs.getUserIds()`, `pbjs.refreshUserIds()` and the like): data from it ignores per-bidder
   scoping and activity controls, and a page can run several Prebid instances.
 - **Storage only through the storage manager**, with `getStorageManager` and the module's type
   (`getStorageManager({ bidderCode })` in a bid adapter, `getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName })`
   in a User ID module, `MODULE_TYPE_RTD` and `MODULE_TYPE_ANALYTICS` likewise). Lint rejects `document.cookie`,
   `localStorage` and `sessionStorage`. Every key the module reads or writes is disclosed: in the vendor's device storage
-  disclosure on the IAB Global Vendor List when the module has a GVL ID that publishes one, otherwise in a local file
-  (`metadata/disclosures/modules/<module>.json`, referenced as `disclosureURL: 'local://modules/<module>.json'`). Don't
-  add a disclosure that discloses nothing, or a `disclosureURL` for storage the module doesn't use.
+  disclosure on the IAB Global Vendor List when it covers the keys, otherwise in a local file
+  (`metadata/disclosures/modules/<module>.json`, referenced as `disclosureURL: 'local://modules/<module>.json'`). Make
+  sure the selected disclosure covers every key. With `storageControl` installed, its default strict enforcement blocks
+  undisclosed keys. Don't add an empty disclosure, or a `disclosureURL` for storage the module doesn't use.
 - **Network calls through `src/ajax.ts`** (`ajax`, `fetch`, `sendBeacon`), never `XMLHttpRequest`, `fetch` or
   `navigator.sendBeacon` directly (lint rejects these). Code in `libraries/` shared by several modules uses the qualified
   variants (`qualifiedAjaxBuilder(moduleType, moduleName)`, `qualifiedPoliteTriggerPixel` from `src/pixels.ts`), so
@@ -245,8 +247,9 @@ example, the guide's examples import `config`), follow this section: it reflects
   skip only the bad item. A `throw` inside `interpretResponse` makes core drop every bid in that response.
 - **Don't break publishers in a minor release.** A new required param, a stricter check on an existing one, a changed
   default, a renamed module file or a removed alias waits for a major release. Instead, keep accepting the old param and
-  translate it, or keep the old file name as a module that imports the new one. Removals that a major release will make
-  also go in a PR against the branch that collects them, which maintainers name in review.
+  translate it, or keep the old file name as a module that imports the new one. A reviewer may approve an exception after
+  independently validating that a module has no users; a module maintainer's assertion is not enough. Removals that a
+  major release will make also go in a PR against the branch that collects them, which maintainers name in review.
 - **The module `.md` describes the module as merged**: maintainer contact (a group address that receives Prebid notices,
   the same one as in the docs PR), test params that return a bid, and the params. It isn't a place for PR notes, plans or
   core's rules repeated. Link the prebid.github.io docs PR in the PR description.
@@ -259,7 +262,8 @@ example, the guide's examples import `config`), follow this section: it reflects
 
 - **The bidder code** is lower case letters, digits and underscores, unique in its first six characters (ad server
   targeting keys are truncated), not a reserved word (`all`, `context`, `data`, `general`, `prebid`, `skadn`), and not the
-  name of another company's module. The file is `modules/<bidderCode>BidAdapter.ts`; the naming check fails otherwise.
+  name of another company's module. The file is `modules/<bidderCode>BidAdapter.ts` or `.js` with imported adjacent
+  types; its name must match the bidder code.
 - **A second adapter for the same platform**, for example for another legal entity, is an alias (`spec.aliases`) or a
   param of the existing adapter, so its installed base keeps working.
 - **Use `ortbConverter`** (`libraries/ortbConverter/converter.js`) when the endpoint speaks OpenRTB. It fills in the
@@ -267,7 +271,8 @@ example, the guide's examples import `config`), follow this section: it reflects
   customize it with its `imp`, `request` and `bidResponse` hooks rather than rewriting the result. See its `README.md`.
   Without it, read each value from its standard location: `getFloor()` on each bid request, the currency with
   `getCurrencyFromBidderRequest(bidderRequest)` from `libraries/ortb2Utils/currency.js`, `schain` from
-  `ortb2.source.schain`, the timeout from `bidderRequest.timeout`.
+  `ortb2.source.ext.schain`, the timeout from `bidderRequest.timeout`. Publishers may configure `ortb2.source.schain`,
+  but core normalizes it to `source.ext.schain` before passing the request to adapters.
 - **`isBidRequestValid` checks the params the adapter needs, with their types**: a required string is a non-empty
   string, a numeric ID a number. Don't re-check what core validates (`mediaTypes`), and don't reject what you
   documented as accepted.
@@ -289,11 +294,11 @@ example, the guide's examples import `config`), follow this section: it reflects
 - **GVL ID:** set `gvlid` to your own ID on the IAB Global Vendor List if you have one (an alias with its own ID sets it
   on the alias), or `acpId` if you are only on Google's Additional Consent provider list. Don't use another company's ID
   without saying in the PR how the two are related.
-- **Win, billing and timeout notices** are optional and disclosed on the docs page. Fire billing URLs (`burl`) from
-  `onBidBillable`, not `onBidWon`; send notices off the critical path (see [Review guidelines](#review-guidelines)).
-- **No storage of your own user ID.** Use the IDs the User ID module provides (`bidRequest.userIdAsEids`, or `user.eids`
-  in the ORTB request). An adapter that stores an identifier has to say why in the PR and disclose it; reviewers push
-  back.
+- **Win, billing and timeout notices** from the `onBidWon`, `onBidBillable` and `onTimeout` hooks are disclosed on the
+  docs page, especially timeout reports. Use `onBidBillable` for billing URLs (`burl`) so deferred billing works; send
+  notices off the critical path (see [Review guidelines](#review-guidelines)).
+- **Avoid redundant first-party IDs.** Use the IDs the User ID module provides (`bidRequest.userIdAsEids`, or EIDs in the
+  ORTB request). Storing another identifier adds disclosure and compliance burdens; explain the need and disclose it.
 - **The docs PR** adds `dev-docs/bidders/<bidderCode>.md` to prebid.github.io with the same params, media types and
   feature flags as the code.
 
@@ -309,8 +314,9 @@ example, the guide's examples import `config`), follow this section: it reflects
 
 ### User ID modules
 
-- **File and names:** `modules/<name>IdSystem.ts`, `name` (and `MODULE_NAME`) in camel case ending in `Id`, registered
-  with `submodule('userId', spec)` and listed under `userId` in `modules/.submodules.json`.
+- **File and names:** `modules/<name>IdSystem.ts` (or `.js` with imported adjacent types), `name` (and `MODULE_NAME`)
+  in camel case ending in `Id`, registered with `submodule('userId', spec)` and listed under `userId` in
+  `modules/.submodules.json`.
 - **`getId` is the only method that makes requests.** `decode` only decodes stored data and returns `undefined` when
   there is no ID; `extendId` only updates what is stored. A `callback` always ends by calling `setId`, on every path
   (error, timeout, opt-out), so auctions don't wait out `auctionDelay`.
@@ -327,7 +333,8 @@ example, the guide's examples import `config`), follow this section: it reflects
 
 ### RTD modules
 
-- **Name, register and type:** `modules/<name>RtdProvider.ts`, `submodule('realTimeData', spec)`, listed under
+- **Name, register and type:** `modules/<name>RtdProvider.ts` (or `.js` with imported adjacent types),
+  `submodule('realTimeData', spec)`, listed under
   `rtdModule` in `modules/.submodules.json`, typed with `RtdProviderSpec` from `modules/rtdModule/spec.ts` and a
   `ProviderConfig` augmentation for its params.
 - **Config and consent come from the arguments** passed to `init`, `getBidRequestData` and the event handlers; don't
@@ -380,7 +387,7 @@ import { getUserSyncParams } from '../libraries/userSyncUtils/userSyncUtils.js';
 import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import type { RequireAtLeastOne } from '../src/types/objects.d.ts';
-import { deepSetValue } from '../src/utils.js';
+import { deepSetValue, formatQS } from '../src/utils.js';
 
 const BIDDER_CODE = 'example';
 const GVLID = 1234; // your own ID on the IAB Global Vendor List
@@ -445,8 +452,10 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (!syncOptions.iframeEnabled || coppa) {
       return [];
     }
-    const params = new URLSearchParams(getUserSyncParams(gdprConsent, uspConsent, gppConsent));
-    return [{ type: 'iframe', url: `${SYNC_URL}?${params}` }];
+    const params = getUserSyncParams(gdprConsent, uspConsent, gppConsent);
+    if (params.gpp_sid == null) delete params.gpp_sid;
+    const query = formatQS(params);
+    return [{ type: 'iframe', url: `${SYNC_URL}${query ? `?${query}` : ''}` }];
   },
 };
 
@@ -455,9 +464,10 @@ registerBidder(spec);
 
 Notes:
 
-- `converter.toORTB` already carries the page, device, consent, `schain`, EIDs, first-party data, and, when those modules
-  are installed, floors (`imp.bidfloor`) and the ad server currency (`cur`). The `imp` hook adds only the bidder's own
-  params.
+- `converter.toORTB` already carries the page, device, consent, `schain`, EIDs and first-party data. The Floors module
+  supplies floors (`imp.bidfloor`), and the Currency module supplies `cur` and conversion. The `imp` hook adds only the
+  bidder's own params. A configured ad server currency is also available through `getCurrencyFromBidderRequest` without
+  the Currency module.
 - `fromORTB` takes the media type from each bid's `mtype`. If the endpoint doesn't set it, set `context.mediaType` or a
   `bidResponse` hook (see the converter's `README.md`); otherwise the converter logs an error and skips the bid.
 - The data is sent as `text/plain`, the default, so there is no preflight request.
@@ -497,7 +507,7 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { logWarn } from '../src/utils.js';
+import { formatQS, logWarn } from '../src/utils.js';
 import { parseUntrustedJSON } from '../src/utils/untrustedJson.js';
 import { getUserSyncParams } from '../libraries/userSyncUtils/userSyncUtils.js';
 
@@ -545,9 +555,11 @@ export const exampleIdSubmodule: IdProviderSpec<typeof MODULE_NAME> = {
     if (storage.getDataFromLocalStorage(OPT_OUT_KEY)) {
       return undefined;
     }
-    const query = new URLSearchParams({
+    const consent = getUserSyncParams(consentData?.gdpr, consentData?.usp, consentData?.gpp);
+    if (consent.gpp_sid == null) delete consent.gpp_sid;
+    const query = formatQS({
       partner: String(config.params.partnerId),
-      ...getUserSyncParams(consentData?.gdpr, consentData?.usp, consentData?.gpp),
+      ...consent,
     });
     return {
       callback(setId) {
@@ -659,7 +671,17 @@ describe('exampleBidAdapter', () => {
       const params = new URL(sync.url).searchParams;
       expect(params.get('gdpr')).to.equal('1');
       expect(params.get('gdpr_consent')).to.equal('CONSENT');
+      expect(params.get('us_privacy')).to.equal('1YNN');
       expect(params.get('gpp_sid')).to.equal('7');
+    });
+    it('omits missing consent fields and skips syncs for COPPA', () => {
+      const options = { iframeEnabled: true, pixelEnabled: false };
+      const [sync] = spec.getUserSyncs(options, [], undefined, undefined, { gppString: 'GPP' }, false);
+      const params = new URL(sync.url).searchParams;
+      expect(params.has('gdpr')).to.be.false;
+      expect(params.has('gpp_sid')).to.be.false;
+      expect(params.get('gpp')).to.equal('GPP');
+      expect(spec.getUserSyncs(options, [], undefined, undefined, undefined, true)).to.deep.equal([]);
     });
   });
 });
