@@ -18,6 +18,21 @@ import { compressDataWithGZip, isGzipCompressionSupported } from '../../src/util
 
 var assert = require('assert');
 
+/**
+ * Collect the images created with `new Image()` until `restore()` is called on the returned array.
+ */
+function captureImages() {
+  const OriginalImage = window.Image;
+  const images = [];
+  window.Image = function () {
+    const img = new OriginalImage();
+    images.push(img);
+    return img;
+  };
+  images.restore = () => { window.Image = OriginalImage; };
+  return images;
+}
+
 describe('Utils', function () {
   var obj_string = 's';
   var obj_number = 1;
@@ -666,6 +681,23 @@ describe('Utils', function () {
 
       var output = utils._map(input, callback);
       assert.deepEqual(output, [input, input]);
+    });
+  });
+
+  describe('triggerPixel', () => {
+    let images;
+    beforeEach(() => {
+      images = captureImages();
+    });
+    afterEach(() => {
+      images.restore();
+    });
+
+    it('does not set a referrer policy by default', () => {
+      utils.triggerPixel('about:blank');
+      expect(images.length).to.equal(1);
+      expect(images[0].referrerPolicy).to.eql('');
+      expect(images[0].src).to.eql('about:blank');
     });
   });
 
@@ -1859,6 +1891,11 @@ describe('polite sync helpers', () => {
     const fellBack = imageSpy.called;
     imageSpy.restore();
     expect(fellBack).to.equal(false);
+  });
+
+  it('does not set a referrer policy on the politeTriggerPixel request by default', () => {
+    utils.politeTriggerPixel('http://example.com/pixel');
+    expect(window.fetch.getCall(0).args[0].opts).to.not.have.property('referrerPolicy');
   });
 
   it('does not attempt fetch when Request is unavailable', () => {

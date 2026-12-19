@@ -14,7 +14,7 @@ import { targeting } from '../src/targeting.js';
 import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
 import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
 import { vastLocalCache } from '../src/videoCache.js';
-import { noCredsFetch as fetch } from '../src/ajax.js';
+import { qualifiedFetcherFactory } from '../src/ajax.js';
 import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
@@ -26,6 +26,7 @@ import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'gamAdServerVideo';
+const fetch = qualifiedFetcherFactory(MODULE_TYPE_PREBID, MODULE_NAME);
 
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
@@ -170,6 +171,7 @@ export function buildGamVideoUrl(options) {
     }));
   }
 
+  replacePageUrlMacro(queryParams);
   return buildUrl(Object.assign({}, GAM_ENDPOINT, urlComponents, { search: queryParams }));
 }
 
@@ -188,6 +190,7 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
   }
 
   components.search.cust_params = getCustParams(bid, options, components.search.cust_params);
+  replacePageUrlMacro(components.search);
   return buildUrl(components);
 }
 
@@ -216,6 +219,28 @@ function useHomePage() {
  */
 function getPageUrl(url) {
   return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+}
+
+const PAGE_URL_MACRO = /__page-url__/g;
+
+/**
+ * When `useHomePage()` is true, replaces the IMA `__page-url__` macro, which the IMA SDK expands to the full page
+ * URL, with the site's home page in every query param (including `url` and `description_url`), whether it comes
+ * from `options.params` or from the query string of `options.url`. Explicit URLs the publisher supplies are left
+ * as given. The home page is URI-encoded once, as for the URLs Prebid derives; query params are not encoded again
+ * when the URL is built. `encodeURIComponent` leaves the macro unchanged, so its encoded form is the same string.
+ * @param {Object} search query params, modified in place
+ */
+function replacePageUrlMacro(search) {
+  if (!useHomePage()) return;
+  const homePage = encodeURIComponent(getPageUrl(location.href));
+  Object.entries(search).forEach(([param, value]) => {
+    if (typeof value === 'string') {
+      search[param] = value.replace(PAGE_URL_MACRO, homePage);
+    } else if (Array.isArray(value)) {
+      search[param] = value.map(v => typeof v === 'string' ? v.replace(PAGE_URL_MACRO, homePage) : v);
+    }
+  });
 }
 
 /**
@@ -321,7 +346,7 @@ export async function getVastXml(options, localCacheMap = vastLocalCache) {
     vastUrl = vastUrl.toString();
   }
 
-  const response = await fetch(vastUrl);
+  const response = await fetch(vastUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     throw new Error('Unable to fetch GAM VAST wrapper');
   }
@@ -372,7 +397,7 @@ function retrieveUspInfoFromGpp(gpp) {
 }
 
 export async function getBase64BlobContent(blobUrl) {
-  const response = await fetch(blobUrl);
+  const response = await fetch(blobUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     logError('Unable to fetch blob');
     throw new Error('Blob not found');

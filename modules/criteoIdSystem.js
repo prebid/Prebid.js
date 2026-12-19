@@ -5,7 +5,7 @@
  * @requires module:modules/userId
  */
 
-import { timestamp, parseUrl, triggerPixel, logError } from '../src/utils.js';
+import { timestamp, parseUrl, triggerPixel, logError, safeJSONParse, isPlainObject } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
@@ -171,8 +171,12 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
       {
         success: response => {
           if (response) {
-            const jsonResponse = JSON.parse(response);
-            if (jsonResponse && jsonResponse[pixel.bundlePropertyName]) {
+            const jsonResponse = safeJSONParse(response);
+            if (!isPlainObject(jsonResponse)) {
+              logError(`criteoIdSystem: invalid sync pixel response`);
+              return;
+            }
+            if (jsonResponse[pixel.bundlePropertyName]) {
               saveOnStorage(submoduleConfig, pixel.storageKeyName, jsonResponse[pixel.bundlePropertyName], domain);
             }
           }
@@ -211,7 +215,13 @@ function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
 
   const callbacks = {
     success: response => {
-      const jsonResponse = JSON.parse(response);
+      const jsonResponse = safeJSONParse(response);
+      if (!isPlainObject(jsonResponse)) {
+        // An unreadable reply says nothing about the user: keep stored IDs and resolve without one.
+        logError(`criteoIdSystem: invalid user sync response`);
+        callback();
+        return;
+      }
 
       if (jsonResponse.pixels) {
         jsonResponse.pixels.forEach(pixel => callSyncPixel(submoduleConfig, domain, pixel));

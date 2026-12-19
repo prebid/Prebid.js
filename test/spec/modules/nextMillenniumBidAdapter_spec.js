@@ -984,17 +984,22 @@ describe('nextMillenniumBidAdapterTests', () => {
     ];
 
     const dataForRequest = getBidRequestDataGI(expectedNextMilImps.map(el => el.impId));
+    let requests;
+    before(() => {
+      window.nmmRefreshCounts = {};
+      requests = [0, 1].map(() => JSON.parse(spec.buildRequests(dataForRequest)[0].data));
+    });
+
     for (let j = 0; j < 2; j++) {
-      const request = spec.buildRequests(dataForRequest);
-      const bidRequest = JSON.parse(request[0].data);
-      for (let i = 0; i < bidRequest.ext.next_mil_imps.length; i++) {
-        it(`test - ${j * i + 1}`, () => {
-          const nextMilImp = bidRequest.ext.next_mil_imps[i];
-          expect(nextMilImp.impId).to.deep.equal(expectedNextMilImps[i].impId);
-          expect(nextMilImp.nextMillennium.refresh_count).to.deep.equal(expectedNextMilImps[i].nextMillennium.refresh_count + j);
+      expectedNextMilImps.forEach((expected, i) => {
+        it(`request ${j + 1}, imp ${i + 1}`, () => {
+          const nextMilImps = requests[j].ext.next_mil_imps;
+          expect(nextMilImps).to.have.lengthOf(expectedNextMilImps.length);
+          expect(nextMilImps[i].impId).to.equal(expected.impId);
+          expect(nextMilImps[i].nextMillennium.refresh_count).to.equal(expected.nextMillennium.refresh_count + j);
         });
-      };
-    };
+      });
+    }
   });
 
   describe('function spec._getUrlPixelMetric', function() {
@@ -1365,8 +1370,11 @@ describe('nextMillenniumBidAdapterTests', () => {
 
     for (const { title, serverResponse, bidRequest, expected } of tests) {
       describe(title, () => {
-        const bids = spec.interpretResponse(serverResponse, bidRequest);
-        for (let i = 0; i < bids.length; i++) {
+        let bids;
+        before(() => {
+          bids = spec.interpretResponse(serverResponse, bidRequest);
+        });
+        for (let i = 0; i < expected.length; i++) {
           it(expected[i].title, () => {
             expect(bids).to.have.lengthOf(expected.length);
 

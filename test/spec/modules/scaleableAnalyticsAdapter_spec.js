@@ -337,7 +337,11 @@ describe('scaleableAnalyticsAdapter:', function () {
         events.emit(EVENTS.AUCTION_END, { auctionId });
         sandbox.clock.tick(TICK_FOR_FLUSH);
 
-        const { metadata } = lastBeaconPayload();
+        // a component denied transmitPageDetail beacons through a keepalive fetch with no Referer
+        sinon.assert.notCalled(navigator.sendBeacon);
+        const request = server.requests[server.requests.length - 1];
+        expect(request.fetch.request.referrerPolicy).to.equal('no-referrer');
+        const { metadata } = JSON.parse(request.requestBody);
         expect(metadata.url).to.equal(window.location.origin + '/');
         expect(metadata.referrer).to.equal('');
         expect(metadata.utm).to.deep.equal({});

@@ -46,6 +46,7 @@ const biddersId = { // Partner IDs mapping for different SSPs and DSPs
   'yahoossp': 30339,
   'rubicon': 27452,
   'appnexus': 27446,
+  'msft': 27446,
   'gourmetads': 33394,
   'mediasquare': 27878,
   'smartadserver': 27440,
@@ -618,12 +619,12 @@ export function getSegAndCatsArray(data, minScore, pid) {
  */
 export function applySdaGetSpecificData(data, sirdataData, biddersParamsExist, reqBids, bid, bidderIndex, adUnit, aliasActualBidder) {
   // Apply custom function or return Bidder Specific Data if publisher is ok
-  if (bidderIndex && params.bidders[bidderIndex]?.customFunction && typeof (params.bidders[bidderIndex]?.customFunction) === 'function') {
+  if (bidderIndex >= 0 && params.bidders[bidderIndex]?.customFunction && typeof (params.bidders[bidderIndex]?.customFunction) === 'function') {
     return loadCustomFunction(params.bidders[bidderIndex].customFunction, adUnit, sirdataData, data, bid);
   }
 
   // Only share Publisher SDA data if whitelisted
-  if (!biddersParamsExist || bidderIndex) {
+  if (!biddersParamsExist || bidderIndex >= 0) {
     // SDA Publisher
     const sirdataDataForSDA = getSegAndCatsArray(data, params.contextualMinRelevancyScore, params.partnerId.toString());
     pushToOrtb2(reqBids.ortb2Fragments?.bidder, bid.bidder, sirdataDataForSDA, data.segtaxid, data.cattaxid);
@@ -631,7 +632,7 @@ export function applySdaGetSpecificData(data, sirdataData, biddersParamsExist, r
 
   // Always share SDA for curation
   if (!isEmpty(data.shared_taxonomy)) {
-    const curationId = (bidderIndex && params.bidders[bidderIndex]?.curationId) || biddersId[aliasActualBidder];
+    const curationId = (bidderIndex >= 0 && params.bidders[bidderIndex]?.curationId) || biddersId[aliasActualBidder];
     if (curationId && data.shared_taxonomy[curationId]) {
       // Seller defined audience & bidder specific data
       const curationData = getSegAndCatsArray(data.shared_taxonomy[curationId], params.contextualMinRelevancyScore, curationId.toString());
