@@ -66,8 +66,8 @@ const originOf = (url) => {
   }
 };
 
-// The server finds a host's domain with the public suffix list. Every host here is under ".example", where the
-// domain is the last two labels.
+// A site registers hosts with Bid Glass, and its pages are on a registered host or under one. Every site here
+// registers its domain under ".example": the last two labels of any of its hosts.
 const domainOf = (url) => {
   try {
     return new URL(url).hostname.split('.').slice(-2).join('.');
@@ -78,9 +78,9 @@ const domainOf = (url) => {
 
 /**
  * What Bid Glass's server records for a bid request. A candidate counts when it is on the request's origin (the
- * Origin header, which is the origin of the window Prebid runs in) or, when that origin is on the site's
- * registered domain, anywhere on that domain. The first one that counts is recorded, then the origin itself if it
- * is on the registered domain; otherwise the bid is refused (null). `registered` is any address on the site.
+ * Origin header, which is the origin of the window Prebid runs in) or, when the site's registered host covers
+ * that origin, anywhere that host covers. The first one that counts is recorded, then the origin itself if it is
+ * covered; otherwise the bid is refused (null). `registered` is any address on the site.
  */
 function recorded(frames, registered, options) {
   const requestOrigin = frames[frames.length - 1].origin;
