@@ -1123,6 +1123,7 @@ describe('VidazooBidAdapter', function () {
     });
     it('should send keepalive ajax GET if nurl exists', function () {
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -1153,6 +1154,7 @@ describe('VidazooBidAdapter', function () {
     it('should not send ping if nurl does not exist', function () {
       const beforeCount = server.requests.length;
       const bid = {
+        bidder: 'vidazoo',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',

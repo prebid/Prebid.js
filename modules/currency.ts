@@ -1,7 +1,8 @@
 import { deepSetValue, logError, logInfo, logMessage, logWarn } from '../src/utils.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { EVENTS, REJECTION_REASON } from '../src/constants.js';
-import { noCredsAjax as ajax } from '../src/ajax.js';
+import { qualifiedAjaxBuilder } from '../src/ajax.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 import { config } from '../src/config.js';
 import { getHook } from '../src/hook.js';
 import { defer } from '../src/utils/promise.js';
@@ -185,7 +186,7 @@ function loadRates() {
     currencyRatesLoaded = false;
     const requestId = ++ratesRequestId;
     const isSuperseded = () => requestId !== ratesRequestId;
-    ajax(ratesURL,
+    qualifiedAjaxBuilder(MODULE_TYPE_PREBID, 'currency')(ratesURL,
       {
         success: function (response) {
           if (isSuperseded()) {
@@ -211,7 +212,9 @@ function loadRates() {
           }
           ratesLoadFailed(err);
         }
-      }
+      },
+      null,
+      { withCredentials: false }
     );
   } else {
     processBidResponseQueue();

@@ -69,7 +69,16 @@ export function touchStoredValue(submodule) {
   writeStorage(submodule);
 }
 
-function writeStorage(submodule, value?: SerializableId) {
+function isInCookie(submodule, valueStr) {
+  try {
+    return submodule.storageMgr.getCookie(submodule.config.storage.name) === String(valueStr);
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
+  }
+}
+
+function writeStorage(submodule, value?: SerializableId, { keepUnchangedCookie = false } = {}) {
   const storage = submodule.config.storage;
 
   try {
@@ -79,7 +88,7 @@ function writeStorage(submodule, value?: SerializableId) {
     submodule.enabledStorageTypes.forEach(storageType => {
       switch (storageType) {
         case COOKIE:
-          setValueInCookie(submodule, valueStr, expiresStr);
+          setValueInCookie(submodule, keepUnchangedCookie && valueStr != null && isInCookie(submodule, valueStr) ? null : valueStr, expiresStr);
           break;
         case LOCAL_STORAGE:
           setValueInLocalStorage(submodule, valueStr, expiresStr);
@@ -210,7 +219,14 @@ export type InvocationHandle = {
   managed: boolean;
   closed: boolean;
   /**
+   * True if this invocation's result must be ignored, because the submodule has started a newer one (possibly from
+   * a new container, after a config update) or has lost access to storage.
+   */
+  superseded: boolean;
+  /**
    * Store ID data on the submodule's behalf, without it counting as the submodule managing storage.
+   * With `storage.serverSet`, a getId or extendId result equal to the value cookie is not written to it again, only to
+   * its bookkeeping cookies, so that the server's expiry stands.
    */
   store(value: SerializableId): void;
   /**
@@ -250,7 +266,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
     handle({ isCurrent, onChange }) {
       // An invocation's callback can complete after a refresh has started a newer one, or after the ID system was
       // reinitialized; its result is stale then, so it must not overwrite storage or the decoded ID.
-      const isStale = () => submodule.handle !== handle || !isCurrent();
+      const isStale = () => handle.superseded || !isCurrent();
       function write<A extends any[]>(op: string, fn: (...args: A) => void) {
         return (...args: A) => {
           if (isStale()) {
@@ -279,8 +295,9 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
         },
         managed: false,
         closed: false,
+        superseded: false,
         store(value) {
-          if (!isStale() && hasStorage()) setStoredValue(submodule, value);
+          if (!isStale() && hasStorage()) writeStorage(submodule, value, { keepUnchangedCookie: submodule.config.storage.serverSet === true });
         },
         setId(id?) {
           // callbacks often complete asynchronously: never let an error here leave the batch (and with it the
@@ -305,6 +322,7 @@ export function newIdStore(submodule: SubmoduleContainer<UserIdProvider>): IdSto
           }
         }
       };
+      if (submodule.handle) submodule.handle.superseded = true;
       submodule.handle = handle;
       return handle;
     }

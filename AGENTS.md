@@ -9,8 +9,8 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
 
 | To… | Run | Notes |
 |---|---|---|
-| run one spec while iterating | `npx gulp test-only --file test/spec/modules/xBidAdapter_spec.js` | pass the source-relative path; it is resolved under `dist/src` for you |
-| re-run a spec without rebuilding | `npx gulp test-only-nobuild --file <spec>` | skips the precompile, so only correct if you have not edited sources since the last one |
+| run one spec while iterating | `npx gulp test-only --file test/spec/modules/xBidAdapter_spec.js` | pass the source-relative path; it is resolved under `dist/src` for you. About 15–20 s after an edit, whatever the spec's size: gulp startup, a precompile that rewrites only what changed and skips the type checks, then Vitest, roughly a third each. `test-only` never collects coverage, so `--no-coverage` changes nothing here |
+| re-run a spec without rebuilding | `npx gulp test-only-nobuild --file <spec> --no-coverage` | about 8 s. Skips the precompile, so only correct if you have not edited sources since the last one |
 | validate before you finish | `npx gulp test-only` | the whole suite, one feature variant. `--file` cannot validate — see below |
 | vary a feature flag | add `--disable VIDEO,GREEDY` to a task that precompiles | your list *replaces* the default, which is `GREEDY` — include it, or you have also switched it on |
 | check your change is covered | `npx gulp test-only-nobuild --file <spec>`, then read `build/coverage/chunks/1/lcov.info` | coverage is on by default; the paths in it are source-relative, so they match the files you edited |
@@ -29,14 +29,20 @@ It is written for agents. For commands, it is authoritative: where `CONTRIBUTING
   alone does not mean the suite passes. Finish with a full `npx gulp test-only`.
 - **`gulp serve-and-test`, and every other `gulp serve*` task, never exit.** They keep a server
   running, and most also watch for changes (Vitest runs in watch mode in `serve-and-test`). Do not
-  reach for one as a one-shot check; it will hang until you kill it.
+  reach for one as a one-shot check; it will hang until you kill it. Nor is `serve-and-test` a
+  faster loop than `test-only --file`: it takes about a minute to start, rebuilds the dev bundle
+  alongside the tests, can crash when two bundle builds overlap, and on Windows leaves Vitest and
+  Chromium running and holding the port unless you `taskkill /T /F` the gulp and Vitest processes.
 - **`--watch` on a gulp command line never reaches the task.** gulp passes it to Node, which then
   re-runs gulp on file changes. To watch the tests, use `npx gulp serve-and-test` or
-  `npm run test:vitest:watch`.
+  `npm run test:vitest:watch`. Paired with `npx gulp precompile` after each edit, the latter re-runs
+  only the specs that import what changed - until you add, delete or rename a source: the next
+  precompile then empties and rebuilds `dist/src`, and the watcher sees every file change.
 - **`gulp test` is not your gate.** On top of `test-only` it runs `clean`, a repo-wide auto-fixing
   lint, and a second feature variant, and runs the suite twice. Use `test-only`.
-- **`--file` does not narrow the Babel/precompile step.** It selects which specs run. Only
-  `test-only-nobuild` skips compilation.
+- **`--file` does not narrow the Babel/precompile step.** It selects which specs run, and drops the
+  type checks (`ts-strict`, `check-declarations`, `ts-consumer`) that a plain `test-only` or
+  `precompile` runs. Only `test-only-nobuild` skips compilation.
 - **`--nolint` only does something for `gulp test` and `gulp serve`.** Every `test-only*` task, and
   `test-coverage`, already skip linting.
 - **Use `--no-coverage`, never `--coverage=false`.** The latter parses to the string `"false"`, which

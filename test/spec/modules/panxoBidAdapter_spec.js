@@ -3,6 +3,7 @@ import { spec } from 'modules/panxoBidAdapter.js';
 import { BANNER, NATIVE, VIDEO } from 'src/mediaTypes.js';
 import adapterManager from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { setConfig as setCurrencyConfig } from 'modules/currency.js';
 import { config } from 'src/config.js';
@@ -1919,7 +1920,7 @@ describe('PanxoBidAdapter', function () {
     it('should let core send an existing impression tracker for the billing URL exactly once', function () {
       const sandbox = sinon.createSandbox();
       try {
-        const corePixel = sandbox.stub(utils, 'politeTriggerPixel');
+        const corePixel = sandbox.stub(pixels, 'sendPolitePixel');
         const adapterPixel = sandbox.stub(utils, 'triggerPixel');
         const url = 'https://review.example.test/bill?price=1.25';
         const bid = {
@@ -1931,7 +1932,8 @@ describe('PanxoBidAdapter', function () {
         };
         adapterManager.triggerBilling(bid);
         adapterManager.triggerBilling(bid);
-        expect(corePixel.calledOnceWithExactly(url)).to.be.true;
+        sinon.assert.calledOnce(corePixel);
+        sinon.assert.calledWith(corePixel, url);
         expect(adapterPixel.notCalled).to.be.true;
       } finally {
         sandbox.restore();
@@ -2117,7 +2119,7 @@ describe('PanxoBidAdapter LAB-02 independent QA', function () {
   });
 
   it('should preserve billing through core when a response includes a malformed tracker', function () {
-    const corePixel = sandbox.stub(utils, 'politeTriggerPixel');
+    const corePixel = sandbox.stub(pixels, 'sendPolitePixel');
     const adapterPixel = sandbox.stub(utils, 'triggerPixel');
     const [bid] = bannerResponse([
       { event: 1, method: '__proto__', url: 'https://review.example.test/bad' },
@@ -2125,7 +2127,8 @@ describe('PanxoBidAdapter LAB-02 independent QA', function () {
     ]);
     bid.bidder = 'panxo';
     expect(() => adapterManager.triggerBilling(bid)).to.not.throw();
-    expect(corePixel.calledOnceWithExactly('https://review.example.test/bill')).to.be.true;
+    sinon.assert.calledOnce(corePixel);
+    sinon.assert.calledWith(corePixel, 'https://review.example.test/bill');
     expect(adapterPixel.notCalled).to.be.true;
   });
 

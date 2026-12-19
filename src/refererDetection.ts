@@ -132,6 +132,7 @@ export function detectReferer(win) {
     let currentWindow;
     let bestLocation: string;
     let bestCanonicalUrl;
+    let ampReferrer: string | null = null;
     let reachedTop = false;
     let level = 0;
     let valuesFromAmp = false;
@@ -172,6 +173,8 @@ export function detectReferer(win) {
             if (context.canonicalUrl) {
               bestCanonicalUrl = context.canonicalUrl;
             }
+
+            ampReferrer = context.referrer || null;
           } catch (e) { /* Do nothing */ }
         } else {
           logWarn('Trying to access cross domain iframe. Continuing without referrer and location');
@@ -231,7 +234,12 @@ export function detectReferer(win) {
     let ref: string;
     try {
       ref = top.document.referrer;
-    } catch (e) {}
+    } catch (e) {
+      // the top document is cross-origin; inside an AMP ad frame, AMP provides the page's referrer
+      if (valuesFromAmp) {
+        ref = ampReferrer;
+      }
+    }
 
     const location: string = reachedTop || hasTopLocation ? bestLocation : null;
     const canonicalUrl: string | null = config.getConfig('pageUrl') || bestCanonicalUrl || null;
@@ -281,7 +289,8 @@ export function detectReferer(win) {
        */
       domain: parseDomain(page) || null,
       /**
-       * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions)
+       * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions).
+       * Inside a cross-origin AMP ad frame, this is the referrer AMP provides in `window.context.referrer`.
        */
       ref: ref || null,
       /**

@@ -3,7 +3,7 @@ import { spec } from 'modules/boldwinBidAdapter.ts';
 import { setConfig as setCurrencyConfig } from 'modules/currency.js';
 import 'modules/priceFloors.js';
 import { BANNER, NATIVE, VIDEO } from 'src/mediaTypes.js';
-import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import adapterManager from 'src/adapterManager.js';
 import { markWinningBid } from 'src/adRendering.js';
 import { auctionManager } from 'src/auctionManager.js';
@@ -473,10 +473,13 @@ describe('boldwin bid adapter', function () {
     }
 
     it('lets Prebid core fire the billing notice', function () {
-      const pixel = sinon.stub(utils, 'politeTriggerPixel');
+      const pixel = sinon.stub(pixels, 'sendPolitePixel');
       try {
-        adapterManager.triggerBilling(interpret({ banner: { sizes: [[300, 250]] } }, { adm: '<div>ad</div>', burl: BURL, w: 300, h: 250, mtype: 1 }));
-        expect(pixel.args).to.deep.equal([[BILL.url]]);
+        adapterManager.triggerBilling({
+          bidder: 'boldwin',
+          ...interpret({ banner: { sizes: [[300, 250]] } }, { adm: '<div>ad</div>', burl: BURL, w: 300, h: 250, mtype: 1 })
+        });
+        expect(pixel.args.map(([url]) => url)).to.deep.equal([BILL.url]);
       } finally {
         pixel.restore();
       }
@@ -485,12 +488,15 @@ describe('boldwin bid adapter', function () {
     if (FEATURES.NATIVE) {
       it('lets Prebid core fire the win notice when the bid wins', function () {
         const sandbox = sinon.createSandbox();
-        const pixel = sandbox.stub(utils, 'politeTriggerPixel');
+        const pixel = sandbox.stub(pixels, 'sendPolitePixel');
         sandbox.stub(events, 'emit');
         sandbox.stub(auctionManager, 'addWinningBid');
         try {
-          markWinningBid(interpret({ native: { ortb: NATIVE_REQUEST } }, { adm: NATIVE_ADM, nurl: NURL, mtype: 4 }, { nativeOrtbRequest: NATIVE_REQUEST }));
-          expect(pixel.args).to.deep.equal([[WIN.url]]);
+          markWinningBid({
+            bidder: 'boldwin',
+            ...interpret({ native: { ortb: NATIVE_REQUEST } }, { adm: NATIVE_ADM, nurl: NURL, mtype: 4 }, { nativeOrtbRequest: NATIVE_REQUEST })
+          });
+          expect(pixel.args.map(([url]) => url)).to.deep.equal([WIN.url]);
         } finally {
           sandbox.restore();
         }

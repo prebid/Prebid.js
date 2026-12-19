@@ -1944,13 +1944,13 @@ describe('addViewabilityToImp', () => {
   });
 
   it('should add viewability to imp.ext when measurable', () => {
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.have.property('viewability');
   });
 
   it('should set viewability amount to "na" if not measurable (e.g., in iframe)', () => {
     sandbox.stub(utils, 'inIframe').returns(true);
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.have.property('viewability');
     expect(imp.ext.viewability.amount).to.equal('na');
   });
@@ -1958,14 +1958,32 @@ describe('addViewabilityToImp', () => {
   it('should not add viewability if element is not found', () => {
     document.getElementById.restore();
     sandbox.stub(document, 'getElementById').returns(null);
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.not.have.property('viewability');
   });
 
   it('should create imp.ext if not present', () => {
     imp = {};
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.exist;
     expect(imp.ext).to.have.property('viewability');
+  });
+
+  describe('when the ad unit element has no height yet', () => {
+    beforeEach(() => {
+      sandbox.stub(utils, 'inIframe').returns(false);
+      element.style.cssText = 'position: fixed; top: 0; left: 0; width: 0; height: 0';
+    });
+
+    it('should measure the smallest [w, h] pair from bidRequest.sizes in view', () => {
+      addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250], [320, 50]]);
+      expect(imp.ext.viewability.amount).to.equal(100);
+    });
+
+    it('should measure the smallest pair, not the first one', () => {
+      element.style.top = '-25px';
+      addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250], [320, 50]]);
+      expect(imp.ext.viewability.amount).to.equal(50);
+    });
   });
 });

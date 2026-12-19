@@ -383,29 +383,28 @@ export const checkAdUnitSetup = hook('sync', function (adUnits: AdUnitDefinition
     if (adUnit == null) return;
 
     const mediaTypes = adUnit.mediaTypes;
-    let validatedBanner, validatedVideo, validatedNative, validatedAudio;
+    // each media type is validated on the result of the previous one, so the last result carries all of them
+    let validatedAdUnit;
 
     if (mediaTypes.banner) {
-      validatedBanner = validateBannerMediaType(adUnit);
-      if (mediaTypes.banner.hasOwnProperty('pos')) validatedBanner = validateAdUnitPos(validatedBanner, 'banner');
+      validatedAdUnit = validateBannerMediaType(adUnit);
+      if (mediaTypes.banner.hasOwnProperty('pos')) validatedAdUnit = validateAdUnitPos(validatedAdUnit, 'banner');
     }
 
     if (FEATURES.VIDEO && mediaTypes.video) {
-      validatedVideo = validatedBanner ? validateVideoMediaType(validatedBanner) : validateVideoMediaType(adUnit);
-      if (mediaTypes.video.hasOwnProperty('pos')) validatedVideo = validateAdUnitPos(validatedVideo, 'video');
+      validatedAdUnit = validateVideoMediaType(validatedAdUnit ?? adUnit);
+      if (mediaTypes.video.hasOwnProperty('pos')) validatedAdUnit = validateAdUnitPos(validatedAdUnit, 'video');
     }
 
     if (FEATURES.NATIVE && mediaTypes.native) {
-      validatedNative = validatedVideo ? validateNativeMediaType(validatedVideo) : validatedBanner ? validateNativeMediaType(validatedBanner) : validateNativeMediaType(adUnit);
+      validatedAdUnit = validateNativeMediaType(validatedAdUnit ?? adUnit);
     }
 
     if (FEATURES.AUDIO && mediaTypes.audio) {
-      validatedAudio = validatedNative ? validateAudioMediaType(validatedNative) : validateAudioMediaType(adUnit);
+      validatedAdUnit = validateAudioMediaType(validatedAdUnit ?? adUnit);
     }
 
-    if (!validatedBanner && !validatedVideo && !validatedNative && !validatedAudio) return;
-
-    const validatedAdUnit = Object.assign({}, validatedBanner, validatedVideo, validatedNative, validatedAudio);
+    if (!validatedAdUnit) return;
 
     validatedAdUnits.push(validatedAdUnit);
   });

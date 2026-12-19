@@ -14,7 +14,7 @@ import { targeting } from '../src/targeting.js';
 import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
 import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
 import { vastLocalCache } from '../src/videoCache.js';
-import { noCredsFetch as fetch } from '../src/ajax.js';
+import { qualifiedFetcherFactory } from '../src/ajax.js';
 import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
@@ -26,6 +26,7 @@ import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'gamAdServerVideo';
+const fetch = qualifiedFetcherFactory(MODULE_TYPE_PREBID, MODULE_NAME);
 
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
@@ -204,12 +205,11 @@ function getDescriptionUrl(bid, components, prop) {
 }
 
 /**
- * True if the publisher has opted the GAM video tag in with `pageDetail.gamVideo`, and the `transmitPageDetail`
- * activity is denied to this module (as `pageDetail.reduce` does, or an `allowActivities` rule).
+ * True if the `transmitPageDetail` activity is denied to this module (as `pageDetail` config or an
+ * `allowActivities` rule can do).
  */
 function useHomePage() {
-  return config.getConfig('pageDetail.gamVideo') === true &&
-    !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
+  return !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
 }
 
 /**
@@ -322,7 +322,7 @@ export async function getVastXml(options, localCacheMap = vastLocalCache) {
     vastUrl = vastUrl.toString();
   }
 
-  const response = await fetch(vastUrl);
+  const response = await fetch(vastUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     throw new Error('Unable to fetch GAM VAST wrapper');
   }
@@ -373,7 +373,7 @@ function retrieveUspInfoFromGpp(gpp) {
 }
 
 export async function getBase64BlobContent(blobUrl) {
-  const response = await fetch(blobUrl);
+  const response = await fetch(blobUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     logError('Unable to fetch blob');
     throw new Error('Blob not found');

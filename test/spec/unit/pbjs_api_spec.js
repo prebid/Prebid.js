@@ -25,6 +25,7 @@ import { createBid } from '../../../src/bidfactory.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
+import * as pixels from '../../../src/utils/pixels.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
 import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
@@ -1254,7 +1255,7 @@ describe('Unit: Prebid Module', function () {
 
       inIframe = true;
       sinon.stub(utils, 'inIframe').callsFake(() => inIframe);
-      triggerPixelStub = sinon.stub(utils, 'politeTriggerPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(function () {
@@ -1410,6 +1411,7 @@ describe('Unit: Prebid Module', function () {
       const url = 'http://www.example.com/burl';
       pushBidResponseToAuction({
         ad: '<div>ad</div>',
+        bidder: 'testBidder',
         source: 's2s',
         eventtrackers: [
           { event: 1, method: 1, url }
@@ -2867,6 +2869,47 @@ describe('Unit: Prebid Module', function () {
               expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
               assert.ok(logErrorSpy.calledWith('Detected a mediaTypes.banner object without a proper sizes field.  Please ensure the sizes are listed like: [[300, 250], ...].  Removing invalid mediaTypes.banner object from request.'));
             });
+            if (FEATURES.AUDIO) {
+              it('bad banner with audio', async () => {
+                await runAuction({
+                  adUnits: [{
+                    code: 'testb1-audio',
+                    bids: [],
+                    sizes: [[300, 250]],
+                    mediaTypes: {
+                      banner: {
+                        name: 'test'
+                      },
+                      audio: {
+                        mimes: ['audio/mp4']
+                      }
+                    }
+                  }]
+                });
+                expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
+                expect(auctionArgs.adUnits[0].mediaTypes.audio).to.eql({ mimes: ['audio/mp4'] });
+              });
+              if (FEATURES.VIDEO) {
+                it('video with audio keeps the normalized playerSize', async () => {
+                  await runAuction({
+                    adUnits: [{
+                      code: 'testb2-audio',
+                      bids: [],
+                      mediaTypes: {
+                        video: {
+                          playerSize: [640, 480]
+                        },
+                        audio: {
+                          mimes: ['audio/mp4']
+                        }
+                      }
+                    }]
+                  });
+                  expect(auctionArgs.adUnits[0].mediaTypes.video.playerSize).to.eql([[640, 480]]);
+                  expect(auctionArgs.adUnits[0].sizes).to.eql([[640, 480]]);
+                });
+              }
+            }
             if (FEATURES.VIDEO) {
               it('bad video 1', async () => {
                 const badVideo1 = [{
