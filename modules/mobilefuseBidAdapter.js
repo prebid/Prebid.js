@@ -1,7 +1,6 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { deepAccess, deepSetValue } from '../src/utils.js';
-import { config } from '../src/config.js';
+import { deepSetValue } from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { userSync } from '../src/userSync.js';
 
@@ -51,7 +50,7 @@ const converter = ortbConverter({
 
     deepSetValue(request, 'ext.prebid.mobilefuse.version', ADAPTER_VERSION);
 
-    const syncEnabled = deepAccess(config.getConfig('userSync'), 'syncEnabled');
+    const syncEnabled = bidderRequest?.syncOptions?.syncEnabled;
     const canSyncWithIframe = syncEnabled && userSync.canBidderRegisterSync('iframe', 'mobilefuse');
     deepSetValue(request, 'ext.prebid.mobilefuse.ifsync', canSyncWithIframe);
 

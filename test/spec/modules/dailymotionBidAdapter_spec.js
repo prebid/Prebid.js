@@ -6,6 +6,9 @@ import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 describe('dailymotionBidAdapterTests', () => {
+  // core sets bidderRequest.syncOptions from the bidder's userSync config before buildRequests
+  const withSyncOptions = (bidderRequest) => ({ ...bidderRequest, syncOptions: { syncEnabled: config.getConfig('userSync.syncEnabled') } });
+
   // Validate that isBidRequestValid only validates requests with apiKey
   it('validates isBidRequestValid', () => {
     expect(config.runWithBidder('dailymotion', () => spec.isBidRequestValid())).to.be.false;
@@ -175,7 +178,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     const { data: reqData } = request;
@@ -305,7 +308,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(true);
@@ -392,7 +395,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(true);
@@ -498,7 +501,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(false);
@@ -606,7 +609,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(true);
@@ -722,7 +725,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(false);
@@ -836,7 +839,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(true);
@@ -949,7 +952,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(false);
@@ -1064,7 +1067,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(false);
@@ -1179,7 +1182,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(true);
@@ -1294,7 +1297,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(true);
@@ -1396,7 +1399,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     expect(request.options.withCredentials).to.eql(false);
@@ -1528,7 +1531,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     const { data: reqData } = request;
@@ -1806,7 +1809,7 @@ describe('dailymotionBidAdapterTests', () => {
 
     const [request] = config.runWithBidder(
       'dailymotion',
-      () => spec.buildRequests(bidRequestData, bidderRequestData),
+      () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
     );
 
     const { data: reqData } = request;
@@ -2169,7 +2172,7 @@ describe('dailymotionBidAdapterTests', () => {
 
       [request] = config.runWithBidder(
         'dailymotion',
-        () => spec.buildRequests(bidRequestData, bidderRequestData),
+        () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
       );
     });
 
@@ -2189,7 +2192,7 @@ describe('dailymotionBidAdapterTests', () => {
 
         [request] = config.runWithBidder(
           'dailymotion',
-          () => spec.buildRequests(bidRequestData, bidderRequestData),
+          () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
         );
 
         expect(request.data.video_metadata.iabcat1).to.eql(bidderRequestData.ortb2.site.content.cat);
@@ -2210,7 +2213,7 @@ describe('dailymotionBidAdapterTests', () => {
 
           [request] = config.runWithBidder(
             'dailymotion',
-            () => spec.buildRequests(bidRequestData, bidderRequestData),
+            () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
           );
 
           expect(request.data.video_metadata.iabcat1).to.eql(['1']);
@@ -2232,7 +2235,7 @@ describe('dailymotionBidAdapterTests', () => {
 
           [request] = config.runWithBidder(
             'dailymotion',
-            () => spec.buildRequests(bidRequestData, bidderRequestData),
+            () => spec.buildRequests(bidRequestData, withSyncOptions(bidderRequestData)),
           );
 
           expect(request.data.video_metadata.iabcat1).to.eql(['1']);

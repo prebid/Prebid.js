@@ -1064,14 +1064,9 @@ describe('IndexexchangeAdapter', function () {
 
     it('UserSync test : check type = pixel, check usermatch URL, no exchange data, only drop 1', function () {
       const syncOptions = {
-        'pixelEnabled': true
+        'pixelEnabled': true,
+        'syncsPerBidder': 3
       };
-      config.setConfig({
-        userSync: {
-          pixelEnabled: true,
-          syncsPerBidder: 3
-        }
-      });
       const userSync = spec.getUserSyncs(syncOptions, []);
       expect(userSync[0].type).to.equal('image');
       const USER_SYNC_URL = 'https://dsum.casalemedia.com/pbusermatch?origin=prebid&site_id=123&p=1&i=0&gdpr=1&gdpr_consent=3huaa11=qu3198ae&us_privacy=';
@@ -1080,28 +1075,18 @@ describe('IndexexchangeAdapter', function () {
 
     it('UserSync test : check type = pixel, check usermatch URL with override set to 0', function () {
       const syncOptions = {
-        'pixelEnabled': true
+        'pixelEnabled': true,
+        'syncsPerBidder': 3
       };
-      config.setConfig({
-        userSync: {
-          pixelEnabled: true,
-          syncsPerBidder: 3
-        }
-      });
       const userSync = spec.getUserSyncs(syncOptions, [{ 'body': { 'ext': { 'publishersyncsperbidderoverride': 0 } } }]);
       expect(userSync.length).to.equal(0);
     });
 
     it('UserSync test : check type = pixel, check usermatch URL with override set', function () {
       const syncOptions = {
-        'pixelEnabled': true
+        'pixelEnabled': true,
+        'syncsPerBidder': 3
       };
-      config.setConfig({
-        userSync: {
-          pixelEnabled: true,
-          syncsPerBidder: 3
-        }
-      });
       const userSync = spec.getUserSyncs(syncOptions, [{ 'body': { 'ext': { 'publishersyncsperbidderoverride': 2 } } }]);
       expect(userSync[0].type).to.equal('image');
       const USER_SYNC_URL_0 = 'https://dsum.casalemedia.com/pbusermatch?origin=prebid&site_id=123&p=2&i=0&gdpr=1&gdpr_consent=3huaa11=qu3198ae&us_privacy=';
@@ -1113,14 +1098,9 @@ describe('IndexexchangeAdapter', function () {
 
     it('UserSync test : check type = pixel, check usermatch URL with override greater than publisher syncs per bidder , use syncsperbidder', function () {
       const syncOptions = {
-        'pixelEnabled': true
+        'pixelEnabled': true,
+        'syncsPerBidder': 3
       };
-      config.setConfig({
-        userSync: {
-          pixelEnabled: true,
-          syncsPerBidder: 3
-        }
-      });
       const userSync = spec.getUserSyncs(syncOptions, [{ 'body': { 'ext': { 'publishersyncsperbidderoverride': 4 } } }]);
       expect(userSync[0].type).to.equal('image');
       const USER_SYNC_URL_0 = 'https://dsum.casalemedia.com/pbusermatch?origin=prebid&site_id=123&p=3&i=0&gdpr=1&gdpr_consent=3huaa11=qu3198ae&us_privacy=';
@@ -1134,14 +1114,9 @@ describe('IndexexchangeAdapter', function () {
 
     it('UserSync test : check type = pixel, syncsPerBidder = 0, still use override', function () {
       const syncOptions = {
-        'pixelEnabled': true
+        'pixelEnabled': true,
+        'syncsPerBidder': 0
       };
-      config.setConfig({
-        userSync: {
-          pixelEnabled: true,
-          syncsPerBidder: 0
-        }
-      });
       const userSync = spec.getUserSyncs(syncOptions, [{ 'body': { 'ext': { 'publishersyncsperbidderoverride': 2 } } }]);
       expect(userSync[0].type).to.equal('image');
       const USER_SYNC_URL_0 = 'https://dsum.casalemedia.com/pbusermatch?origin=prebid&site_id=123&p=2&i=0&gdpr=1&gdpr_consent=3huaa11=qu3198ae&us_privacy=';
@@ -1909,6 +1884,13 @@ describe('IndexexchangeAdapter', function () {
       const r = extractPayload(request);
 
       expect(r.ext.ixdiag.imps).to.equal(1);
+    });
+
+    it('should set ixdiag.syncsPerBidder from the bidder request\'s syncOptions', function () {
+      const bidderRequest = { ...DEFAULT_OPTION, syncOptions: { iframeEnabled: false, pixelEnabled: true, syncsPerBidder: 2 } };
+      const r = extractPayload(spec.buildRequests(DEFAULT_BANNER_VALID_BID, bidderRequest)[0]);
+
+      expect(r.ext.ixdiag.syncsPerBidder).to.equal(2);
     });
 
     it('should not send information that is not part of openRTB spec v2.5 using ortb2', function () {
