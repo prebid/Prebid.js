@@ -7,12 +7,15 @@ import { getStorageManager } from '../src/storageManager.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink, getReferrer } from '../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getDevice } from '../libraries/fpdUtils/deviceInfo.js';
 import { getBidFloor } from '../libraries/currencyUtils/floor.js';
 import { transformSizesOrtb, normalAdSize } from '../libraries/sizeUtils/tranformSize.js';
 import { getHLen } from '../libraries/navigatorData/navigatorData.js';
 import { getOsInfo } from '../libraries/nexverseUtils/index.js';
 import { cookieSync } from '../libraries/cookieSync/cookieSync.js';
+import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -107,17 +110,17 @@ function getProperty(obj, ...keys) {
 }
 
 /**
- * Retrieve device platform/OS, priority order: userAgentData.platform > navigator.platform > UA parsing
+ * Retrieve device OS, priority order: ortb2.device.os > ortb2.device.sua.platform.brand > UA parsing
+ * @param {Object} [ortb2Device]
  * @returns {string}
  */
-function getDeviceOs() {
-  if (navigator.userAgentData?.platform) {
-    return navigator.userAgentData.platform;
-  }
-  if (navigator.platform) {
-    return navigator.platform;
-  }
-  return getOsInfo().os || '';
+function getDeviceOs(ortb2Device) {
+  return (
+    ortb2Device?.os ||
+    ortb2Device?.sua?.platform?.brand ||
+    getOsInfo().os ||
+    ''
+  );
 }
 
 /**
@@ -182,7 +185,8 @@ function getItems(validBidRequests, bidderRequest) {
     };
 
     if (mediaTypes.banner) {
-      let sizes = transformSizesOrtb(getProperty(req, 'sizes'));
+      const rawSizes = utils.deepAccess(req, 'mediaTypes.banner.sizes') || getProperty(req, 'sizes');
+      let sizes = transformSizesOrtb(rawSizes);
       let matchSize;
 
       for (let size of sizes) {
@@ -247,7 +251,9 @@ export function getCurrentTimeToUTCString() {
  */
 function getParam(validBidRequests, bidderRequest) {
   const bidsUserIdAsEids = validBidRequests[0].userIdAsEids;
-  const eids = bidsUserIdAsEids;
+  const ortb2Eids = utils.deepAccess(bidderRequest, 'ortb2.user.ext.eids');
+  const reqEids = bidderRequest && bidderRequest.userIdAsEids;
+  const eids = [bidsUserIdAsEids, ortb2Eids, reqEids].find(arr => Array.isArray(arr) && arr.length) || bidsUserIdAsEids;
 
   const pubcid = utils.deepAccess(validBidRequests[0], 'crumbs.pubcid') ||
     getEidUid(eids, 'pubcid.org') ||
@@ -269,24 +275,48 @@ function getParam(validBidRequests, bidderRequest) {
 
   const timeout = bidderRequest.timeout || 2000;
   const firstPartyData = bidderRequest.ortb2;
-  const title = getPageTitle();
-  const desc = getPageDescription();
-  const keywords = getPageKeywords();
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  const title = getPageTitle(pageDetailParams);
+  const desc = getPageDescription(pageDetailParams);
+  const keywords = getPageKeywords(pageDetailParams);
 
   if (items && items.length) {
     const pmguid = getPmgUID();
+    const ortb2Device = utils.deepAccess(bidderRequest, 'ortb2.device') || {};
+    const device = {
+      ...ortb2Device,
+      connectiontype: ortb2Device.connectiontype ?? 0,
+      js: ortb2Device.js ?? 1,
+      os: getDeviceOs(ortb2Device),
+      ...(ortb2Device.devicetype != null ? {} : { devicetype: detectDeviceType() }),
+    };
+
+    const gdprConsent = bidderRequest && bidderRequest.gdprConsent;
+    const regs = utils.deepAccess(bidderRequest, 'ortb2.regs') ? utils.deepClone(bidderRequest.ortb2.regs) : {};
+    if (gdprConsent) {
+      const gdprApplies = gdprConsent.gdprApplies ? 1 : 0;
+      regs.gdpr = regs.gdpr ?? gdprApplies;
+      utils.deepSetValue(regs, 'ext.gdpr', utils.deepAccess(regs, 'ext.gdpr') ?? gdprApplies);
+    }
+
+    const userExt = {};
+    const consentString =
+      (gdprConsent && gdprConsent.consentString) ||
+      utils.deepAccess(bidderRequest, 'ortb2.user.consent') ||
+      utils.deepAccess(bidderRequest, 'ortb2.user.ext.consent');
+    if (consentString) {
+      userExt.consent = consentString;
+    }
+    if (Array.isArray(eids) && eids.length) {
+      userExt.eids = eids;
+    }
+
     const c = {
       id: 'mgprebidjs_' + bidderRequestId,
       test: +isTest,
       at: 1,
       cur: ['USD'],
-      device: {
-        connectiontype: 0,
-        js: 1,
-        os: getDeviceOs(),
-        ua: navigator.userAgent,
-        language: /en/.test(navigator.language) ? 'en' : navigator.language
-      },
+      device,
       ext: {
         pbjsversion: '$prebid.version$',
         eids,
@@ -309,15 +339,18 @@ function getParam(validBidRequests, bidderRequest) {
       user: {
         buyeruid: storage.getCookie(COOKIE_KEY_MGUID) || undefined,
         id: pubcid,
+        ...(consentString ? { consent: consentString } : {}),
+        ...(Object.keys(userExt).length ? { ext: userExt } : {}),
       },
       eids,
+      ...(Object.keys(regs).length ? { regs } : {}),
       site: {
         name: domain,
         domain: domain,
         page: page || location,
         ref: referer,
         mobile: isMobile,
-        cat: [], // todo
+        cat: Array.isArray(cat) ? cat : [],
         publisher: {
           id: globals['publisher']
         }

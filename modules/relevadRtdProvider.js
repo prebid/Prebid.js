@@ -11,6 +11,10 @@ import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import adapterManager from '../src/adapterManager.js';
+import { mergeKeywords } from '../libraries/keywords/keywords.js';
 
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'RelevadRTDModule';
@@ -40,7 +44,7 @@ export function getBidRequestData(reqBidsConfigObj, onDone, moduleConfig, userCo
   moduleConfig.params.partnerid = moduleConfig.params.partnerid ? moduleConfig.params.partnerid : 1;
 
   const adunitInfo = reqBidsConfigObj.adUnits.map(adunit => { return [adunit.code, adunit.bids.map(bid => { return [bid.bidder, bid.params]; })]; });
-  serverData.page = moduleConfig.params.actualUrl || getRefererInfo().page || '';
+  serverData.page = moduleConfig.params.actualUrl || getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).page || '';
   const url = (RELEVAD_API_DOMAIN + '/apis/rweb2/' +
                 '?url=' + encodeURIComponent(serverData.page) +
                 '&au=' + encodeURIComponent(JSON.stringify(adunitInfo)) +
@@ -202,6 +206,29 @@ function getFiltered(data, minscore) {
   return relevadData;
 }
 
+function setBidKeywords(bid, relevadList) {
+  const keywords = bid.params?.keywords;
+  const isMsft = adapterManager.resolveAlias(bid.bidder) === 'msft';
+  if (typeof keywords === 'string' || (isMsft && keywords == null)) {
+    const current = keywords ?? '';
+    const seen = new Set(mergeKeywords(current));
+    const additional = [];
+    relevadList.forEach(entry => {
+      const keyword = `relevad_rtd=${entry}`;
+      if (!seen.has(keyword)) {
+        seen.add(keyword);
+        additional.push(keyword);
+      }
+    });
+    if (additional.length) {
+      const separator = current.trimEnd() && !current.trimEnd().endsWith(',') ? ',' : '';
+      deepSetValue(bid, 'params.keywords', current + separator + additional.join(','));
+    }
+  } else if (!isMsft) {
+    deepSetValue(bid, 'params.keywords.relevad_rtd', relevadList);
+  }
+}
+
 /**
  * Adds Rtd data to global ORTB structure and bidder requests
  *
@@ -214,7 +241,7 @@ export function addRtdData(reqBids, data, moduleConfig) {
   moduleConfig.params = moduleConfig.params || {};
   const globalMinScore = moduleConfig.params.hasOwnProperty('minscore') ? moduleConfig.params.minscore : 30;
   const relevadData = getFiltered(data, globalMinScore);
-  const relevadList = relevadData.segments.concat(relevadData.categories.pagecat);
+  const relevadList = relevadData.segments.concat(relevadData.categories.pagecat || []);
   // Publisher side bidder whitelist
   const biddersParamsExist = !!(moduleConfig?.params?.bidders);
   // RTD Server-side bidder whitelist
@@ -259,7 +286,7 @@ export function addRtdData(reqBids, data, moduleConfig) {
           if (wb && !isEmpty(relevadList)) {
             setBidderSiteAndContent(reqBids.ortb2Fragments?.bidder, bid.bidder, relevadData);
             setBidderSiteAndContent(bid, 'ortb2', relevadData);
-            deepSetValue(bid, 'params.keywords.relevad_rtd', relevadList);
+            setBidKeywords(bid, relevadList);
             !(bid.params?.target || '').includes('relevad_rtd=') && deepSetValue(bid, 'params.target', [].concat(bid.params?.target ? [bid.params.target] : []).concat(relevadList.map(entry => { return 'relevad_rtd=' + entry; })).join(';'));
             const firstPartyData = {};
             firstPartyData[bid.bidder] = { firstPartyData: { relevad_rtd: relevadList } };
@@ -332,7 +359,7 @@ function onAuctionEnd(auctionDetails, config, userConsent) {
     gdprc: encodeURIComponent(userConsent?.gdpr?.consentString || ''),
   };
   if (!config.dryrun) {
-    data.page = serverData?.page || config?.params?.actualUrl || getRefererInfo().page || '';
+    data.page = serverData?.page || config?.params?.actualUrl || getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).page || '';
   }
 
   sendBids(data, config);

@@ -2,6 +2,8 @@ import { addRtdData, getBidRequestData, relevadSubmodule, serverData } from 'mod
 import { server } from 'test/mocks/xhr.js';
 import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
+import adapterManager from 'src/adapterManager.js';
+import { spec as msftSpec } from 'modules/msftBidAdapter.js';
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -68,6 +70,111 @@ describe('relevadRtdProvider', function() {
   describe('relevadSubmodule', function() {
     it('successfully instantiates', function () {
       expect(relevadSubmodule.init()).to.equal(true);
+    });
+  });
+
+  describe('bidder keywords', function() {
+    const response = {
+      segments: ['segment1', 'segment2'],
+      cats: { category3: 100 },
+      contsegs: { topic1: 100 }
+    };
+    const relevadKeywords = 'relevad_rtd=segment1,relevad_rtd=segment2,relevad_rtd=category3';
+    const requestFor = (bid) => ({
+      ...deepClone(reqBidsCommon),
+      adUnits: [{ code: 'slot', bids: [bid] }]
+    });
+    const enrich = (request, data = response, params = {}) => addRtdData(request, data, { params });
+
+    afterEach(function() {
+      config.resetConfig();
+    });
+
+    it('preserves publisher keywords and sends Relevad keywords in the Microsoft request', function() {
+      const bid = {
+        bidder: 'msft',
+        bidId: 'bid-1',
+        adUnitCode: 'slot',
+        params: { placement_id: 12345, keywords: 'genre=rock,food=pizza' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      };
+      const request = requestFor(bid);
+      enrich(request);
+
+      const bidderRequest = { bids: [bid], ortb2: request.ortb2Fragments.bidder.msft };
+      const [outgoing] = msftSpec.buildRequests([bid], bidderRequest);
+      expect(outgoing.data.imp[0].ext.appnexus.keywords).to.equal(`genre=rock,food=pizza,${relevadKeywords}`);
+      expect(outgoing.data.site.content.data[0]).to.deep.equal({
+        name: 'relevad', ext: { segtax: 6 }, segment: [{ id: 'topic1' }]
+      });
+    });
+
+    [undefined, '', 'genre=rock,'].forEach(keywords => {
+      it(`uses Microsoft keyword strings when the existing value is ${JSON.stringify(keywords)}`, function() {
+        const bid = { bidder: 'msft', params: { placement_id: 12345, keywords } };
+        enrich(requestFor(bid));
+        expect(bid.params.keywords).to.equal(`${keywords || ''}${relevadKeywords}`);
+      });
+    });
+
+    ['oftmedia', 'msftstaila', 'projectagora'].forEach(bidder => {
+      it(`uses Microsoft keyword strings for the ${bidder} alias`, function() {
+        const bid = { bidder, params: { placement_id: 12345 } };
+        enrich(requestFor(bid));
+        expect(bid.params.keywords).to.equal(relevadKeywords);
+      });
+    });
+
+    it('resolves custom aliases of Microsoft aliases', function() {
+      const alias = 'relevadMsftTest';
+      adapterManager.aliasRegistry[alias] = 'oftmedia';
+      try {
+        const bid = { bidder: alias, params: { placement_id: 12345 } };
+        enrich(requestFor(bid));
+        expect(bid.params.keywords).to.equal(relevadKeywords);
+      } finally {
+        delete adapterManager.aliasRegistry[alias];
+      }
+    });
+
+    it('preserves string keywords for other bidders and does not add duplicates on repeated calls', function() {
+      const bid = { bidder: 'rubicon', params: { keywords: 'genre=rock,relevad_rtd=segment1' } };
+      const request = requestFor(bid);
+      enrich(request);
+      enrich(request);
+      expect(bid.params.keywords).to.equal(`genre=rock,${relevadKeywords}`);
+    });
+
+    it('keeps object-based keyword settings for other bidders', function() {
+      const bid = { bidder: 'other', params: { keywords: { genre: ['rock'], relevad_rtd: ['old'] } } };
+      enrich(requestFor(bid));
+      expect(bid.params.keywords).to.deep.equal({ genre: ['rock'], relevad_rtd: ['segment1', 'segment2', 'category3'] });
+    });
+
+    it('does not overwrite invalid Microsoft keyword values', function() {
+      const bid = { bidder: 'msft', params: { keywords: { genre: ['rock'] } } };
+      enrich(requestFor(bid));
+      expect(bid.params.keywords).to.deep.equal({ genre: ['rock'] });
+    });
+
+    it('does not add a null keyword when only segments are returned', function() {
+      const bid = { bidder: 'msft', params: { placement_id: 12345 } };
+      enrich(requestFor(bid), { segments: ['segment1'] });
+      expect(bid.params.keywords).to.equal('relevad_rtd=segment1');
+    });
+
+    it('leaves keywords untouched when no Relevad data is returned', function() {
+      const bid = { bidder: 'msft', params: { keywords: 'genre=rock' } };
+      const request = requestFor(bid);
+      enrich(request, {});
+      expect(bid.params.keywords).to.equal('genre=rock');
+      expect(request.adUnits[0]).to.not.have.property('adserverTargeting');
+    });
+
+    it('does not change keywords for bidders excluded by the publisher', function() {
+      const bid = { bidder: 'msft', params: { keywords: 'genre=rock' } };
+      enrich(requestFor(bid), response, { bidders: [{ bidder: 'rubicon' }] });
+      expect(bid.params.keywords).to.equal('genre=rock');
     });
   });
 

@@ -1,14 +1,19 @@
 import { submodule } from '../src/hook.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { mergeDeep, safeJSONParse, logMessage } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
+const SUBMODULE_NAME = 'overtone';
 export const OVERTONE_URL = 'https://prebid-1.overtone.ai/VendorService';
 
 function log(...args) {
   logMessage('Overtone', ...args);
 }
 
-export async function fetchContextData(url = window.location.href) {
+// the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+export async function fetchContextData(url = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation || '') {
   const pageUrl = encodeURIComponent(url);
   const requestUrl = `${OVERTONE_URL}?pageUrl=${pageUrl}`;
   const request = window.ajaxBuilder || ajaxBuilder();
@@ -45,7 +50,7 @@ function init(config) {
 }
 
 export const overtoneRtdProvider = {
-  name: 'overtone',
+  name: SUBMODULE_NAME,
   init: init,
   getBidRequestData: function (bidReqConfig, callback) {
     fetchContextData()

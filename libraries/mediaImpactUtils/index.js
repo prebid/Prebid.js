@@ -1,5 +1,6 @@
 import { buildUrl } from '../../src/utils.js';
-import { noCredsAjax as ajax } from '../../src/ajax.js';
+import { qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 
 /**
  * Builds the bid requests and beacon parameters.
@@ -52,8 +53,8 @@ export function joinSizesToString(sizes) {
   return sizes.map(size => size.join('x')).join('|');
 }
 
-export function postRequest(endpoint, data) {
-  ajax(endpoint, null, data, { method: 'POST' });
+export function postRequest(endpoint, data, bidder) {
+  qualifiedAjaxBuilder(MODULE_TYPE_BIDDER, bidder)(endpoint, null, data, { method: 'POST', withCredentials: false });
 }
 
 export function buildEndpointUrl(protocol, hostname, pathname, searchParams) {
@@ -62,7 +63,8 @@ export function buildEndpointUrl(protocol, hostname, pathname, searchParams) {
 
 export function createBuildRequests(protocol, domain, path) {
   return function(validBidRequests, bidderRequest) {
-    const referer = bidderRequest?.refererInfo?.page || window.location.href;
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+    const referer = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation || '';
     const { bidRequests, beaconParams } = buildBidRequestsAndParams(validBidRequests, referer);
     const url = buildEndpointUrl(protocol, domain, path, beaconParams);
     return {
@@ -90,7 +92,7 @@ export function createOnBidWon(protocol, domain, postFn = postRequest) {
     data.winNotification.forEach(function(unitWon) {
       const bidWonUrl = buildEndpointUrl(protocol, domain, unitWon.path);
       if (unitWon.method === 'POST') {
-        postFn(bidWonUrl, JSON.stringify(unitWon.data));
+        postFn(bidWonUrl, JSON.stringify(unitWon.data), data.adapterCode || data.bidder);
       }
     });
     return true;
