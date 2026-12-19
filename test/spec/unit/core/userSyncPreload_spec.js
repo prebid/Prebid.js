@@ -9,6 +9,7 @@ import { registerActivityControl } from 'src/activities/rules.js';
 import { ACTIVITY_SYNC_USER } from 'src/activities/activities.js';
 import adapterManager from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 // core sets up the userSync.preloadSyncBidders listener
 import 'src/prebid.js';
 
@@ -37,7 +38,7 @@ describe('userSync.preloadSyncBidders', function () {
     sandbox.stub(utils, 'isFirefoxBrowser').returns(false);
     sandbox.stub(utils, 'isChromeIOSBrowser').returns(false);
     sandbox.stub(utils, 'logWarn');
-    sandbox.stub(utils, 'triggerPixel');
+    sandbox.stub(pixels, 'sendPixel');
   });
 
   afterEach(function () {
@@ -55,7 +56,7 @@ describe('userSync.preloadSyncBidders', function () {
       sinon.assert.calledOnce(getUserSyncs);
       expect(getUserSyncs.firstCall.args[1]).to.eql([]);
       expect(getUserSyncs.firstCall.args[2]).to.equal(gdpr);
-      sinon.assert.calledWith(utils.triggerPixel, 'https://sync.example.com/preload');
+      sinon.assert.calledWith(pixels.sendPixel, 'https://sync.example.com/preload');
     });
 
     it('should leave the syncs of other bidders in the queue', function () {
@@ -76,7 +77,7 @@ describe('userSync.preloadSyncBidders', function () {
       adapterManager.getBidAdapter(code).registerSyncs([], null, null, null);
       userSync.syncUsers();
 
-      sinon.assert.calledOnce(utils.triggerPixel);
+      sinon.assert.calledOnce(pixels.sendPixel);
     });
 
     it('should skip, with a warning, listed bidders that are unknown or do not support preload syncs', function () {
@@ -109,7 +110,7 @@ describe('userSync.preloadSyncBidders', function () {
       } finally {
         unregister();
       }
-      sinon.assert.notCalled(utils.triggerPixel);
+      sinon.assert.notCalled(pixels.sendPixel);
     });
   });
 
@@ -125,7 +126,7 @@ describe('userSync.preloadSyncBidders', function () {
       await settle();
 
       sinon.assert.calledOnce(getUserSyncs);
-      sinon.assert.calledWith(utils.triggerPixel, 'https://sync.example.com/preload');
+      sinon.assert.calledWith(pixels.sendPixel, 'https://sync.example.com/preload');
     });
 
     it('should only preload the latest bidder list when the configuration changes', async function () {
@@ -138,7 +139,7 @@ describe('userSync.preloadSyncBidders', function () {
 
       sinon.assert.notCalled(first.getUserSyncs);
       sinon.assert.calledOnce(second.getUserSyncs);
-      sinon.assert.calledOnce(utils.triggerPixel);
+      sinon.assert.calledOnce(pixels.sendPixel);
     });
 
     it('should cancel pending syncs when the option is removed while waiting for consent', async function () {
@@ -157,7 +158,7 @@ describe('userSync.preloadSyncBidders', function () {
       await settle();
 
       sinon.assert.notCalled(bidder.getUserSyncs);
-      sinon.assert.notCalled(utils.triggerPixel);
+      sinon.assert.notCalled(pixels.sendPixel);
     });
 
     it('should do nothing when the option is not set', async function () {
