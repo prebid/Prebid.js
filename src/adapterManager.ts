@@ -17,7 +17,6 @@ import {
   logMessage,
   logWarn,
   mergeDeep,
-  politeTriggerPixel,
   shuffle,
   timestamp,
   uniques,
@@ -72,6 +71,7 @@ import type {
   SomeAnalyticsConfig,
 } from "../libraries/analyticsAdapter/AnalyticsAdapter.ts";
 import { getGlobal } from "./prebidGlobal.ts";
+import { qualifiedPoliteTriggerPixel } from './pixels.ts';
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
@@ -1148,7 +1148,7 @@ const adapterManager = {
       if (!BILLED.has(bid)) {
         BILLED.add(bid);
         (parseEventTrackers(bid.eventtrackers)[EVENT_TYPE_IMPRESSION]?.[TRACKER_METHOD_IMG] || [])
-          .forEach((url) => politeTriggerPixel(url));
+          .forEach((url) => qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(url));
         tryCallBidderMethod(bid.bidder, 'onBidBillable', bid);
       }
     };

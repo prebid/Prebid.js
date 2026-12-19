@@ -1,5 +1,5 @@
 import { fireViewabilityPixels, getViewabilityTrackersFromBid } from 'libraries/bidViewabilityPixels/index.js';
-import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import * as sinon from 'sinon';
 import { expect } from 'chai';
 import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from 'src/eventTrackers.js';
@@ -28,8 +28,8 @@ describe('bidViewabilityPixels library', function () {
 
   beforeEach(function () {
     sandbox = sinon.createSandbox();
-    triggerPixelSpy = sandbox.spy(utils, 'triggerPixel');
-    insertHtmlIntoIframeSpy = sandbox.spy(utils, 'insertHtmlIntoIframe');
+    triggerPixelSpy = sandbox.stub(pixels, 'sendPixel');
+    insertHtmlIntoIframeSpy = sandbox.stub(pixels, 'writeHtmlIntoIframe');
   });
 
   afterEach(function () {
@@ -94,7 +94,7 @@ describe('bidViewabilityPixels library', function () {
     });
 
     it('should not call triggerPixel or insertHtmlIntoIframe when eventtrackers is empty array', function () {
-      fireViewabilityPixels({ eventtrackers: [] });
+      fireViewabilityPixels({ bidder: 'test-bidder', eventtrackers: [] });
       expect(triggerPixelSpy.callCount).to.equal(0);
       expect(insertHtmlIntoIframeSpy.callCount).to.equal(0);
     });
@@ -109,6 +109,7 @@ describe('bidViewabilityPixels library', function () {
 
     it('should fire viewable JS trackers via insertHtmlIntoIframe with script tag', function () {
       const bid = {
+        bidder: 'test-bidder',
         eventtrackers: [
           { event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_JS, url: 'https://viewable-js.com' }
         ]
@@ -122,6 +123,7 @@ describe('bidViewabilityPixels library', function () {
     it('should HTML-escape JS tracker URLs so they cannot break out of the script src attribute', function () {
       const maliciousUrl = 'https://tracker.invalid/"></script><script>alert(document.domain)</script>';
       const bid = {
+        bidder: 'test-bidder',
         eventtrackers: [
           { event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_JS, url: maliciousUrl }
         ]
@@ -135,6 +137,7 @@ describe('bidViewabilityPixels library', function () {
 
     function jsBid(...urls) {
       return {
+        bidder: 'test-bidder',
         eventtrackers: urls.map(url => ({ event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_JS, url }))
       };
     }
@@ -179,6 +182,7 @@ describe('bidViewabilityPixels library', function () {
 
     it('should fire both img (triggerPixel) and js (insertHtmlIntoIframe) viewable trackers', function () {
       const bid = {
+        bidder: 'test-bidder',
         eventtrackers: [
           { event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_IMG, url: 'https://img.com' },
           { event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_JS, url: 'https://js.com' }
@@ -193,6 +197,7 @@ describe('bidViewabilityPixels library', function () {
 
     it('should only fire EVENT_TYPE_VIEWABLE URLs', function () {
       const bid = {
+        bidder: 'test-bidder',
         eventtrackers: [
           { event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_IMG, url: 'https://viewable-img.com' },
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'https://impression.com' }
@@ -214,6 +219,7 @@ describe('bidViewabilityPixels library', function () {
       it('should fire viewable trackers from bid.native.ortb.eventtrackers in addition to bid.eventtrackers', function () {
         getMediaTypesStub.returns({});
         const bid = {
+          bidder: 'test-bidder',
           eventtrackers: [
             { event: EVENT_TYPE_VIEWABLE, method: TRACKER_METHOD_IMG, url: 'https://from-bid.com' }
           ],
