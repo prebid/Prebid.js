@@ -133,8 +133,12 @@ describe('mobkoiIdSystem', function () {
       return insertElementStub.firstCall.args[0];
     }
 
+    // `source` is set on the event rather than passed to the constructor: Safari's MessageEvent constructor throws
+    // a TypeError for the window of an iframe that has been removed from the page.
     function postFromFrame(data, source = getIframe().contentWindow) {
-      window.dispatchEvent(new MessageEvent('message', { data, source }));
+      const event = new MessageEvent('message', { data });
+      Object.defineProperty(event, 'source', { value: source });
+      window.dispatchEvent(event);
     }
 
     afterEach(function () {
