@@ -66,15 +66,30 @@ const originOf = (url) => {
   }
 };
 
+// The server finds a host's domain with the public suffix list. Every host here is under ".example", where the
+// domain is the last two labels.
+const domainOf = (url) => {
+  try {
+    return new URL(url).hostname.split('.').slice(-2).join('.');
+  } catch (e) {
+    return null;
+  }
+};
+
 /**
- * What Bid Glass's server records for a bid request: the first candidate that is on the request's origin (the
- * Origin header, which is the origin of the window Prebid runs in) and on a domain registered for the site; the
- * origin itself if it is registered; otherwise the bid is refused (null).
+ * What Bid Glass's server records for a bid request. A candidate counts when it is on the request's origin (the
+ * Origin header, which is the origin of the window Prebid runs in) or, when that origin is on the site's
+ * registered domain, anywhere on that domain. The first one that counts is recorded, then the origin itself if it
+ * is on the registered domain; otherwise the bid is refused (null). `registered` is any address on the site.
  */
 function recorded(frames, registered, options) {
   const requestOrigin = frames[frames.length - 1].origin;
-  return candidatesFor(frames, options).filter(url => originOf(url) === requestOrigin).concat(requestOrigin)
-    .find(url => originOf(url) === registered) ?? null;
+  const site = domainOf(registered);
+  const sameSite = domainOf(requestOrigin) === site;
+  return candidatesFor(frames, options)
+    .filter(url => originOf(url) === requestOrigin || (sameSite && domainOf(url) === site))
+    .concat(requestOrigin)
+    .find(url => domainOf(url) === site) ?? null;
 }
 
 const page = (origin, path, size = [1280, 800]) => ({ origin, href: `${origin}${path}`, size });
@@ -191,8 +206,14 @@ describe('Bid Glass Adapter', function () {
         expect(candidatesFor(frames)).to.eql([WWW, `${SLOTS}/slot-b.html`]);
       });
 
-      it("records the frame's current address", function () {
-        expect(recorded(frames, SLOTS)).to.equal(`${SLOTS}/slot-b.html`);
+      it('records the site above it, as an ad request from the same frame does', function () {
+        expect(recorded(frames, WWW)).to.equal(WWW);
+      });
+
+      it("records the frame's own address when it is on another site than the page", function () {
+        const elsewhere = [page(WRAPPER, '/article'), adFrame(SLOTS, `${SLOTS}/slot-b.html`, `${SLOTS}/slot-a.html`)];
+        expect(candidatesFor(elsewhere)).to.eql([WRAPPER, `${SLOTS}/slot-b.html`]);
+        expect(recorded(elsewhere, SLOTS)).to.equal(`${SLOTS}/slot-b.html`);
       });
 
       it('keeps the referrer when the browser lists no usable origin for the ancestor', function () {
