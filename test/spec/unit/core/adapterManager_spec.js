@@ -135,8 +135,10 @@ describe('adapterManager tests', function () {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
+    config.setConfig({ auctionOptions: { yield: false } });
   });
   afterEach(() => {
+    config.setConfig({ auctionOptions: {} });
     s2sTestingMod.clientTestBidders.clear();
     sandbox.restore();
   });
@@ -151,6 +153,7 @@ describe('adapterManager tests', function () {
       sinon.stub(utils, 'logError');
       appnexusAdapterMock.callBids.resetHistory();
       appnexusAdapterMock.callBids.resetBehavior();
+      rubiconAdapterMock.callBids.resetHistory();
       adapterManager.bidderRegistry['appnexus'] = appnexusAdapterMock;
       adapterManager.bidderRegistry['rubicon'] = rubiconAdapterMock;
       adapterManager.bidderRegistry['badBidder'] = badAdapterMock;
@@ -162,6 +165,51 @@ describe('adapterManager tests', function () {
       delete adapterManager.bidderRegistry['rubicon'];
       delete adapterManager.bidderRegistry['badBidder'];
       config.resetConfig();
+    });
+
+    describe('auctionOptions.yield', () => {
+      let scheduler;
+
+      beforeEach(() => {
+        config.setConfig({ s2sConfig: [], auctionOptions: {} });
+        scheduler = { yield: sinon.stub().resolves() };
+        if ('scheduler' in window) {
+          sandbox.stub(window, 'scheduler').value(scheduler);
+        } else {
+          sandbox.define(window, 'scheduler', scheduler);
+        }
+      });
+
+      function callBids() {
+        const requests = [{ bidderCode: 'appnexus', bids: [] }, { bidderCode: 'rubicon', bids: [] }];
+        adapterManager.callBids([], requests, () => {}, () => {});
+      }
+
+      it('yields before each adapter by default', async () => {
+        callBids();
+        sinon.assert.notCalled(appnexusAdapterMock.callBids);
+        await Promise.resolve();
+        sinon.assert.calledOnce(appnexusAdapterMock.callBids);
+        sinon.assert.notCalled(rubiconAdapterMock.callBids);
+        await Promise.resolve();
+        sinon.assert.calledOnce(rubiconAdapterMock.callBids);
+        sinon.assert.calledTwice(scheduler.yield);
+      });
+
+      it('calls adapters synchronously when the publisher opts out', () => {
+        config.setConfig({ auctionOptions: { yield: false } });
+        callBids();
+        sinon.assert.notCalled(scheduler.yield);
+        sinon.assert.calledOnce(appnexusAdapterMock.callBids);
+        sinon.assert.calledOnce(rubiconAdapterMock.callBids);
+      });
+
+      it('calls adapters synchronously without scheduler.yield', () => {
+        delete scheduler.yield;
+        callBids();
+        sinon.assert.calledOnce(appnexusAdapterMock.callBids);
+        sinon.assert.calledOnce(rubiconAdapterMock.callBids);
+      });
     });
 
     describe('withCredentials', () => {

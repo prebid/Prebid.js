@@ -3958,7 +3958,7 @@ describe('S2S Adapter', function () {
 
       it('links responses to a "module" stored impression to the null bidder request built by adapterManager', function () {
         const cfg = { ...CONFIG, name: 'stored', allowUnknownBidderCodes: true };
-        config.setConfig({ s2sConfig: cfg });
+        config.setConfig({ s2sConfig: cfg, auctionOptions: { yield: false } });
         const adUnits = [{
           code: 'div-gpt-ad-1460505748561-0',
           mediaTypes: { banner: { sizes: [[300, 250]] } },
@@ -4263,6 +4263,7 @@ describe('S2S Adapter', function () {
       sinon.stub(events, 'emit');
       adapterManager.aliasBidAdapter('rubicon', ALIAS);
       config.setConfig({
+        auctionOptions: { yield: false },
         s2sConfig: [
           s2sConfig('a', ENDPOINT_A, [ALIAS]),
           s2sConfig('b', ENDPOINT_B, ['appnexus'])
@@ -4388,6 +4389,7 @@ describe('S2S Adapter', function () {
 
     function setS2SConfigs(biddersByName, props = {}) {
       config.setConfig({
+        auctionOptions: { yield: false },
         s2sConfig: Object.entries(biddersByName).map(([name, bidders]) => ({
           ...CONFIG,
           name,

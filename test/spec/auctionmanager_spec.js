@@ -182,6 +182,7 @@ describe('auctionmanager.js', function () {
   });
 
   beforeEach(() => {
+    config.setConfig({ auctionOptions: { yield: false } });
     indexAuctions = [];
     indexStub = sinon.stub(auctionManager, 'index');
     indexStub.get(() => new AuctionIndex(() => indexAuctions));
@@ -189,6 +190,7 @@ describe('auctionmanager.js', function () {
   });
 
   afterEach(() => {
+    config.setConfig({ auctionOptions: {} });
     indexStub.restore();
   });
 
