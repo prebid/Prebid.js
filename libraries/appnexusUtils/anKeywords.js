@@ -66,17 +66,6 @@ export function transformBidderParamKeywords(keywords, paramName = 'keywords') {
   return arrs;
 }
 
-// converts a comma separated list of keywords into the standard keyword object format used in appnexus bid params
-// 'genre=rock,genre=pop,pets=dog,music' goes to { 'genre': ['rock', 'pop'], 'pets': ['dog'], 'music': [''] }
-export function convertKeywordStringToANMap(keyStr) {
-  if (isStr(keyStr) && keyStr !== '') {
-    // will split based on commas and will eat white space before/after the comma
-    return convertKeywordsToANMap(keyStr.split(/\s*(?:,)\s*/));
-  } else {
-    return {};
-  }
-}
-
 /**
  * @param {Array<String>} kwarray keywords as an array of strings
  * @return {{}} appnexus-style keyword map

@@ -1842,6 +1842,16 @@ describe('PubMatic adapter', () => {
     expect(request.data.site.publisher.id).to.equal('5670'); // pubId from params
   });
 
+  it('should keep site.page, matching site.domain, when refererInfo has no page, and send no referrer without refererInfo.ref', () => {
+    const request = spec.buildRequests(validBidRequests, {
+      ...bidderRequest,
+      refererInfo: { page: null, ref: null, topmostLocation: 'https://video-publisher.example/watch/123', frameLocation: 'https://video-frame.example/player' },
+      ortb2: { ...bidderRequest.ortb2, site: { ...bidderRequest.ortb2.site, page: 'https://ortb2.example/page', ref: undefined, publisher: {} } }
+    });
+    expect(request.data.site.page).to.equal('https://ortb2.example/page');
+    expect(request.data.site.ref).to.not.be.ok;
+  });
+
   it('should set site.ref from refURL when not already present', () => {
     const request = spec.buildRequests(validBidRequests, bidderRequest);
     expect(request.data.site).to.exist;
@@ -1934,13 +1944,13 @@ describe('addViewabilityToImp', () => {
   });
 
   it('should add viewability to imp.ext when measurable', () => {
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.have.property('viewability');
   });
 
   it('should set viewability amount to "na" if not measurable (e.g., in iframe)', () => {
     sandbox.stub(utils, 'inIframe').returns(true);
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.have.property('viewability');
     expect(imp.ext.viewability.amount).to.equal('na');
   });
@@ -1948,14 +1958,32 @@ describe('addViewabilityToImp', () => {
   it('should not add viewability if element is not found', () => {
     document.getElementById.restore();
     sandbox.stub(document, 'getElementById').returns(null);
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.not.have.property('viewability');
   });
 
   it('should create imp.ext if not present', () => {
     imp = {};
-    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, { w: 300, h: 250 });
+    addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250]]);
     expect(imp.ext).to.exist;
     expect(imp.ext).to.have.property('viewability');
+  });
+
+  describe('when the ad unit element has no height yet', () => {
+    beforeEach(() => {
+      sandbox.stub(utils, 'inIframe').returns(false);
+      element.style.cssText = 'position: fixed; top: 0; left: 0; width: 0; height: 0';
+    });
+
+    it('should measure the smallest [w, h] pair from bidRequest.sizes in view', () => {
+      addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250], [320, 50]]);
+      expect(imp.ext.viewability.amount).to.equal(100);
+    });
+
+    it('should measure the smallest pair, not the first one', () => {
+      element.style.top = '-25px';
+      addViewabilityToImp(imp, { adUnitCode: 'Div1' }, [[300, 250], [320, 50]]);
+      expect(imp.ext.viewability.amount).to.equal(50);
+    });
   });
 });

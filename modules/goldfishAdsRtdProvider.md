@@ -14,7 +14,7 @@ This RTD module provides access to the Goldfish Ads Geograph, which leverages ge
 
 ### Build
 ```
-gulp build --modules="rtdModule,goldfishAdsRtdProvider,appnexusBidAdapter,..."
+gulp build --modules="rtdModule,goldfishAdsRtdProvider,rubiconBidAdapter,..."
 ```
 
 > Note that the global RTD module, `rtdModule`, is a prerequisite of the Goldfish Ads RTD module.

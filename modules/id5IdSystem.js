@@ -20,10 +20,12 @@ import {
 import { fetch } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { PbPromise } from '../src/utils/promise.js';
 import { loadExternalScript } from '../src/adloader.js';
+import { toOrigin } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -390,7 +392,7 @@ export class IdFetchFlow {
     await loadExternalModule(this.submoduleConfig.params.externalModuleUrl);
     const fetchFlowConfig = await configCallPromise;
 
-    return this.#getExternalIntegration().fetchId5Id(fetchFlowConfig, this.submoduleConfig.params, getRefererInfo(), this.gdprConsentData, this.usPrivacyData, this.gppData);
+    return this.#getExternalIntegration().fetchId5Id(fetchFlowConfig, this.submoduleConfig.params, externalModuleRefererInfo(getRefererInfo(activityParams(MODULE_TYPE_UID, 'id5Id'))), this.gdprConsentData, this.usPrivacyData, this.gppData);
   }
 
   #getExternalIntegration() {
@@ -470,7 +472,7 @@ export class IdFetchFlow {
   #createFetchRequestData() {
     const params = this.submoduleConfig.params;
     const hasGdpr = (this.gdprConsentData && typeof this.gdprConsentData.gdprApplies === 'boolean' && this.gdprConsentData.gdprApplies) ? 1 : 0;
-    const referer = getRefererInfo();
+    const referer = getRefererInfo(activityParams(MODULE_TYPE_UID, 'id5Id'));
     const signature = this.cacheIdObj ? this.cacheIdObj.signature : undefined;
     const nbPage = incrementNb(this.cacheIdObj);
     const trueLinkInfo = window.id5Bootstrap ? window.id5Bootstrap.getTrueLinkInfo() : { booted: false };
@@ -480,11 +482,11 @@ export class IdFetchFlow {
       'gdpr': hasGdpr,
       'nbPage': nbPage,
       'o': 'pbjs',
-      'tml': referer.topmostLocation,
-      'ref': referer.ref,
-      'cu': referer.canonicalUrl,
+      // only origins are sent - full page URLs (path, query, fragment) are never sent
+      'tml': toOrigin(referer.topmostLocation),
+      'ref': toOrigin(referer.ref),
       'top': referer.reachedTop ? 1 : 0,
-      'u': referer.stack[0] || window.location.href,
+      'u': toOrigin(referer.stack[0]) || toOrigin(referer.frameLocation),
       'v': '$prebid.version$',
       'storage': this.submoduleConfig.storage,
       'localStorage': storage.localStorageIsEnabled() ? 1 : 0,
@@ -534,6 +536,25 @@ export class IdFetchFlow {
     }
     return fetchCallResponse;
   }
+}
+
+/**
+ * Builds the referer info passed to the ID5 external module: only the fields it uses, with all URLs reduced
+ * to origins, so that full page URLs never reach ID5.
+ * @param {Object} refererInfo Prebid's refererInfo
+ * @returns {{topmostLocation: (string|null), ref: (string|null), reachedTop: boolean, numIframes: number, stack: Array<string|null>}|undefined}
+ */
+export function externalModuleRefererInfo(refererInfo) {
+  if (!refererInfo) {
+    return undefined;
+  }
+  return {
+    topmostLocation: toOrigin(refererInfo.topmostLocation),
+    ref: toOrigin(refererInfo.ref),
+    reachedTop: refererInfo.reachedTop,
+    numIframes: refererInfo.numIframes,
+    stack: Array.isArray(refererInfo.stack) ? refererInfo.stack.map(toOrigin) : []
+  };
 }
 
 // Redacts a copy - the fetch call needs the real pd.

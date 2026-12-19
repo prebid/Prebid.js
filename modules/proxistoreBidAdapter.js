@@ -154,7 +154,6 @@ export const spec = {
   interpretResponse: interpretResponse,
   getUserSyncs: getUserSyncs,
   supportedMediaTypes: [BANNER],
-  browsingTopics: true,
 };
 
 registerBidder(spec);

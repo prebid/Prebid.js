@@ -33,7 +33,7 @@ gulp build --modules=rtdModule,stackupRtdProvider
 Add any bid adapters you use to the same build:
 
 ```bash
-gulp build --modules=rtdModule,stackupRtdProvider,appnexusBidAdapter
+gulp build --modules=rtdModule,stackupRtdProvider,msftBidAdapter
 ```
 
 ## Configuration
@@ -198,7 +198,7 @@ Data blocks are matched by `name`, `ext.segtax` and `ext.stackup.dimension`, so 
 ## Integration Example
 
 ```bash
-gulp build --modules=rtdModule,stackupRtdProvider,appnexusBidAdapter
+gulp build --modules=rtdModule,stackupRtdProvider,msftBidAdapter
 ```
 
 Start a static file server at the repo root on port 9999, then open:

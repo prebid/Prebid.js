@@ -16,6 +16,8 @@ Our real-time data processing module provides quality contextual IAB categories 
 | Content        | “site.content.data”: {“name”: “relevad”, “ext”: …, “segment”: …} |
 | User Data      | “user.ext.data.relevad_rtd”: {segments}                      |
 
+Relevad also adds `relevad_rtd` to bidder keyword maps when the publisher supplies one. String-valued and absent bidder keywords are left unchanged; Relevad data remains available in the ORTB2 fields above.
+
 Publisher may configre minimum relevancy score to restrict the categories and segments we pass to the bidders.
 Relevad service does not use browser cookies and is fully GDPR compliant.
 
@@ -43,7 +45,7 @@ pbjs.setConfig(
  
             // The list of bidders to target with Relevad categories and segments. If absent or empty, target all bidders.
             bidders: [
-              { bidder: "appnexus",                   // Bidder name
+              { bidder: "msft",                   // Bidder name
                 adUnitCodes: ['adUnit-1','adUnit-2'], // List of adUnit codes to target. If absent or empty, target all ad units.
                 minscore: 70, // Minimum relevancy score for this bidder (0-100). If absent, defaults to the global minscore.
               },

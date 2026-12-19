@@ -56,6 +56,11 @@ const storage = getStorageManager({
 });
 
 /**
+ * @typedef {import('./msftBidAdapter.d.ts').MsftBidderParams} MsftBidderParams
+ * @typedef {import('../src/adapters/bidderFactory.js').BidRequest & {params: MsftBidderParams}} MsftBidRequest
+ */
+
+/**
  * STUFF FOR REQUEST SIDE
  *
  * list of old appnexus bid params -> how to set them now for msft adapter -> where are they in the openRTB request
@@ -120,6 +125,11 @@ const converter = ortbConverter({
     netRevenue: true,
     ttl: 300,
   },
+  /**
+   * @param {Function} buildImp
+   * @param {MsftBidRequest} bidRequest
+   * @param {object} context
+   */
   imp(buildImp, bidRequest, context) {
     const extANData = {};
     const bidderParams = bidRequest.params;
@@ -244,7 +254,7 @@ const converter = ortbConverter({
     return request;
   },
   bidResponse(buildBidResponse, bid, context) {
-    const { bidRequest } = context;
+    const { bidRequest, seatbid } = context;
 
     // first derive the mediaType from bid data
     let mediaType;
@@ -255,6 +265,24 @@ const converter = ortbConverter({
       context.mediaType = mediaType = RESPONSE_MEDIA_TYPE_MAP[bidAdType];
     }
     const bidResponse = buildBidResponse(bid, context);
+
+    bidResponse.msft = {
+      // ortb converter should read seatbid[].seat and assign it to context.seatbid.seat, so we can use it here
+      buyerMemberId: seatbid.seat || ''
+    };
+
+    if (bidResponse.msft.buyerMemberId) {
+      bidResponse.meta = Object.assign({}, bidResponse.meta, {
+        // temporary hardcoded dchain; remove at later date if/when adserver fully supports dchain
+        dchain: {
+          ver: '1.0',
+          complete: 0,
+          nodes: [{
+            bsid: bidResponse.msft.buyerMemberId.toString()
+          }]
+        }
+      });
+    }
 
     if (extANData.advertiser_id) {
       bidResponse.meta = Object.assign({}, bidResponse.meta, {
@@ -334,6 +362,10 @@ export const spec = {
   ], // TODO fill in after full transition or as separately requested
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
 
+  /**
+   * @param {MsftBidRequest} bid
+   * @return {boolean}
+   */
   isBidRequestValid: (bid) => {
     const params = bid.params;
     return !!(
@@ -361,9 +393,6 @@ export const spec = {
         },
         data);
     }
-
-    // TODO remove later
-    logMessage("MSFT openRTB request", data);
 
     return formatRequest(data, bidderRequest);
   },
