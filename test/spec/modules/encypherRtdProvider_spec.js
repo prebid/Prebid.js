@@ -1443,6 +1443,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
 
   it('does not inject when earlier RTD work leaves verification past the core deadline', async () => {
     const clock = useFakeTimers();
+    const scheduler = window.scheduler;
     addCanonical(STORY_URL, cleanups);
     sandbox.stub(window.crypto.subtle, 'importKey').resolves({});
     let resolveVerification;
@@ -1477,6 +1478,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     rtdModule.attachRealTimeDataProvider(earlier);
     startAuction.before(captureActualAuction, 18);
     try {
+      window.scheduler = { postTask: (_task, { delay }) => new Promise(resolve => setTimeout(resolve, delay)) };
       configureActualRtd({
         auctionDelay: 100,
         dataProviders: [
@@ -1520,6 +1522,11 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
       startAuction.getHooks({ hook: rtdModule.setBidRequestsData }).remove();
       rtdModule.detachRealTimeDataProvider(earlier);
       config.resetConfig();
+      if (scheduler == null) {
+        delete window.scheduler;
+      } else {
+        window.scheduler = scheduler;
+      }
     }
   });
 
