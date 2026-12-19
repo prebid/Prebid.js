@@ -12,9 +12,6 @@ import {
 import {
   deepClone
 } from '../../../src/utils.js';
-import {
-  appnexusAliases
-} from '../../../libraries/appnexusUtils/anUtils.js';
 import sinon from 'sinon';
 import * as utils from '../../../src/utils.js';
 import { Renderer } from '../../../src/Renderer.js';
@@ -29,11 +26,10 @@ describe('msftBidAdapter', function () {
   });
 
   describe('aliases', function () {
-    it('should register Project Agora with Microsoft only', function () {
+    it('should register Project Agora', function () {
       const projectAgoraAlias = { code: 'projectagora', gvlid: 1032 };
 
       expect(spec.aliases).to.deep.include(projectAgoraAlias);
-      expect(appnexusAliases).to.not.deep.include(projectAgoraAlias);
     });
   });
 
@@ -444,6 +440,32 @@ describe('msftBidAdapter', function () {
         expect(data.imp[0].native.request).to.equal(JSON.stringify(nativeRequest));
       });
     }
+
+    function buildBannerRequest(params) {
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        params,
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      }];
+      const bidderRequest = Object.assign({}, deepClone(baseBidderRequest), { bids: bidRequests });
+      return spec.buildRequests(bidRequests, bidderRequest)[0];
+    }
+
+    it('drops optional params of the wrong type', function () {
+      const request = buildBannerRequest({ placement_id: 12345, use_pmt_rule: 'yes', keywords: 'a=b' });
+      expect(request.data.imp[0].ext.appnexus).to.not.have.property('use_pmt_rule');
+      expect(request.data.imp[0].ext.appnexus.keywords).to.equal('a=b');
+    });
+
+    it('declares OMID support when params.frameworks includes 6', function () {
+      const request = buildBannerRequest({ placement_id: 12345, frameworks: [6] });
+      expect(request.data.source.ext.omidpn).to.equal('AppNexus');
+    });
+
+    it('does not declare OMID support without OMID frameworks', function () {
+      const request = buildBannerRequest({ placement_id: 12345, frameworks: [1] });
+      expect(request.data.source?.ext?.omidpn).to.not.exist;
+    });
   });
 
   describe('interpretResponse', function () {

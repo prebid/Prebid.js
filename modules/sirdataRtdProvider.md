@@ -213,7 +213,7 @@ pbjs.setConfig({
 To view an example of available segments returned by Sirdata's backends:
 
 ```bash
-gulp serve --modules=rtdModule,sirdataRtdProvider,appnexusBidAdapter
+gulp serve --modules=rtdModule,sirdataRtdProvider,msftBidAdapter
 ```
 
 and then point your browser at:

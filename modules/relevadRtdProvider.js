@@ -6,7 +6,7 @@
  * @requires module:modules/realTimeData
  */
 
-import { deepSetValue, isEmpty, logError, mergeDeep } from '../src/utils.js';
+import { deepSetValue, isEmpty, isPlainObject, logError, mergeDeep } from '../src/utils.js';
 import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
@@ -216,7 +216,7 @@ export function addRtdData(reqBids, data, moduleConfig) {
   moduleConfig.params = moduleConfig.params || {};
   const globalMinScore = moduleConfig.params.hasOwnProperty('minscore') ? moduleConfig.params.minscore : 30;
   const relevadData = getFiltered(data, globalMinScore);
-  const relevadList = relevadData.segments.concat(relevadData.categories.pagecat);
+  const relevadList = relevadData.segments.concat(relevadData.categories.pagecat || []);
   // Publisher side bidder whitelist
   const biddersParamsExist = !!(moduleConfig?.params?.bidders);
   // RTD Server-side bidder whitelist
@@ -261,7 +261,9 @@ export function addRtdData(reqBids, data, moduleConfig) {
           if (wb && !isEmpty(relevadList)) {
             setBidderSiteAndContent(reqBids.ortb2Fragments?.bidder, bid.bidder, relevadData);
             setBidderSiteAndContent(bid, 'ortb2', relevadData);
-            deepSetValue(bid, 'params.keywords.relevad_rtd', relevadList);
+            if (isPlainObject(bid.params?.keywords)) {
+              deepSetValue(bid, 'params.keywords.relevad_rtd', relevadList);
+            }
             !(bid.params?.target || '').includes('relevad_rtd=') && deepSetValue(bid, 'params.target', [].concat(bid.params?.target ? [bid.params.target] : []).concat(relevadList.map(entry => { return 'relevad_rtd=' + entry; })).join(';'));
             const firstPartyData = {};
             firstPartyData[bid.bidder] = { firstPartyData: { relevad_rtd: relevadList } };
