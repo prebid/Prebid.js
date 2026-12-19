@@ -1,5 +1,5 @@
 import { setLabels } from "../../libraries/analyticsAdapter/AnalyticsAdapter.ts";
-import { timeoutQueue } from "../../libraries/timeoutQueue/timeoutQueue.ts";
+import { timeoutQueue, type AuctionDelayScheduling } from "../../libraries/timeoutQueue/timeoutQueue.ts";
 import { ACTIVITY_ADD_BID_RESPONSE, ACTIVITY_FETCH_BIDS } from "../../src/activities/activities.js";
 import { MODULE_TYPE_BIDDER, MODULE_TYPE_PREBID } from "../../src/activities/modules.ts";
 import { ACTIVITY_PARAM_COMPONENT_NAME, ACTIVITY_PARAM_COMPONENT_TYPE } from "../../src/activities/params.js";
@@ -39,6 +39,8 @@ interface ShapingRulesConfig {
    * Default: 0 (no delay)
    */
   auctionDelay?: number;
+  /** How to schedule the auction delay while waiting for shaping rules. */
+  auctionDelayScheduling?: AuctionDelayScheduling;
   /**
    * Custom schema evaluator functions to extend the default set of evaluators.
    * Keys are function names, values are evaluator functions that take args and context,
@@ -471,7 +473,7 @@ export const requestBidsHook = timedAuctionHook('rules', function requestBidsHoo
     delayedAuctions.submit(auctionDelay, continueAuction, () => {
       logWarn(`${MODULE_NAME}: Fetch attempt did not return in time for auction ${reqBidsConfigObj.auctionId}`);
       continueAuction();
-    });
+    }, moduleConfig.auctionDelayScheduling);
   } else {
     continueAuction();
   }
