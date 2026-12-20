@@ -246,7 +246,9 @@ describe('bidderFactory', () => {
               ttl: 300,
               creativeId: 'crid',
               netRevenue: true,
-              currency: 'USD'
+              currency: 'USD',
+              width: 300,
+              height: 250
             }
           ]);
         });
@@ -1618,12 +1620,6 @@ describe('bidderFactory', () => {
         expect(checkValid(mkResponse({ width: 3, height: 4 }))).to.be.true;
       });
 
-      it('should accept a 0x0 size', () => {
-        const bid = mkResponse({ width: 0, height: '0' });
-        expect(checkValid(bid)).to.be.true;
-        expect(bid).to.include({ width: 0, height: 0 });
-      });
-
       it('should parse numeric strings', () => {
         const bid = mkResponse({ width: '300', height: '250' });
         expect(checkValid(bid)).to.be.true;
@@ -1632,6 +1628,8 @@ describe('bidderFactory', () => {
 
       [
         ['non-numeric', { width: 'abc', height: 250 }],
+        ['zero', { width: 0, height: '0' }],
+        ['zero-width', { width: 0, height: 250 }],
         ['negative', { width: -300, height: 250 }],
         ['missing', { width: 300 }],
       ].forEach(([t, size]) => {
@@ -1666,6 +1664,10 @@ describe('bidderFactory', () => {
         });
         it('should accept wratio/hratio', () => {
           expect(checkValid(mkResponse({ wratio: 1, hratio: 2 }))).to.be.true;
+        });
+
+        it('should accept wratio/hratio alongside the 0x0 size createBid defaults to', () => {
+          expect(checkValid(mkResponse({ width: 0, height: 0, wratio: 1, hratio: 2 }))).to.be.true;
         });
       });
     });
