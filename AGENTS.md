@@ -27,6 +27,10 @@ This file holds what applies to every change. Guidance for one part of the repo 
   [`modules/prebidServerBidAdapter/AGENTS.md`](modules/prebidServerBidAdapter/AGENTS.md).
 - Before creating or changing anything in `integrationExamples/`, read
   [`integrationExamples/AGENTS.md`](integrationExamples/AGENTS.md).
+- Before creating or changing anything in `plugins/` (the Babel plugins and custom ESLint rules), read
+  [`plugins/AGENTS.md`](plugins/AGENTS.md).
+- Before creating or changing anything in `.github/` (workflows, actions, CI scripts, templates), read
+  [`.github/AGENTS.md`](.github/AGENTS.md).
 
 In this file:
 
