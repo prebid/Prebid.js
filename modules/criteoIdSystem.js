@@ -90,6 +90,14 @@ function isServerSet(submoduleConfig) {
   return submoduleConfig?.storage?.serverSet === true;
 }
 
+/**
+ * Whether the User ID module's copy of the ID is separate from the module's own keys, so that removing it leaves them
+ * alone.
+ */
+function removesCoreCopy(submoduleConfig) {
+  return ![bididStorageKey, bundleStorageKey, dnaBundleStorageKey].includes(submoduleConfig?.storage?.name);
+}
+
 function saveOnStorage(submoduleConfig, key, value, hostname) {
   if (key && value) {
     // counted from this write, not from when the module was loaded
@@ -292,9 +300,10 @@ export const criteoIdSubmodule = {
    */
   getId(submoduleConfig, consentData, storedId, handle) {
     // With serverSet (which needs a `storage` block) the User ID module keeps no copy of the ID, so it calls getId on
-    // every page view, as it does without `storage`. A copy it stored before serverSet was enabled is removed.
+    // every page view, as it does without `storage`. A copy it stored before serverSet was enabled is removed, unless
+    // it is stored under one of the module's own keys.
     if (isServerSet(submoduleConfig) && handle) {
-      if (handle.get() != null) {
+      if (removesCoreCopy(submoduleConfig) && handle.get() != null) {
         handle.remove();
       } else {
         handle.manage();
@@ -321,7 +330,7 @@ export const criteoIdSubmodule = {
    * @returns {{id: string} | undefined}
    */
   extendId(submoduleConfig, consentData, storedId, handle) {
-    if (isServerSet(submoduleConfig) && handle) {
+    if (isServerSet(submoduleConfig) && removesCoreCopy(submoduleConfig) && handle) {
       handle.remove();
       return { id: storedId };
     }

@@ -350,6 +350,16 @@ describe('CriteoId module', function () {
         sinon.assert.notCalled(handle.set);
       });
 
+      ['cto_bidid', 'cto_bundle'].forEach(name => it(`should leave ${name} alone when the User ID module stores its copy there too`, function () {
+        const config = { storage: { ...SERVER_SET.storage, name } };
+        const handle = newHandle();
+        handle.get.returns(BID_ID);
+        criteoIdSubmodule.getId(config, undefined, BID_ID, handle);
+        expect(criteoIdSubmodule.extendId(config, undefined, BID_ID, handle)).to.be.undefined;
+        sinon.assert.notCalled(handle.remove);
+        sinon.assert.calledOnce(handle.manage);
+      }));
+
       it('should report the stored ID when the sync fails', function () {
         storeCookies(BID_ID, BUNDLE);
         const callback = sinon.spy();
