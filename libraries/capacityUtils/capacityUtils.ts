@@ -10,15 +10,7 @@
  */
 export type CapacityRecommendation = 'remove' | 'add';
 
-type PerformanceLike = Pick<Performance, 'getEntriesByName' | 'getEntriesByType'>;
-
-function protocolOf(entries: PerformanceEntryList): string | null {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const protocol = (entries[i] as PerformanceResourceTiming).nextHopProtocol;
-    if (typeof protocol === 'string' && protocol !== '') return protocol;
-  }
-  return null;
-}
+type PerformanceLike = Pick<Performance, 'getEntriesByType'>;
 
 /**
  * `url` resolved against the document's base URL, as the browser names its resource timing entries, or null if it
@@ -38,19 +30,19 @@ function originAndPath(url: string): string | null {
 }
 
 /**
- * The `nextHopProtocol` the browser recorded for `url`, or null when it is unknown. Entries whose URL differs
- * only in the query string also count, since compression or GET parameters can change it.
+ * The `nextHopProtocol` of the newest resource timing entry for `url`, or null when it is unknown. Entries whose
+ * URL differs only in the query string count as the same endpoint, since compression or GET parameters change it.
  * Cross-origin entries report an empty protocol unless the server sends Timing-Allow-Origin, and a full
  * resource timing buffer drops entries; both read as unknown.
  */
 export function getNextHopProtocol(url: string, perf: PerformanceLike | undefined = globalThis.performance): string | null {
-  if (typeof url !== 'string' || perf == null || typeof perf.getEntriesByName !== 'function') return null;
+  if (typeof url !== 'string' || typeof perf?.getEntriesByType !== 'function') return null;
   const resolved = resolveUrl(url);
   if (resolved == null) return null;
-  const exact = protocolOf(perf.getEntriesByName(resolved.href, 'resource'));
-  if (exact != null || typeof perf.getEntriesByType !== 'function') return exact;
   const target = `${resolved.origin}${resolved.pathname}`;
-  return protocolOf(perf.getEntriesByType('resource').filter((entry) => originAndPath(entry.name) === target));
+  const entries = perf.getEntriesByType('resource').filter((entry) => originAndPath(entry.name) === target);
+  const protocol = (entries[entries.length - 1] as PerformanceResourceTiming | undefined)?.nextHopProtocol;
+  return typeof protocol === 'string' && protocol !== '' ? protocol : null;
 }
 
 /**

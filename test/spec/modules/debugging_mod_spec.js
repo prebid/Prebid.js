@@ -461,7 +461,6 @@ describe('capacityDiagnostics', () => {
       logger,
       schedule: (fn) => fn(),
       performance: () => ({
-        getEntriesByName: (name) => entries.filter((entry) => entry.name === name),
         getEntriesByType: () => entries.slice(),
       }),
     });
