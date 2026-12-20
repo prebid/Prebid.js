@@ -138,11 +138,11 @@ const RECOMMENDATIONS: Record<CapacityRecommendation, (flag: string) => string> 
 
 /**
  * The protocol `url` answered over and what that means for `alwaysHasCapacity`. `protocol` and
- * `recommendation` are null when resource timing does not reveal the protocol.
+ * `recommendation` are null when resource timing does not reveal the protocol of a request made at or after `since`.
  */
-function capacityFields(url: string, alwaysHasCapacity: unknown, flag: string) {
+function capacityFields(url: string, since: number | undefined, alwaysHasCapacity: unknown, flag: string) {
   const endpoint = resolveUrl(url)?.origin ?? url;
-  const protocol = getNextHopProtocol(url);
+  const protocol = getNextHopProtocol(url, globalThis.performance, since);
   const recommendation = getCapacityRecommendation(protocol, alwaysHasCapacity === true);
   return {
     endpoint,
@@ -175,25 +175,26 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
     isBidUsable,
   } = deps;
 
-  const bidderEndpoints = new Map<string, { url: string, alwaysHasCapacity: unknown }>();
+  const now = () => globalThis.performance?.now?.();
+  const bidderEndpoints = new Map<string, { url: string, since: number | undefined, alwaysHasCapacity: unknown }>();
   // most recent last
-  const pbsEndpoints: string[] = [];
+  const pbsEndpoints: { url: string, since: number | undefined }[] = [];
   deps.onEvent?.('beforeBidderHttp', (bidderRequest, request) => {
     if (bidderRequest?.bidderCode != null && typeof request?.url === 'string') {
-      bidderEndpoints.set(bidderRequest.bidderCode, { url: request.url, alwaysHasCapacity: bidderRequest.alwaysHasCapacity });
+      bidderEndpoints.set(bidderRequest.bidderCode, { url: request.url, since: now(), alwaysHasCapacity: bidderRequest.alwaysHasCapacity });
     }
   });
   deps.onEvent?.('beforePBSHttp', (requestData) => {
     const url = requestData?.endpointUrl;
     if (typeof url !== 'string') return;
-    const seen = pbsEndpoints.indexOf(url);
+    const seen = pbsEndpoints.findIndex((sent) => sent.url === url);
     if (seen >= 0) pbsEndpoints.splice(seen, 1);
-    pbsEndpoints.push(url);
+    pbsEndpoints.push({ url, since: now() });
   });
 
   function withBidderCapacity(byBidder: Record<string, Record<string, unknown>>) {
-    bidderEndpoints.forEach(({ url, alwaysHasCapacity }, bidder) => {
-      byBidder[bidder] = { bids: 0, wins: 0, noBids: 0, ...byBidder[bidder], ...capacityFields(url, alwaysHasCapacity, 'alwaysHasCapacity') };
+    bidderEndpoints.forEach(({ url, since, alwaysHasCapacity }, bidder) => {
+      byBidder[bidder] = { bids: 0, wins: 0, noBids: 0, ...byBidder[bidder], ...capacityFields(url, since, alwaysHasCapacity, 'alwaysHasCapacity') };
     });
     return byBidder;
   }
@@ -202,9 +203,9 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
     const configs = (Array.isArray(s2sConfig) ? s2sConfig : [s2sConfig]).filter((cfg) => cfg != null && typeof cfg === 'object');
     return Object.fromEntries(configs.flatMap((cfg: any) => {
       const endpoints = s2sEndpoints(cfg);
-      const url = pbsEndpoints.slice().reverse().find((sent) => endpoints.includes(sent));
-      if (url == null) return [];
-      return [[cfg.name ?? endpoints[0], capacityFields(url, cfg.alwaysHasCapacity, 's2sConfig.alwaysHasCapacity')]];
+      const sent = pbsEndpoints.slice().reverse().find(({ url }) => endpoints.includes(url));
+      if (sent == null) return [];
+      return [[cfg.name ?? endpoints[0], capacityFields(sent.url, sent.since, cfg.alwaysHasCapacity, 's2sConfig.alwaysHasCapacity')]];
     }));
   }
 

@@ -233,7 +233,8 @@ describe('devtoolsMcp', function () {
       sandbox = sinon.createSandbox();
       entries = [];
       s2sConfig = undefined;
-      sandbox.stub(window.performance, 'getEntriesByType').callsFake(() => entries.slice());
+      // entries start after the request unless a test gives them an earlier startTime
+      sandbox.stub(window.performance, 'getEntriesByType').callsFake(() => entries.map(entry => ({ startTime: Number.MAX_SAFE_INTEGER, ...entry })));
     });
 
     afterEach(function () {
@@ -247,6 +248,7 @@ describe('devtoolsMcp', function () {
         { name: 'https://h2.example/bid', nextHopProtocol: 'h2' },
         { name: 'https://h3.example/bid?x=1', nextHopProtocol: 'h3' },
         { name: 'https://hidden.example/bid', nextHopProtocol: '' },
+        { name: 'https://stale.example/bid', nextHopProtocol: 'h2', startTime: 0 },
       );
       handlers.beforeBidderHttp({ bidderCode: 'h1Flagged', alwaysHasCapacity: true }, { url: 'https://h1.example/bid' });
       handlers.beforeBidderHttp({ bidderCode: 'h1Plain' }, { url: 'https://h1.example/bid' });
@@ -254,6 +256,7 @@ describe('devtoolsMcp', function () {
       handlers.beforeBidderHttp({ bidderCode: 'h3Plain' }, { url: 'https://h3.example/bid' });
       handlers.beforeBidderHttp({ bidderCode: 'hidden', alwaysHasCapacity: true }, { url: 'https://hidden.example/bid' });
       handlers.beforeBidderHttp({ bidderCode: 'missing' }, { url: 'https://missing.example/bid' });
+      handlers.beforeBidderHttp({ bidderCode: 'stale' }, { url: 'https://stale.example/bid' });
       const { byBidder } = tools.summary();
 
       expect(byBidder.h1Flagged).to.include({ endpoint: 'https://h1.example', protocol: 'http/1.1', alwaysHasCapacity: true, bids: 0 });
@@ -264,6 +267,7 @@ describe('devtoolsMcp', function () {
       expect(byBidder.h2Flagged).to.include({ protocol: 'h2', recommendation: null });
       expect(byBidder.hidden).to.include({ protocol: null, recommendation: null, alwaysHasCapacity: true });
       expect(byBidder.missing).to.include({ protocol: null, recommendation: null });
+      expect(byBidder.stale).to.include({ protocol: null, recommendation: null });
     });
 
     it('reports Prebid Server instances by name, or by endpoint when unnamed', function () {
