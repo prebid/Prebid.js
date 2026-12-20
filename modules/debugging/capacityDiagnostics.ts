@@ -1,5 +1,5 @@
 // eslint-disable-next-line prebid/validate-imports
-import { getCapacityRecommendation, getNextHopProtocol } from '../../libraries/capacityUtils/capacityUtils.js';
+import { getCapacityRecommendation, getNextHopProtocol, resolveUrl } from '../../libraries/capacityUtils/capacityUtils.js';
 import type { Logger } from '../../src/utils/logging.ts';
 
 type PerformanceLike = Parameters<typeof getNextHopProtocol>[1];
@@ -39,11 +39,7 @@ export function checkCapacityFlag({ key, label, flag, alwaysHasCapacity }: Sourc
   const protocol = getNextHopProtocol(url, getPerformance());
   if (protocol == null) return;
   checked.add(key);
-  let origin = url;
-  try {
-    origin = new URL(url).origin;
-  } catch (e) {
-  }
+  const origin = resolveUrl(url)?.origin ?? url;
   switch (getCapacityRecommendation(protocol, alwaysHasCapacity)) {
     case 'remove':
       logger?.logWarn(`${label} sets ${flag}, but ${origin} answered over ${protocol}. Browsers limit HTTP/1.x connections per origin and queue the rest, so it should not set ${flag}.`);

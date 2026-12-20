@@ -29,6 +29,11 @@ describe('capacityUtils', () => {
       expect(getNextHopProtocol('https://other.example/a', perf)).to.equal(null);
     });
 
+    it('resolves protocol-relative URLs against the page', () => {
+      const perf = fakePerformance([{ name: `${window.location.protocol}//bid.example/a`, nextHopProtocol: 'h2' }]);
+      expect(getNextHopProtocol('//bid.example/a', perf)).to.equal('h2');
+    });
+
     it('returns null for an empty protocol, a missing entry or no performance API', () => {
       expect(getNextHopProtocol('https://bid.example/a', fakePerformance([{ name: 'https://bid.example/a', nextHopProtocol: '' }]))).to.equal(null);
       expect(getNextHopProtocol('https://bid.example/a', fakePerformance([]))).to.equal(null);

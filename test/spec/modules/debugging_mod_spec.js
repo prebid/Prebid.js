@@ -308,6 +308,24 @@ describe('Debugging config', () => {
     getConfig({ enabled: false }, { getStorage, logger: { logError }, hook, utils });
     expect(logError.called).to.be.true;
   });
+
+  it('registers the capacity hooks only while debugging is enabled', () => {
+    const logger = { logMessage: sinon.stub(), logError: sinon.stub() };
+    const storage = { setItem: sinon.stub(), removeItem: sinon.stub() };
+    const registered = () => [
+      hook.get('processBidderRequests').getHooks({ hook: bidderCapacityHook }).length,
+      hook.get('processPBSRequest').getHooks({ hook: pbsCapacityHook }).length,
+    ];
+    try {
+      expect(registered()).to.eql([0, 0]);
+      getConfig({ enabled: true }, { getStorage: () => storage, DEBUG_KEY: 'key', config, hook, logger, utils });
+      expect(registered()).to.eql([1, 1]);
+    } finally {
+      getConfig({ enabled: false }, { getStorage: () => storage, DEBUG_KEY: 'key', config, hook, logger, utils });
+      config.resetConfig();
+    }
+    expect(registered()).to.eql([0, 0]);
+  });
 });
 
 describe('fpdValidation', () => {
