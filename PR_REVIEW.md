@@ -21,7 +21,7 @@ General gulp commands include separate commands for serving the codebase on a bu
 
 - New modules and changes to module parameters must provide exported TypeScript types for their public interface. Define the types in TypeScript, or import them into JavaScript from an adjacent `.d.ts` file. Examples include bid parameters and configuration for analytics, userId, and real time data modules.
 - All required global and bidder-adapter rules defined in the [Module Rules](https://docs.prebid.org/dev-docs/module-rules.html) must be followed. Please review these rules often - we depend on reviewers to enforce them.
-- The points reviewers raise most often on module PRs, per module type, are listed under "What reviewers check" in [AGENTS.md](AGENTS.md#what-reviewers-check), with worked examples. When a review expectation changes, update that section too.
+- The points reviewers raise most often on module PRs, per module type, are listed under "What reviewers check" in [modules/AGENTS.md](modules/AGENTS.md#what-reviewers-check), with worked examples in [modules/AGENTS-examples.md](modules/AGENTS-examples.md). When a review expectation changes, update that section too.
 - Checkout the branch (these instructions are available on the GitHub PR page as well).
 - Verify PR is a single change type. Example, refactor OR bugfix. If more than 1 type, ask submitter to break out requests.
 - Verify code under review has at least 80% unit test coverage. If legacy code doesn't have enough unit test coverage, require that additional unit tests to be included in the PR.
@@ -46,6 +46,8 @@ General gulp commands include separate commands for serving the codebase on a bu
 
 Documentation: https://docs.prebid.org/dev-docs/bidder-adaptor.html
 
+Checklist: [every module PR](modules/AGENTS.md#every-module-pr), [new bidder adapters](modules/AGENTS.md#new-bidder-adapters) and [changes to existing bidder adapters](modules/AGENTS.md#changes-to-existing-bidder-adapters) in `modules/AGENTS.md`.
+
 Follow steps above for general review process. In addition, please verify the following:
 - Verify the biddercode and aliases are valid:
     - Lower case alphanumeric with the only special character allowed is underscore.
@@ -61,11 +63,11 @@ Follow steps above for general review process. In addition, please verify the fo
 - All bidder parameter conventions must be followed:
     - Video params must be read from AdUnit.mediaTypes.video when available; however bidder config can override the ad unit. 
     - First party data must be read from the bid request object: bidrequest.ortb2
-    - Adapters should not import the global `config` (`src/config.js`). Bidder-specific settings belong in bid params or bidder settings (`bidderSettings.get(bidderCode, key)`), and publisher data in the bidder config merged into the request (`bidderRequest.ortb2`). Data the request carries comes from the request: `bidderRequest.timeout`, `getCurrencyFromBidderRequest(bidderRequest)`, `bidderRequest.refererInfo`, and the `syncOptions` passed to `getUserSyncs`; debug mode comes from `debugTurnedOn()`. Push back on new bidder-named `setConfig` keys (e.g. `pbjs.setConfig({ mybidder: { endpoint } })`), and never accept an adapter that writes global config. See "Review guidelines" in [AGENTS.md](AGENTS.md).
+    - Adapters should not import the global `config` (`src/config.js`). Bidder-specific settings belong in bid params or bidder settings (`bidderSettings.get(bidderCode, key)`), and publisher data in the bidder config merged into the request (`bidderRequest.ortb2`). Data the request carries comes from the request: `bidderRequest.timeout`, `getCurrencyFromBidderRequest(bidderRequest)`, `bidderRequest.refererInfo`, and the `syncOptions` passed to `getUserSyncs`; debug mode comes from `debugTurnedOn()`. Push back on new bidder-named `setConfig` keys (e.g. `pbjs.setConfig({ mybidder: { endpoint } })`), and never accept an adapter that writes global config. See "Review guidelines" in [modules/AGENTS.md](modules/AGENTS.md#review-guidelines).
     - Adapters that accept a floor parameter must also support the [floors module](https://docs.prebid.org/dev-docs/modules/floors.html) -- look for a call to the `getFloor()` function.
     - Adapters must not accept a separate schain parameter. Read `bidderRequest.ortb2.source.ext.schain` or `bidRequest.ortb2.source.ext.schain`; core normalizes publisher input from `source.schain` to this location before the auction.
     - The bidderRequest.refererInfo.referer must be checked in addition to any bidder-specific parameter.
-    - The page URL, referrer and domain sent to the bidder (in requests, user syncs or pixels) must come from `bidderRequest.refererInfo` (`page`, `ref`, `domain`, `topmostLocation`, and `frameLocation` only where the adapter needs the frame's own URL) or `ortb2.site`, never from `window.location`, `document.referrer`, `getWindowLocation()` or the global `getRefererInfo()`. The `pageUrl` setting and the `transmitPageDetail` activity only apply to the request's copies. See "Review guidelines" in [AGENTS.md](AGENTS.md).
+    - The page URL, referrer and domain sent to the bidder (in requests, user syncs or pixels) must come from `bidderRequest.refererInfo` (`page`, `ref`, `domain`, `topmostLocation`, and `frameLocation` only where the adapter needs the frame's own URL) or `ortb2.site`, never from `window.location`, `document.referrer`, `getWindowLocation()` or the global `getRefererInfo()`. The `pageUrl` setting and the `transmitPageDetail` activity only apply to the request's copies. See "Review guidelines" in [modules/AGENTS.md](modules/AGENTS.md#review-guidelines).
     - Page position must come from bidrequest.mediaTypes.banner.pos or bidrequest.mediaTypes.video.pos
     - Eids object is to be preferred to Userids object in the bid request, as the userid object may be removed in a future version
     - Adapters must not read `document.title` directly; use `getDocumentTitle(params, win)` from `src/activities/pageDetail.ts`. Flag an adapter that starts sending a page title it did not send before.
@@ -92,6 +94,8 @@ Follow steps above for general review process. In addition, please verify the fo
 
 Documentation: https://docs.prebid.org/dev-docs/integrate-with-the-prebid-analytics-api.html
 
+Checklist: [every module PR](modules/AGENTS.md#every-module-pr) and [analytics adapters](modules/AGENTS.md#analytics-adapters) in `modules/AGENTS.md`.
+
 The base adapter provides `disableAnalytics`. Check that an adapter's own listeners, timers, and queued data are cleaned up on disable, including when it overrides `enableAnalytics`, and that any override of `disableAnalytics` calls the base implementation.
 
 Make sure events are sent off the critical path (batched, `sendBeacon`, or `politeTriggerPixel`/`runBackgroundTask`), not as an immediate request per bid or auction event, and that the adapter collects only what its reporting needs.
@@ -103,6 +107,8 @@ Make sure there's a docs pull request
 ### Reviewing a New or Updated User ID Sub-Module
 
 Documentation: https://docs.prebid.org/dev-docs/modules/userId.html#id-providers
+
+Checklist: [every module PR](modules/AGENTS.md#every-module-pr) and [User ID modules](modules/AGENTS.md#user-id-modules) in `modules/AGENTS.md`.
 
 Follow steps above for general review process. In addition:
 - Try running the new user ID module with a basic config and confirm it hits the endpoint and stores the results.
@@ -126,6 +132,8 @@ Follow steps above for general review process. In addition:
 ### Reviewing a New or Updated Real-Time-Data Sub-Module
 
 Documentation: https://docs.prebid.org/dev-docs/add-rtd-submodule.html
+
+Checklist: [every module PR](modules/AGENTS.md#every-module-pr) and [RTD modules](modules/AGENTS.md#rtd-modules) in `modules/AGENTS.md`.
 
 Follow steps above for general review process. In addition:
 
