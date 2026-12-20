@@ -187,6 +187,11 @@ describe('The DFP video support module', function () {
         expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
       });
 
+      it('keeps an empty description_url given in the url', () => {
+        const prm = getQueryParams({ params: undefined, url: `${url}?description_url=` });
+        expect(prm.description_url).to.eql('');
+      });
+
       it('keeps a description_url given in the url', () => {
         config.setConfig({ pageDetail: { reduce: true } });
         const prm = getQueryParams({ params: undefined, url: `${url}?description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
@@ -249,6 +254,18 @@ describe('The DFP video support module', function () {
           const prm = getQueryParams({ url: explicitUrl, params: { iu: 'my/adUnit', url: 'https://example.com/player', description_url: 'https://example.com/other' } });
           expect(prm.url).to.eql('https://example.com/player');
           expect(prm.description_url).to.eql('https://example.com/other');
+        });
+
+        it('keeps an empty url and description_url given in the url', () => {
+          const prm = getQueryParams({ url: `${url}?url=&description_url=` });
+          expect(prm.url).to.eql('');
+          expect(prm.description_url).to.eql('');
+        });
+
+        it('keeps an empty url and description_url given in params', () => {
+          const prm = getQueryParams({ url: `${url}?iu=my/adUnit`, params: { iu: 'my/adUnit', url: '', description_url: '' } });
+          expect(prm.url).to.eql('');
+          expect(prm.description_url).to.eql('');
         });
 
         it('derives url and description_url when neither the url nor params give them', () => {
