@@ -6,6 +6,7 @@ import { clearEvents, emit } from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import { newMetrics } from '../../src/utils/perfMetrics.js';
 import adapterManager from '../../src/adapterManager.js';
+import { getGlobal } from '../../src/prebidGlobal.js';
 
 describe('devtoolsMcp', function () {
   afterEach(function () {
@@ -277,8 +278,8 @@ describe('devtoolsMcp', function () {
         { name: 'https://pbs-a.example/auction', nextHopProtocol: 'http/1.1' },
         { name: 'https://pbs-b-np1.example/auction?gzip=1', nextHopProtocol: 'h2' },
       );
-      handlers.beforePbsHttp({ endpointUrl: 'https://pbs-a.example/auction' });
-      handlers.beforePbsHttp({ endpointUrl: 'https://pbs-b-np1.example/auction' });
+      handlers.beforePBSHttp({ endpointUrl: 'https://pbs-a.example/auction' });
+      handlers.beforePBSHttp({ endpointUrl: 'https://pbs-b-np1.example/auction' });
       const { byPrebidServer } = tools.summary();
 
       expect(Object.keys(byPrebidServer)).to.eql(['pbsA', 'https://pbs-b.example/auction']);
@@ -288,11 +289,25 @@ describe('devtoolsMcp', function () {
       expect(byPrebidServer['https://pbs-b.example/auction'].recommendation).to.match(/^Set s2sConfig.alwaysHasCapacity: true/);
     });
 
+    it('reports the endpoint an instance used most recently', function () {
+      const tools = makeHandlers();
+      s2sConfig = { name: 'pbs', alwaysHasCapacity: true, endpoint: { p1Consent: 'https://h2.example/auction', noP1Consent: 'https://h1.example/auction' } };
+      entries.push(
+        { name: 'https://h2.example/auction', nextHopProtocol: 'h2' },
+        { name: 'https://h1.example/auction', nextHopProtocol: 'http/1.1' },
+      );
+      handlers.beforePBSHttp({ endpointUrl: 'https://h2.example/auction' });
+      handlers.beforePBSHttp({ endpointUrl: 'https://h1.example/auction' });
+      expect(tools.summary().byPrebidServer.pbs).to.include({ endpoint: 'https://h1.example', protocol: 'http/1.1' });
+      handlers.beforePBSHttp({ endpointUrl: 'https://h2.example/auction' });
+      expect(tools.summary().byPrebidServer.pbs).to.include({ endpoint: 'https://h2.example', protocol: 'h2', recommendation: null });
+    });
+
     it('reads a single s2sConfig object', function () {
       const tools = makeHandlers();
       s2sConfig = { name: 'only', endpoint: { p1Consent: 'https://pbs.example/auction' } };
       entries.push({ name: 'https://pbs.example/auction', nextHopProtocol: 'h3' });
-      handlers.beforePbsHttp({ endpointUrl: 'https://pbs.example/auction' });
+      handlers.beforePBSHttp({ endpointUrl: 'https://pbs.example/auction' });
       expect(tools.summary().byPrebidServer.only).to.include({ protocol: 'h3' });
     });
 
@@ -312,10 +327,20 @@ describe('devtoolsMcp', function () {
     });
 
     it('records requests through the installed module', function () {
-      entries.push({ name: 'https://bid.example/auction', nextHopProtocol: 'h2' });
+      entries.push(
+        { name: 'https://bid.example/auction', nextHopProtocol: 'h2' },
+        { name: 'https://pbs.example/openrtb2/auction', nextHopProtocol: 'http/1.1' },
+      );
+      const pbjs = getGlobal();
+      const getConfig = pbjs.getConfig;
+      sandbox.stub(pbjs, 'getConfig').callsFake((key, ...args) => key === 's2sConfig' ? s2sConfig : getConfig?.call(pbjs, key, ...args));
+      s2sConfig = { name: 'installedPbs', alwaysHasCapacity: true, endpoint: { p1Consent: 'https://pbs.example/openrtb2/auction' } };
       emit(EVENTS.BEFORE_BIDDER_HTTP, { bidderCode: 'installedBidder' }, { url: 'https://bid.example/auction' });
+      emit(EVENTS.BEFORE_PBS_HTTP, { endpointUrl: 'https://pbs.example/openrtb2/auction' });
       const tools = Object.fromEntries(getPrebidDevTools().tools.map(tool => [tool.name, tool]));
-      expect(tools.summary.execute({})[0].byBidder.installedBidder).to.include({ protocol: 'h2', alwaysHasCapacity: false });
+      const [summary] = tools.summary.execute({});
+      expect(summary.byBidder.installedBidder).to.include({ protocol: 'h2', alwaysHasCapacity: false });
+      expect(summary.byPrebidServer.installedPbs).to.include({ protocol: 'http/1.1', alwaysHasCapacity: true });
     });
   });
 });

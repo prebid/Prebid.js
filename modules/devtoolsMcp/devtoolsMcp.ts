@@ -1,6 +1,6 @@
 import type { AuctionProperties } from '../../src/auction.ts';
 import type { AdUnitCode } from '../../src/types/common.d.ts';
-import { type CapacityRecommendation, getCapacityRecommendation, getNextHopProtocol } from '../../libraries/capacityUtils/capacityUtils.js';
+import { type CapacityRecommendation, getCapacityRecommendation, getNextHopProtocol, resolveUrl } from '../../libraries/capacityUtils/capacityUtils.js';
 
 const TOOL_GROUP_NAME = 'Prebid.js DevTools';
 
@@ -141,11 +141,7 @@ const RECOMMENDATIONS: Record<CapacityRecommendation, (flag: string) => string> 
  * `recommendation` are null when resource timing does not reveal the protocol.
  */
 function capacityFields(url: string, alwaysHasCapacity: unknown, flag: string) {
-  let endpoint = url;
-  try {
-    endpoint = new URL(url).origin;
-  } catch (e) {
-  }
+  const endpoint = resolveUrl(url)?.origin ?? url;
   const protocol = getNextHopProtocol(url);
   const recommendation = getCapacityRecommendation(protocol, alwaysHasCapacity === true);
   return {
@@ -180,15 +176,19 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
   } = deps;
 
   const bidderEndpoints = new Map<string, { url: string, alwaysHasCapacity: unknown }>();
+  // most recent last
   const pbsEndpoints: string[] = [];
   deps.onEvent?.('beforeBidderHttp', (bidderRequest, request) => {
     if (bidderRequest?.bidderCode != null && typeof request?.url === 'string') {
       bidderEndpoints.set(bidderRequest.bidderCode, { url: request.url, alwaysHasCapacity: bidderRequest.alwaysHasCapacity });
     }
   });
-  deps.onEvent?.('beforePbsHttp', (requestData) => {
+  deps.onEvent?.('beforePBSHttp', (requestData) => {
     const url = requestData?.endpointUrl;
-    if (typeof url === 'string' && !pbsEndpoints.includes(url)) pbsEndpoints.push(url);
+    if (typeof url !== 'string') return;
+    const seen = pbsEndpoints.indexOf(url);
+    if (seen >= 0) pbsEndpoints.splice(seen, 1);
+    pbsEndpoints.push(url);
   });
 
   function withBidderCapacity(byBidder: Record<string, Record<string, unknown>>) {
@@ -202,7 +202,7 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
     const configs = (Array.isArray(s2sConfig) ? s2sConfig : [s2sConfig]).filter((cfg) => cfg != null && typeof cfg === 'object');
     return Object.fromEntries(configs.flatMap((cfg: any) => {
       const endpoints = s2sEndpoints(cfg);
-      const url = pbsEndpoints.find((sent) => endpoints.includes(sent));
+      const url = pbsEndpoints.slice().reverse().find((sent) => endpoints.includes(sent));
       if (url == null) return [];
       return [[cfg.name ?? endpoints[0], capacityFields(url, cfg.alwaysHasCapacity, 's2sConfig.alwaysHasCapacity')]];
     }));

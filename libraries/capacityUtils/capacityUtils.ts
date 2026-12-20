@@ -20,13 +20,21 @@ function protocolOf(entries: PerformanceEntryList): string | null {
   return null;
 }
 
-function originAndPath(url: string): string | null {
+/**
+ * `url` resolved against the document's base URL, as the browser names its resource timing entries, or null if it
+ * does not parse. Adapters may use protocol-relative or relative endpoints.
+ */
+export function resolveUrl(url: string): URL | null {
   try {
-    const { origin, pathname } = new URL(url);
-    return `${origin}${pathname}`;
+    return new URL(url, globalThis.document?.baseURI);
   } catch (e) {
     return null;
   }
+}
+
+function originAndPath(url: string): string | null {
+  const resolved = resolveUrl(url);
+  return resolved == null ? null : `${resolved.origin}${resolved.pathname}`;
 }
 
 /**
@@ -37,10 +45,11 @@ function originAndPath(url: string): string | null {
  */
 export function getNextHopProtocol(url: string, perf: PerformanceLike | undefined = globalThis.performance): string | null {
   if (typeof url !== 'string' || perf == null || typeof perf.getEntriesByName !== 'function') return null;
-  const exact = protocolOf(perf.getEntriesByName(url, 'resource'));
+  const resolved = resolveUrl(url);
+  if (resolved == null) return null;
+  const exact = protocolOf(perf.getEntriesByName(resolved.href, 'resource'));
   if (exact != null || typeof perf.getEntriesByType !== 'function') return exact;
-  const target = originAndPath(url);
-  if (target == null) return null;
+  const target = `${resolved.origin}${resolved.pathname}`;
   return protocolOf(perf.getEntriesByType('resource').filter((entry) => originAndPath(entry.name) === target));
 }
 
