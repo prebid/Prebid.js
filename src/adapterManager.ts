@@ -840,6 +840,7 @@ const adapterManager = {
   callBids(adUnits, bidRequests, addBidResponse, doneCb, requestCallbacks, requestBidsTimeout, onTimelyResponse, ortb2Fragments = {}) {
     if (!bidRequests.length) {
       logWarn('callBids executed with no bidRequests.  Were they filtered by labels or sizing?');
+      requestCallbacks?.dispatched?.();
       return;
     }
 
@@ -876,17 +877,24 @@ const adapterManager = {
 
     const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
       .map((request): [any, S2SBidderRequest<any>] => [s2sConfigForRequest.get(request), request]);
-    // `requestCallbacks.dispatched` is told when every adapter call for a source has returned, so that
-    // capacity held for it in `maxRequestsPerOrigin` can be released
+    // `requestCallbacks.dispatched(source)` is told when every adapter call for a source has returned, and
+    // `requestCallbacks.dispatched()` when no adapter call is left to run, so that capacity held in
+    // `maxRequestsPerOrigin` can be released
     const pendingDispatches = {};
     const dispatchedSource = (source, fn) => {
       pendingDispatches[source] = (pendingDispatches[source] ?? 0) + 1;
       return () => {
+        let returned = false;
         try {
           fn();
+          returned = true;
         } finally {
           if (--pendingDispatches[source] === 0) {
             requestCallbacks?.dispatched?.(source);
+          }
+          if (!returned) {
+            // a throw stops the adapter calls after this one
+            requestCallbacks?.dispatched?.();
           }
         }
       };
@@ -983,7 +991,8 @@ const adapterManager = {
 
     yieldAll(
       () => browserSupportsYield() && config.getConfig('auctionOptions.yield'),
-      s2sAdapterCalls.concat(clientAdapterCalls)
+      s2sAdapterCalls.concat(clientAdapterCalls),
+      () => requestCallbacks?.dispatched?.()
     );
   },
   videoAdapters: [],

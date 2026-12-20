@@ -3023,17 +3023,19 @@ describe('auctionmanager.js', function () {
   describe('maxRequestsPerOrigin', () => {
     const ORIGIN_BIDDER = 'originBidder';
     const ENDPOINT = 'https://origin.example/bid';
-    let windowScheduler, makeBidRequestsStub, pendingDone;
+    // a bidder that answers at once without a request
+    const FAST_BIDDER = 'fastBidder';
+    let windowScheduler, makeBidRequestsStub;
 
     function flush() {
       return new Promise(resolve => setTimeout(resolve));
     }
 
-    function startAuction(label, send = true) {
+    function startAuction(label, send = true, otherBidders = []) {
       const adUnits = [{
         code: ADUNIT_CODE,
         adUnitId: ADUNIT_CODE,
-        bids: [{ bidder: ORIGIN_BIDDER, params: { label, send } }]
+        bids: [...otherBidders.map(bidder => ({ bidder })), { bidder: ORIGIN_BIDDER, params: { label, send } }]
       }];
       const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout: 3000 });
       auction.callBids();
@@ -3058,40 +3060,47 @@ describe('auctionmanager.js', function () {
     }
 
     beforeEach(() => {
-      pendingDone = [];
       windowScheduler = window.scheduler;
       window.scheduler = { yield: () => Promise.resolve() };
       adapterManager.bidderRegistry[ORIGIN_BIDDER] = {
         callBids(bidderRequest, addBidResponse, done, ajax) {
           const { label, send } = bidderRequest.bids[0].params;
-          if (send) {
-            ajax(`${ENDPOINT}?label=${label}`, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+          const sendRequest = () => ajax(`${ENDPOINT}?label=${label}`, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+          if (send === 'later') {
+            // the request goes out after callBids has returned
+            setTimeout(sendRequest);
+          } else if (send) {
+            sendRequest();
           } else {
-            // an adapter that sends nothing and is still running
-            pendingDone.push(done);
+            done();
           }
         }
       };
-      makeBidRequestsStub = sinon.stub(adapterManager, 'makeBidRequests').callsFake((adUnits, auctionStart, auctionId) => [{
-        bidderCode: ORIGIN_BIDDER,
+      adapterManager.bidderRegistry[FAST_BIDDER] = {
+        callBids(bidderRequest, addBidResponse, done) {
+          done();
+        }
+      };
+      makeBidRequestsStub = sinon.stub(adapterManager, 'makeBidRequests').callsFake((adUnits, auctionStart, auctionId) => adUnits[0].bids.map(bid => ({
+        bidderCode: bid.bidder,
         auctionId,
         bidderRequestId: utils.getUniqueIdentifierStr(),
         bids: [{
-          bidder: ORIGIN_BIDDER,
+          bidder: bid.bidder,
           adUnitCode: ADUNIT_CODE,
           auctionId,
           bidId: utils.getUniqueIdentifierStr(),
-          params: adUnits[0].bids[0].params
+          params: bid.params
         }]
-      }]);
+      })));
     });
 
     afterEach(async () => {
       server.requests.filter(req => req.readyState !== XMLHttpRequest.DONE).forEach(req => req.respond(200, {}, '{}'));
-      pendingDone.forEach(done => done());
       await flush();
       makeBidRequestsStub.restore();
       delete adapterManager.bidderRegistry[ORIGIN_BIDDER];
+      delete adapterManager.bidderRegistry[FAST_BIDDER];
       if (windowScheduler == null) {
         delete window.scheduler;
       } else {
@@ -3195,6 +3204,44 @@ describe('auctionmanager.js', function () {
         await flush();
         expect(pendingRequests().length).to.equal(1);
       });
+    });
+
+    it('holds the capacity of an adapter that sends its request after it returns', async () => {
+      config.setConfig({ maxRequestsPerOrigin: 1, auctionOptions: { yield: true } });
+      await warmUp();
+      startAuction('a', 'later');
+      startAuction('b');
+      await flush();
+      await flush();
+      expect(sentLabels()).to.eql(['warmup', 'a']);
+      respond('a');
+      await flush();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+    });
+
+    it('holds the capacity of a secondary bidder not yet called when its auction ends', async () => {
+      config.setConfig({ maxRequestsPerOrigin: 1, auctionOptions: { yield: true, secondaryBidders: [ORIGIN_BIDDER] } });
+      // each yield lasts a task, so an auction can end between two of its adapter calls
+      window.scheduler.yield = () => new Promise(resolve => setTimeout(resolve));
+      const settle = async () => {
+        for (let i = 0; i < 10; i++) await flush();
+      };
+      startAuction('warmup');
+      await settle();
+      respond('warmup');
+      await settle();
+      startAuction('a');
+      startAuction('b', true, [FAST_BIDDER]);
+      startAuction('c', true, [FAST_BIDDER]);
+      await settle();
+      expect(sentLabels()).to.eql(['warmup', 'a']);
+      // the first queued auction ends with its required bidder, before its secondary bidder is called
+      respond('a');
+      await settle();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+      respond('b');
+      await settle();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c']);
     });
 
     it('counts a sent request once against its origin', async () => {

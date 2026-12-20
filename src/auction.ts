@@ -399,10 +399,10 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
     const requests = {};
     const call = {
       bidRequests,
-      // capacity held for each source between admission and adapter dispatch: source -> {origin, count}
+      // capacity held for each source from admission until its adapter can no longer send:
+      // source -> {origin, count, dispatched, finished}
       reserved: {},
       run: () => {
-        done.promise.then(() => releaseReserved(call));
         beforeInitAuction(this);
         startAuctionTimer();
 
@@ -411,7 +411,21 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         events.emit(EVENTS.AUCTION_INIT, getProperties());
 
         const callbacks = auctionCallbacks(auctionDone, this);
-        adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, callbacks.adapterDone, {
+        const unfinished = {};
+        bidRequests.forEach(bidRequest => increment(unfinished, requestSource(bidRequest)));
+        const finishedRequests = new Set();
+        function adapterDone(...args) {
+          callbacks.adapterDone.apply(this, args);
+          if (!finishedRequests.has(this)) {
+            finishedRequests.add(this);
+            const source = requestSource(this);
+            if (--unfinished[source] === 0) {
+              settleReserved(call, source, 'finished');
+            }
+          }
+        }
+        done.promise.then(() => Object.keys(call.reserved).forEach(source => settleReserved(call, source, 'finished')));
+        adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, adapterDone, {
           request(source, origin) {
             const reservation = call.reserved[source];
             if (reservation?.origin === origin && reservation.count > 0) {
@@ -436,8 +450,9 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
             outstandingRequests[origin]--;
             runQueuedCall();
           },
-          dispatched(source) {
-            releaseReserved(call, source);
+          dispatched(source?) {
+            (source == null ? Object.keys(call.reserved) : [source])
+              .forEach(src => settleReserved(call, src, 'dispatched'));
           }
         }, _timeout, onTimelyResponse, ortb2Fragments);
         requestsDone.resolve();
@@ -455,16 +470,22 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
       }
     }
 
-    function releaseReserved(call, source?) {
-      let released = false;
-      Object.entries(call.reserved).forEach(([src, reservation]: [string, any]) => {
-        if ((source == null || src === source) && reservation.count > 0) {
-          outstandingRequests[reservation.origin] -= reservation.count;
-          reservation.count = 0;
-          released = true;
-        }
-      });
-      if (released) {
+    function requestSource(bidRequest) {
+      return (typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC) ? 's2s'
+        : bidRequest.bidderCode;
+    }
+
+    /**
+     * Release what is left of a source's reservation once its adapter has been called (`dispatched`)
+     * and has finished or its auction has ended (`finished`): after that, it sends no more requests for the auction.
+     */
+    function settleReserved(call, source, state: 'dispatched' | 'finished') {
+      const reservation = call.reserved[source];
+      if (reservation == null) return;
+      reservation[state] = true;
+      if (reservation.dispatched && reservation.finished && reservation.count > 0) {
+        outstandingRequests[reservation.origin] -= reservation.count;
+        reservation.count = 0;
         runQueuedCall();
       }
     }
@@ -477,8 +498,7 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
 
       call.bidRequests.some(bidRequest => {
         let requests = 1;
-        const source = (typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC) ? 's2s'
-          : bidRequest.bidderCode;
+        const source = requestSource(bidRequest);
 
         // if the bidder has alwaysHasCapacity flag set and forceMaxRequestsPerOrigin is false, don't check capacity
         if (bidRequest.alwaysHasCapacity && !config.getConfig('forceMaxRequestsPerOrigin')) {
@@ -507,7 +527,7 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         Object.entries(toReserve).forEach(([source, count]: [string, number]) => {
           const origin = sourceInfo[source].origin;
           outstandingRequests[origin] += count;
-          call.reserved[source] = { origin, count };
+          call.reserved[source] = { origin, count, dispatched: false, finished: false };
         });
         beforeRun?.();
         call.run();
