@@ -19,6 +19,7 @@ import { gdprDataHandler, uspDataHandler, gppDataHandler } from '../src/adapterM
  * @typedef {import('../modules/userId/index.js').SubmoduleConfig} SubmoduleConfig
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/spec.js').IdProviderSpec} IdProviderSpec
+ * @typedef {import('../modules/userId/spec.js').IdHandle} IdHandle
  * @typedef {import('./criteoIdSystem.d.ts').CriteoIdSystemModuleName} CriteoIdSystemModuleName
  */
 
@@ -84,17 +85,46 @@ function getFromStorage(submoduleConfig, key) {
   return storage.getCookie(key) || storage.getDataFromLocalStorage(key);
 }
 
+function isServerSet(submoduleConfig) {
+  return submoduleConfig?.storage?.serverSet === true;
+}
+
+/**
+ * With `storage.serverSet`, a first-party server sets these cookies for longer than script can (Safari caps
+ * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
+ * @param {SubmoduleConfig} submoduleConfig
+ * @param {string} key
+ * @param {string} value
+ * @returns {boolean} true if the cookie already holds `value` and should not be written again
+ */
+function keepServerSetCookie(submoduleConfig, key, value) {
+  if (!isServerSet(submoduleConfig)) {
+    return false;
+  }
+  try {
+    return storage.getCookie(key) === String(value);
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
+  }
+}
+
 function saveOnStorage(submoduleConfig, key, value, hostname) {
   if (key && value) {
     // counted from this write, not from when the module was loaded
     const expirationString = new Date(timestamp() + cookiesMaxAge).toString();
+    const writeCookie = () => {
+      if (!keepServerSetCookie(submoduleConfig, key, value)) {
+        setCookieOnAllDomains(key, value, expirationString, hostname, true);
+      }
+    };
     if (submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) {
       storage.setDataInLocalStorage(key, value);
     } else if (submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) {
-      setCookieOnAllDomains(key, value, expirationString, hostname, true);
+      writeCookie();
     } else {
       storage.setDataInLocalStorage(key, value);
-      setCookieOnAllDomains(key, value, expirationString, hostname, true);
+      writeCookie();
     }
   }
 }
@@ -194,6 +224,8 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
 }
 
 function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
+  // with serverSet the module manages storage, so an empty result would clear the ID: keep the stored one instead
+  const keptBidId = isServerSet(submoduleConfig) ? parsedCriteoData.bidId : undefined;
   const cw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) && storage.cookiesAreEnabled();
   const lsw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) && storage.localStorageIsEnabled();
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode));
@@ -219,7 +251,7 @@ function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
       if (!isPlainObject(jsonResponse)) {
         // An unreadable reply says nothing about the user: keep stored IDs and resolve without one.
         logError(`criteoIdSystem: invalid user sync response`);
-        callback();
+        callback(keptBidId);
         return;
       }
 
@@ -244,7 +276,7 @@ function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
     },
     error: error => {
       logError(`criteoIdSystem: unable to sync user id`, error);
-      callback();
+      callback(keptBidId);
     }
   };
 
@@ -272,9 +304,17 @@ export const criteoIdSubmodule = {
    * get the Criteo Id from local storages and initiate a new user sync
    * @function
    * @param {SubmoduleConfig} [submoduleConfig]
+   * @param {ConsentData} [consentData]
+   * @param {*} [storedId]
+   * @param {IdHandle} [handle]
    * @returns {{id: string | undefined, callback: function}}
    */
-  getId(submoduleConfig) {
+  getId(submoduleConfig, consentData, storedId, handle) {
+    // With serverSet (which needs a `storage` block) the User ID module keeps no copy of the ID, so it calls getId on
+    // every page view, as it does without `storage`.
+    if (isServerSet(submoduleConfig)) {
+      handle?.manage();
+    }
     const localData = getCriteoDataFromStorage(submoduleConfig);
 
     const result = (callback) => callCriteoUserSync(submoduleConfig, localData, callback);
@@ -283,6 +323,23 @@ export const criteoIdSubmodule = {
       id: localData.bidId,
       callback: result
     };
+  },
+  /**
+   * Invoked instead of getId when the User ID module holds a current copy of the ID, which it does not keep with
+   * `storage.serverSet`. With `storage.serverSet`, removes that copy, without a request, so that getId runs on the
+   * next page view.
+   * @function
+   * @param {SubmoduleConfig} submoduleConfig
+   * @param {ConsentData} consentData
+   * @param {*} storedId - The User ID module's copy of the ID
+   * @param {IdHandle} [handle]
+   * @returns {{id: string} | undefined}
+   */
+  extendId(submoduleConfig, consentData, storedId, handle) {
+    if (isServerSet(submoduleConfig) && handle) {
+      handle.remove();
+      return { id: storedId };
+    }
   },
   eids: {
     'criteoId': {

@@ -253,6 +253,142 @@ describe('CriteoId module', function () {
     });
   }));
 
+  describe('storage.serverSet', function () {
+    const BID_ID = 'stored-bid-id';
+    const BUNDLE = 'stored-bundle';
+    const SERVER_SET = { storage: { type: 'cookie', name: 'criteoId', serverSet: true } };
+
+    function newHandle() {
+      return { get: sinon.stub(), manage: sinon.spy(), set: sinon.spy(), touch: sinon.spy(), remove: sinon.spy() };
+    }
+
+    function sync(submoduleConfig, response, handle = newHandle()) {
+      const callback = sinon.spy();
+      criteoIdSubmodule.getId(submoduleConfig, undefined, undefined, handle).callback(callback);
+      server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify(response));
+      return callback;
+    }
+
+    function storeCookies(bidId, bundle) {
+      getCookieStub.withArgs('cto_bidid').returns(bidId);
+      getCookieStub.withArgs('cto_bundle').returns(bundle);
+    }
+
+    function cookieWritesOf(key) {
+      return setCookieStub.getCalls().filter(call => call.args[0] === key);
+    }
+
+    describe('when true', function () {
+      it('should not rewrite cto_bidid or cto_bundle cookies that already hold the values', function () {
+        storeCookies(BID_ID, BUNDLE);
+        const callback = sync(SERVER_SET, { bidId: BID_ID, bundle: BUNDLE });
+        expect(cookieWritesOf('cto_bidid')).to.have.length(0);
+        expect(cookieWritesOf('cto_bundle')).to.have.length(0);
+        sinon.assert.calledWith(callback, BID_ID);
+      });
+
+      it('should write changed values', function () {
+        storeCookies('old-bid-id', 'old-bundle');
+        sync(SERVER_SET, { bidId: BID_ID, bundle: BUNDLE });
+        expect(setCookieStub.calledWith('cto_bidid', BID_ID, expirationTs, null, '.testdev.com')).to.be.true;
+        expect(setCookieStub.calledWith('cto_bundle', BUNDLE, expirationTs, null, '.testdev.com')).to.be.true;
+      });
+
+      it('should write values when no cookie is stored', function () {
+        sync(SERVER_SET, { bidId: BID_ID, bundle: BUNDLE });
+        expect(setCookieStub.calledWith('cto_bidid', BID_ID, expirationTs, null, '.testdev.com')).to.be.true;
+        expect(setCookieStub.calledWith('cto_bundle', BUNDLE, expirationTs, null, '.testdev.com')).to.be.true;
+      });
+
+      it('should replace a cookie that cannot be decoded', function () {
+        ['cto_bidid', 'cto_bundle'].forEach(key => {
+          getCookieStub.withArgs(key)
+            .onFirstCall().returns(null)
+            .onSecondCall().throws(new URIError('URI malformed'));
+        });
+        sync(SERVER_SET, { bidId: BID_ID, bundle: BUNDLE });
+        expect(setCookieStub.calledWith('cto_bidid', BID_ID, expirationTs, null, '.com')).to.be.true;
+        expect(setCookieStub.calledWith('cto_bundle', BUNDLE, expirationTs, null, '.com')).to.be.true;
+      });
+
+      it('should still write localStorage', function () {
+        storeCookies(BID_ID, BUNDLE);
+        sync({ storage: { ...SERVER_SET.storage, type: 'cookie&html5' } }, { bidId: BID_ID, bundle: BUNDLE });
+        expect(cookieWritesOf('cto_bidid')).to.have.length(0);
+        expect(cookieWritesOf('cto_bundle')).to.have.length(0);
+        sinon.assert.calledWith(setLocalStorageStub, 'cto_bidid', BID_ID);
+        sinon.assert.calledWith(setLocalStorageStub, 'cto_bundle', BUNDLE);
+      });
+
+      it('should still delete cto_bidid when the response has no bidId', function () {
+        storeCookies(BID_ID, BUNDLE);
+        const callback = sync(SERVER_SET, { bundle: BUNDLE });
+        expect(setCookieStub.calledWith('cto_bidid', '', pastDateString, null, '.com')).to.be.true;
+        expect(cookieWritesOf('cto_bundle')).to.have.length(0);
+        sinon.assert.calledWithExactly(callback);
+      });
+
+      it('should leave cto_bundle to acwsUrl when the response has one', function () {
+        storeCookies(BID_ID, BUNDLE);
+        sync(SERVER_SET, { bidId: BID_ID, bundle: 'new-bundle', acwsUrl: 'acwsUrl' });
+        sinon.assert.calledWith(triggerPixelStub, 'acwsUrl');
+        expect(cookieWritesOf('cto_bundle')).to.have.length(0);
+      });
+
+      it('should manage storage, so that the User ID module keeps no copy and calls getId on every page view', function () {
+        const handle = newHandle();
+        criteoIdSubmodule.getId(SERVER_SET, undefined, undefined, handle);
+        sinon.assert.calledOnce(handle.manage);
+        sinon.assert.notCalled(handle.set);
+      });
+
+      it('should report the stored ID when the sync fails', function () {
+        storeCookies(BID_ID, BUNDLE);
+        const callback = sinon.spy();
+        criteoIdSubmodule.getId(SERVER_SET, undefined, undefined, newHandle()).callback(callback);
+        server.requests[0].respond(500, {}, '');
+        sinon.assert.calledWith(callback, BID_ID);
+      });
+
+      it('should report the stored ID when the sync response is not JSON', function () {
+        storeCookies(BID_ID, BUNDLE);
+        const callback = sinon.spy();
+        criteoIdSubmodule.getId(SERVER_SET, undefined, undefined, newHandle()).callback(callback);
+        server.requests[0].respond(200, { 'Content-Type': 'application/json' }, 'not json');
+        sinon.assert.calledWith(callback, BID_ID);
+      });
+
+      it('should remove a copy the User ID module stored before, without a request', function () {
+        const handle = newHandle();
+        const result = criteoIdSubmodule.extendId(SERVER_SET, undefined, BID_ID, handle);
+        sinon.assert.calledOnce(handle.remove);
+        expect(result).to.eql({ id: BID_ID });
+        expect(server.requests).to.have.length(0);
+      });
+    });
+
+    [
+      ['not set', { storage: { type: 'cookie', name: 'criteoId' } }],
+      ['not true', { storage: { type: 'cookie', name: 'criteoId', serverSet: 'true' } }],
+      ['there is no storage config', undefined],
+    ].forEach(([desc, submoduleConfig]) => {
+      it(`should rewrite unchanged cookies when ${desc}`, function () {
+        storeCookies(BID_ID, BUNDLE);
+        const handle = newHandle();
+        sync(submoduleConfig, { bidId: BID_ID, bundle: BUNDLE }, handle);
+        expect(cookieWritesOf('cto_bidid').map(call => call.args[1])).to.eql([BID_ID]);
+        expect(cookieWritesOf('cto_bundle').map(call => call.args[1])).to.eql([BUNDLE]);
+        sinon.assert.notCalled(handle.manage);
+      });
+
+      it(`should leave the User ID module's copy alone when ${desc}`, function () {
+        const handle = newHandle();
+        expect(criteoIdSubmodule.extendId(submoduleConfig, undefined, BID_ID, handle)).to.be.undefined;
+        sinon.assert.notCalled(handle.remove);
+      });
+    });
+  });
+
   const gdprConsentTestCases = [
     { consentData: { gdprApplies: true, consentString: 'expectedConsentString' }, expectedGdprConsent: 'expectedConsentString', expectedGdpr: '1' },
     { consentData: { gdprApplies: false, consentString: 'expectedConsentString' }, expectedGdprConsent: 'expectedConsentString', expectedGdpr: '0' },
