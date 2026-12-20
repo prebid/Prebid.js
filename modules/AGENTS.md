@@ -47,8 +47,6 @@ Don't change this file to get a code change through; see
 - Low priority calls should import the ajax method and use fetch keepalive; they shouldn't use `triggerPixel` when it can be avoided or fail to specify keepalive.
 - Telemetry that doesn't affect the auction or rendering (timeout, error, win/loss, latency or debug beacons) must stay off the critical path: send it with `politeTriggerPixel` (a keepalive fetch on the background task queue) or schedule it with `runBackgroundTask`, not immediately with `fetch`, `ajax` or `triggerPixel`, and never one request per bid or seat in a burst. Flag PRs that move such beacons from deferred to immediate, for example "so they aren't lost on busy pages": a page that times out usually has a busy main thread, and reporting the timeout is the least urgent work on it. If delivery on unload matters, queue the unsent beacons and flush them on `visibilitychange` to `hidden` or `pagehide` with `sendBeacon` or a keepalive fetch, removing each from the queue once sent so none goes twice.
 - Analytics adapters inherit `disableAnalytics` from the base adapter. If an adapter overrides `enableAnalytics` or adds its own listeners, timers or queued data, make sure disabling cleans those up and calls the base implementation where needed.
-- Metadata files that say do not edit in the comments should not be edited; the build process is responsible for updating the metadata files.
-- PRs should not need to modify https://github.com/prebid/Prebid.js/blob/master/metadata/overrides.mjs as module codes and module names should generally match.
 - Check that every storage key the module reads or writes is disclosed in its GVL device storage disclosure or an appropriate local disclosure, and describe the use in the module's `.md` file. Do not add empty disclosures. The `storageControl` module blocks undisclosed keys when strict enforcement is enabled, which is its default.
 - Bidders should not disincentivize multiformat ad units. A bidder that supports multiple formats on an ad unit but is only capable of sending one format on a request to their endpoint should defer to publisher choices, and should not change the default preferred ad format suddenly, e.g. by adding support for video or native and suddenly preferring it. The possible outcome of this is that publishers would need to drop native declarations from units to continue to transact in banner, a bad outcome for the publisher.
 - Make sure any module params are typed in a `.d.ts` file and imported into the JS, or defined inline in the TS file. Also make sure bidder or other module params are exported so anyone importing prebid's types via npm will have access to them.
@@ -92,7 +90,8 @@ example, the guide's examples import `config`), follow this section: it reflects
   disclosure on the IAB Global Vendor List when it covers the keys, otherwise in a local file
   (`metadata/disclosures/modules/<module>.json`, referenced as `disclosureURL: 'local://modules/<module>.json'`). Make
   sure the selected disclosure covers every key. With `storageControl` installed, its default strict enforcement blocks
-  undisclosed keys. Don't add an empty disclosure, or a `disclosureURL` for storage the module doesn't use.
+  undisclosed keys. Don't add an empty disclosure, or a `disclosureURL` for storage the module doesn't use. The file
+  format is in [`metadata/AGENTS.md`](../metadata/AGENTS.md#local-disclosures).
 - **Network calls through `src/ajax.ts`** (`ajax`, `fetch`, `sendBeacon`), never `XMLHttpRequest`, `fetch` or
   `navigator.sendBeacon` directly (lint rejects these). Code in `libraries/` shared by several modules uses the qualified
   variants (`qualifiedAjaxBuilder(moduleType, moduleName)`, `qualifiedPoliteTriggerPixel` from `src/pixels.ts`), so
