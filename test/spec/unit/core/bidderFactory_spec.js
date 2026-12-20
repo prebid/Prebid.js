@@ -517,6 +517,38 @@ describe('bidderFactory', () => {
         });
       });
 
+      [
+        ['test.url.com?a=1', 'test.url.com?a=1&arg=2'],
+        ['test.url.com?', 'test.url.com?arg=2'],
+        ['test.url.com?a=1&', 'test.url.com?a=1&arg=2'],
+      ].forEach(([url, expected]) => {
+        it(`should append GET params to a url with a query string (${url})`, function () {
+          const bidder = newBidder(spec);
+          spec.isBidRequestValid.returns(true);
+          spec.buildRequests.returns({ method: 'GET', url, data: { arg: 2 } });
+
+          bidder.callBids(MOCK_BIDS_REQUEST, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+
+          expect(ajaxStub.firstCall.args[0]).to.equal(expected);
+        });
+      });
+
+      it('should complete the bidder when buildRequests throws', function () {
+        const bidder = newBidder(spec);
+        spec.isBidRequestValid.returns(true);
+        spec.buildRequests.throws(new Error('buildRequests failed'));
+        sandbox.stub(utils, 'logError');
+        const eventEmitterSpy = sandbox.spy(events, 'emit');
+
+        expect(() => bidder.callBids(MOCK_BIDS_REQUEST, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback)).to.not.throw();
+
+        expect(ajaxStub.called).to.be.false;
+        sinon.assert.calledOnce(doneStub);
+        sinon.assert.calledOnce(onTimelyResponseStub);
+        sinon.assert.calledWithMatch(utils.logError, `${CODE} Bid Adapter emitted an uncaught error`);
+        expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
+      });
+
       it('should make multiple calls if the spec returns them', function () {
         const bidder = newBidder(spec);
         const url = 'test.url.com';
