@@ -10,7 +10,7 @@
  */
 export type CapacityRecommendation = 'remove' | 'add';
 
-type PerformanceLike = Pick<Performance, 'getEntriesByType'>;
+type PerformanceLike = Pick<Performance, 'getEntriesByType'> & Partial<Pick<Performance, 'now'>>;
 
 /**
  * `url` resolved against the document's base URL, as the browser names its resource timing entries, or null if it
@@ -33,14 +33,17 @@ function originAndPath(url: string): string | null {
  * The `nextHopProtocol` of the newest resource timing entry for `url`, or null when it is unknown. Entries whose
  * URL differs only in the query string count as the same endpoint, since compression or GET parameters change it.
  * Cross-origin entries report an empty protocol unless the server sends Timing-Allow-Origin, and a full
- * resource timing buffer drops entries; both read as unknown.
+ * resource timing buffer drops entries; both read as unknown. With `since` (a `performance.now()` timestamp taken
+ * before the request), entries that started earlier are ignored, so an older response can't stand in for a request
+ * the buffer dropped.
  */
-export function getNextHopProtocol(url: string, perf: PerformanceLike | undefined = globalThis.performance): string | null {
+export function getNextHopProtocol(url: string, perf: PerformanceLike | undefined = globalThis.performance, since?: number): string | null {
   if (typeof url !== 'string' || typeof perf?.getEntriesByType !== 'function') return null;
   const resolved = resolveUrl(url);
   if (resolved == null) return null;
   const target = `${resolved.origin}${resolved.pathname}`;
-  const entries = perf.getEntriesByType('resource').filter((entry) => originAndPath(entry.name) === target);
+  const entries = perf.getEntriesByType('resource')
+    .filter((entry) => originAndPath(entry.name) === target && (since == null || entry.startTime >= since));
   const protocol = (entries[entries.length - 1] as PerformanceResourceTiming | undefined)?.nextHopProtocol;
   return typeof protocol === 'string' && protocol !== '' ? protocol : null;
 }

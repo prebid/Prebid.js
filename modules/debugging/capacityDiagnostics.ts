@@ -34,9 +34,9 @@ type Source = {
  * Log, once per source, when `alwaysHasCapacity` disagrees with the protocol `url` answered over.
  * An unknown protocol logs nothing and leaves the source to be checked on its next request.
  */
-export function checkCapacityFlag({ key, label, flag, alwaysHasCapacity }: Source, url: string) {
+export function checkCapacityFlag({ key, label, flag, alwaysHasCapacity }: Source, url: string, since?: number) {
   if (checked.has(key)) return;
-  const protocol = getNextHopProtocol(url, getPerformance());
+  const protocol = getNextHopProtocol(url, getPerformance(), since);
   if (protocol == null) return;
   checked.add(key);
   const origin = resolveUrl(url)?.origin ?? url;
@@ -72,13 +72,18 @@ function afterResponse(callback, onDone: () => void) {
 export function withCapacityCheck(ajax, getSource: () => Source) {
   if (typeof ajax !== 'function') return ajax;
   return function (url, callback, ...rest) {
+    let since;
+    try {
+      since = getPerformance()?.now?.();
+    } catch (e) {
+    }
     let done = false;
     const onDone = () => {
       if (done) return;
       done = true;
       defer(() => {
         try {
-          checkCapacityFlag(getSource(), url);
+          checkCapacityFlag(getSource(), url, since);
         } catch (e) {
         }
       });

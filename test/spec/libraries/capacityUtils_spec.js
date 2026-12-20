@@ -38,6 +38,16 @@ describe('capacityUtils', () => {
       expect(getNextHopProtocol('https://pbs.example/auction', fakePerformance(entries))).to.equal(null);
     });
 
+    it('ignores entries that started before the request', () => {
+      const perf = fakePerformance([
+        { name: 'https://bid.example/a', nextHopProtocol: 'h2', startTime: 10 },
+        { name: 'https://bid.example/a', nextHopProtocol: 'http/1.1', startTime: 50 },
+      ]);
+      expect(getNextHopProtocol('https://bid.example/a', perf, 40)).to.equal('http/1.1');
+      expect(getNextHopProtocol('https://bid.example/a', perf, 60)).to.equal(null);
+      expect(getNextHopProtocol('https://bid.example/a', perf)).to.equal('http/1.1');
+    });
+
     it('resolves protocol-relative URLs against the page', () => {
       const perf = fakePerformance([{ name: `${window.location.protocol}//bid.example/a`, nextHopProtocol: 'h2' }]);
       expect(getNextHopProtocol('//bid.example/a', perf)).to.equal('h2');
