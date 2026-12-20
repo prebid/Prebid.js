@@ -73,7 +73,6 @@ export function buildGamVideoUrl(options) {
   const derivedParams = {
     correlator: Date.now(),
     sz: parseSizesInput(adUnit?.mediaTypes?.video?.playerSize).join('|'),
-    url: encodeURIComponent(getPageUrl(location.href)),
   };
 
   const urlSearchComponent = urlComponents.search;
@@ -110,7 +109,9 @@ export function buildGamVideoUrl(options) {
     }
   }
 
-  const descriptionUrl = getDescriptionUrl(bid, options, 'params');
+  // url and description_url given in the ad server url or in params are kept; Prebid fills in the page URL otherwise
+  if (!queryParams.url) { queryParams.url = encodeURIComponent(getPageUrl(location.href)); }
+  const descriptionUrl = getDescriptionUrl(bid, { search: queryParams }, 'search');
   if (descriptionUrl) { queryParams.description_url = descriptionUrl; }
 
   if (!queryParams.ppid) {
