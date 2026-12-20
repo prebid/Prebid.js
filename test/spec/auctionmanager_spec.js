@@ -3020,4 +3020,141 @@ describe('auctionmanager.js', function () {
       });
     });
   });
+  describe('maxRequestsPerOrigin', () => {
+    const ORIGIN_BIDDER = 'originBidder';
+    const ENDPOINT = 'https://origin.example/bid';
+    let windowScheduler, makeBidRequestsStub, pendingDone;
+
+    function flush() {
+      return new Promise(resolve => setTimeout(resolve));
+    }
+
+    function startAuction(label, send = true) {
+      const adUnits = [{
+        code: ADUNIT_CODE,
+        adUnitId: ADUNIT_CODE,
+        bids: [{ bidder: ORIGIN_BIDDER, params: { label, send } }]
+      }];
+      const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout: 3000 });
+      auction.callBids();
+      return auction;
+    }
+
+    function sentLabels() {
+      return server.requests.map(req => new URL(req.url).searchParams.get('label'));
+    }
+
+    function respond(label) {
+      server.requests.find(req => req.readyState !== XMLHttpRequest.DONE && new URL(req.url).searchParams.get('label') === label)
+        .respond(200, {}, '{}');
+    }
+
+    async function warmUp() {
+      // the first auction teaches the auction module which origin the bidder uses
+      startAuction('warmup');
+      await flush();
+      respond('warmup');
+      await flush();
+    }
+
+    beforeEach(() => {
+      pendingDone = [];
+      windowScheduler = window.scheduler;
+      window.scheduler = { yield: () => Promise.resolve() };
+      adapterManager.bidderRegistry[ORIGIN_BIDDER] = {
+        callBids(bidderRequest, addBidResponse, done, ajax) {
+          const { label, send } = bidderRequest.bids[0].params;
+          if (send) {
+            ajax(`${ENDPOINT}?label=${label}`, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+          } else {
+            // an adapter that sends nothing and is still running
+            pendingDone.push(done);
+          }
+        }
+      };
+      makeBidRequestsStub = sinon.stub(adapterManager, 'makeBidRequests').callsFake((adUnits, auctionStart, auctionId) => [{
+        bidderCode: ORIGIN_BIDDER,
+        auctionId,
+        bidderRequestId: utils.getUniqueIdentifierStr(),
+        bids: [{
+          bidder: ORIGIN_BIDDER,
+          adUnitCode: ADUNIT_CODE,
+          auctionId,
+          bidId: utils.getUniqueIdentifierStr(),
+          params: adUnits[0].bids[0].params
+        }]
+      }]);
+    });
+
+    afterEach(async () => {
+      server.requests.filter(req => req.readyState !== XMLHttpRequest.DONE).forEach(req => req.respond(200, {}, '{}'));
+      pendingDone.forEach(done => done());
+      await flush();
+      makeBidRequestsStub.restore();
+      delete adapterManager.bidderRegistry[ORIGIN_BIDDER];
+      if (windowScheduler == null) {
+        delete window.scheduler;
+      } else {
+        window.scheduler = windowScheduler;
+      }
+      config.resetConfig();
+      auctionManager.clearAllAuctions();
+    });
+
+    Object.entries({
+      'with auctionOptions.yield': true,
+      'without auctionOptions.yield': false
+    }).forEach(([t, yieldEnabled]) => {
+      describe(t, () => {
+        beforeEach(() => {
+          config.setConfig({ maxRequestsPerOrigin: 1, auctionOptions: { yield: yieldEnabled } });
+        });
+
+        it('queues an auction started right after another until the first request completes', async () => {
+          await warmUp();
+          startAuction('a');
+          startAuction('b');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a']);
+          respond('a');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+        });
+
+        it('releases capacity held for an adapter that makes no request', async () => {
+          await warmUp();
+          startAuction('none', false);
+          startAuction('a');
+          startAuction('b');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a']);
+          respond('a');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+        });
+      });
+    });
+
+    it('counts a sent request once against its origin', async () => {
+      config.setConfig({ maxRequestsPerOrigin: 2, auctionOptions: { yield: true } });
+      await warmUp();
+      startAuction('a');
+      startAuction('b');
+      startAuction('c');
+      await flush();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+      respond('a');
+      await flush();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c']);
+      respond('b');
+      respond('c');
+      await flush();
+      // with every request complete, the origin has its full capacity again
+      startAuction('d');
+      startAuction('e');
+      startAuction('f');
+      await flush();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c', 'd', 'e']);
+    });
+  });
 });

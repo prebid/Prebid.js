@@ -876,7 +876,17 @@ const adapterManager = {
 
     const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
       .map((request): [any, S2SBidderRequest<any>] => [s2sConfigForRequest.get(request), request]);
-    const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => () => {
+    // `requestCallbacks.dispatched` is told when a source's adapter call has returned, so that
+    // capacity held for it in `maxRequestsPerOrigin` can be released
+    const dispatchedSource = (source, fn) => () => {
+      try {
+        fn();
+      } finally {
+        requestCallbacks?.dispatched?.(source);
+      }
+    };
+
+    const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => dispatchedSource('s2s', () => {
       // s2s should get the same client side timeout as other client side requests.
       const s2sAjax = qualifiedAjaxBuilder(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, requestBidsTimeout, requestCallbacks ? {
         request: requestCallbacks.request.bind(null, 's2s'),
@@ -930,9 +940,9 @@ const adapterManager = {
           doneCbs.forEach(done => done(false));
         }
       }
-    });
+    }));
 
-    const clientAdapterCalls = clientBidderRequests.map(bidderRequest => () => {
+    const clientAdapterCalls = clientBidderRequests.map(bidderRequest => dispatchedSource(bidderRequest.bidderCode, () => {
       bidderRequest.start = timestamp();
       const adapter = _bidderRegistry[bidderRequest.bidderCode];
       config.runWithBidder(bidderRequest.bidderCode, () => {
@@ -963,7 +973,7 @@ const adapterManager = {
         onTimelyResponse(bidderRequest.bidderRequestId);
         adapterDone();
       }
-    });
+    }));
 
     yieldAll(
       () => browserSupportsYield() && config.getConfig('auctionOptions.yield'),

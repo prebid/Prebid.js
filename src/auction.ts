@@ -399,7 +399,10 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
     const requests = {};
     const call = {
       bidRequests,
+      // capacity held for each source between admission and adapter dispatch: source -> {origin, count}
+      reserved: {},
       run: () => {
+        done.promise.then(() => releaseReserved(call));
         beforeInitAuction(this);
         startAuctionTimer();
 
@@ -410,7 +413,13 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         const callbacks = auctionCallbacks(auctionDone, this);
         adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, callbacks.adapterDone, {
           request(source, origin) {
-            increment(outstandingRequests, origin);
+            const reservation = call.reserved[source];
+            if (reservation?.origin === origin && reservation.count > 0) {
+              // the reserved slot is already counted in outstandingRequests
+              reservation.count--;
+            } else {
+              increment(outstandingRequests, origin);
+            }
             increment(requests, source);
 
             if (!sourceInfo[source]) {
@@ -425,11 +434,10 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
           },
           done(origin) {
             outstandingRequests[origin]--;
-            if (queuedCalls[0]) {
-              if (runIfOriginHasCapacity(queuedCalls[0])) {
-                queuedCalls.shift();
-              }
-            }
+            runQueuedCall();
+          },
+          dispatched(source) {
+            releaseReserved(call, source);
           }
         }, _timeout, onTimelyResponse, ortb2Fragments);
         requestsDone.resolve();
@@ -441,8 +449,29 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
       queuedCalls.push(call);
     }
 
-    function runIfOriginHasCapacity(call) {
+    function runQueuedCall() {
+      if (queuedCalls[0]) {
+        runIfOriginHasCapacity(queuedCalls[0], () => queuedCalls.shift());
+      }
+    }
+
+    function releaseReserved(call, source?) {
+      let released = false;
+      Object.entries(call.reserved).forEach(([src, reservation]: [string, any]) => {
+        if ((source == null || src === source) && reservation.count > 0) {
+          outstandingRequests[reservation.origin] -= reservation.count;
+          reservation.count = 0;
+          released = true;
+        }
+      });
+      if (released) {
+        runQueuedCall();
+      }
+    }
+
+    function runIfOriginHasCapacity(call, beforeRun?: () => void) {
       let hasCapacity = true;
+      const toReserve = {};
 
       const maxRequests = config.getConfig('maxRequestsPerOrigin') || MAX_REQUESTS_PER_ORIGIN;
 
@@ -467,12 +496,20 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
           if (outstandingRequests[sourceInfo[source].origin] + requests > maxRequests) {
             hasCapacity = false;
           }
+          toReserve[source] = Math.max(toReserve[source] ?? 0, requests);
         }
         // return only used for terminating this .some() iteration early if it is determined we don't have capacity
         return !hasCapacity;
       });
 
       if (hasCapacity) {
+        // with `auctionOptions.yield`, adapters send their requests after this returns; hold their capacity until then
+        Object.entries(toReserve).forEach(([source, count]: [string, number]) => {
+          const origin = sourceInfo[source].origin;
+          outstandingRequests[origin] += count;
+          call.reserved[source] = { origin, count };
+        });
+        beforeRun?.();
         call.run();
       }
 
