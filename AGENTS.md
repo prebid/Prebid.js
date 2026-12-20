@@ -20,6 +20,8 @@ This file holds what applies to every change. Guidance for one part of the repo 
   adapter and User ID submodule.
 - Before creating or changing anything in `test/`, read [`test/AGENTS.md`](test/AGENTS.md): the spec patterns
   reviewers ask for.
+- Before creating or changing anything in `plugins/` (the Babel plugins and custom ESLint rules), read
+  [`plugins/AGENTS.md`](plugins/AGENTS.md).
 
 In this file:
 
