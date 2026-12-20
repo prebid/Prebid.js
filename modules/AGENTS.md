@@ -224,7 +224,6 @@ example, the guide's examples import `config`), follow this section: it reflects
   `flushOnPageHide` only if `track` is cheap and synchronous.
 - **Collect only what the reporting needs**, and keep payload shapes stable once published.
 
-
 ## Worked examples
 
 Read [`AGENTS-examples.md`](AGENTS-examples.md) when writing a new module: a bidder adapter and a User ID submodule,
