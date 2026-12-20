@@ -22,6 +22,8 @@ This file holds what applies to every change. Guidance for one part of the repo 
   reviewers ask for.
 - Before creating or changing anything in `plugins/` (the Babel plugins and custom ESLint rules), read
   [`plugins/AGENTS.md`](plugins/AGENTS.md).
+- Before creating or changing anything in `.github/` (workflows, actions, CI scripts, templates), read
+  [`.github/AGENTS.md`](.github/AGENTS.md).
 
 In this file:
 
