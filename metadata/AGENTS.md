@@ -52,9 +52,18 @@ format is the IAB device storage disclosure; the
 
 ## When a module is removed
 
-Delete its local disclosure file and its `overrides.mjs` entry in the same PR. Leave `modules.json` and
-`modules/<module>.json` to the release, whose `update-metadata` drops them; `compile-metadata` warns about overrides
-for modules it can't find.
+- **Local disclosure files can be shared** between modules, and their names don't always follow the module's. Find
+  every reference to the removed module's file before touching it:
+
+  ```
+  git grep -n "local://modules/<file>.json" -- modules libraries src metadata/core.json
+  ```
+
+  Delete the file only when nothing else references it. Otherwise keep it, and remove only the entries for keys that
+  the removed module alone used.
+- **`overrides.mjs`**: each entry is keyed by one module's file name; remove the removed module's own entry, if it has
+  one, and no other. `compile-metadata` warns about entries for modules it can't find.
+- **Leave `modules.json` and `modules/<module>.json` to the release**, whose `update-metadata` drops them.
 
 ## Testing
 
