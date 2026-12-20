@@ -5,7 +5,7 @@ import * as events from '../../src/events.js';
 import { EVENTS, JSON_MAPPING } from '../../src/constants.js';
 import adapterManager, { gcmDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../../src/adapterManager.js';
 import { timedAuctionHook } from '../../src/utils/perfMetrics.js';
-import { delay, urgentDelay } from '../../src/utils/promise.js';
+import { urgentDelay } from '../../src/utils/promise.js';
 import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../src/activities/modules.js';
 import { guardOrtb2Fragments } from '../../libraries/objectGuard/ortbGuard.js';
@@ -110,6 +110,7 @@ type RealTimeDataConfig<P extends string = string> = {
    * Maximum amount of time (in milliseconds) to delay auctions while waiting for RTD providers.
    */
   auctionDelay?: number;
+  auctionDelayScheduling?: 'timer' | 'urgent';
 };
 
 declare module '../../src/config' {
@@ -220,13 +221,18 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   // accidentally or otherwise - how long the auction waits for any other submodule.
   const pendingPrioritySubModules = new Set(prioritySubModules);
   let isDone = false;
+  let waitTimeout;
 
   if (!relevantSubModules.length) {
     return exitHook();
   }
 
   const timeout = shouldDelayAuction ? _moduleConfig.auctionDelay : 0;
-  const limit = (shouldDelayAuction ? urgentDelay : delay)(timeout);
+  if (shouldDelayAuction && _moduleConfig.auctionDelayScheduling === 'urgent') {
+    urgentDelay(timeout).then(exitHook);
+  } else {
+    waitTimeout = setTimeout(exitHook, timeout);
+  }
   const fpdKey = 'ortb2Fragments';
 
   relevantSubModules.forEach(sm => {
@@ -265,9 +271,6 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
     }
   });
 
-  // attach only after dispatch: with GREEDY, a zero limit resolves synchronously
-  limit.then(exitHook);
-
   // The callback is what normally notices that the last priority submodule is done. If that
   // submodule threw instead, there is nobody left to notice it
   if (prioritySubModules.length && pendingPrioritySubModules.size === 0) {
@@ -291,6 +294,7 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
       return;
     }
     isDone = true;
+    clearTimeout(waitTimeout);
     fn.call(this, reqBidsConfigObj);
   }
 });

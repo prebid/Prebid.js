@@ -752,7 +752,28 @@ describe('Real time module', function () {
           }
         });
 
-        it('is armed at user-blocking priority and releases the auction when a priority submodule never answers', async () => {
+        [
+          ['by default', {}],
+          ['with timer scheduling', { auctionDelayScheduling: 'timer' }]
+        ].forEach(([scenario, override]) => {
+          it(`is a plain timer ${scenario}`, () => {
+            const clock = sinon.useFakeTimers();
+            try {
+              configure({ ...conf.realTimeData, ...override });
+              rtdModule.setBidRequestsData(released, { bidRequest: {} });
+              clock.tick(99);
+              sinon.assert.notCalled(released);
+              clock.tick(1);
+              sinon.assert.calledOnce(released);
+              sinon.assert.notCalled(postTask);
+            } finally {
+              clock.restore();
+            }
+          });
+        });
+
+        it('is armed at user-blocking priority with urgent scheduling and releases the auction when a priority submodule never answers', async () => {
+          configure({ ...conf.realTimeData, auctionDelayScheduling: 'urgent' });
           rtdModule.setBidRequestsData(released, { bidRequest: {} });
           sinon.assert.calledWith(postTask, sinon.match.func, sinon.match({ priority: 'user-blocking', delay: 100 }));
           await flush();
@@ -767,7 +788,8 @@ describe('Real time module', function () {
           sinon.assert.calledOnce(released);
         });
 
-        it('does not hold the auction for the limit once every priority submodule has answered', async () => {
+        it('does not hold the auction for the urgent limit once every priority submodule has answered', async () => {
+          configure({ ...conf.realTimeData, auctionDelayScheduling: 'urgent' });
           validSMWait.getBidRequestData.callsFake((_, cb) => cb());
           rtdModule.setBidRequestsData(released, { bidRequest: {} });
           await flush();
@@ -783,22 +805,14 @@ describe('Real time module', function () {
           ['auctionDelay is unset', { auctionDelay: undefined }],
           ['no submodule waits', { dataProviders: [{ name: 'validSMWait', waitForIt: false }, { name: 'validSM', waitForIt: false }] }]
         ].forEach(([condition, override]) => {
-          it(`releases on a plain timer when ${condition}, only after every submodule was called`, async () => {
-            configure({ ...conf.realTimeData, ...override });
+          it(`ignores urgent scheduling when ${condition} and releases only after every submodule was called`, async () => {
+            configure({ ...conf.realTimeData, auctionDelayScheduling: 'urgent', ...override });
             rtdModule.setBidRequestsData(released, { bidRequest: {} });
             sinon.assert.notCalled(postTask);
 
             await flush();
             sinon.assert.callOrder(validSMWait.getBidRequestData, validSM.getBidRequestData, released);
           });
-        });
-
-        it('releases only after every submodule was called when there is no scheduler and no wait', async () => {
-          window.scheduler = undefined;
-          configure({ ...conf.realTimeData, auctionDelay: 0 });
-          rtdModule.setBidRequestsData(released, { bidRequest: {} });
-          await flush();
-          sinon.assert.callOrder(validSMWait.getBidRequestData, validSM.getBidRequestData, released);
         });
       });
     });
@@ -1164,13 +1178,10 @@ describe('Panxo enrichment at the RTD core release boundary', () => {
   let provider;
   let deliver;
   let previous;
-  let scheduler;
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
     clock = sandbox.useFakeTimers();
-    scheduler = window.scheduler;
-    window.scheduler = { postTask: (_task, { delay }) => new Promise((resolve) => setTimeout(resolve, delay)) };
     const wnd = { panxo_release: { connect: (_api, callback) => { deliver = callback; } } };
     sandbox.stub(utils, 'getWindowSelf').returns(wnd);
     sandbox.stub(utils, 'generateUUID').returns('release');
@@ -1189,11 +1200,6 @@ describe('Panxo enrichment at the RTD core release boundary', () => {
     provider.onDataDeletionRequest();
     rtdModule.subModules.splice(0, rtdModule.subModules.length, ...previous);
     sandbox.restore();
-    if (scheduler == null) {
-      delete window.scheduler;
-    } else {
-      window.scheduler = scheduler;
-    }
   });
 
   function start(preceding, panxoWait = false) {
@@ -1210,9 +1216,9 @@ describe('Panxo enrichment at the RTD core release boundary', () => {
     return { req, released };
   }
 
-  it('never enriches at 110ms after core releases at 100ms, with a slower preceding provider', async () => {
+  it('never enriches at 110ms after core releases at 100ms, with a slower preceding provider', () => {
     const { req, released } = start(() => clock.tick(20));
-    await clock.tickAsync(80);
+    clock.tick(80);
     expect(released.calledOnce).to.be.true;
     // Deliver at 110ms, before the old Panxo-relative timer at 120ms.
     clock.tick(10);
