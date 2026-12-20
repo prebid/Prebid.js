@@ -1076,7 +1076,7 @@ describe('The DFP video support module', function () {
       `</VAST>`
     );
 
-    const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(blobContent)}`;
+    const dataUrl = `data:text/xml;charset=utf-8;base64,${btoa(blobContent)}`;
     const expectedOutput = (
       `<VAST version="3.0">` +
         `<Ad>` +
@@ -1126,7 +1126,7 @@ describe('The DFP video support module', function () {
 
     getVastXml({ url, adUnit: {}, bid: {} }, localMap)
       .then((vastXml) => {
-        const match = vastXml.match(/data:\/\/text\/xml;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
+        const match = vastXml.match(/data:text\/xml;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
         expect(match, 'data url').to.not.equal(null);
         const bytes = Uint8Array.from(atob(match[1]), c => c.charCodeAt(0));
         expect(new TextDecoder().decode(bytes)).to.equal(blobContent);

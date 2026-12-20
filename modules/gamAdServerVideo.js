@@ -414,7 +414,7 @@ export async function getBase64BlobContent(blobUrl) {
   for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...utf8Bytes.subarray(i, i + chunkSize));
   }
-  const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(binary)}`;
+  const dataUrl = `data:text/xml;charset=utf-8;base64,${btoa(binary)}`;
   return dataUrl;
 }
 
