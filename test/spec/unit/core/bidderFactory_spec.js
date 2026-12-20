@@ -1618,6 +1618,44 @@ describe('bidderFactory', () => {
         expect(checkValid(mkResponse({ width: 3, height: 4 }))).to.be.true;
       });
 
+      it('should accept a 0x0 size', () => {
+        const bid = mkResponse({ width: 0, height: '0' });
+        expect(checkValid(bid)).to.be.true;
+        expect(bid).to.include({ width: 0, height: 0 });
+      });
+
+      it('should parse numeric strings', () => {
+        const bid = mkResponse({ width: '300', height: '250' });
+        expect(checkValid(bid)).to.be.true;
+        expect(bid).to.include({ width: 300, height: 250 });
+      });
+
+      [
+        ['non-numeric', { width: 'abc', height: 250 }],
+        ['negative', { width: -300, height: 250 }],
+        ['missing', { width: 300 }],
+      ].forEach(([t, size]) => {
+        it(`should reject a ${t} size when the request has several sizes`, () => {
+          expect(checkValid(mkResponse(size))).to.be.false;
+        });
+
+        it(`should use the only size in the request in place of a ${t} size`, () => {
+          req.mediaTypes.banner.sizes = [[3, 4]];
+          const bid = mkResponse(size);
+          expect(checkValid(bid)).to.be.true;
+          expect(bid).to.include({ width: 3, height: 4 });
+        });
+      });
+
+      [
+        ['non-numeric', { wratio: 'abc', hratio: 2 }],
+        ['zero', { wratio: 0, hratio: 2 }],
+      ].forEach(([t, ratio]) => {
+        it(`should reject a ${t} ratio`, () => {
+          expect(checkValid(mkResponse(ratio))).to.be.false;
+        });
+      });
+
       describe('using w/hratio', () => {
         beforeEach(() => {
           req.ortb2Imp = {

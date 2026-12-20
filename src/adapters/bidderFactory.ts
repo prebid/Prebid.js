@@ -656,17 +656,22 @@ declare module '../bidfactory' {
   }
 }
 
-// check that the bid has a width and height set
+// check that the bid has a width and height set (non-negative numbers, 0x0 allowed) or positive ratios; without either, a banner
+// impression with a single size gives the bid its size
 function validBidSize(adUnitCode, bid: BannerBid, { index = auctionManager.index } = {}) {
-  if ((bid.width || parseInt(bid.width, 10) === 0) && (bid.height || parseInt(bid.height, 10) === 0)) {
-    bid.width = parseInt(bid.width, 10);
-    bid.height = parseInt(bid.height, 10);
+  const width = parseInt(bid.width, 10);
+  const height = parseInt(bid.height, 10);
+  if (width >= 0 && height >= 0) {
+    bid.width = width;
+    bid.height = height;
     return true;
   }
 
-  if (bid.wratio != null && bid.hratio != null) {
-    bid.wratio = parseInt(bid.wratio, 10);
-    bid.hratio = parseInt(bid.hratio, 10);
+  const wratio = parseInt(bid.wratio, 10);
+  const hratio = parseInt(bid.hratio, 10);
+  if (wratio > 0 && hratio > 0) {
+    bid.wratio = wratio;
+    bid.hratio = hratio;
     return true;
   }
 
