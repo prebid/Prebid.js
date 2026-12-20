@@ -3031,13 +3031,13 @@ describe('auctionmanager.js', function () {
       return new Promise(resolve => setTimeout(resolve));
     }
 
-    function startAuction(label, send = true, otherBidders = []) {
+    function startAuction(label, send = true, otherBidders = [], cbTimeout = 3000) {
       const adUnits = [{
         code: ADUNIT_CODE,
         adUnitId: ADUNIT_CODE,
         bids: [...otherBidders.map(bidder => ({ bidder })), { bidder: ORIGIN_BIDDER, params: { label, send } }]
       }];
-      const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout: 3000 });
+      const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout });
       auction.callBids();
       return auction;
     }
@@ -3266,6 +3266,22 @@ describe('auctionmanager.js', function () {
       respond('b');
       await settle();
       expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c']);
+    });
+
+    it('releases capacity for adapter calls that never run once the auction times out', async () => {
+      config.setConfig({ maxRequestsPerOrigin: 1, auctionOptions: { yield: true } });
+      await warmUp();
+      const yieldNow = window.scheduler.yield;
+      // a yield that never resumes, so the adapter is never called
+      window.scheduler.yield = () => new Promise(() => {});
+      startAuction('never', true, [], 20);
+      window.scheduler.yield = yieldNow;
+      startAuction('a');
+      await flush();
+      expect(sentLabels()).to.eql(['warmup']);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await flush();
+      expect(sentLabels()).to.eql(['warmup', 'a']);
     });
 
     it('counts a sent request once against its origin', async () => {
