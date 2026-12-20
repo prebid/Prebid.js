@@ -23,8 +23,8 @@ report. `webpack.common.js` runs
 - `polyfills.js` writes the core-js polyfills the code would need to `build/dist/polyfills.json`, which CI compares
   between a PR and its base. `polyfillFetch.js` injects the `libraries/fetchPonyfill` ponyfill only for targets that
   lack the fetch family.
-- `utils.js` holds what they share: `getModuleName` (only `modules/<name>.js` and `modules/<name>/index.js` count as
-  modules) and `getMetadata`.
+- `utils.js` holds what they share: `getModuleName` (only `modules/<name>.js` or `.ts` and `modules/<name>/index.js` or
+  `index.ts` count as modules) and `getMetadata`.
 
 ## ESLint rules
 
