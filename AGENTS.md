@@ -20,6 +20,7 @@ This file holds what applies to every change. Guidance for one part of the repo 
   adapter and User ID submodule.
 - Before creating or changing anything in `test/`, read [`test/AGENTS.md`](test/AGENTS.md): the spec patterns
   reviewers ask for.
+- Before creating or changing anything in `metadata/`, read [`metadata/AGENTS.md`](metadata/AGENTS.md).
 - Before creating or changing anything in `libraries/`, read [`libraries/AGENTS.md`](libraries/AGENTS.md).
 - Before changing the User ID module itself, in `modules/userId/`, also read
   [`modules/userId/AGENTS.md`](modules/userId/AGENTS.md).
