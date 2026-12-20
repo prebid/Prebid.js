@@ -93,9 +93,8 @@ example, the guide's examples import `config`), follow this section: it reflects
   undisclosed keys. Don't add an empty disclosure, or a `disclosureURL` for storage the module doesn't use. The file
   format is in [`metadata/AGENTS.md`](../metadata/AGENTS.md#local-disclosures).
 - **Network calls through `src/ajax.ts`** (`ajax`, `fetch`, `sendBeacon`), never `XMLHttpRequest`, `fetch` or
-  `navigator.sendBeacon` directly (lint rejects these). Code in `libraries/` shared by several modules uses the qualified
-  variants (`qualifiedAjaxBuilder(moduleType, moduleName)`, `qualifiedPoliteTriggerPixel` from `src/pixels.ts`), so
-  activity controls apply to the module that called it. Send `text/plain` bodies (the default) so the browser makes no
+  `navigator.sendBeacon` directly (lint rejects these); code in `libraries/` follows
+  [`libraries/AGENTS.md`](../libraries/AGENTS.md). Send `text/plain` bodies (the default) so the browser makes no
   preflight request; CodeQL flags `application/json`.
 - **No external code** unless approved: `loadExternalScript` is allowed only in the files listed in
   `plugins/eslint/approvedLoadExternalScriptPaths.js`, and bid adapters can't import `src/adloader.js` at all. Adding a

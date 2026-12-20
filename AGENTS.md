@@ -21,6 +21,17 @@ This file holds what applies to every change. Guidance for one part of the repo 
 - Before creating or changing anything in `test/`, read [`test/AGENTS.md`](test/AGENTS.md): the spec patterns
   reviewers ask for.
 - Before creating or changing anything in `metadata/`, read [`metadata/AGENTS.md`](metadata/AGENTS.md).
+- Before creating or changing anything in `libraries/`, read [`libraries/AGENTS.md`](libraries/AGENTS.md).
+- Before changing the User ID module itself, in `modules/userId/`, also read
+  [`modules/userId/AGENTS.md`](modules/userId/AGENTS.md).
+- Before changing the Prebid Server adapter, in `modules/prebidServerBidAdapter/`, also read
+  [`modules/prebidServerBidAdapter/AGENTS.md`](modules/prebidServerBidAdapter/AGENTS.md).
+- Before creating or changing anything in `integrationExamples/`, read
+  [`integrationExamples/AGENTS.md`](integrationExamples/AGENTS.md).
+- Before creating or changing anything in `plugins/` (the Babel plugins and custom ESLint rules), read
+  [`plugins/AGENTS.md`](plugins/AGENTS.md).
+- Before creating or changing anything in `.github/` (workflows, actions, CI scripts, templates), read
+  [`.github/AGENTS.md`](.github/AGENTS.md).
 
 In this file:
 
@@ -167,6 +178,5 @@ Anything you post to GitHub may run under a person's account, so readers will as
 - **Discuss larger changes first** in an issue; a second core member reviews core PRs.
 - **Keep behaviour for publishers who don't opt in.** New behaviour that costs anything is off by default and
   documented.
-- **Shared libraries** take the calling module's type and name, so activity controls apply per module.
 - **Say what each adapter touched by a sweep gains or loses**, and ask its maintainers to confirm when the change is
   visible to their endpoint.

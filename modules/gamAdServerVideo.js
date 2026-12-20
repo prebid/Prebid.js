@@ -406,7 +406,14 @@ export async function getBase64BlobContent(blobUrl) {
   // from a context where the blob resource is not accessible.
   // like IMA SDK iframe
   const blobContent = await response.text();
-  const dataUrl = `data://text/xml;base64,${btoa(blobContent)}`;
+  // btoa only accepts Latin-1, so encode as UTF-8 bytes first.
+  const utf8Bytes = new TextEncoder().encode(blobContent);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...utf8Bytes.subarray(i, i + chunkSize));
+  }
+  const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(binary)}`;
   return dataUrl;
 }
 
