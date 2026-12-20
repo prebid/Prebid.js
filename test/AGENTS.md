@@ -107,6 +107,29 @@ describe('exampleIdSystem', () => {
     request.respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ id: 'abc' }));
     expect(setId.calledWith('abc')).to.be.true;
   });
+
+  it('ends with setId(undefined) on a malformed response or a failed request', () => {
+    const callbacks = [];
+    for (const answer of [
+      (request) => request.respond(200, { 'Content-Type': 'application/json' }, 'not json'),
+      (request) => request.respond(500, {}, ''),
+      (request) => request.error(),
+    ]) {
+      const setId = sinon.spy();
+      exampleIdSubmodule.getId({ name: 'exampleId', params: { partnerId: 7 } }, {}).callback(setId);
+      answer(server.requests[server.requests.length - 1]);
+      callbacks.push(setId);
+    }
+    for (const setId of callbacks) {
+      sinon.assert.calledOnceWithExactly(setId, undefined);
+    }
+  });
+
+  it('respects an opt-out, including for a stored ID', () => {
+    storage.getDataFromLocalStorage.withArgs('_exid_optout').returns('1');
+    expect(exampleIdSubmodule.getId({ name: 'exampleId', params: { partnerId: 7 } }, {})).to.be.undefined;
+    expect(exampleIdSubmodule.decode('abc', { name: 'exampleId' })).to.be.undefined;
+  });
 });
 ```
 
