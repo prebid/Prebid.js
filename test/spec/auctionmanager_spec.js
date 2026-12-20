@@ -3244,6 +3244,30 @@ describe('auctionmanager.js', function () {
       expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c']);
     });
 
+    it('holds the capacity of a secondary bidder that sends after its auction ends', async () => {
+      config.setConfig({ maxRequestsPerOrigin: 1, auctionOptions: { yield: true, secondaryBidders: [ORIGIN_BIDDER] } });
+      window.scheduler.yield = () => new Promise(resolve => setTimeout(resolve));
+      const settle = async () => {
+        for (let i = 0; i < 10; i++) await flush();
+      };
+      startAuction('warmup');
+      await settle();
+      respond('warmup');
+      await settle();
+      startAuction('a');
+      startAuction('b', 'later', [FAST_BIDDER]);
+      startAuction('c', 'later', [FAST_BIDDER]);
+      await settle();
+      expect(sentLabels()).to.eql(['warmup', 'a']);
+      // the first queued auction ends with its required bidder; its secondary bidder sends after its call returns
+      respond('a');
+      await settle();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+      respond('b');
+      await settle();
+      expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c']);
+    });
+
     it('counts a sent request once against its origin', async () => {
       config.setConfig({ maxRequestsPerOrigin: 2, auctionOptions: { yield: true } });
       await warmUp();

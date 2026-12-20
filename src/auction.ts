@@ -424,7 +424,8 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
             }
           }
         }
-        done.promise.then(() => Object.keys(call.reserved).forEach(source => settleReserved(call, source, 'finished')));
+        // the auction's timeout bounds how long an adapter that has not finished keeps its reservation
+        setTimeout(() => Object.keys(call.reserved).forEach(source => settleReserved(call, source, 'finished')), _timeout);
         adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, adapterDone, {
           request(source, origin) {
             const reservation = call.reserved[source];
@@ -477,7 +478,7 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
 
     /**
      * Release what is left of a source's reservation once its adapter has been called (`dispatched`)
-     * and has finished or its auction has ended (`finished`): after that, it sends no more requests for the auction.
+     * and has finished or its auction has timed out (`finished`): after that, it sends no more requests for the auction.
      */
     function settleReserved(call, source, state: 'dispatched' | 'finished') {
       const reservation = call.reserved[source];
