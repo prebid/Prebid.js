@@ -876,14 +876,20 @@ const adapterManager = {
 
     const dispatches: Array<[any, S2SBidderRequest<any>]> = uniqueServerBidRequests
       .map((request): [any, S2SBidderRequest<any>] => [s2sConfigForRequest.get(request), request]);
-    // `requestCallbacks.dispatched` is told when a source's adapter call has returned, so that
+    // `requestCallbacks.dispatched` is told when every adapter call for a source has returned, so that
     // capacity held for it in `maxRequestsPerOrigin` can be released
-    const dispatchedSource = (source, fn) => () => {
-      try {
-        fn();
-      } finally {
-        requestCallbacks?.dispatched?.(source);
-      }
+    const pendingDispatches = {};
+    const dispatchedSource = (source, fn) => {
+      pendingDispatches[source] = (pendingDispatches[source] ?? 0) + 1;
+      return () => {
+        try {
+          fn();
+        } finally {
+          if (--pendingDispatches[source] === 0) {
+            requestCallbacks?.dispatched?.(source);
+          }
+        }
+      };
     };
 
     const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => dispatchedSource('s2s', () => {

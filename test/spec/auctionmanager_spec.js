@@ -3135,6 +3135,68 @@ describe('auctionmanager.js', function () {
       });
     });
 
+    describe('with several Prebid Server configs on one host', () => {
+      const ENDPOINT_S2S = 'https://pbs.example/auction';
+
+      function s2sConfig(name, bidder) {
+        return { name, accountId: name, enabled: true, adapter: 'fakePbs', bidders: [bidder], endpoint: ENDPOINT_S2S, timeout: 1000 };
+      }
+
+      function startS2SAuction() {
+        const adUnits = [{
+          code: ADUNIT_CODE,
+          adUnitId: ADUNIT_CODE,
+          mediaTypes: { banner: { sizes: [[300, 250]] } },
+          bids: [{ bidder: 'silentBidder' }, { bidder: 'sendingBidder' }]
+        }];
+        const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout: 3000 });
+        auction.callBids();
+        return auction;
+      }
+
+      function pendingRequests() {
+        return server.requests.filter(req => req.readyState !== XMLHttpRequest.DONE);
+      }
+
+      beforeEach(() => {
+        makeBidRequestsStub.callsFake(function (...args) {
+          return makeBidRequestsStub.wrappedMethod.apply(this, args);
+        });
+        adapterManager.bidderRegistry.fakePbs = {
+          callBids(s2sBidRequest, bidRequests, addBidResponse, done, ajax) {
+            if (s2sBidRequest.s2sConfig.name === 'silent') {
+              done();
+            } else {
+              ajax(ENDPOINT_S2S, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+            }
+          }
+        };
+        config.setConfig({
+          maxRequestsPerOrigin: 1,
+          s2sConfig: [s2sConfig('silent', 'silentBidder'), s2sConfig('sending', 'sendingBidder')]
+        });
+      });
+
+      afterEach(() => {
+        delete adapterManager.bidderRegistry.fakePbs;
+      });
+
+      it('holds the capacity until every server has been called', async () => {
+        startS2SAuction();
+        await flush();
+        pendingRequests().forEach(req => req.respond(200, {}, '{}'));
+        await flush();
+        startS2SAuction();
+        startS2SAuction();
+        startS2SAuction();
+        await flush();
+        expect(pendingRequests().length).to.equal(1);
+        pendingRequests()[0].respond(200, {}, '{}');
+        await flush();
+        expect(pendingRequests().length).to.equal(1);
+      });
+    });
+
     it('counts a sent request once against its origin', async () => {
       config.setConfig({ maxRequestsPerOrigin: 2, auctionOptions: { yield: true } });
       await warmUp();
