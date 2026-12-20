@@ -136,28 +136,6 @@ export const spec = {
     */
 
     const imps = [];
-    const getOrigins = function() {
-      var ori = [window.location.protocol + '//' + window.location.hostname];
-
-      if (window.location.ancestorOrigins) {
-        for (var i = 0; i < window.location.ancestorOrigins.length; i++) {
-          ori.push(window.location.ancestorOrigins[i]);
-        }
-      } else if (window !== getWindowTop()) {
-        // Derive the parent origin
-        var parts = document.referrer.split('/');
-
-        ori.push(parts[0] + '//' + parts[2]);
-
-        if (getParentWindow(window) !== getWindowTop()) {
-          // Additional unknown origins exist
-          ori.push('null');
-        }
-      }
-
-      return ori;
-    };
-
     const bidglass = window['bidglass'];
 
     _each(validBidRequests, function(bid) {
@@ -201,7 +179,6 @@ export const spec = {
       // `ref` is the first candidate, for Bid Glass servers from before `refs`
       ref: refs[0] ?? null,
       refs: refs,
-      ori: getOrigins(),
 
       // GDPR applies? numeric boolean
       gdprApplies: (gdprConsentObj && gdprConsentObj.gdprApplies) ? 1 : '',

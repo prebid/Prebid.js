@@ -284,6 +284,11 @@ describe('Bid Glass Adapter', function () {
         expect(data.ref).to.equal(data.refs[0]);
       });
 
+      it('sends no origins read from the window itself', function () {
+        const data = JSON.parse(spec.buildRequests(deepClone(bidRequests), bidderRequestFor(window)).data);
+        expect(data).to.not.have.property('ori');
+      });
+
       it('measures the ad by its largest size, however the sizes are written', function () {
         expect(largestAdSize([{ sizes: [[300, 250], [970, 250]] }])).to.eql([970, 250]);
         expect(largestAdSize([{ sizes: [970, 250] }])).to.eql([970, 250]);
