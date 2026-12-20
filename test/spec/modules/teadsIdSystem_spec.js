@@ -339,6 +339,14 @@ describe('TeadsIdSystem', function () {
           sinon.assert.notCalled(handle.set);
         });
 
+        it('should remove a copy the User ID module stored before, when it calls getId', function () {
+          const handle = newHandle();
+          handle.get.returns(teadsCookieIdSent);
+          teadsIdSubmodule.getId(SERVER_SET, {}, teadsCookieIdSent, handle);
+          sinon.assert.calledOnce(handle.remove);
+          sinon.assert.notCalled(handle.set);
+        });
+
         it('should remove a copy the User ID module stored before, without a request', function () {
           const handle = newHandle();
           const result = teadsIdSubmodule.extendId(SERVER_SET, {}, teadsCookieIdSent, handle);

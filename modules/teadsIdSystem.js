@@ -10,6 +10,7 @@ import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
+import { keepServerSetCookie } from '../libraries/serverSetUtils/index.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -72,9 +73,13 @@ export const teadsIdSubmodule = {
    */
   getId(submoduleConfig, consentData, storedId, handle) {
     // With serverSet (which needs a `storage` block) the User ID module keeps no copy of the ID, so it calls getId on
-    // every page view, as it does without `storage`.
-    if (isServerSet(submoduleConfig)) {
-      handle?.manage();
+    // every page view, as it does without `storage`. A copy it stored before serverSet was enabled is removed.
+    if (isServerSet(submoduleConfig) && handle) {
+      if (handle.get() != null) {
+        handle.remove();
+      } else {
+        handle.manage();
+      }
     }
     const resp = function (callback) {
       const url = buildAnalyticsTagUrl(submoduleConfig, consentData);
@@ -85,7 +90,7 @@ export const teadsIdSubmodule = {
             if (isStr(bodyResponse) && !isEmpty(bodyResponse)) {
               const cookiesMaxAge = getTimestampFromDays(365); // 1 year
               const expirationCookieDate = getCookieExpirationDate(cookiesMaxAge);
-              if (!keepServerSetCookie(submoduleConfig, bodyResponse)) {
+              if (!keepServerSetCookie(storage, submoduleConfig?.storage, FP_TEADS_ID_COOKIE_NAME, bodyResponse)) {
                 storage.setCookie(FP_TEADS_ID_COOKIE_NAME, bodyResponse, expirationCookieDate);
               }
               callback(bodyResponse);
@@ -135,25 +140,6 @@ export const teadsIdSubmodule = {
 
 function isServerSet(submoduleConfig) {
   return submoduleConfig?.storage?.serverSet === true;
-}
-
-/**
- * With `storage.serverSet`, a first-party server sets the _tfpvi cookie for longer than script can (Safari caps
- * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
- * @param {SubmoduleConfig} submoduleConfig
- * @param {string} value - The cookie value to be written
- * @returns {boolean} true if the cookie already holds `value` and should not be written again
- */
-function keepServerSetCookie(submoduleConfig, value) {
-  if (!isServerSet(submoduleConfig)) {
-    return false;
-  }
-  try {
-    return readCookie() === value;
-  } catch (e) {
-    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
-    return false;
-  }
 }
 
 /**
