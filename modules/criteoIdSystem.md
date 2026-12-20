@@ -23,11 +23,11 @@ registrable domain (for 390 days, counted from each write) and in localStorage.
 ## Storage
 
 Criteo recommends not configuring `storage` for this module: it caches the ID itself. The module reads two settings
-from it when it is set:
+from it when it is set (the User ID module then also requires `storage.name` and `storage.type`):
 
 | Param under userSync.userIds[] | Scope | Type | Description | Example |
 | --- | --- | --- | --- | --- |
-| storage.type | Optional | String | `"cookie"` or `"html5"` limits where the module stores `cto_bidid` and `cto_bundle`; any other value, or none, uses both. | `"cookie"` |
+| storage.type | Required with `storage` | String | `"cookie"` or `"html5"` limits where the module stores `cto_bidid` and `cto_bundle`; `"cookie&html5"` uses both, as the module does without `storage`. The User ID module rejects the whole configuration when `storage` is set without a valid `type`. | `"cookie&html5"` |
 | storage.serverSet | Optional | Boolean | Set to `true` only when a first-party server re-sets the `cto_bidid` and `cto_bundle` cookies on your registrable domain, for example to give them a longer expiry than browsers allow cookies written from script. The module then doesn't write a cookie again when it already holds the value the module would write, so the server's expiry stands; a new or changed value is written as usual, and a missing ID is still deleted. localStorage is written as usual. With `serverSet` the User ID module keeps no copy of its own (and removes one stored earlier), so the module still calls Criteo on every page view. | `true` |
 
 When `storage` is set, the User ID module also requires `storage.name`: use a name the module doesn't store itself,

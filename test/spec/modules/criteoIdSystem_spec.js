@@ -342,6 +342,14 @@ describe('CriteoId module', function () {
         sinon.assert.notCalled(handle.set);
       });
 
+      it('should remove a copy the User ID module stored before, when it calls getId', function () {
+        const handle = newHandle();
+        handle.get.returns(BID_ID);
+        criteoIdSubmodule.getId(SERVER_SET, undefined, BID_ID, handle);
+        sinon.assert.calledOnce(handle.remove);
+        sinon.assert.notCalled(handle.set);
+      });
+
       it('should report the stored ID when the sync fails', function () {
         storeCookies(BID_ID, BUNDLE);
         const callback = sinon.spy();

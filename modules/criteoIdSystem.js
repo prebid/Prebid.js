@@ -13,6 +13,7 @@ import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { gdprDataHandler, uspDataHandler, gppDataHandler } from '../src/adapterManager.js';
+import { keepServerSetCookie } from '../libraries/serverSetUtils/index.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -89,32 +90,12 @@ function isServerSet(submoduleConfig) {
   return submoduleConfig?.storage?.serverSet === true;
 }
 
-/**
- * With `storage.serverSet`, a first-party server sets these cookies for longer than script can (Safari caps
- * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
- * @param {SubmoduleConfig} submoduleConfig
- * @param {string} key
- * @param {string} value
- * @returns {boolean} true if the cookie already holds `value` and should not be written again
- */
-function keepServerSetCookie(submoduleConfig, key, value) {
-  if (!isServerSet(submoduleConfig)) {
-    return false;
-  }
-  try {
-    return storage.getCookie(key) === String(value);
-  } catch (e) {
-    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
-    return false;
-  }
-}
-
 function saveOnStorage(submoduleConfig, key, value, hostname) {
   if (key && value) {
     // counted from this write, not from when the module was loaded
     const expirationString = new Date(timestamp() + cookiesMaxAge).toString();
     const writeCookie = () => {
-      if (!keepServerSetCookie(submoduleConfig, key, value)) {
+      if (!keepServerSetCookie(storage, submoduleConfig?.storage, key, value)) {
         setCookieOnAllDomains(key, value, expirationString, hostname, true);
       }
     };
@@ -311,9 +292,13 @@ export const criteoIdSubmodule = {
    */
   getId(submoduleConfig, consentData, storedId, handle) {
     // With serverSet (which needs a `storage` block) the User ID module keeps no copy of the ID, so it calls getId on
-    // every page view, as it does without `storage`.
-    if (isServerSet(submoduleConfig)) {
-      handle?.manage();
+    // every page view, as it does without `storage`. A copy it stored before serverSet was enabled is removed.
+    if (isServerSet(submoduleConfig) && handle) {
+      if (handle.get() != null) {
+        handle.remove();
+      } else {
+        handle.manage();
+      }
     }
     const localData = getCriteoDataFromStorage(submoduleConfig);
 
