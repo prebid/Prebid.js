@@ -357,6 +357,15 @@ describe('TeadsIdSystem', function () {
           sinon.assert.calledOnce(handle.manage);
         });
 
+        it('should remove a copy the User ID module stored in localStorage under _tfpvi', function () {
+          const config = { ...SERVER_SET, storage: { ...SERVER_SET.storage, type: 'html5', name: FP_TEADS_ID_COOKIE_NAME } };
+          const handle = newHandle();
+          handle.get.returns(teadsCookieIdSent);
+          teadsIdSubmodule.getId(config, {}, teadsCookieIdSent, handle);
+          sinon.assert.calledOnce(handle.remove);
+          sinon.assert.notCalled(handle.manage);
+        });
+
         it('should remove a copy the User ID module stored before, without a request', function () {
           const handle = newHandle();
           const result = teadsIdSubmodule.extendId(SERVER_SET, {}, teadsCookieIdSent, handle);
