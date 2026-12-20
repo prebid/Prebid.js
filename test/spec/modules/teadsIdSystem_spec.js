@@ -347,6 +347,16 @@ describe('TeadsIdSystem', function () {
           sinon.assert.notCalled(handle.set);
         });
 
+        it('should leave _tfpvi alone when the User ID module stores its copy there too', function () {
+          const config = { ...SERVER_SET, storage: { ...SERVER_SET.storage, name: FP_TEADS_ID_COOKIE_NAME } };
+          const handle = newHandle();
+          handle.get.returns(teadsCookieIdSent);
+          teadsIdSubmodule.getId(config, {}, teadsCookieIdSent, handle);
+          expect(teadsIdSubmodule.extendId(config, {}, teadsCookieIdSent, handle)).to.be.undefined;
+          sinon.assert.notCalled(handle.remove);
+          sinon.assert.calledOnce(handle.manage);
+        });
+
         it('should remove a copy the User ID module stored before, without a request', function () {
           const handle = newHandle();
           const result = teadsIdSubmodule.extendId(SERVER_SET, {}, teadsCookieIdSent, handle);
