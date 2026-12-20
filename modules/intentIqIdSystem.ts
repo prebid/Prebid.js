@@ -105,7 +105,8 @@ export type IntentIqIdSystemParams = {
 
   /**
    * GAM targeting key used to pass the A/B group. Defaults to
-   * `'intent_iq_group'`.
+   * `'iiq_group_<partner>'`; while the default is used, the legacy
+   * `'intent_iq_group'` key is set as well.
    */
   gamParameterName?: string;
 
@@ -218,20 +219,14 @@ const encoderCH: Record<string, number> = {
   wow64: 7,
   fullVersionList: 8
 };
-let sourceMetaData: number | string | undefined;
-let sourceMetaDataExternal: number | undefined;
-let globalName = '';
+let lastFirstPartyData: any;
 
-let FIRST_PARTY_KEY_FINAL = FIRST_PARTY_KEY;
-let PARTNER_DATA_KEY: string = '';
-let callCount = 0;
-let failCount = 0;
-let noDataCount = 0;
+/**
+ * @deprecated the first-party data of the most recent lookup; read `window.iiq_identity_<partner>.firstPartyData` instead.
+ */
+export { lastFirstPartyData as firstPartyData };
 
-export let firstPartyData: any;
-let partnerData: any;
-let clientHints: string | null | undefined;
-let actualABGroup: IntentIqIdSystemParams['group'] | undefined;
+type Counters = { callCount: number; failCount: number; noDataCount: number };
 
 function getEffectiveAbPercentage(abPercentage: unknown): number {
   const n = Number(abPercentage);
@@ -339,10 +334,10 @@ function appendCMPData(url: string, cmpData: any): string {
   return url;
 }
 
-function appendCounters(url: string): string {
-  url += '&jaesc=' + encodeURIComponent(callCount);
-  url += '&jafc=' + encodeURIComponent(failCount);
-  url += '&jaensc=' + encodeURIComponent(noDataCount);
+function appendCounters(url: string, counters: Counters): string {
+  url += '&jaesc=' + encodeURIComponent(counters.callCount);
+  url += '&jafc=' + encodeURIComponent(counters.failCount);
+  url += '&jaensc=' + encodeURIComponent(counters.noDataCount);
   return url;
 }
 
@@ -371,16 +366,26 @@ function addMetaData(url: string, data: unknown): string {
   return url + '&fbp=' + data;
 }
 
-export function initializeGlobalIIQ(partnerId: number): boolean {
-  if (!globalName || !(window as any)[globalName]) {
-    globalName = `iiq_identity_${partnerId}`;
-    (window as any)[globalName] = {};
-    return true;
-  }
-  return false;
+function getSourceMetaData(configParams: any): number | string | undefined {
+  const external = isNumber(configParams.sourceMetaDataExternal) ? configParams.sourceMetaDataExternal : undefined;
+  return external || (isStr(configParams.sourceMetaData) ? translateMetadata(configParams.sourceMetaData) : '');
 }
 
-export function createPixelUrl(firstPartyData: any, clientHints: string, configParams: any, partnerData: any, cmpData: any): string {
+export function initializeGlobalIIQ(partnerId: number): boolean {
+  const name = `iiq_identity_${partnerId}`;
+  if ((window as any)[name]) return false;
+  (window as any)[name] = {};
+  return true;
+}
+
+export function createPixelUrl(
+  firstPartyData: any,
+  clientHints: string,
+  configParams: any,
+  partnerData: any,
+  cmpData: any,
+  abGroup?: IntentIqIdSystemParams['group']
+): string {
   const browser = detectBrowser();
 
   let url = iiqPixelServerAddress(configParams);
@@ -394,19 +399,26 @@ export function createPixelUrl(firstPartyData: any, clientHints: string, configP
   if (clientHints) url += '&uh=' + encodeURIComponent(clientHints);
   url = appendVrrefAndFui(url, configParams.domainName, activityParams(MODULE_TYPE_UID, MODULE_NAME));
   url = appendCMPData(url, cmpData);
-  url = addMetaData(url, sourceMetaDataExternal || sourceMetaData);
+  url = addMetaData(url, getSourceMetaData(configParams));
   url = handleAdditionalParams(browser, url, 0, configParams.additionalParams);
   url = appendSPData(url, partnerData);
   url += '&source=' + PREBID;
-  url += actualABGroup ? '&testGroup=' + encodeURIComponent(actualABGroup) : '';
+  url += abGroup ? '&testGroup=' + encodeURIComponent(abGroup) : '';
   if (isNumber(configParams.abPercentage)) {
     url += '&testPercentage=' + encodeURIComponent(getEffectiveAbPercentage(configParams.abPercentage));
   }
-  url += '&isInTestGroup=' + (actualABGroup === WITH_IIQ);
+  url += '&isInTestGroup=' + (abGroup === WITH_IIQ);
   return url;
 }
 
-function sendSyncRequest(allowedStorage: any, url: string, partner: number, firstPartyData: any, newUser: boolean): void {
+function sendSyncRequest(
+  allowedStorage: any,
+  url: string,
+  partner: number,
+  firstPartyData: any,
+  newUser: boolean,
+  firstPartyKey: string
+): void {
   const rawLastSyncDate = readData(SYNC_KEY(partner), allowedStorage);
   const parsedLastSyncDate = Number(rawLastSyncDate);
   const lastSyncDate: number | null = Number.isFinite(parsedLastSyncDate) ? parsedLastSyncDate : null;
@@ -418,7 +430,7 @@ function sendSyncRequest(allowedStorage: any, url: string, partner: number, firs
       politeTriggerPixel(url);
       if (firstPartyData?.date) {
         firstPartyData.date = Date.now();
-        storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
+        storeData(firstPartyKey, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
       }
     }
   } else if (lastSyncDate === null || (lastSyncElapsedTime !== null && lastSyncElapsedTime > SYNC_REFRESH_MILL)) {
@@ -474,32 +486,9 @@ export function isCMPStringTheSame(fpData: any, cmpData: any): boolean {
 }
 
 // eidt is the first time eids became available on the page - later calls are ignored
-function setEidsReadTimeOnce(): void {
+function setEidsReadTimeOnce(globalName: string): void {
   const globalObj = (window as any)[globalName];
   if (globalObj && typeof globalObj.eidt !== 'number') globalObj.eidt = Date.now();
-}
-
-function updateCountersAndStore(runtimeEids: any, allowedStorage: any, partnerData: any): void {
-  if (!runtimeEids?.eids?.length) {
-    noDataCount++;
-  } else {
-    callCount++;
-  }
-  storeCounters(allowedStorage, partnerData);
-}
-
-function clearCountersAndStore(allowedStorage: any, partnerData: any): void {
-  callCount = 0;
-  failCount = 0;
-  noDataCount = 0;
-  storeCounters(allowedStorage, partnerData);
-}
-
-function storeCounters(allowedStorage: any, partnerData: any): void {
-  partnerData.callCount = callCount;
-  partnerData.failCount = failCount;
-  partnerData.noDataCounter = noDataCount;
-  storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
 }
 
 export const intentIqIdSubmodule = {
@@ -525,15 +514,24 @@ export const intentIqIdSubmodule = {
     let decryptedData: any, callbackTimeoutID: ReturnType<typeof setTimeout> | undefined;
     let callbackFired = false;
     let runtimeEids: any = { eids: [] };
+    const globalName = typeof configParams.partner === 'number' ? `iiq_identity_${configParams.partner}` : '';
+    let firstPartyData: any;
+    let partnerData: any;
+    let clientHints: string | null | undefined;
+    let actualABGroup: IntentIqIdSystemParams['group'] | undefined;
+    const counters: Counters = { callCount: 0, failCount: 0, noDataCount: 0 };
 
-    const firePartnerCallback = (data: any = runtimeEids): void => {
+    // publish = false when this lookup learned nothing new: an overlapping lookup for this partner may have
+    // published newer state since this one started.
+    const firePartnerCallback = (data: any = runtimeEids, publish = true): void => {
       if (configParams.callback && !callbackFired) {
         callbackFired = true;
         if (callbackTimeoutID) clearTimeout(callbackTimeoutID);
         if (data?.eids?.length === 1 && typeof data.eids[0] === 'string') data = data.eids[0];
         configParams.callback(data);
       }
-      updateGlobalObj();
+      if (publish) updateGlobalObj();
+      else if (globalName) (window as any)[globalName].clientHints = clientHints;
     };
 
     if (typeof configParams.partner !== 'number') {
@@ -545,27 +543,31 @@ export const intentIqIdSubmodule = {
     initializeGlobalIIQ(configParams.partner);
 
     const gamObjectReference = isPlainObject(configParams.gamObjectReference) ? configParams.gamObjectReference : undefined;
-    const gamParameterName = configParams.gamParameterName ? configParams.gamParameterName : 'intent_iq_group';
+    // TODO: drop 'intent_iq_group' in Prebid 12.0; existing GAM setups still target the old default key
+    const gamParameterNames = configParams.gamParameterName
+      ? [configParams.gamParameterName]
+      : [`iiq_group_${configParams.partner}`, 'intent_iq_group'];
+    const setGamGroup = (group: any, isBlacklisted = false): void => {
+      gamParameterNames.forEach(name => setGamReporting(gamObjectReference, name, group, isBlacklisted));
+    };
     const groupChanged = typeof configParams.groupChanged === 'function' ? configParams.groupChanged : undefined;
     const siloEnabled = typeof configParams.siloEnabled === 'boolean' ? configParams.siloEnabled : false;
-    sourceMetaData = isStr(configParams.sourceMetaData) ? translateMetadata(configParams.sourceMetaData as string) : '';
-    sourceMetaDataExternal = isNumber(configParams.sourceMetaDataExternal) ? configParams.sourceMetaDataExternal : undefined;
     const additionalParams = configParams.additionalParams ? configParams.additionalParams : undefined;
     const chTimeout = Number(configParams?.chTimeout) >= 0 ? Number(configParams.chTimeout) : 10;
-    PARTNER_DATA_KEY = `${FIRST_PARTY_KEY}_${configParams.partner}`;
+    const partnerDataKey = `${FIRST_PARTY_KEY}_${configParams.partner}`;
 
     const allowedStorage: AllowedStorageType[] = defineStorageType((config as any).enabledStorageTypes);
-    partnerData = tryParse(readData(PARTNER_DATA_KEY, allowedStorage) as string) || {};
+    partnerData = tryParse(readData(partnerDataKey, allowedStorage) as string) || {};
     // runtime-only (global object); drop stale values written by older versions
     delete partnerData.eidl;
     delete partnerData.wsrvcll;
 
     let rrttStrtTime = 0;
     let shouldCallServer = false;
-    FIRST_PARTY_KEY_FINAL = `${FIRST_PARTY_KEY}${siloEnabled ? '_p_' + configParams.partner : ''}`;
+    const firstPartyKey = `${FIRST_PARTY_KEY}${siloEnabled ? '_p_' + configParams.partner : ''}`;
     const cmpData = getCmpData();
     const gdprDetected = cmpData.gdprApplies || cmpData.gdprString;
-    firstPartyData = tryParse(readData(FIRST_PARTY_KEY_FINAL, allowedStorage) as string);
+    firstPartyData = tryParse(readData(firstPartyKey, allowedStorage) as string);
     const currentBrowserLowerCase = detectBrowser();
     const browserBlackList = typeof configParams.browserBlackList === 'string' ? configParams.browserBlackList.toLowerCase() : '';
     const isBlacklisted = browserBlackList?.includes(currentBrowserLowerCase);
@@ -579,10 +581,10 @@ export const intentIqIdSubmodule = {
     let newUser = false;
     let needsStore = false;
 
-    setGamReporting(gamObjectReference, gamParameterName, actualABGroup, isBlacklisted);
+    setGamGroup(actualABGroup, isBlacklisted);
 
     callbackTimeoutID = setTimeout(() => {
-      firePartnerCallback();
+      firePartnerCallback(runtimeEids, false);
     }, configParams.timeoutInMillis || 500
     );
 
@@ -613,8 +615,9 @@ export const intentIqIdSubmodule = {
     }
 
     if (needsStore) {
-      storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
+      storeData(firstPartyKey, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
     }
+    lastFirstPartyData = firstPartyData;
 
     // Read client hints from storage
     clientHints = readData(CLIENT_HINTS_KEY, allowedStorage);
@@ -631,6 +634,7 @@ export const intentIqIdSubmodule = {
           const prevCH = clientHints || '';
           if (nextCH !== prevCH) {
             clientHints = nextCH;
+            adoptStoredOptOut();
             storeData(CLIENT_HINTS_KEY, clientHints, allowedStorage, firstPartyData);
           }
           return nextCH;
@@ -655,9 +659,53 @@ export const intentIqIdSubmodule = {
       return Promise.race([chPromise, timeout]);
     }
 
-    if (typeof partnerData.callCount === 'number') callCount = partnerData.callCount;
-    if (typeof partnerData.failCount === 'number') failCount = partnerData.failCount;
-    if (typeof partnerData.noDataCounter === 'number') noDataCount = partnerData.noDataCounter;
+    if (typeof partnerData.callCount === 'number') counters.callCount = partnerData.callCount;
+    if (typeof partnerData.failCount === 'number') counters.failCount = partnerData.failCount;
+    if (typeof partnerData.noDataCounter === 'number') counters.noDataCount = partnerData.noDataCounter;
+
+    let answeredOptOut: boolean | undefined;
+    const readStoredFirstPartyData = (): any => tryParse(readData(firstPartyKey, allowedStorage) as string);
+    // An overlapping lookup with the same storage key may have stored an opt-out since this one read it;
+    // writing this lookup's stale copy would undo it.
+    const adoptStoredOptOut = (): boolean => {
+      if (answeredOptOut !== undefined || firstPartyData.isOptedOut === true) return false;
+      if (readStoredFirstPartyData()?.isOptedOut !== true) return false;
+      firstPartyData.isOptedOut = true;
+      partnerData.data = runtimeEids = { eids: [] };
+      return true;
+    };
+
+    const applyCounters = (record: any): void => {
+      record.callCount = counters.callCount;
+      record.failCount = counters.failCount;
+      record.noDataCounter = counters.noDataCount;
+    };
+    const storeCounters = (): void => {
+      adoptStoredOptOut();
+      applyCounters(partnerData);
+      storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+    };
+    // Only the counters: an overlapping lookup for this partner may have stored newer data since this one read it.
+    const storeOnlyCounters = (): void => {
+      adoptStoredOptOut();
+      applyCounters(partnerData);
+      const stored = tryParse(readData(partnerDataKey, allowedStorage) as string) as any;
+      const record = isPlainObject(stored) ? stored : partnerData;
+      applyCounters(record);
+      storeData(partnerDataKey, JSON.stringify(record), allowedStorage, firstPartyData);
+    };
+    const updateCounters = (): void => {
+      if (runtimeEids?.eids?.length) counters.callCount++;
+      else counters.noDataCount++;
+    };
+    const updateCountersAndStore = (): void => {
+      updateCounters();
+      storeCounters();
+    };
+    const clearCountersAndStore = (): void => {
+      counters.callCount = counters.failCount = counters.noDataCount = 0;
+      storeOnlyCounters();
+    };
 
     if (partnerData.data) {
       if (partnerData.data.length) { // encrypted data
@@ -689,8 +737,8 @@ export const intentIqIdSubmodule = {
       firstPartyData.gppString = cmpData.gppString;
       firstPartyData.gdprString = cmpData.gdprString;
       shouldCallServer = true;
-      storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
-      storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+      storeData(firstPartyKey, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
+      storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
     }
     if (!shouldCallServer) {
       if (!hasPartnerData && !firstPartyData.isOptedOut) {
@@ -705,13 +753,13 @@ export const intentIqIdSubmodule = {
 
     (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
     if (runtimeEids?.eids?.length) {
-      setEidsReadTimeOnce();
+      setEidsReadTimeOnce(globalName);
       if (!isBlacklisted) firePartnerCallback();
     }
 
     function buildAndSendPixel(ch: string): void {
-      const url = createPixelUrl(firstPartyData, ch, configParams, partnerData, cmpData);
-      sendSyncRequest(allowedStorage, url, configParams.partner, firstPartyData, newUser);
+      const url = createPixelUrl(firstPartyData, ch, configParams, partnerData, cmpData, actualABGroup);
+      sendSyncRequest(allowedStorage, url, configParams.partner, firstPartyData, newUser, firstPartyKey);
     }
 
     // Check if current browser is in blacklist
@@ -734,7 +782,7 @@ export const intentIqIdSubmodule = {
 
     if (!shouldCallServer) {
       firePartnerCallback();
-      updateCountersAndStore(runtimeEids, allowedStorage, partnerData);
+      updateCountersAndStore();
       return { id: runtimeEids.eids };
     }
 
@@ -749,10 +797,10 @@ export const intentIqIdSubmodule = {
     url += (partnerData.rrtt) ? '&rrtt=' + encodeURIComponent(partnerData.rrtt) : '';
     url = appendCMPData(url, cmpData);
     url += '&japs=' + encodeURIComponent(configParams.siloEnabled === true);
-    url = appendCounters(url);
+    url = appendCounters(url, counters);
     url += VERSION ? '&jsver=' + VERSION : '';
     url += actualABGroup ? '&testGroup=' + encodeURIComponent(actualABGroup) : '';
-    url = addMetaData(url, sourceMetaDataExternal || sourceMetaData);
+    url = addMetaData(url, getSourceMetaData(configParams));
     if (isNumber(configParams.abPercentage)) {
       url += '&testPercentage=' + encodeURIComponent(getEffectiveAbPercentage(configParams.abPercentage));
     }
@@ -766,9 +814,38 @@ export const intentIqIdSubmodule = {
     url = appendVrrefAndFui(url, configParams.domainName, activityParams(MODULE_TYPE_UID, MODULE_NAME));
 
     const storeFirstPartyData = (): void => {
+      adoptStoredOptOut();
       (window as any)[globalName].eidl = runtimeEids?.eids?.length || -1;
-      storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
-      storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+      storeData(firstPartyKey, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
+      storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+    };
+
+    // An overlapping lookup's opt-out only reaches this one through storage.
+    const isOptedOut = (): boolean => {
+      if (answeredOptOut !== undefined) return answeredOptOut;
+      const stored = readStoredFirstPartyData();
+      return stored && 'isOptedOut' in stored ? !!stored.isOptedOut : !!firstPartyData?.isOptedOut;
+    };
+
+    // The user ID callback takes the eids array, not the { eids } wrapper; undefined keeps the id already served.
+    const getCachedEids = () => {
+      if (isOptedOut()) return [];
+      return runtimeEids?.eids?.length ? runtimeEids.eids : undefined;
+    };
+
+    // Only a server answer sets sCal: a different stored sCal means another lookup for this partner was answered
+    // since this one read storage. Continue from its records so fields this reply leaves out keep their newer values.
+    const rebaseOnNewerAnswer = (): void => {
+      const storedFpd = readStoredFirstPartyData();
+      if (!isPlainObject(storedFpd) || !storedFpd.sCal || storedFpd.sCal === firstPartyData.sCal) return;
+      // pcid is never stored while opted out
+      firstPartyData = { ...storedFpd, pcid: storedFpd.pcid ?? firstPartyData.pcid, pcidDate: storedFpd.pcidDate ?? firstPartyData.pcidDate };
+      const storedPd = tryParse(readData(partnerDataKey, allowedStorage) as string) as any;
+      if (!isPlainObject(storedPd)) return;
+      partnerData = { ...storedPd, rrtt: partnerData.rrtt };
+      delete partnerData.eidl;
+      delete partnerData.wsrvcll;
+      runtimeEids = (partnerData.data?.length && tryParse(decryptData(partnerData.data))) || { eids: [] };
     };
 
     const resp = function (callback: (value: any) => void) {
@@ -780,13 +857,15 @@ export const intentIqIdSubmodule = {
           const respJson = tryParse(response) as any;
           // If response is a valid json and should save is true
           if (respJson) {
+            if (!('isOptedOut' in respJson) && adoptStoredOptOut()) respJson.isOptedOut = true;
+            else rebaseOnNewerAnswer();
             partnerData.date = Date.now();
             firstPartyData.sCal = Date.now();
             const defineEmptyDataAndFireCallback = (): void => {
               respJson.data = partnerData.data = runtimeEids = { eids: [] };
               storeFirstPartyData();
               firePartnerCallback();
-              callback(runtimeEids);
+              callback([]);
             };
             if (callbackTimeoutID) clearTimeout(callbackTimeoutID);
             if ('cttl' in respJson) {
@@ -797,10 +876,11 @@ export const intentIqIdSubmodule = {
               partnerData.terminationCause = respJson.tc;
               actualABGroup = defineABTestingGroup(configParams, respJson.tc,);
 
-              if (gamObjectReference) setGamReporting(gamObjectReference, gamParameterName, actualABGroup);
+              if (gamObjectReference) setGamGroup(actualABGroup);
               if (groupChanged) groupChanged(actualABGroup, partnerData?.terminationCause);
             }
             if ('isOptedOut' in respJson) {
+              answeredOptOut = respJson.isOptedOut === true;
               if (respJson.isOptedOut !== firstPartyData.isOptedOut) {
                 firstPartyData.isOptedOut = respJson.isOptedOut;
               }
@@ -811,10 +891,10 @@ export const intentIqIdSubmodule = {
                 // only terminationCause persisted (handled by storeData when opted out).
                 removeDataByKey(CLIENT_HINTS_KEY, allowedStorage);
 
-                storeData(FIRST_PARTY_KEY_FINAL, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
-                storeData(PARTNER_DATA_KEY, JSON.stringify(partnerData), allowedStorage, firstPartyData);
+                storeData(firstPartyKey, JSON.stringify(firstPartyData), allowedStorage, firstPartyData);
+                storeData(partnerDataKey, JSON.stringify(partnerData), allowedStorage, firstPartyData);
                 firePartnerCallback();
-                callback(runtimeEids);
+                callback([]);
                 return;
               }
             }
@@ -869,20 +949,20 @@ export const intentIqIdSubmodule = {
 
             if (respJson.data?.eids) {
               runtimeEids = respJson.data;
-              if (runtimeEids.eids.length) setEidsReadTimeOnce();
+              if (runtimeEids.eids.length) setEidsReadTimeOnce(globalName);
               callback(respJson.data.eids);
               firePartnerCallback();
               const encryptedData = encryptData(JSON.stringify(respJson.data));
               partnerData.data = encryptedData;
             } else {
-              callback(runtimeEids);
+              callback(getCachedEids());
               firePartnerCallback();
             }
-            updateCountersAndStore(runtimeEids, allowedStorage, partnerData);
+            updateCountersAndStore();
             storeFirstPartyData();
           } else {
-            callback(runtimeEids);
-            firePartnerCallback();
+            callback(getCachedEids());
+            firePartnerCallback(runtimeEids, false);
           }
         },
         error: (error: any, xhr?: any) => {
@@ -892,14 +972,15 @@ export const intentIqIdSubmodule = {
             (window as any)[globalName].rrtt = Date.now() - rrttStrtTime;
           }
           logError(MODULE_NAME + ': ID fetch encountered an error', error);
-          failCount++;
-          updateCountersAndStore(runtimeEids, allowedStorage, partnerData);
-          callback(runtimeEids);
+          counters.failCount++;
+          updateCounters();
+          storeOnlyCounters();
+          callback(getCachedEids());
         }
       };
 
       (window as any)[globalName].wsrvcll = true;
-      clearCountersAndStore(allowedStorage, partnerData);
+      clearCountersAndStore();
 
       rrttStrtTime = Date.now();
 

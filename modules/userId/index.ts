@@ -160,7 +160,7 @@ export function setSubmoduleRegistry(submodules) {
   updateEIDConfig(submodules);
 }
 
-function processSubmoduleCallbacks(submodules, cb) {
+function processSubmoduleCallbacks(submodules, cb, onSubmoduleDone?: (name: string) => void) {
   cb = uidMetrics().fork().startTiming('userId.callbacks.total').stopBefore(cb);
   const done = delayExecution(() => {
     clearTimeout(timeoutID);
@@ -169,7 +169,10 @@ function processSubmoduleCallbacks(submodules, cb) {
   submodules.forEach(function (submodule) {
     // set by submodule.store.handle() in populateSubmoduleId (see IdStore.handle in ./storage.ts)
     const handle: InvocationHandle = submodule.handle;
-    handle.onClose = submoduleMetrics(submodule.submodule.name).startTiming('callback').stopBefore(done);
+    handle.onClose = submoduleMetrics(submodule.submodule.name).startTiming('callback').stopBefore(() => {
+      onSubmoduleDone?.(submodule.submodule.name);
+      done();
+    });
     function setId(id?: SerializableId) {
       if (handle.managed) {
         handle.setId(id);
@@ -402,63 +405,114 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     return allConsent.promise.finally(initMetrics.startTiming('userId.init.consent'));
   }
 
-  // Batches of submodule callbacks that have been discovered but have not finished.
-  // A filtered refresh cancels `done`, but the submodules it did not name may still
-  // be fetching, so its replacement chain waits for them rather than releasing the
-  // auction early. Tracked from discovery rather than from the moment they start,
-  // because with `auctionDelay` = 0 callbacks are held until after the auction ends.
-  const inFlight = new Set<ReturnType<typeof defer<void>>>();
+  // Submodule callbacks that have not finished yet. A refresh replaces `done`, but if it covers only some
+  // submodules, it must still wait for the callbacks of the others.
+  // Callbacks are added as soon as getId / extendId returns them, which can be long before they run: with
+  // `auctionDelay` = 0, they are held until after the auction.
+  type PendingWork = { name: string, deferred: ReturnType<typeof defer<void>> };
+  const inFlight = new Set<PendingWork>();
+  // the callbacks from one initialization, or from one refresh
+  type Batch = ReturnType<typeof trackBatch>;
+  const batches = new Set<Batch>();
 
-  function trackBatch() {
-    const batch = defer<void>();
-    inFlight.add(batch);
-    return {
-      batch,
-      settle: () => {
-        inFlight.delete(batch);
-        batch.resolve();
+  function settleWork(work: PendingWork) {
+    inFlight.delete(work);
+    work.deferred.resolve();
+  }
+
+  // `names`: submodules to wait for from the start.
+  // `scope`: every submodule the batch could ever include, or null if not known yet (a refresh of all submodules
+  // also picks up those configured between the request and the time it runs).
+  function trackBatch(names: string[], scope: string[] | null = names) {
+    const work = new Map<string, PendingWork>();
+    // submodules that a later refresh has taken over (`true` means all of them). That refresh can be requested
+    // before this batch runs, so `add` must skip them.
+    let superseded: Set<string> | true = new Set<string>();
+    const isSuperseded = (name) => superseded === true || superseded.has(name);
+    function add(name) {
+      if (!work.has(name) && !isSuperseded(name)) {
+        const item = { name, deferred: defer<void>() };
+        work.set(name, item);
+        inFlight.add(item);
+      }
+    }
+    names.forEach(add);
+    const batch = {
+      settle(name: string) {
+        if (work.has(name)) settleWork(work.get(name));
+      },
+      // called when the batch runs, with the submodules that did return a callback: wait only for those
+      retain(names: string[]) {
+        names.forEach(add);
+        work.forEach((item, name) => {
+          if (!names.includes(name)) settleWork(item);
+        });
+      },
+      // a later refresh has taken over `names` (null means all submodules)
+      supersede(names: string[] | null) {
+        if (names == null) {
+          batch.settleAll();
+          return;
+        }
+        if (superseded !== true) {
+          names.forEach((name) => (superseded as Set<string>).add(name));
+        }
+        if (scope != null && scope.every(isSuperseded)) {
+          batch.settleAll();
+          return;
+        }
+        work.forEach((item, name) => {
+          if (isSuperseded(name)) settleWork(item);
+        });
+      },
+      // `supersede` calls this too, because the batch's own promise chain never ends if a callback never completes
+      settleAll() {
+        batches.delete(batch);
+        superseded = true;
+        work.forEach(settleWork);
       }
     };
+    batches.add(batch);
+    return batch;
   }
 
-  function pendingCallbacks() {
-    return inFlight.size
-      ? PbPromise.all(Array.from(inFlight, (batch) => batch.promise)).then(() => undefined)
-      : null;
+  function pendingCallbacks(excludeNames: string[]) {
+    const pending = Array.from(inFlight)
+      .filter((item) => !excludeNames.includes(item.name))
+      .map((item) => item.deferred.promise);
+    return pending.length ? PbPromise.all(pending).then(() => undefined) : null;
   }
 
-  // An unfiltered refresh replaces everything, including work that may never
-  // finish. Release the markers it supersedes, or a later filtered refresh would
-  // wait on a batch nothing is going to complete.
-  function supersedeAll(except) {
-    Array.from(inFlight).forEach((batch) => {
-      if (batch === except) return;
-      inFlight.delete(batch);
-      batch.resolve();
+  // Stop waiting for older callbacks of the submodules being refreshed (null means all submodules).
+  // They may never complete, and would then block every later refresh that covers only other submodules.
+  function supersede(names: string[] | null, except: Batch) {
+    Array.from(batches).forEach((batch) => {
+      if (batch !== except) batch.supersede(names);
     });
   }
 
-  let settleInitial;
+  let initialBatch: Batch;
 
   const initChain = PbPromise.all([hooksReady, startInit.promise])
     .then(timeConsent)
     .then(checkRefs(() => {
       initialized = true;
       initSubmodules(initModules, allModules);
-      if (initModules.submodules.some(item => isFn(item.callback))) {
-        settleInitial = trackBatch().settle;
+      const withCallback = initModules.submodules.filter(item => isFn(item.callback));
+      if (withCallback.length) {
+        initialBatch = trackBatch(withCallback.map(item => item.submodule.name));
       }
     }))
     .then(() => startCallbacks.promise.finally(initMetrics.startTiming('userId.callbacks.pending')))
     .then(checkRefs(() => {
       const modWithCb = initModules.submodules.filter(item => isFn(item.callback));
       if (modWithCb.length) {
-        return new PbPromise((resolve) => processSubmoduleCallbacks(modWithCb, resolve));
+        return new PbPromise((resolve) => processSubmoduleCallbacks(modWithCb, resolve, (name) => initialBatch?.settle(name)));
       }
     }));
 
-  // never let the marker outlive the chain that owns it
-  initChain.then(() => settleInitial?.(), () => settleInitial?.());
+  // on failure too: callbacks that never got to run would block later refreshes
+  initChain.then(() => initialBatch?.settleAll(), () => initialBatch?.settleAll());
 
   let done = cancelAndTry(initChain);
 
@@ -482,16 +536,15 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       }
     }
     if (refresh && initialized) {
-      // Captured before the refresh adds a batch of its own. An unfiltered refresh
-      // supersedes everything, so it keeps escaping a stuck initialization; a
-      // filtered one must not shorten the wait for what it left running.
-      // A filtered refresh waits for what it leaves running; an unfiltered one
-      // supersedes it, but only once the replacement is installed below.
-      const priorCallbacks = submoduleNames == null ? null : pendingCallbacks();
-      // Registered now, not when the chain gets there: a second refresh issued
-      // before this one has run must still see this batch as outstanding.
-      const refreshBatch = trackBatch();
-      const settleRefresh = refreshBatch.settle;
+      // the API asks for an array, but a single name has always worked
+      if (typeof submoduleNames === 'string') submoduleNames = [submoduleNames];
+      // When refreshing only some submodules, also wait for callbacks still pending from the others.
+      // Refreshing all of them waits for no older callback, so it can recover from one that is stuck.
+      const priorCallbacks = submoduleNames == null ? null : pendingCallbacks(submoduleNames);
+      // Create the batch now, not when the refresh runs: another refresh can be requested in between, and may
+      // need to wait for this one.
+      const refreshBatch = trackBatch(submoduleNames ?? allModules.map((sm) => sm.submodule.name), submoduleNames);
+      const settleRefresh = () => refreshBatch.settleAll();
       const chain = done
         .catch(() => null)
         .then(timeConsent) // fetch again in case a refresh was forced before this was resolved
@@ -504,19 +557,18 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
           ).filter((sm) => {
             return sm.callback != null;
           });
+          refreshBatch.retain(cbModules.map((sm) => sm.submodule.name));
           if (cbModules.length) {
-            return new PbPromise((resolve) => processSubmoduleCallbacks(cbModules, resolve));
+            return new PbPromise((resolve) => processSubmoduleCallbacks(cbModules, resolve, refreshBatch.settle));
           }
         }));
       chain.then(settleRefresh, settleRefresh);
       done = cancelAndTry(
         priorCallbacks == null ? chain : PbPromise.all([priorCallbacks, chain]).then(() => undefined)
       );
-      if (submoduleNames == null) {
-        // After the swap, never before: releasing these first can fulfil the chain
-        // this refresh just replaced, and a caller can take it for the current one.
-        supersedeAll(refreshBatch.batch);
-      }
+      // Only after `done` has been replaced: this can resolve the old `done`, and callers waiting on it would
+      // conclude that all IDs are ready.
+      supersede(submoduleNames, refreshBatch);
     }
     return done;
   };
@@ -875,7 +927,8 @@ function initSubmodules(priorityMaps, submodules, forceRefresh = false, forceNew
      */
     submodules = submodules.filter((submod) => {
       if (submod.config.storage && !canUseStorage(submod)) {
-        // an ID read before storage access was lost must not outlive it
+        // storage access may have been revoked after init: drop the ID, and ignore any callback still pending
+        if (submod.handle) submod.handle.superseded = true;
         submod.idObj = submod.callback = submod.handle = undefined;
         return false;
       }
@@ -941,6 +994,10 @@ export function getValidSubmoduleConfigs(configRegistry) {
           }
         }
       });
+      if (config.storage.serverSet != null && typeof config.storage.serverSet !== 'boolean') {
+        err('storage.serverSet must be a boolean and will be ignored', config);
+        delete config.storage.serverSet;
+      }
     }
     return true;
   });
@@ -989,6 +1046,8 @@ export function generateSubmoduleContainers(options, configs, prevSubmodules = s
           advertiseKeys: false,
         }),
         store: undefined,
+        // a getId / extendId call from before this config update may still be pending; the next one must supersede it
+        handle: previousSubmodule?.handle,
         dirty: previousSubmodule == null || !deepEqual(newConfig, previousSubmodule.config),
         new: previousSubmodule == null
       };
@@ -1006,7 +1065,8 @@ export type SubmoduleContainer<P extends UserIdProvider> = {
   idObj;
   storageMgr: StorageManager;
   store: IdStore;
-  // the latest getId / extendId invocation; an older one completing late is ignored
+  // the latest getId / extendId invocation, possibly started by the container this one replaced;
+  // results from older invocations are ignored
   handle?: InvocationHandle;
   // true if this module was reconfigured (latest config is different from previous config)
   dirty: boolean;

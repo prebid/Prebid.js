@@ -387,8 +387,9 @@ export interface PageDetailConfig {
   reduce?: boolean;
   /**
    * Whether `pageDetail` denies the `transmitPageDetail` activity to the GAM video module (component
-   * `prebid.gamAdServerVideo`), which then uses the site's home page for the `url` and default `description_url`
-   * parameters of the GAM video tag. Defaults to the value of `reduce`: set to false to keep the GAM video tag
+   * `prebid.gamAdServerVideo`), which then uses the site's home page for the default `url` and `description_url`
+   * parameters of the GAM video tag and in place of the IMA `__page-url__` macro in any parameter.
+   * Defaults to the value of `reduce`: set to false to keep the GAM video tag
    * unreduced when `reduce` is true, or to true to reduce only the GAM video tag.
    */
   gamVideo?: boolean;

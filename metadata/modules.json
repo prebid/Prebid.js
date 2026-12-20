@@ -1571,6 +1571,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "appnerve",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "aps",
       "aliasOf": null,
       "gvlid": 793,
@@ -2316,6 +2323,13 @@
       "componentName": "silvermob",
       "aliasOf": null,
       "gvlid": 1058,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "smxsp",
+      "aliasOf": null,
+      "gvlid": 1338,
       "disclosureURL": null
     },
     {
@@ -5084,6 +5098,20 @@
       "componentName": "big-richmedia",
       "aliasOf": null,
       "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "azberry",
+      "aliasOf": null,
+      "gvlid": 1548,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "tunnl",
+      "aliasOf": null,
+      "gvlid": 540,
       "disclosureURL": null
     },
     {

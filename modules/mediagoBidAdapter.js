@@ -20,6 +20,7 @@ import { detectDeviceType } from '../libraries/userAgentUtils/detailed.js';
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
+ * @typedef {import('../src/adapters/bidderFactory.js').AdapterRequest} AdapterRequest
  * @typedef {import('../src/adapters/bidderFactory.js').ServerResponse} ServerResponse
  * @typedef {import('../src/adapters/bidderFactory.js').mediaType} mediaType
  */
@@ -48,7 +49,6 @@ function getEndpointConfig(bidderCode) {
 export const THIRD_PARTY_COOKIE_ORIGIN = BIDDER_ENDPOINTS[BIDDER_CODE].cookieOrigin;
 
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
-const globals = {};
 
 export const COOKIE_KEY_MGUID = '__mguid_';
 const COOKIE_KEY_PMGUID = '__pmguid_';
@@ -158,8 +158,8 @@ const mediagoAdSize = normalAdSize;
 function getItems(validBidRequests, bidderRequest) {
   let items;
   items = validBidRequests.map((req, i) => {
-    let ret = {};
-    const mediaTypes = getProperty(req, 'mediaTypes');
+    let ret;
+    const mediaTypes = req.mediaTypes || { banner: { sizes: req.sizes } };
 
     const bidFloor = getBidFloor(req);
     const gpid =
@@ -169,7 +169,9 @@ function getItems(validBidRequests, bidderRequest) {
     const gdprConsent = {};
     if (bidderRequest && bidderRequest.gdprConsent) {
       gdprConsent.consent = bidderRequest.gdprConsent.consentString;
-      gdprConsent.gdpr = bidderRequest.gdprConsent.gdprApplies ? 1 : 0;
+      if (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean') {
+        gdprConsent.gdpr = Number(bidderRequest.gdprConsent.gdprApplies);
+      }
     }
 
     const id = getProperty(req, 'bidId') || ('' + (i + 1) + Math.random().toString(36).substring(2, 15));
@@ -228,7 +230,7 @@ function getItems(validBidRequests, bidderRequest) {
     }
 
     return ret;
-  });
+  }).filter(Boolean);
   return items;
 }
 
@@ -293,8 +295,8 @@ function getParam(validBidRequests, bidderRequest) {
 
     const gdprConsent = bidderRequest && bidderRequest.gdprConsent;
     const regs = utils.deepAccess(bidderRequest, 'ortb2.regs') ? utils.deepClone(bidderRequest.ortb2.regs) : {};
-    if (gdprConsent) {
-      const gdprApplies = gdprConsent.gdprApplies ? 1 : 0;
+    if (typeof gdprConsent?.gdprApplies === 'boolean') {
+      const gdprApplies = Number(gdprConsent.gdprApplies);
       regs.gdpr = regs.gdpr ?? gdprApplies;
       utils.deepSetValue(regs, 'ext.gdpr', utils.deepAccess(regs, 'ext.gdpr') ?? gdprApplies);
     }
@@ -352,7 +354,7 @@ function getParam(validBidRequests, bidderRequest) {
         mobile: isMobile,
         cat: Array.isArray(cat) ? cat : [],
         publisher: {
-          id: globals['publisher']
+          id: validBidRequests[0].params.publisher
         }
       },
       imp: items,
@@ -377,13 +379,7 @@ export const spec = {
    * @return boolean True if this is a valid bid, and false otherwise.
    */
   isBidRequestValid: function (bid) {
-    if (bid.params.token) {
-      globals['token'] = bid.params.token;
-    }
-    if (bid.params.publisher) {
-      globals['publisher'] = bid.params.publisher;
-    }
-    return !!bid.params.token;
+    return !!bid?.params?.token;
   },
 
   /**
@@ -391,31 +387,35 @@ export const spec = {
    *
    * @param {Array}  validBidRequests an an array of bids
    * @param {Object} bidderRequest  The master bidRequest object
-   * @return ServerRequest Info describing the request to the server.
+   * @return {AdapterRequest|AdapterRequest[]} Requests grouped by token and publisher, or an empty array.
    */
   buildRequests: function (validBidRequests, bidderRequest) {
-    const payload = getParam(validBidRequests, bidderRequest);
-
-    const mediaTypeMap = {};
-    validBidRequests.forEach((req) => {
-      const bidId = getProperty(req, 'bidId');
-      if (req.mediaTypes && req.mediaTypes.banner) {
-        mediaTypeMap[bidId] = BANNER;
-      } else if (req.mediaTypes && req.mediaTypes.native) {
-        mediaTypeMap[bidId] = NATIVE;
-      } else {
-        mediaTypeMap[bidId] = BANNER;
-      }
+    const endpointConfig = getEndpointConfig(bidderRequest.bidderCode);
+    const groups = new Map();
+    validBidRequests.forEach(req => {
+      const token = req?.params?.token;
+      const mediaTypes = req?.mediaTypes;
+      if (!token || !(mediaTypes?.banner || (mediaTypes?.native && req.nativeOrtbRequest) || (!mediaTypes && req.sizes?.length))) return;
+      const key = JSON.stringify([String(token), req.params.publisher || '']);
+      if (!groups.has(key)) groups.set(key, { token, bids: [] });
+      groups.get(key).bids.push(req);
     });
 
-    const endpointConfig = getEndpointConfig(bidderRequest.bidderCode);
-    const payloadString = JSON.stringify(payload);
-    return {
-      method: 'POST',
-      url: endpointConfig.bidUrl + globals['token'],
-      data: payloadString,
-      _mediaTypeMap: mediaTypeMap,
-    };
+    const requests = Array.from(groups.values()).map(({ token, bids }) => {
+      const payload = getParam(bids, bidderRequest);
+      const mediaTypeMap = {};
+      bids.forEach((req, index) => {
+        const impId = payload.imp[index].id;
+        mediaTypeMap[impId] = req.mediaTypes?.banner || !req.mediaTypes ? BANNER : NATIVE;
+      });
+      return {
+        method: 'POST',
+        url: endpointConfig.bidUrl + token,
+        data: JSON.stringify(payload),
+        _mediaTypeMap: mediaTypeMap,
+      };
+    });
+    return requests.length === 1 ? requests[0] : requests;
   },
 
   /**
@@ -424,7 +424,10 @@ export const spec = {
    * @return {Bid[]} An array of bids which were nested inside the server.
    */
   interpretResponse: function (serverResponse, bidRequest) {
-    const bids = getProperty(serverResponse, 'body', 'seatbid', 0, 'bid');
+    const seatbids = serverResponse?.body?.seatbid;
+    const bids = Array.isArray(seatbids)
+      ? seatbids.flatMap(seat => Array.isArray(seat?.bid) ? seat.bid : [])
+      : [];
     const cur = getProperty(serverResponse, 'body', 'cur');
     const mediaTypeMap = (bidRequest && bidRequest._mediaTypeMap) || {};
 
@@ -437,7 +440,7 @@ export const spec = {
           requestId: impid,
           cpm: getProperty(bid, 'price'),
           creativeId: getProperty(bid, 'crid'),
-          dealId: '',
+          dealId: bid.dealid ?? '',
           currency: cur,
           netRevenue: true,
           ttl: TIME_TO_LIVE,

@@ -231,6 +231,131 @@ describe('sirdataRtdProvider', function () {
       addSegmentData(firstReqBidsConfigObj, firstData, adUnits, function() { return true; });
       expect(firstReqBidsConfigObj.ortb2Fragments.global.user.data[0].ext.segtax).to.equal(4);
     });
+
+    it('shares publisher data with every listed bidder, including the first one, and not with unlisted bidders', function () {
+      sirdataSubmodule.init({
+        params: {
+          partnerId: 1,
+          key: 1,
+          setGptKeyValues: false,
+          bidders: [{ bidder: 'smartadserver' }, { bidder: 'ix' }]
+        }
+      });
+
+      const adUnits = [{
+        bids: [{ bidder: 'smartadserver' }, { bidder: 'ix' }, { bidder: 'rubicon' }]
+      }];
+      const reqBidsConfigObj = {
+        adUnits: adUnits,
+        ortb2Fragments: { global: {}, bidder: {} }
+      };
+      const data = {
+        segments: [111111, 222222],
+        segtaxid: 4,
+        cattaxid: null,
+        contextual_categories: {}
+      };
+
+      addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+      const expectedSegments = [{ id: '111111' }, { id: '222222' }];
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.smartadserver.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.ix.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.rubicon).to.be.undefined;
+    });
+
+    it('sets the sd_rtd key-value on GPT slots, including the GPT curation segments', function () {
+      const originalGoogletag = window.googletag;
+      const targetingCalls = [];
+      const slot = { setConfig: (config) => targetingCalls.push(config) };
+      window.googletag = {
+        cmd: { push: (fn) => fn() },
+        pubads: () => ({ getSlots: () => [slot] })
+      };
+      try {
+        sirdataSubmodule.init({
+          params: {
+            partnerId: 1,
+            key: 1,
+            setGptKeyValues: true,
+            gptCurationId: 27449,
+            bidders: []
+          }
+        });
+        const adUnits = [{ bids: [{ bidder: 'appnexus' }] }];
+        const reqBidsConfigObj = { adUnits: adUnits, ortb2Fragments: { global: {} } };
+        const data = {
+          segments: [111111],
+          contextual_categories: { '333333': 100 },
+          shared_taxonomy: {
+            '27449': { segments: [444444], contextual_categories: { '666666': 100 } }
+          }
+        };
+
+        addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+        expect(targetingCalls).to.have.length(1);
+        expect(targetingCalls[0].targeting.sd_rtd).to.include.members(['111111', '333333', '444444', '666666']);
+      } finally {
+        window.googletag = originalGoogletag;
+      }
+    });
+
+    it('routes the Xandr 27446 taxonomy to msft through the standard SDA OpenRTB path', function () {
+      const config = {
+        params: {
+          partnerId: 1,
+          key: 1,
+          bidders: []
+        }
+      };
+      sirdataSubmodule.init(config);
+
+      const adUnits = [
+        {
+          bids: [{
+            bidder: 'msft'
+          }, {
+            bidder: 'appnexus'
+          }]
+        }
+      ];
+
+      const req = {
+        adUnits: adUnits,
+        ortb2Fragments: {
+          global: {},
+          bidder: {}
+        }
+      };
+
+      const data = {
+        segments: [],
+        contextual_categories: {},
+        segtaxid: null,
+        cattaxid: null,
+        shared_taxonomy: {
+          '27446': {
+            segments: [777777],
+            segtaxid: 552,
+            cattaxid: 553,
+            contextual_categories: { '999999': 100 }
+          }
+        }
+      };
+
+      addSegmentData(req, data, adUnits, function() { return true; });
+
+      const msft = req.ortb2Fragments.bidder.msft;
+      expect(msft.user.data[0].name).to.equal('sirdata.com');
+      expect(msft.user.data[0].segment).to.deep.include({ id: '777777' });
+      expect(msft.user.data[0].ext.segtax).to.equal(552);
+      expect(msft.site.content.data[0].segment).to.deep.include({ id: '999999' });
+      expect(msft.user.keywords).to.be.undefined;
+      expect(msft.site.content.keywords).to.be.undefined;
+
+      expect(req.ortb2Fragments.bidder.appnexus.user.keywords).to.be.a('string').that.includes('777777');
+    });
   });
 
   describe('Get Segments And Categories', function () {
