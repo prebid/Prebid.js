@@ -7,14 +7,13 @@ import {
 
 function fakePerformance(entries) {
   return {
-    getEntriesByName: (name) => entries.filter((entry) => entry.name === name),
     getEntriesByType: () => entries.slice(),
   };
 }
 
 describe('capacityUtils', () => {
   describe('getNextHopProtocol', () => {
-    it('reads nextHopProtocol from the latest entry for the URL', () => {
+    it('reads nextHopProtocol from the newest entry for the URL', () => {
       const perf = fakePerformance([
         { name: 'https://bid.example/a', nextHopProtocol: 'http/1.1' },
         { name: 'https://bid.example/a', nextHopProtocol: 'h2' },
@@ -27,6 +26,16 @@ describe('capacityUtils', () => {
       expect(getNextHopProtocol('https://bid.example/a', perf)).to.equal('h3');
       expect(getNextHopProtocol('https://bid.example/b', perf)).to.equal(null);
       expect(getNextHopProtocol('https://other.example/a', perf)).to.equal(null);
+    });
+
+    it('reads the newest entry across query-string variants, and an empty newest protocol as unknown', () => {
+      const entries = [
+        { name: 'https://pbs.example/auction', nextHopProtocol: 'h2' },
+        { name: 'https://pbs.example/auction?gzip=1', nextHopProtocol: 'http/1.1' },
+      ];
+      expect(getNextHopProtocol('https://pbs.example/auction', fakePerformance(entries))).to.equal('http/1.1');
+      entries.push({ name: 'https://pbs.example/auction', nextHopProtocol: '' });
+      expect(getNextHopProtocol('https://pbs.example/auction', fakePerformance(entries))).to.equal(null);
     });
 
     it('resolves protocol-relative URLs against the page', () => {

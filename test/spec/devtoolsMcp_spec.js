@@ -233,7 +233,6 @@ describe('devtoolsMcp', function () {
       sandbox = sinon.createSandbox();
       entries = [];
       s2sConfig = undefined;
-      sandbox.stub(window.performance, 'getEntriesByName').callsFake((name) => entries.filter(entry => entry.name === name));
       sandbox.stub(window.performance, 'getEntriesByType').callsFake(() => entries.slice());
     });
 
