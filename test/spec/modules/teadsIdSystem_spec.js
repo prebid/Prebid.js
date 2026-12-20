@@ -269,5 +269,104 @@ describe('TeadsIdSystem', function () {
 
       expect(setCookieStub.calledWith(FP_TEADS_ID_COOKIE_NAME, '', EXPIRED_COOKIE_DATE)).to.be.true;
     });
+
+    describe('storage.serverSet', function () {
+      const SERVER_SET = { params: { pubId: 1234 }, storage: { type: 'cookie', name: 'teadsId', serverSet: true } };
+      let getCookieStub, cookiesAreEnabledStub;
+
+      beforeEach(function () {
+        getCookieStub = sinon.stub(storage, 'getCookie');
+        cookiesAreEnabledStub = sinon.stub(storage, 'cookiesAreEnabled').returns(true);
+      });
+
+      afterEach(function () {
+        getCookieStub.restore();
+        cookiesAreEnabledStub.restore();
+      });
+
+      function newHandle() {
+        return { get: sinon.stub(), manage: sinon.spy(), set: sinon.spy(), touch: sinon.spy(), remove: sinon.spy() };
+      }
+
+      function fetchId(config, status, body, handle = newHandle()) {
+        const callback = sinon.spy();
+        teadsIdSubmodule.getId(config, {}, undefined, handle).callback(callback);
+        server.requests[0].respond(status, { 'Content-Type': 'application/json' }, body);
+        return callback;
+      }
+
+      function cookieWrites() {
+        return setCookieStub.getCalls().filter(call => call.args[0] === FP_TEADS_ID_COOKIE_NAME).map(call => call.args.slice(0, 2));
+      }
+
+      describe('when true', function () {
+        it('should not rewrite a _tfpvi cookie that already holds the ID', function () {
+          getCookieStub.withArgs(FP_TEADS_ID_COOKIE_NAME).returns(teadsCookieIdSent);
+          const callback = fetchId(SERVER_SET, 200, teadsCookieIdSent);
+          expect(cookieWrites()).to.eql([]);
+          sinon.assert.calledWith(callback, teadsCookieIdSent);
+        });
+
+        it('should write a changed ID', function () {
+          getCookieStub.withArgs(FP_TEADS_ID_COOKIE_NAME).returns('old-id');
+          fetchId(SERVER_SET, 200, teadsCookieIdSent);
+          expect(cookieWrites()).to.eql([[FP_TEADS_ID_COOKIE_NAME, teadsCookieIdSent]]);
+        });
+
+        it('should write the ID when no cookie is stored', function () {
+          fetchId(SERVER_SET, 200, teadsCookieIdSent);
+          expect(cookieWrites()).to.eql([[FP_TEADS_ID_COOKIE_NAME, teadsCookieIdSent]]);
+        });
+
+        it('should replace a cookie that cannot be decoded', function () {
+          getCookieStub.withArgs(FP_TEADS_ID_COOKIE_NAME)
+            .onFirstCall().returns(null)
+            .onSecondCall().throws(new URIError('URI malformed'));
+          fetchId(SERVER_SET, 200, teadsCookieIdSent);
+          expect(cookieWrites()).to.eql([[FP_TEADS_ID_COOKIE_NAME, teadsCookieIdSent]]);
+        });
+
+        it('should still delete _tfpvi when no ID is returned', function () {
+          getCookieStub.withArgs(FP_TEADS_ID_COOKIE_NAME).returns(teadsCookieIdSent);
+          fetchId(SERVER_SET, 200, '');
+          expect(setCookieStub.calledWith(FP_TEADS_ID_COOKIE_NAME, '', EXPIRED_COOKIE_DATE)).to.be.true;
+        });
+
+        it('should manage storage, so that the User ID module keeps no copy and calls getId on every page view', function () {
+          const handle = newHandle();
+          teadsIdSubmodule.getId(SERVER_SET, {}, undefined, handle);
+          sinon.assert.calledOnce(handle.manage);
+          sinon.assert.notCalled(handle.set);
+        });
+
+        it('should remove a copy the User ID module stored before, without a request', function () {
+          const handle = newHandle();
+          const result = teadsIdSubmodule.extendId(SERVER_SET, {}, teadsCookieIdSent, handle);
+          sinon.assert.calledOnce(handle.remove);
+          expect(result).to.eql({ id: teadsCookieIdSent });
+          expect(server.requests).to.have.length(0);
+        });
+      });
+
+      [
+        ['not set', { params: { pubId: 1234 }, storage: { type: 'cookie', name: 'teadsId' } }],
+        ['not true', { params: { pubId: 1234 }, storage: { type: 'cookie', name: 'teadsId', serverSet: 'true' } }],
+        ['there is no storage config', { params: { pubId: 1234 } }],
+      ].forEach(([desc, config]) => {
+        it(`should rewrite an unchanged _tfpvi when ${desc}`, function () {
+          getCookieStub.withArgs(FP_TEADS_ID_COOKIE_NAME).returns(teadsCookieIdSent);
+          const handle = newHandle();
+          fetchId(config, 200, teadsCookieIdSent, handle);
+          expect(cookieWrites()).to.eql([[FP_TEADS_ID_COOKIE_NAME, teadsCookieIdSent]]);
+          sinon.assert.notCalled(handle.manage);
+        });
+
+        it(`should leave the User ID module's copy alone when ${desc}`, function () {
+          const handle = newHandle();
+          expect(teadsIdSubmodule.extendId(config, {}, teadsCookieIdSent, handle)).to.be.undefined;
+          sinon.assert.notCalled(handle.remove);
+        });
+      });
+    });
   });
 });

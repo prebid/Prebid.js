@@ -17,6 +17,7 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/index.js').IdResponse} IdResponse
  * @typedef {import('../modules/userId/spec.js').IdProviderSpec} IdProviderSpec
+ * @typedef {import('../modules/userId/spec.js').IdHandle} IdHandle
  * @typedef {import('./teadsIdSystem.d.ts').TeadsIdSystemModuleName} TeadsIdSystemModuleName
  */
 
@@ -65,9 +66,16 @@ export const teadsIdSubmodule = {
    * @function
    * @param {SubmoduleConfig} [submoduleConfig]
    * @param {ConsentData} [consentData]
+   * @param {*} [storedId]
+   * @param {IdHandle} [handle]
    * @returns {IdResponse|undefined}
    */
-  getId(submoduleConfig, consentData) {
+  getId(submoduleConfig, consentData, storedId, handle) {
+    // With serverSet (which needs a `storage` block) the User ID module keeps no copy of the ID, so it calls getId on
+    // every page view, as it does without `storage`.
+    if (isServerSet(submoduleConfig)) {
+      handle?.manage();
+    }
     const resp = function (callback) {
       const url = buildAnalyticsTagUrl(submoduleConfig, consentData);
 
@@ -77,7 +85,9 @@ export const teadsIdSubmodule = {
             if (isStr(bodyResponse) && !isEmpty(bodyResponse)) {
               const cookiesMaxAge = getTimestampFromDays(365); // 1 year
               const expirationCookieDate = getCookieExpirationDate(cookiesMaxAge);
-              storage.setCookie(FP_TEADS_ID_COOKIE_NAME, bodyResponse, expirationCookieDate);
+              if (!keepServerSetCookie(submoduleConfig, bodyResponse)) {
+                storage.setCookie(FP_TEADS_ID_COOKIE_NAME, bodyResponse, expirationCookieDate);
+              }
               callback(bodyResponse);
             } else {
               storage.setCookie(FP_TEADS_ID_COOKIE_NAME, '', EXPIRED_COOKIE_DATE);
@@ -98,6 +108,23 @@ export const teadsIdSubmodule = {
     };
     return { callback: resp };
   },
+  /**
+   * Invoked instead of getId when the User ID module holds a current copy of the ID, which it does not keep with
+   * `storage.serverSet`. With `storage.serverSet`, removes that copy, without a request, so that getId runs on the
+   * next page view.
+   * @function
+   * @param {SubmoduleConfig} submoduleConfig
+   * @param {ConsentData} consentData
+   * @param {*} storedId - The User ID module's copy of the ID
+   * @param {IdHandle} [handle]
+   * @returns {IdResponse|undefined}
+   */
+  extendId(submoduleConfig, consentData, storedId, handle) {
+    if (isServerSet(submoduleConfig) && handle) {
+      handle.remove();
+      return { id: storedId };
+    }
+  },
   eids: {
     teadsId: {
       source: 'teads.com',
@@ -105,6 +132,29 @@ export const teadsIdSubmodule = {
     }
   }
 };
+
+function isServerSet(submoduleConfig) {
+  return submoduleConfig?.storage?.serverSet === true;
+}
+
+/**
+ * With `storage.serverSet`, a first-party server sets the _tfpvi cookie for longer than script can (Safari caps
+ * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
+ * @param {SubmoduleConfig} submoduleConfig
+ * @param {string} value - The cookie value to be written
+ * @returns {boolean} true if the cookie already holds `value` and should not be written again
+ */
+function keepServerSetCookie(submoduleConfig, value) {
+  if (!isServerSet(submoduleConfig)) {
+    return false;
+  }
+  try {
+    return readCookie() === value;
+  } catch (e) {
+    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
+    return false;
+  }
+}
 
 /**
  * Build the full URL from the Submodule config & consentData
