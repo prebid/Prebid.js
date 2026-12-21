@@ -42,4 +42,14 @@ describe('Generic Analytics skinny events JSON Schema', function () {
       expect(validate(withDefaultFloor), JSON.stringify(validate.errors)).to.be.true;
     });
   });
+
+  it('accepts targeting values set by bidderSettings for the standard keys', () => {
+    const ajv = new Ajv2020({ allErrors: true, strict: true, allowUnionTypes: true });
+    ['ortb2/request.schema.json', 'ortb2/imp.schema.json'].forEach(file => ajv.addSchema(schemas[file]));
+    const validate = ajv.compile(schemas['genericAnalyticsSkinnyEvents.schema.json']);
+    [fixtures.bidResponse, fixtures.bidWon].forEach(event => {
+      const overridden = { ...event, adserverTargeting: { ...event.adserverTargeting, hb_source: 'server', hb_format: 'display' } };
+      expect(validate(overridden), JSON.stringify(validate.errors)).to.be.true;
+    });
+  });
 });

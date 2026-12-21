@@ -4,8 +4,9 @@ import type OpenRTBImp from './ortb2/imp.d.ts'
 import type { Override, Serialized } from './helpers.d.ts'
 import type { DefaultTargeting } from '../src/auction.ts'
 
-// stands in for TargetingMap<unknown>: the generator does not resolve generic parameters in index signatures
-export interface AdserverTargeting extends Partial<DefaultTargeting> {
+// stands in for TargetingMap<unknown>: the generator does not resolve generic parameters in index signatures.
+// Values are unknown because bidderSettings.adserverTargeting can set any value, for the standard keys too
+export interface AdserverTargeting extends Partial<Record<keyof DefaultTargeting, unknown>> {
   [key: string]: unknown;
 }
 
