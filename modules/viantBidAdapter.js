@@ -3,6 +3,8 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import * as utils from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { deepAccess, getBidIdParameter, logError } from '../src/utils.js';
+import { qualifiedTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
@@ -57,12 +59,13 @@ export const spec = {
    * @param {Bid} bid The bid that won the auction
    */
   onBidWon: function (bid) {
+    const triggerPixel = qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder);
     if (bid.burl) {
-      utils.triggerPixel(bid.burl);
-      utils.triggerPixel(utils.replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
+      triggerPixel(bid.burl);
+      triggerPixel(utils.replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
     } else if (bid.nurl) {
-      utils.triggerPixel(bid.nurl);
-      utils.triggerPixel(utils.replaceAuctionPrice(bid.nurl, bid.originalCpm || bid.cpm));
+      triggerPixel(bid.nurl);
+      triggerPixel(utils.replaceAuctionPrice(bid.nurl, bid.originalCpm || bid.cpm));
     }
   }
 };

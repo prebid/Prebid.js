@@ -4,7 +4,8 @@ import { spec } from '../../../modules/revantageBidAdapter.js';
 import { newBidder } from '../../../src/adapters/bidderFactory.js';
 import { deepClone } from '../../../src/utils.js';
 import { BANNER, VIDEO } from '../../../src/mediaTypes.js';
-import * as utils from '../../../src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const ENDPOINT_URL = 'https://bid.revantage.io/bid';
 const SYNC_URL = 'https://sync.revantage.io/sync';
@@ -955,7 +956,7 @@ describe('RevantageBidAdapter', function () {
     let triggerPixelStub;
 
     beforeEach(function () {
-      triggerPixelStub = sinon.stub(utils, 'triggerPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPixel');
     });
 
     afterEach(function () {
@@ -966,6 +967,7 @@ describe('RevantageBidAdapter', function () {
       const bid = {
         bidId: '30b31c1838de1e',
         cpm: 1.25,
+        bidder: 'revantage',
         adUnitCode: 'adunit-code',
         burl: 'https://bid.revantage.io/win?auction=1d1a030790a475&dsp=test-dsp&price=0.625000&impid=30b31c1838de1e&bidid=test-bid-id&adid=test-ad-123&page=https%3A%2F%2Fexample.com&domain=example.com&country=US&feedid=test-feed&ref='
       };
@@ -1008,6 +1010,7 @@ describe('RevantageBidAdapter', function () {
       const bid = {
         bidId: 'imp_001',
         cpm: 1.50,
+        bidder: 'revantage',
         burl: burl
       };
 
@@ -1022,6 +1025,10 @@ describe('RevantageBidAdapter', function () {
       expect(calledUrl).to.include('country=US');
       expect(calledUrl).to.include('feedid=feed123');
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['revantage', 'revbidortb'], { burl: 'https://example.com/burl' });
   });
 
   describe('spec properties', function () {

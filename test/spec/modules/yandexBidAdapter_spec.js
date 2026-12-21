@@ -5,6 +5,8 @@ import { config } from 'src/config.js';
 import { setConfig as setCurrencyConfig } from '../../../modules/currency.js';
 import { BANNER, NATIVE } from '../../../src/mediaTypes.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 import * as webdriver from '../../../libraries/webdriver/webdriver.js';
 
 const adUnitCode = 'adUnit-123';
@@ -919,56 +921,64 @@ describe('Yandex adapter', function () {
 
   describe('onBidWon', function() {
     beforeEach(function() {
-      sinon.stub(utils, 'triggerPixel');
+      sinon.stub(pixels, 'sendPixel');
     });
     afterEach(function() {
-      utils.triggerPixel.restore();
+      pixels.sendPixel.restore();
     });
 
     it('Should not trigger pixel if bid does not contain nurl', function() {
       spec.onBidWon({});
 
-      expect(utils.triggerPixel.callCount).to.equal(0);
+      expect(pixels.sendPixel.callCount).to.equal(0);
     });
 
     it('Should trigger pixel if bid has nurl', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker',
         timeToRespond: 378,
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker?rtt=378');
+      expect(pixels.sendPixel.callCount).to.equal(1);
+      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker?rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl with path & params', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2',
         timeToRespond: 378,
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&rtt=378');
+      expect(pixels.sendPixel.callCount).to.equal(1);
+      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl with path & params and rtt macros', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=${RTT}',
         timeToRespond: 378,
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=378');
+      expect(pixels.sendPixel.callCount).to.equal(1);
+      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl and there is no timeToRespond param, but has rtt macros in nurl', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=${RTT}',
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=-1');
+      expect(pixels.sendPixel.callCount).to.equal(1);
+      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=-1');
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['yandex', 'ya'], { nurl: 'https://example.com/win' });
   });
 
   describe('onTimeout callback', () => {
