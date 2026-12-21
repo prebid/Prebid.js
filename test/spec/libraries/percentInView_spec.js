@@ -305,6 +305,27 @@ describe('percentInView', () => {
       expect(percentInView({})).to.eql(50);
     });
 
+    it('uses the intersection ratio of an element with an area without reading its style or layout, even with a size override', () => {
+      intersection = {
+        boundingClientRect: {
+          width: 300,
+          height: 250,
+        },
+        isIntersecting: true,
+        intersectionRatio: 0.5
+      };
+      const getComputedStyle = sandbox.spy(window, 'getComputedStyle');
+      const getClientRects = sandbox.spy(Element.prototype, 'getClientRects');
+      const element = document.createElement('div');
+      document.body.appendChild(element);
+      const percent = percentInView(element, { w: 300, h: 250 });
+      element.remove();
+      expect(percent).to.eql(50);
+      sinon.assert.notCalled(getComputedStyle);
+      sinon.assert.notCalled(getClientRects);
+      sinon.assert.notCalled(bbox.getBoundingClientRect);
+    });
+
     Object.entries({
       'height': { width: 300, height: 0 },
       'width': { width: 0, height: 250 },
@@ -753,6 +774,30 @@ describe('percentInView', () => {
       )).to.eql(100);
     });
 
+    Object.entries({
+      'with display: none': '<div id="target" style="display:none"></div>',
+      'with the hidden attribute': '<div id="target" hidden></div>',
+      'under an ancestor with display: none': `<div style="display:none">${TARGET}</div>`,
+      'several levels under an ancestor with display: none': `<div style="display:none"><div><div>${TARGET}</div></div></div>`,
+      'with position: fixed under an ancestor with display: none': '<div style="display:none"><div id="target" style="position:fixed;top:0;left:0;width:0;height:0"></div></div>',
+      'with display: contents under an ancestor with display: none': '<div style="display:none"><div id="target" style="display:contents"></div></div>',
+    }).forEach(([where, html]) => {
+      it(`returns 0 for an element ${where}`, () => {
+        expect(measure(html)).to.eql(0);
+      });
+    });
+
+    it('measures a display: contents target with a rendered child at the overridden size', () => {
+      expect(measure('<div id="target" style="display:contents"><div style="width:50px;height:50px"></div></div>')).to.eql(100);
+    });
+
+    it('returns 0 for an element in the shadow tree of a host with display: none', () => {
+      container.innerHTML = '<div style="display:none"></div>';
+      const root = container.firstElementChild.attachShadow({ mode: 'open' });
+      root.innerHTML = TARGET;
+      expect(percentInView(root.querySelector('#target'), { w: 50, h: 50 })).to.eql(0);
+    });
+
     it('clips the overridden size only along the overflowing axis', () => {
       expect(measure(`<div style="overflow:clip visible;width:25px;height:25px">${TARGET}</div>`)).to.eql(50);
     });
@@ -768,6 +813,8 @@ describe('percentInView', () => {
       '<slot style="overflow:hidden"></slot>': 100,
       '<slot style="display:block;overflow:hidden;width:50px;height:25px"></slot>': 50,
       '<div style="overflow:hidden;width:50px;height:25px"><slot style="overflow:hidden"></slot></div>': 50,
+      '<div style="display:none"><slot></slot></div>': 0,
+      '<slot style="display:none"></slot>': 0,
     }).forEach(([html, expected]) => {
       it(`measures the overridden size under ${html}`, () => {
         container.innerHTML = `<div>${TARGET}</div>`;

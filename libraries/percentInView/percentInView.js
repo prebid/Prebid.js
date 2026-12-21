@@ -176,8 +176,8 @@ function getClipRects(element) {
       let position;
       while (node != null) {
         const style = node === el ? elementStyle : getComputedStyle(node);
-        // ancestor opacity applies to the whole subtree regardless of positioning or visibility
-        if (style.opacity === '0') {
+        // ancestor opacity and display: none apply to the whole subtree regardless of positioning or visibility
+        if (style.opacity === '0' || style.display === 'none') {
           return null;
         }
         if (node === el) {

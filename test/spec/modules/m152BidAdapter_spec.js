@@ -144,11 +144,37 @@ describe('M152BidAdapter', function () {
       expect(serverRequest.url).to.equal('https://east.152media-ssp.com/pbjs');
     });
 
-    [undefined, 'apac', ''].forEach(region => {
-      it(`Falls back to the US-EAST URL when region is ${JSON.stringify(region)}`, function () {
-        bids[0].params.region = region;
-        const serverRequest = spec.buildRequests(bids, bidderRequest);
-        expect(serverRequest.url).to.equal('https://east.152media-ssp.com/pbjs');
+    describe('region fallback', function () {
+      let dtfStub;
+
+      function stubTimezone(tz) {
+        dtfStub = sinon.stub(Intl, 'DateTimeFormat').returns({
+          resolvedOptions: () => ({ timeZone: tz }),
+          format: () => ''
+        });
+      }
+
+      afterEach(function () {
+        if (dtfStub) {
+          dtfStub.restore();
+          dtfStub = null;
+        }
+      });
+
+      [undefined, 'apac', ''].forEach(region => {
+        it(`Falls back to the US-EAST URL for an unknown timezone when region is ${JSON.stringify(region)}`, function () {
+          bids[0].params.region = region;
+          stubTimezone('Unknown/Region');
+          const serverRequest = spec.buildRequests(bids, bidderRequest);
+          expect(serverRequest.url).to.equal('https://east.152media-ssp.com/pbjs');
+        });
+
+        it(`Routes by timezone when region is ${JSON.stringify(region)}`, function () {
+          bids[0].params.region = region;
+          stubTimezone('Europe/London');
+          const serverRequest = spec.buildRequests(bids, bidderRequest);
+          expect(serverRequest.url).to.equal('https://eu.152media-ssp.com/pbjs');
+        });
       });
     });
 
