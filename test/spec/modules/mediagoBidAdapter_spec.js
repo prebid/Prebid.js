@@ -1289,18 +1289,18 @@ describe('mediago: buildRequests endpoint routing', function() {
 
 describe('mediago: onBidWon', function() {
   let sandbox;
-  beforeEach(() => { sandbox = sinon.createSandbox(); sandbox.stub(pixels, 'sendPixel'); });
+  beforeEach(() => { sandbox = sinon.createSandbox(); sandbox.stub(pixels, 'sendPolitePixel'); });
   afterEach(() => { sandbox.restore(); });
 
   it('should call triggerPixel when nurl exists', function() {
     spec.onBidWon({ bidder: 'mediago', nurl: 'https://trace.mediago.io/win?id=123' });
-    expect(pixels.sendPixel.calledOnce).to.be.true;
-    expect(pixels.sendPixel.calledWith('https://trace.mediago.io/win?id=123')).to.be.true;
+    expect(pixels.sendPolitePixel.calledOnce).to.be.true;
+    expect(pixels.sendPolitePixel.calledWith('https://trace.mediago.io/win?id=123')).to.be.true;
   });
 
   it('should not call triggerPixel when nurl is empty', function() {
     spec.onBidWon({});
-    expect(pixels.sendPixel.called).to.be.false;
+    expect(pixels.sendPolitePixel.called).to.be.false;
   });
 });
 

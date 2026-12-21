@@ -6,7 +6,7 @@ import * as pixels from 'src/utils/pixels.js';
 
 export function expectWinPixelsFollowBidderRules(bidderCodes, bid) {
   const sandbox = sinon.createSandbox();
-  const sendPixel = sandbox.stub(pixels, 'sendPixel');
+  const sendPolitePixel = sandbox.stub(pixels, 'sendPolitePixel');
   let denied;
   const unregisterRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => ({ allow: component !== denied }));
 
@@ -14,9 +14,9 @@ export function expectWinPixelsFollowBidderRules(bidderCodes, bid) {
     bidderCodes.forEach(deniedCode => {
       denied = `bidder.${deniedCode}`;
       bidderCodes.forEach(bidder => {
-        sendPixel.resetHistory();
+        sendPolitePixel.resetHistory();
         adapterManager.callBidWonBidder(bidder, { ...bid, bidder }, []);
-        const policies = new Set(sendPixel.args.map(([, { referrerPolicy }]) => referrerPolicy));
+        const policies = new Set(sendPolitePixel.args.map(([, { referrerPolicy }]) => referrerPolicy));
         expect([...policies], `${bidder} with ${deniedCode} denied`).to.eql([bidder === deniedCode ? 'no-referrer' : undefined]);
       });
     });

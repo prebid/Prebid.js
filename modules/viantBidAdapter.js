@@ -3,7 +3,7 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import * as utils from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { deepAccess, getBidIdParameter, logError } from '../src/utils.js';
-import { qualifiedTriggerPixel } from '../src/pixels.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
@@ -59,13 +59,13 @@ export const spec = {
    * @param {Bid} bid The bid that won the auction
    */
   onBidWon: function (bid) {
-    const triggerPixel = qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder);
+    const politeTriggerPixel = qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder);
     if (bid.burl) {
-      triggerPixel(bid.burl);
-      triggerPixel(utils.replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
+      politeTriggerPixel(bid.burl);
+      politeTriggerPixel(utils.replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
     } else if (bid.nurl) {
-      triggerPixel(bid.nurl);
-      triggerPixel(utils.replaceAuctionPrice(bid.nurl, bid.originalCpm || bid.cpm));
+      politeTriggerPixel(bid.nurl);
+      politeTriggerPixel(utils.replaceAuctionPrice(bid.nurl, bid.originalCpm || bid.cpm));
     }
   }
 };

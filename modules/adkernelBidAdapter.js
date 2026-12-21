@@ -12,7 +12,7 @@ import {
   mergeDeep,
   parseGPTSingleSizeArrayToRtbSize
 } from '../src/utils.js';
-import { qualifiedTriggerPixel } from '../src/pixels.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
@@ -247,7 +247,7 @@ export const spec = {
    */
   onBidWon: function (bid) {
     if (bid.nurl) {
-      qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.nurl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.nurl);
     }
   }
 };

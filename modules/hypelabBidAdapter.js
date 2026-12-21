@@ -6,7 +6,7 @@ import {
   mergeDeep,
   replaceAuctionPrice,
 } from '../src/utils.js';
-import { qualifiedTriggerPixel } from '../src/pixels.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import {
@@ -106,7 +106,7 @@ function interpretResponse(response, request) {
 
 function onBidWon(bid) {
   if (bid.burl) {
-    qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
   }
 }
 

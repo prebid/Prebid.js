@@ -921,16 +921,16 @@ describe('Yandex adapter', function () {
 
   describe('onBidWon', function() {
     beforeEach(function() {
-      sinon.stub(pixels, 'sendPixel');
+      sinon.stub(pixels, 'sendPolitePixel');
     });
     afterEach(function() {
-      pixels.sendPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
 
     it('Should not trigger pixel if bid does not contain nurl', function() {
       spec.onBidWon({});
 
-      expect(pixels.sendPixel.callCount).to.equal(0);
+      expect(pixels.sendPolitePixel.callCount).to.equal(0);
     });
 
     it('Should trigger pixel if bid has nurl', function() {
@@ -940,8 +940,8 @@ describe('Yandex adapter', function () {
         timeToRespond: 378,
       });
 
-      expect(pixels.sendPixel.callCount).to.equal(1);
-      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker?rtt=378');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker?rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl with path & params', function() {
@@ -951,8 +951,8 @@ describe('Yandex adapter', function () {
         timeToRespond: 378,
       });
 
-      expect(pixels.sendPixel.callCount).to.equal(1);
-      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&rtt=378');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl with path & params and rtt macros', function() {
@@ -962,8 +962,8 @@ describe('Yandex adapter', function () {
         timeToRespond: 378,
       });
 
-      expect(pixels.sendPixel.callCount).to.equal(1);
-      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=378');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl and there is no timeToRespond param, but has rtt macros in nurl', function() {
@@ -972,8 +972,8 @@ describe('Yandex adapter', function () {
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=${RTT}',
       });
 
-      expect(pixels.sendPixel.callCount).to.equal(1);
-      expect(pixels.sendPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=-1');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=-1');
     });
   });
 

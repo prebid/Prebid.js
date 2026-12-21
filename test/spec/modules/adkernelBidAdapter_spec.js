@@ -719,16 +719,16 @@ describe('Adkernel adapter', function () {
 
   describe('onBidWon', () => {
     beforeEach(function() {
-      sinon.stub(pixels, 'sendPixel');
+      sinon.stub(pixels, 'sendPolitePixel');
     });
     afterEach(function() {
-      pixels.sendPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
     it('should trigger pixel for nurl', () => {
       const [pbRequests] = buildRequest([UNIT_VIDEO]);
       const bid = spec.interpretResponse({ body: createRtbBidResponse(BID_VIDEO_ADM) }, pbRequests[0])[0];
       spec.onBidWon({ ...bid, bidder: 'adkernel' });
-      expect(pixels.sendPixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
     });
   });
 

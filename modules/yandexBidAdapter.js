@@ -4,7 +4,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { inIframe, _each, _map, deepAccess, deepSetValue, formatQS, logInfo, getWinDimensions, getFrameElement, getParentWindow, getWindowTop } from '../src/utils.js';
-import { qualifiedTriggerPixel } from '../src/pixels.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import { ajax } from '../src/ajax.js';
@@ -279,7 +279,7 @@ export const spec = {
       return;
     }
 
-    qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(nurl);
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(nurl);
   },
 
   /**

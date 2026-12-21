@@ -956,7 +956,7 @@ describe('RevantageBidAdapter', function () {
     let triggerPixelStub;
 
     beforeEach(function () {
-      triggerPixelStub = sinon.stub(pixels, 'sendPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(function () {

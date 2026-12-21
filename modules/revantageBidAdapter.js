@@ -1,6 +1,6 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { deepClone, deepAccess, logWarn, logError, parseUrl } from '../src/utils.js';
-import { qualifiedTriggerPixel } from '../src/pixels.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 
@@ -172,7 +172,7 @@ export const spec = {
 
   onBidWon: function(bid) {
     if (bid.burl) {
-      qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.burl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.burl);
     }
   }
 };
