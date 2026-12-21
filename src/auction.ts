@@ -21,7 +21,7 @@ import { AUDIO, MediaType, VIDEO } from './mediaTypes.js';
 import { auctionManager } from './auctionManager.js';
 import { bidderSettings } from './bidderSettings.js';
 import * as events from './events.js';
-import adapterManager, { activityParams, type BidderRequest, type BidRequest } from './adapterManager.js';
+import adapterManager, { activityParams, s2sRequestSource, type BidderRequest, type BidRequest } from './adapterManager.js';
 import { EVENTS, GRANULARITY_OPTIONS, JSON_MAPPING, REJECTION_REASON, S2S, TARGETING_KEYS } from './constants.js';
 import { defer, PbPromise } from './utils/promise.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
@@ -497,7 +497,7 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
 
       call.bidRequests.some(bidRequest => {
         let requests = 1;
-        const source = (typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC) ? 's2s'
+        const source = (typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC) ? s2sRequestSource(bidRequest)
           : bidRequest.bidderCode;
 
         // if the bidder has alwaysHasCapacity flag set and forceMaxRequestsPerOrigin is false, don't check capacity

@@ -154,6 +154,15 @@ function getConfigName(s2sConfig) {
   return s2sConfig.configName ?? s2sConfig.name;
 }
 
+/**
+ * Source key under which a Prebid Server bidder request is tracked for `maxRequestsPerOrigin`:
+ * one per server, so that each server has its own origin and single-request tracking.
+ */
+export function s2sRequestSource(bidderRequest): string {
+  const s2sConfig = s2sConfigForRequest.get(bidderRequest);
+  return s2sConfig == null ? 's2s' : `s2s:${getConfigName(s2sConfig) ?? JSON.stringify(s2sConfig.endpoint)}`;
+}
+
 export function s2sActivityParams(s2sConfig) {
   return activityParams(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, {
     [ACTIVITY_PARAM_S2S_NAME]: getConfigName(s2sConfig)
@@ -879,7 +888,7 @@ const adapterManager = {
     const s2sAdapterCalls = dispatches.map(([s2sConfig, serverRequest]) => () => {
       // s2s should get the same client side timeout as other client side requests.
       const s2sAjax = qualifiedAjaxBuilder(MODULE_TYPE_PREBID, PBS_ADAPTER_NAME, requestBidsTimeout, requestCallbacks ? {
-        request: requestCallbacks.request.bind(null, 's2s'),
+        request: requestCallbacks.request.bind(null, s2sRequestSource(serverRequest)),
         done: requestCallbacks.done
       } : undefined);
       const adaptersServerSide = s2sConfig.bidders;
