@@ -268,6 +268,10 @@ describe('onetag', function () {
     nativeLegacyBid = createNativeLegacyBid();
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     it('Should return true when required params are found', function () {
       expect(spec.isBidRequestValid(bannerBid)).to.be.true;
