@@ -97,6 +97,8 @@ const page = (origin, path, size = [1280, 800]) => ({ origin, href: `${origin}${
 const HOME = page(PUB, '/home');
 const adFrame = (origin, href, referrer) => ({ origin, href, referrer, size: [300, 250] });
 const contentFrame = (origin, path, referrer, size = [800, 600]) => ({ origin, href: `${origin}${path}`, referrer, size });
+// Prebid can read the page, but not the frame between the page and its own
+const SANDWICH = [HOME, adFrame(SUB, `${SUB}/wrapper.html`, `${PUB}/`), adFrame(PUB, `${PUB}/slot.html`, `${SUB}/`)];
 
 // [where Prebid runs, frames, registered origin, what Bid Glass records, options]
 const LAYOUTS = [
@@ -116,7 +118,7 @@ const LAYOUTS = [
   ['a phone, full-width ad frame around a 320x50 ad', [page(PUB, '/home', [360, 740]), { ...adFrame(PUB, `${PUB}/adframe.html`, `${PUB}/home`), size: [360, 100] }], PUB, `${PUB}/home`, { adSize: [320, 50], screen: PHONE }],
   ['a blank ad frame inside an embedded forum', [page(WRAPPER, '/home'), contentFrame(FORUM, '/page-2', `${FORUM}/page-1`), adFrame(FORUM, 'about:blank', `${FORUM}/page-2`)], FORUM, `${FORUM}/page-2`],
   ['an ad-server frame on another domain', [HOME, adFrame(ADS, `${ADS}/frame.html`, `${PUB}/`)], PUB, null],
-  ["the site's own ad frame inside a frame on another of its hosts", [HOME, adFrame(SUB, `${SUB}/wrapper.html`, `${PUB}/`), adFrame(PUB, `${PUB}/slot.html`, `${SUB}/`)], PUB, `${PUB}/home`],
+  ["the site's own ad frame inside a frame on another of its hosts", SANDWICH, PUB, `${PUB}/home`],
 ];
 
 describe('Bid Glass Adapter', function () {
@@ -236,8 +238,12 @@ describe('Bid Glass Adapter', function () {
     });
 
     it('lists a page it can read before a nearer frame it cannot read', function () {
-      const frames = [HOME, adFrame(SUB, `${SUB}/wrapper.html`, `${PUB}/`), adFrame(PUB, `${PUB}/slot.html`, `${SUB}/`)];
-      expect(candidatesFor(frames)).to.eql([`${PUB}/home`, SUB, `${PUB}/slot.html`]);
+      expect(candidatesFor(SANDWICH)).to.eql([`${PUB}/home`, SUB, `${PUB}/slot.html`]);
+    });
+
+    it('lists the frames it cannot read nearest first', function () {
+      const frames = [HOME, adFrame(SUB, `${SUB}/outer.html`, `${PUB}/`), adFrame(ADS, `${ADS}/inner.html`, `${SUB}/`), adFrame(PUB, `${PUB}/slot.html`, `${ADS}/`)];
+      expect(candidatesFor(frames)).to.eql([`${PUB}/home`, ADS, SUB, `${PUB}/slot.html`]);
     });
 
     it('with maxNestedIframes below its own depth, only knows the window Prebid runs in', function () {
@@ -261,6 +267,10 @@ describe('Bid Glass Adapter', function () {
       it('still lets Bid Glass record the site, as one whose page is not known', function () {
         expect(recorded([HOME], PUB)).to.equal(PUB);
         expect(recorded([page(WRAPPER, '/home'), contentFrame(FORUM, '/page-2', `${FORUM}/page-1`)], FORUM)).to.equal(FORUM);
+      });
+
+      it("keeps the page's site ahead of a nearer frame it cannot read", function () {
+        expect(candidatesFor(SANDWICH)).to.eql([PUB, SUB]);
       });
 
       it('does not send the home page it was given in place of the page', function () {
