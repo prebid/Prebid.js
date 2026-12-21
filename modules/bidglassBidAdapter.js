@@ -53,6 +53,7 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
   const adArea = adSize[0] * adSize[1];
   const pageWithheld = !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
   const pages = [];
+  const unreadable = [];
   const slots = [];
   let ancestorOrigins;
   try {
@@ -76,14 +77,14 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
     }
     if (isPage == null) {
       // in AMP this entry comes from the AMP runtime, not from the browser
-      if (url && !refererInfo.isAmp) pages.push(disclosed(url, ancestorOrigins?.[level - 1]));
+      if (url && !refererInfo.isAmp) unreadable.push(disclosed(url, ancestorOrigins?.[level - 1]));
     } else if (/^https?:/i.test(url)) {
       (isPage ? pages : slots).push(pageWithheld ? originOf(url) : url);
     }
     frame = getParentWindow(frame);
   }
 
-  return [...new Set(pages.concat(slots))];
+  return [...new Set(pages.concat(unreadable, slots))];
 }
 
 /**

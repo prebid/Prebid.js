@@ -10,6 +10,7 @@ import 'modules/allowActivities.js';
 
 const PUB = 'https://pub.example';
 const ADS = 'https://adserver.example';
+const SUB = 'https://ads.pub.example';
 const FORUM = 'https://forum.example';
 const WRAPPER = 'https://wrapper.example';
 const DESKTOP = { width: 1920, height: 1080 };
@@ -115,6 +116,7 @@ const LAYOUTS = [
   ['a phone, full-width ad frame around a 320x50 ad', [page(PUB, '/home', [360, 740]), { ...adFrame(PUB, `${PUB}/adframe.html`, `${PUB}/home`), size: [360, 100] }], PUB, `${PUB}/home`, { adSize: [320, 50], screen: PHONE }],
   ['a blank ad frame inside an embedded forum', [page(WRAPPER, '/home'), contentFrame(FORUM, '/page-2', `${FORUM}/page-1`), adFrame(FORUM, 'about:blank', `${FORUM}/page-2`)], FORUM, `${FORUM}/page-2`],
   ['an ad-server frame on another domain', [HOME, adFrame(ADS, `${ADS}/frame.html`, `${PUB}/`)], PUB, null],
+  ["the site's own ad frame inside a frame on another of its hosts", [HOME, adFrame(SUB, `${SUB}/wrapper.html`, `${PUB}/`), adFrame(PUB, `${PUB}/slot.html`, `${SUB}/`)], PUB, `${PUB}/home`],
 ];
 
 describe('Bid Glass Adapter', function () {
@@ -231,6 +233,11 @@ describe('Bid Glass Adapter', function () {
     it('is empty without refererInfo', function () {
       expect(getRefererCandidates(undefined, [300, 250])).to.eql([]);
       expect(getRefererCandidates({}, [300, 250])).to.eql([]);
+    });
+
+    it('lists a page it can read before a nearer frame it cannot read', function () {
+      const frames = [HOME, adFrame(SUB, `${SUB}/wrapper.html`, `${PUB}/`), adFrame(PUB, `${PUB}/slot.html`, `${SUB}/`)];
+      expect(candidatesFor(frames)).to.eql([`${PUB}/home`, SUB, `${PUB}/slot.html`]);
     });
 
     it('with maxNestedIframes below its own depth, only knows the window Prebid runs in', function () {
