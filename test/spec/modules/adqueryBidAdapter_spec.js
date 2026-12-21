@@ -1559,6 +1559,45 @@ describe('adqueryBidAdapter', function () {
         expect(bids[0].ortb2Imp.video).to.deep.equal({ w: 640, h: 360 });
       });
     });
+
+    describe('user agent client hints forwarding', function () {
+      const sua = {
+        source: 2,
+        platform: { brand: 'Android', version: ['14', '0', '0'] },
+        browsers: [{ brand: 'Google Chrome', version: ['142'] }],
+        mobile: 1,
+        model: 'SM-S918B'
+      };
+
+      function bannerDataWith(ortb2) {
+        return spec.buildRequests([Object.assign({}, bidRequest, { ortb2 })], { refererInfo: {} })[0].data;
+      }
+
+      it('should send ortb2.device.sua, including the model, in banner requests', function () {
+        expect(bannerDataWith({ device: { sua } }).device).to.deep.equal({ sua });
+      });
+
+      it('should not send other device fields in banner requests', function () {
+        expect(bannerDataWith({ device: { ua: 'test-ua', w: 100, sua } }).device).to.deep.equal({ sua });
+      });
+
+      it('should omit device from banner requests when there are no client hints', function () {
+        [undefined, {}, { device: {} }, { device: { ua: 'test-ua' } }].forEach(ortb2 => {
+          expect(bannerDataWith(ortb2)).to.not.have.property('device');
+        });
+      });
+
+      it('should send the same device.sua in video requests', function () {
+        const req = spec.buildRequests([{
+          bidder: 'adquery',
+          params: { placementId: 'test-placement-id' },
+          mediaTypes: { video: { context: 'outstream', playerSize: [[640, 360]] } },
+          ortb2: { device: { sua } },
+          bidId: 'test-bid-id-video'
+        }], { refererInfo: {} })[0];
+        expect(req.data.device.sua).to.deep.equal(sua);
+      });
+    });
   });
 
   describe('interpretResponse', function () {

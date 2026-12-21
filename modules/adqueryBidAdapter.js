@@ -549,6 +549,7 @@ function buildRequest(bid, bidderRequest, userIds, isVideo = false) {
     bidId: bid.bidId,
     bidder: bid.bidder,
     bidPageUrl: pageUrl,
+    ...(bid.ortb2?.device?.sua ? { device: { sua: bid.ortb2.device.sua } } : {}),
     bidderRequestId: bid.bidderRequestId,
     bidRequestsCount: bid.bidRequestsCount,
     bidderRequestsCount: bid.bidderRequestsCount,
