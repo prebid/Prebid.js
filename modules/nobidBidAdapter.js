@@ -369,6 +369,7 @@ window.addEventListener('message', function (event) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   aliases: [
     { code: 'duration' }
   ],
