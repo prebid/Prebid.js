@@ -24,6 +24,7 @@ const TNC_DEFAULT_NS = '__tnc';
 const TNC_PREBID_NS = '__tncPbjs';
 const TNC_PREBIDJS_PROVIDER_ID = 'c8549079-f149-4529-a34b-3fa91ef257d1';
 const TNC_LOCAL_VALUE_KEY = 'tncid';
+export const TNC_ID_TIMEOUT_MS = 8000;
 let moduleConfig = null;
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
@@ -44,7 +45,7 @@ const loadRemoteScript = function(url) {
   return new Promise((resolve, reject) => {
     const endpoint = buildUrl(url);
     logMessage('TNC Endpoint', endpoint);
-    loadExternalScript(endpoint, MODULE_TYPE_UID, MODULE_NAME, resolve);
+    loadExternalScript(endpoint, MODULE_TYPE_UID, MODULE_NAME, { success: resolve, error: reject });
   });
 };
 
@@ -85,6 +86,18 @@ function getlocalValue(key) {
 }
 
 const tncCallback = async function(cb) {
+  let completed = false;
+  const complete = function(...args) {
+    if (completed) return;
+    completed = true;
+    clearTimeout(timeoutId);
+    cb(...args);
+  };
+  const timeoutId = setTimeout(() => {
+    logError('tncId Module - timed out waiting for the TNC script');
+    complete();
+  }, TNC_ID_TIMEOUT_MS);
+
   try {
     let tncNS = TNC_DEFAULT_NS;
     let tncid = getlocalValue(TNC_LOCAL_VALUE_KEY);
@@ -92,7 +105,7 @@ const tncCallback = async function(cb) {
     if (!window[tncNS] || typeof window[tncNS].ready !== 'function') {
       tncNS = TNC_PREBID_NS; // Register a new namespace for TNC global object
       const url = fixURL(moduleConfig, tncNS);
-      if (!url) return cb();
+      if (!url) return complete();
       TNCObject(tncNS); // create minimal TNC object
       await loadRemoteScript(url); // load remote script
     }
@@ -104,10 +117,10 @@ const tncCallback = async function(cb) {
       logMessage('tncId Module - tncid already exists', tncid);
       window[tncNS].ready(() => window[tncNS].getTNCID('prebid'));
     }
-    return cb(tncid);
+    return complete(tncid);
   } catch (err) {
     logMessage('tncId Module', err);
-    return cb();
+    return complete();
   }
 };
 
