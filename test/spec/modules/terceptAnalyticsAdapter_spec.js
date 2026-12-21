@@ -1264,14 +1264,29 @@ describe('tercept analytics adapter', function () {
         setDebounceDelay(previousDelay);
       }
     });
+
+    it('sends the batch as a normal request, once, when sendBeacon refuses it', function () {
+      beaconStub.callsFake(() => false);
+      events.emit(EVENTS.AUCTION_INIT, auctionInit);
+      events.emit(EVENTS.BID_REQUESTED, bidRequested);
+      events.emit(EVENTS.AUCTION_END, auctionEnd);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(beaconStub.calledOnce).to.be.true;
+      expect(server.requests.length).to.equal(1);
+      expect(server.requests[0].fetch.request.keepalive).to.equal(false);
+      expect(JSON.parse(server.requests[0].requestBody).auctionInit.auctionId).to.equal(AUCTION_ID);
+      clock.tick(500);
+      expect(server.requests.length).to.equal(1);
+    });
   });
   // ─── post-auction events (late answers, renders) ──────────────────────────
 
-  // standalone events are sent from a background task with sendBeacon; run the task at once and capture the beacons
+  // standalone events are sent from a background task with sendBeacon; run the task at once and capture the beacons.
+  // Like the browser's, the beacon refuses bodies over 64 KB
   function stubEventTransport() {
     const background = sinon.stub(utils, 'runBackgroundTask').callsFake(task => task());
-    const beacon = sinon.stub(ajax, 'sendBeacon').returns(true);
-    const payloads = () => Promise.all(beacon.getCalls().map(c => c.args[1].text().then(JSON.parse)));
+    const beacon = sinon.stub(ajax, 'sendBeacon').callsFake((url, blob) => blob.size <= 64 * 1024);
+    const payloads = () => Promise.all(beacon.getCalls().filter(c => c.returnValue).map(c => c.args[1].text().then(JSON.parse)));
     return { background, beacon, payloads, restore: () => { background.restore(); beacon.restore(); } };
   }
 
@@ -1376,6 +1391,100 @@ describe('tercept analytics adapter', function () {
       clock.tick(10000);
       const sent = await transport.payloads();
       expect(sent.map(p => p.events.length)).to.deep.equal([25, 1]);
+    });
+
+    it('splits events sent on their own so that each beacon fits in 64 KB, and sends every event once', async function () {
+      terceptAnalyticsAdapter.disableAnalytics();
+      adapterManager.enableAnalytics({ provider: 'tercept', options: { ...initOptions, postAuctionEvents: { perRequest: 100 } } });
+      flushedAuction();
+      const message = 'x'.repeat(1000);
+      for (let i = 0; i < 100; i++) {
+        events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'noAd', message: i + message });
+      }
+      const calls = transport.beacon.getCalls();
+      expect(calls.length).to.be.above(1);
+      calls.forEach(call => {
+        expect(call.args[1].size).to.be.at.most(64 * 1024);
+        expect(call.returnValue).to.be.true;
+      });
+      const sent = (await transport.payloads()).flatMap(p => p.events);
+      expect(sent.map(e => parseInt(e.message, 10))).to.deep.equal([...Array(100).keys()]);
+      expect(server.requests.length).to.equal(1); // only the auction batch
+    });
+
+    it('sends an event too large for a beacon as a normal request', function () {
+      flushedAuction();
+      events.emit(EVENTS.AD_RENDER_FAILED, { reason: 'noAd', message: 'x'.repeat(70 * 1024) });
+      clock.tick(10000);
+      expect(transport.beacon.calledOnce).to.be.true;
+      expect(transport.beacon.firstCall.returnValue).to.be.false;
+      expect(server.requests.length).to.equal(2);
+      expect(server.requests[1].fetch.request.keepalive).to.equal(false);
+      expect(bodies()[1].events[0].message).to.have.length(70 * 1024);
+    });
+
+    // auction-2 with a bid that JSON cannot hold (a circular meta), so its batch cannot be serialized; not flushed yet
+    function unserializableAuction() {
+      const id = 'auction-2';
+      const meta = {};
+      meta.self = meta;
+      events.emit(EVENTS.AUCTION_INIT, { ...auctionInit, auctionId: id });
+      events.emit(EVENTS.BID_REQUESTED, { ...bidRequested, auctionId: id, bids: [{ ...bidRequested.bids[0], auctionId: id }] });
+      events.emit(EVENTS.BID_RESPONSE, { ...bidResponse, auctionId: id, meta });
+      events.emit(EVENTS.AUCTION_END, { auctionId: id });
+    }
+
+    it('drops an event that cannot be serialized when it is recorded, and still sends the others', async function () {
+      flushedAuction();
+      const error = {};
+      error.self = error;
+      events.emit(EVENTS.BIDDER_ERROR, { bidderRequest: bidRequested, error });
+      events.emit(EVENTS.NO_BID, lateNoBid);
+      expect(() => clock.tick(10000)).to.not.throw();
+      expect(transport.beacon.calledOnce).to.be.true;
+      const [payload] = await transport.payloads();
+      expect(payload.events.map(e => e.eventType)).to.deep.equal(['lateNoBid']);
+    });
+
+    it('does not send an auction batch that cannot be serialized, and sends the events that would have ridden on it on their own', async function () {
+      flushedAuction();
+      events.emit(EVENTS.NO_BID, lateNoBid);
+      unserializableAuction();
+      expect(() => clock.tick(0)).to.not.throw();
+      expect(server.requests.length).to.equal(1); // the first auction only
+      expect(transport.beacon.calledOnce).to.be.true;
+      const [payload] = await transport.payloads();
+      expect(payload.events.map(e => e.eventType)).to.deep.equal(['lateNoBid']);
+      clock.tick(60000);
+      expect(server.requests.length).to.equal(1);
+      expect(transport.beacon.calledOnce).to.be.true;
+    });
+
+    it('still sends buffered events on page hide when a pending batch cannot be serialized', async function () {
+      flushedAuction();
+      events.emit(EVENTS.NO_BID, lateNoBid);
+      unserializableAuction();
+      window.dispatchEvent(new Event('pagehide'));
+      expect(transport.beacon.calledOnce).to.be.true;
+      const [payload] = await transport.payloads();
+      expect(payload.events.map(e => e.eventType)).to.deep.equal(['lateNoBid']);
+      clock.tick(60000);
+      expect(server.requests.length).to.equal(1);
+      expect(transport.beacon.calledOnce).to.be.true;
+    });
+
+    it('sends events as a normal request, once, when sendBeacon refuses them', function () {
+      transport.beacon.callsFake(() => false);
+      flushedAuction();
+      events.emit(EVENTS.NO_BID, lateNoBid);
+      clock.tick(10000);
+      expect(transport.beacon.calledOnce).to.be.true;
+      expect(server.requests.length).to.equal(2);
+      expect(bodies()[1].events.map(e => e.eventType)).to.deep.equal(['lateNoBid']);
+      clock.tick(60000);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(transport.beacon.calledOnce).to.be.true;
+      expect(server.requests.length).to.equal(2);
     });
 
     it('ignores answers for auctions it never saw', function () {

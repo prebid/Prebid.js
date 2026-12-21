@@ -39,11 +39,12 @@ options: {
     lateAnswers: true,  // lateBidResponse, lateNoBid, lateBidderError
     renders: true,      // adRenderSucceeded, adRenderFailed (the bid then keeps its auction status)
     maxWait: 10000,     // ms buffered events wait for the next auction batch before they are sent on their own
-    perRequest: 25      // events per request, and the number waiting that triggers a send (kept between 10 and 100)
+    perRequest: 25      // most events per request, and the number waiting that triggers a send (kept between 10 and 100)
   }
 }
 ```
 
 Events are buffered and sent in an `events` array with the next auction batch. They are sent on their own, with
 `sendBeacon` from a background task, only when `perRequest` are waiting or after `maxWait`, and at once when the page
-is hidden.
+is hidden. Requests sent on their own are split so that each fits in the 64 KB `sendBeacon` limit; a request that
+`sendBeacon` still refuses is sent as a normal request instead.

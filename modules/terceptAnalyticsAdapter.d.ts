@@ -57,8 +57,8 @@ export interface TerceptPostAuctionEventsOptions {
   maxWait?: number;
 
   /**
-   * Events per request, and the number of waiting events that triggers a send on its own. Defaults to 25;
-   * values are kept between 10 and 100.
+   * Most events per request, and the number of waiting events that triggers a send on its own. Defaults to 25;
+   * values are kept between 10 and 100. Requests sent on their own are also split to fit in 64 KB.
    */
   perRequest?: number;
 }

@@ -1,4 +1,4 @@
-import { parseSizesInput, getWindowLocation, buildUrl, parseUrl, runBackgroundTask } from '../src/utils.js';
+import { parseSizesInput, getWindowLocation, buildUrl, parseUrl, runBackgroundTask, logWarn } from '../src/utils.js';
 import { ajax, sendBeacon } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
@@ -25,6 +25,9 @@ const MIN_EVENTS_PER_REQUEST = 10; // events are never sent in bursts of one req
 const MAX_EVENTS_PER_REQUEST = 100;
 const DEFAULT_EVENTS_MAX_WAIT_MS = 10000; // longer than Prebid's 3 s bidder fetch limit, so late answers are in by then
 const MAX_ENDED_AUCTIONS = 100;
+// sendBeacon refuses bodies over the browser's 64 KB keepalive limit (KEEPALIVE_MAX_BODY_SIZE in src/ajax.ts),
+// so events sent on their own are split to fit
+const MAX_BEACON_BODY_BYTES = 64 * 1024;
 
 const getOwnRefererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE));
 
@@ -319,8 +322,16 @@ function renderEvent(eventType, args) {
 }
 
 function recordEvent(event) {
+  // measured once, here: an event JSON cannot hold (a circular or BigInt value) is dropped, so it never reaches a request
+  let bytes;
+  try {
+    bytes = byteSize(event);
+  } catch (e) {
+    logWarn('Tercept Analytics: dropped an event that cannot be serialized', e);
+    return;
+  }
   // events ride on the next auction batch; they are sent on their own once perRequest are waiting or after maxWait
-  postEvents.push(event);
+  postEvents.push({ event, bytes });
   if (postEvents.length >= eventsConfig.perRequest) {
     scheduleEventsSend();
   } else if (postEventsTimer == null) {
@@ -341,9 +352,25 @@ function scheduleEventsSend() {
   });
 }
 
-// up to perRequest buffered events, for the request being sent
-function takeEvents() {
-  const taken = postEvents.splice(0, eventsConfig.perRequest);
+// size in bytes of a value as it is sent (JSON, UTF-8)
+function byteSize(value) {
+  return new Blob([JSON.stringify(value)]).size;
+}
+
+// up to perRequest buffered entries ({ event, bytes }), for the request being sent; with maxBytes, only as many as fit
+// in it (always at least one, so an event too large on its own is still sent). Events are whole array items, so a
+// split never cuts one in two
+function takeEvents(maxBytes = Infinity) {
+  let count = Math.min(postEvents.length, eventsConfig.perRequest);
+  let bytes = 0;
+  for (let i = 0; i < count; i++) {
+    bytes += postEvents[i].bytes + 1; // and the comma that separates it from the next one
+    if (bytes > maxBytes) {
+      count = Math.max(i, 1);
+      break;
+    }
+  }
+  const taken = postEvents.splice(0, count);
   if (!postEvents.length && postEventsTimer != null) {
     clearTimeout(postEventsTimer);
     postEventsTimer = null;
@@ -351,15 +378,21 @@ function takeEvents() {
   return taken;
 }
 
-// events that found no batch to ride on, sent with sendBeacon (which accounts for keepalive bytes already in flight);
-// called from a background task, and synchronously on page hide
+// events that found no batch to ride on, sent with sendBeacon (which accounts for keepalive bytes already in flight),
+// at most perRequest per request and split so each body fits in a beacon; called from a background task, and
+// synchronously on page hide
 function sendBufferedEvents() {
   if (postEventsTimer != null) {
     clearTimeout(postEventsTimer);
     postEventsTimer = null;
   }
+  // what the request adds around its events (send() sends { events, initOptions })
+  let eventsBudget = MAX_BEACON_BODY_BYTES;
+  try {
+    eventsBudget -= byteSize({ events: [], initOptions });
+  } catch (e) { /* send() drops a request it cannot serialize */ }
   while (postEvents.length) {
-    send({ events: takeEvents() }, true);
+    send({ events: takeEvents(eventsBudget).map(entry => entry.event) }, true);
   }
 }
 
@@ -469,9 +502,8 @@ function send(data, useBeacon = false, pageUrl) {
   }
   // buffered events ride on an auction batch sent by ajax (no size limit); page-hide beacons and the small win
   // request stay small, so they are left out of those
-  if (data.auctionInit && !useBeacon && postEvents.length) {
-    data.events = takeEvents();
-  }
+  const riding = data.auctionInit && !useBeacon && postEvents.length ? takeEvents() : [];
+  if (riding.length) data.events = riding.map(entry => entry.event);
   if (!data.auctionInit && !data.bidWon && !data.events?.length) return;
   data.initOptions = initOptions;
 
@@ -485,15 +517,26 @@ function send(data, useBeacon = false, pageUrl) {
     }
   });
 
-  const body = JSON.stringify(data);
-  if (useBeacon) {
-    sendBeacon(terceptAnalyticsRequestUrl, new Blob([body], { type: 'text/plain' }));
-  } else {
-    // only the small win request uses keepalive, so concurrent keepalive bodies stay well under the browser's 64 KB budget
-    ajax(terceptAnalyticsRequestUrl, undefined, body, data.bidWon
-      ? { method: 'POST', contentType: 'text/plain', keepalive: true }
-      : { method: 'POST', contentType: 'text/plain' });
+  // the body is serialized in one step and sent whole, so a request is always complete JSON, or is not sent at all
+  let body;
+  try {
+    body = JSON.stringify(data);
+  } catch (e) {
+    // the page put a value JSON cannot hold (a circular or BigInt value) into this request: it is not sent. Events
+    // riding on an auction batch were checked when recorded, so they go back to be sent on their own
+    logWarn('Tercept Analytics: a request that cannot be serialized was not sent', e);
+    if (riding.length) {
+      postEvents.unshift(...riding);
+      scheduleEventsSend();
+    }
+    return;
   }
+  if (useBeacon && sendBeacon(terceptAnalyticsRequestUrl, new Blob([body], { type: 'text/plain' }))) return;
+  // a refused beacon (a body over 64 KB, or no keepalive quota left) is sent as a normal request, so it is not lost.
+  // Only the small win request uses keepalive, so concurrent keepalive bodies stay well under the browser's 64 KB budget
+  ajax(terceptAnalyticsRequestUrl, undefined, body, data.bidWon
+    ? { method: 'POST', contentType: 'text/plain', keepalive: true }
+    : { method: 'POST', contentType: 'text/plain' });
 }
 
 terceptAnalyticsAdapter.originEnableAnalytics = terceptAnalyticsAdapter.enableAnalytics;
