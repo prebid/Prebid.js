@@ -456,7 +456,11 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
       }
     };
 
-    if (dispatchesInProgress > 0) {
+    const exempt = !config.getConfig('forceMaxRequestsPerOrigin') &&
+      bidRequests.every(bidRequest => bidRequest.alwaysHasCapacity);
+    if (exempt) {
+      call.run();
+    } else if (dispatchesInProgress > 0) {
       awaitingDispatch.push(call);
     } else {
       admit(call);

@@ -2,6 +2,8 @@ import {
   getKeyValueTargetingPairs,
   auctionCallbacks,
   AUCTION_COMPLETED,
+  AUCTION_IN_PROGRESS,
+  AUCTION_STARTED,
   adjustBids,
   getMediaTypeGranularity,
   getPriceByGranularity,
@@ -3025,6 +3027,7 @@ describe('auctionmanager.js', function () {
     const ENDPOINT = 'https://origin.example/bid';
     const OTHER_ORIGIN_BIDDER = 'otherOriginBidder';
     const OTHER_ENDPOINT = 'https://other-origin.example/bid';
+    const EXEMPT_BIDDER = 'exemptBidder';
     let windowScheduler, makeBidRequestsStub;
 
     function flush() {
@@ -3077,10 +3080,12 @@ describe('auctionmanager.js', function () {
       window.scheduler = { yield: () => Promise.resolve() };
       adapterManager.bidderRegistry[ORIGIN_BIDDER] = bidderSending(ENDPOINT);
       adapterManager.bidderRegistry[OTHER_ORIGIN_BIDDER] = bidderSending(OTHER_ENDPOINT);
+      adapterManager.bidderRegistry[EXEMPT_BIDDER] = bidderSending(ENDPOINT);
       makeBidRequestsStub = sinon.stub(adapterManager, 'makeBidRequests').callsFake((adUnits, auctionStart, auctionId) => adUnits[0].bids.map(bid => ({
         bidderCode: bid.bidder,
         auctionId,
         bidderRequestId: utils.getUniqueIdentifierStr(),
+        alwaysHasCapacity: bid.bidder === EXEMPT_BIDDER,
         bids: [{
           bidder: bid.bidder,
           adUnitCode: ADUNIT_CODE,
@@ -3097,6 +3102,7 @@ describe('auctionmanager.js', function () {
       makeBidRequestsStub.restore();
       delete adapterManager.bidderRegistry[ORIGIN_BIDDER];
       delete adapterManager.bidderRegistry[OTHER_ORIGIN_BIDDER];
+      delete adapterManager.bidderRegistry[EXEMPT_BIDDER];
       if (windowScheduler == null) {
         delete window.scheduler;
       } else {
@@ -3189,6 +3195,40 @@ describe('auctionmanager.js', function () {
         await new Promise(resolve => setTimeout(resolve, 50));
         await flush();
         expect(sentLabels()).to.eql(['warmup', 'a']);
+      });
+
+      describe('when every bidder has alwaysHasCapacity', () => {
+        let stuck;
+
+        beforeEach(async () => {
+          await warmUp();
+          const yieldNow = window.scheduler.yield;
+          window.scheduler.yield = () => new Promise(() => {});
+          stuck = startAuction('stuck', true, 20);
+          window.scheduler.yield = yieldNow;
+        });
+
+        afterEach(async () => {
+          await stuck.end;
+        });
+
+        it('starts an auction without waiting for another to finish dispatch', async () => {
+          const auction = startAuction('exempt', true, 3000, EXEMPT_BIDDER);
+          expect(auction.getAuctionStatus()).to.equal(AUCTION_IN_PROGRESS);
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'exempt']);
+        });
+
+        it('waits for dispatch when forceMaxRequestsPerOrigin is set', async () => {
+          config.setConfig({ forceMaxRequestsPerOrigin: true });
+          const auction = startAuction('exempt', true, 3000, EXEMPT_BIDDER);
+          expect(auction.getAuctionStatus()).to.equal(AUCTION_STARTED);
+          await flush();
+          expect(sentLabels()).to.eql(['warmup']);
+          await stuck.end;
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'exempt']);
+        });
       });
     });
   });
