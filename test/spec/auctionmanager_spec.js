@@ -3246,4 +3246,140 @@ describe('auctionmanager.js', function () {
       });
     });
   });
+  describe('maxRequestsPerOrigin with several Prebid Server instances', () => {
+    const SERVERS = {
+      a: { name: 'pbsA', bidder: 'bidderA', endpoint: 'https://pbs-a.example/auction' },
+      b: { name: 'pbsB', bidder: 'bidderB', endpoint: 'https://pbs-b.example/auction' },
+    };
+    let windowScheduler;
+
+    function s2sConfig(id) {
+      const { name, bidder, endpoint } = SERVERS[id];
+      return { name, accountId: name, enabled: true, adapter: 'fakePbs', bidders: [bidder], endpoint, timeout: 1000 };
+    }
+
+    function flush() {
+      return new Promise(resolve => setTimeout(resolve));
+    }
+
+    function startAuction(serverIds, adUnitCount = 1) {
+      const adUnits = Array.from({ length: adUnitCount }, (_, i) => ({
+        code: `${ADUNIT_CODE}-${i}`,
+        adUnitId: `${ADUNIT_CODE}-${i}`,
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: serverIds.map(id => ({ bidder: SERVERS[id].bidder }))
+      }));
+      const auction = auctionManager.createAuction({ adUnits, adUnitCodes: adUnits.map(au => au.code), cbTimeout: 3000 });
+      auction.callBids();
+      return auction;
+    }
+
+    function pending() {
+      return server.requests
+        .filter(req => req.readyState !== XMLHttpRequest.DONE)
+        .map(req => new URL(req.url).hostname.split('.')[0]);
+    }
+
+    function respond(id) {
+      server.requests
+        .filter(req => req.readyState !== XMLHttpRequest.DONE && new URL(req.url).hostname === `pbs-${id}.example`)
+        .forEach(req => req.respond(200, {}, '{}'));
+    }
+
+    async function warmUp(serverIds, adUnitCount) {
+      // the first auction teaches the auction module which origin each server uses
+      startAuction(serverIds, adUnitCount);
+      await flush();
+      serverIds.forEach(respond);
+      await flush();
+    }
+
+    beforeEach(() => {
+      windowScheduler = window.scheduler;
+      window.scheduler = { yield: () => Promise.resolve() };
+      adapterManager.bidderRegistry.fakePbs = {
+        callBids(s2sBidRequest, bidRequests, addBidResponse, done, ajax) {
+          ajax(s2sBidRequest.s2sConfig.endpoint.p1Consent, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+        }
+      };
+    });
+
+    afterEach(async () => {
+      server.requests.filter(req => req.readyState !== XMLHttpRequest.DONE).forEach(req => req.respond(200, {}, '{}'));
+      await flush();
+      delete adapterManager.bidderRegistry.fakePbs;
+      if (windowScheduler == null) {
+        delete window.scheduler;
+      } else {
+        window.scheduler = windowScheduler;
+      }
+      config.resetConfig();
+      auctionManager.clearAllAuctions();
+    });
+
+    Object.entries({
+      'with auctionOptions.yield': true,
+      'without auctionOptions.yield': false
+    }).forEach(([t, yieldEnabled]) => {
+      describe(t, () => {
+        function setConfig(maxRequestsPerOrigin, serverIds) {
+          config.setConfig({
+            maxRequestsPerOrigin,
+            auctionOptions: { yield: yieldEnabled },
+            s2sConfig: serverIds.map(s2sConfig)
+          });
+        }
+
+        it('checks each server against its own origin', async () => {
+          setConfig(1, ['a', 'b']);
+          await warmUp(['a', 'b']);
+          // server A at capacity does not hold back server B
+          startAuction(['a']);
+          startAuction(['b']);
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-b']);
+        });
+
+        it('admits each queued auction when its own server has capacity', async () => {
+          setConfig(1, ['a', 'b']);
+          await warmUp(['a', 'b']);
+          startAuction(['a', 'b']);
+          startAuction(['b']);
+          startAuction(['a']);
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-b']);
+          respond('b');
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-b']);
+          respond('a');
+          await flush();
+          expect(pending()).to.eql(['pbs-b', 'pbs-a']);
+        });
+
+        it('tracks single-request auctions for each server', async () => {
+          setConfig(2, ['a', 'b']);
+          // one auction calling both servers sends each of them one request
+          await warmUp(['a', 'b'], 2);
+          startAuction(['a'], 2);
+          startAuction(['a'], 2);
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-a']);
+        });
+
+        it('queues auctions for a single server at capacity', async () => {
+          setConfig(1, ['a']);
+          await warmUp(['a']);
+          const sent = server.requests.length;
+          startAuction(['a']);
+          startAuction(['a']);
+          await flush();
+          expect(pending()).to.eql(['pbs-a']);
+          respond('a');
+          await flush();
+          expect(pending()).to.eql(['pbs-a']);
+          expect(server.requests.length - sent).to.equal(2);
+        });
+      });
+    });
+  });
 });
