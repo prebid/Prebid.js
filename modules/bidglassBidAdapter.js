@@ -18,15 +18,11 @@ const BIDDER_CODE = 'bidglass';
 const originOf = (url) => /^https?:\/\/[^/?#]+/i.exec(url || '')?.[0].toLowerCase() ?? null;
 
 /**
- * What to send for a document that cannot be read. `url` is Prebid's address for it: the referrer of the frame below
- * it. When the browser names a different origin for that ancestor, the frame has navigated itself and the referrer
- * is its own earlier page, so only the ancestor's origin is known. A bare origin tells Bid Glass that the site is
- * known and the page is not, which is also all that a referrer trimmed to the origin plus "/" says.
+ * What to send for a document that cannot be read. `url` is Prebid's address for it. A bare origin tells Bid Glass
+ * that the site is known and the page is not, which is all that an address trimmed to the origin plus "/" says.
  */
-function disclosed(url, ancestorOrigin) {
+function disclosed(url) {
   const origin = originOf(url);
-  const ancestor = originOf(ancestorOrigin);
-  if (ancestor && ancestor !== origin) return ancestor;
   return origin && url.length <= origin.length + 1 ? origin : url;
 }
 
@@ -55,12 +51,6 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
   const pages = [];
   const unreadable = [];
   const slots = [];
-  let ancestorOrigins;
-  try {
-    ancestorOrigins = win.location.ancestorOrigins;
-  } catch (e) {
-    // left undefined: Prebid's address is then taken as it is
-  }
   let frame = win;
 
   // `stack` runs from the top window down to this one
@@ -77,7 +67,7 @@ export function getRefererCandidates(bidderRequest, adSize, win = window) {
     }
     if (isPage == null) {
       // in AMP this entry comes from the AMP runtime, not from the browser
-      if (url && !refererInfo.isAmp) unreadable.push(disclosed(url, ancestorOrigins?.[level - 1]));
+      if (url && !refererInfo.isAmp) unreadable.push(disclosed(url));
     } else if (/^https?:/i.test(url)) {
       (isPage ? pages : slots).push(pageWithheld ? originOf(url) : url);
     }
