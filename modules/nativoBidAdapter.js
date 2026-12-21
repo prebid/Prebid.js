@@ -1,9 +1,8 @@
-import { isEmpty, parseUrl, extractDomainFromHost, logWarn, politeTriggerPixel, replaceAuctionPrice } from '../src/utils.js';
+import { isEmpty, parseUrl, extractDomainFromHost, logWarn } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
-import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG } from '../src/eventTrackers.js';
 
 /**
  * @typedef {import('./nativoBidAdapter.d.ts').NativoBidParams} NativoBidParams
@@ -49,11 +48,7 @@ const converter = ortbConverter({
   },
   bidResponse(buildBidResponse, bid, context) {
     const bidResponse = buildBidResponse(bid, context);
-    if (bid.nurl) bidResponse.nurl = bid.nurl;
-    // Creatives carry billable pixels (banner nurl, VAST impressions, native trackers): with deferBilling, hold the render until pbjs.triggerBilling
-    // (core would otherwise render at once because this adapter has onBidBillable)
-    bidResponse.deferRendering = true;
-    // Core points vastUrl at the nurl pixel even when the VAST is inline; a player preferring vastUrl would fetch (and so fire) it
+    // Core points vastUrl at the nurl even when the VAST is inline; a player preferring vastUrl would fetch (and so fire) it
     if (bidResponse.mediaType === VIDEO && bid.adm && bidResponse.vastUrl === bid.nurl) delete bidResponse.vastUrl;
     return bidResponse;
   },
@@ -333,9 +328,6 @@ export const spec = {
     // Validate input
     if (!bid || typeof bid !== 'object') return;
 
-    // Banner nurl is already a pixel in the ad markup (ortbConverter)
-    if (bid.mediaType !== BANNER) fireTracker(bid, bid.nurl);
-
     // Primary key for bid lookup is requestId (mapped from ORTB impid)
     const bidKey = bid.requestId;
 
@@ -375,49 +367,10 @@ export const spec = {
     appendFilterData(advertisersToFilter, ext.advertisersToFilter);
     appendFilterData(campaignsToFilter, ext.campaignsToFilter);
   },
-
-  /**
-   * Called when the bid is billable (on win, or at pbjs.triggerBilling when billing is deferred).
-   * @param {Object} bid - The billable bid
-   */
-  onBidBillable: function (bid) {
-    if (!bid || typeof bid !== 'object') return;
-    // A burl identical to the nurl is already covered by the nurl (ad markup for banner, onBidWon otherwise)
-    if (bid.burl !== bid.nurl) fireTracker(bid, bid.burl);
-  },
 };
 registerBidder(spec);
 
 // Utils
-
-/**
- * Whether Prebid or the creative itself already fires this URL: core sends impression image
- * eventtrackers at billing, and native/VAST responses carry their own trackers.
- * @param {Object} bid - The bid
- * @param {String} url - Macro-resolved tracker URL
- * @returns {Boolean}
- */
-function isTrackedByCore(bid, url, rawUrl = url) {
-  const isImpressionImg = (t) => t?.event === EVENT_TYPE_IMPRESSION && t?.method === TRACKER_METHOD_IMG && t.url === url;
-  if ((bid.eventtrackers || []).some(isImpressionImg)) return true;
-  if ((bid.native?.ortb?.eventtrackers || []).some(isImpressionImg)) return true;
-  if ((bid.native?.ortb?.imptrackers || []).includes(url)) return true;
-  // With no inline VAST the nurl is the ad tag the player fetches
-  if (bid.vastUrl && (bid.vastUrl === url || bid.vastUrl === rawUrl)) return true;
-  return typeof bid.vastXml === 'string' && bid.vastXml.includes(url);
-}
-
-/**
- * Fire a win/billing notice unless Prebid or the creative already does
- * @param {Object} bid - The bid
- * @param {String} [rawUrl] - nurl or burl, which may contain ${AUCTION_PRICE}
- */
-function fireTracker(bid, rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return;
-  const url = replaceAuctionPrice(rawUrl, bid.originalCpm ?? bid.cpm);
-  if (isTrackedByCore(bid, url, rawUrl) || isTrackedByCore(bid, rawUrl)) return;
-  politeTriggerPixel(url);
-}
 
 /**
  * Append QS param to existing string
