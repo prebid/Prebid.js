@@ -156,6 +156,20 @@ describe('zMaticoo Bidder Adapter', function () {
       expect(payload.imp[0].tagid).to.eql(videoRequest[0].params.tagid);
       expect(payload.imp[0].bidfloor).to.eql(videoRequest[0].params.bidfloor);
     });
+    it('reads the site page and domain from bidderRequest.refererInfo', function () {
+      const bidderRequest = { ...deepClone(videoRequest[0]), refererInfo: { page: 'https://video-publisher.example/watch/123' } };
+      const payload = JSON.parse(spec.buildRequests(videoRequest, bidderRequest).data);
+      expect(payload.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(payload.site.domain).to.equal('video-publisher.example');
+    });
+
+    it('does not fall back to the window location when refererInfo.page is missing', function () {
+      const bidderRequest = { ...deepClone(videoRequest[0]), refererInfo: {} };
+      const payload = JSON.parse(spec.buildRequests(videoRequest, bidderRequest).data);
+      expect(payload.site.page).to.be.undefined;
+      expect(payload.site.domain).to.be.undefined;
+    });
+
     it('reads ua from ortb2.device instead of navigator', function () {
       const request = spec.buildRequests(bannerRequest, bannerRequest[0]);
       const payload = JSON.parse(request.data);

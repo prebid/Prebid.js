@@ -89,6 +89,14 @@ describe('Lucead Adapter', () => {
       expect(JSON.parse(request.data).bid_requests[0].bid_id).to.equal(bidRequests[0].bidId);
     });
 
+    it('should take the domain from the frame location in refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad' }
+      });
+      expect(JSON.parse(request.data).domain).to.equal('frame.example');
+    });
+
     it('should have an url that contains sra keyword', function () {
       const request = spec.buildRequests(bidRequests, bidderRequest);
       expect(request.url).to.contain('/prebid/sra');

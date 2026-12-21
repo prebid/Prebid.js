@@ -1,6 +1,7 @@
 import { convertOrtbRequestToProprietaryNative } from '../../src/native.js';
 import { replaceAuctionPrice, deepAccess, logInfo } from '../../src/utils.js';
-import { noCredsAjax as ajax } from '../../src/ajax.js';
+import { qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 // import { NATIVE } from '../../src/mediaTypes.js';
 import { consentCheck, getBidFloor } from './bidUtilsCommon.js';
 import { interpretNativeBid } from './bidNativeUtils.js';
@@ -85,7 +86,7 @@ export function interpretResponse(serverResponse) {
 export function onBidWon(bid) {
   if (bid.nurl) {
     const resolvedNurl = replaceAuctionPrice(bid.nurl, bid.price);
-    ajax(resolvedNurl);
+    qualifiedAjaxBuilder(MODULE_TYPE_BIDDER, bid.adapterCode || bid.bidder)(resolvedNurl, undefined, undefined, { withCredentials: false });
   }
 }
 

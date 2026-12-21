@@ -1,5 +1,6 @@
 import { assert } from 'chai';
 import { spec, _checkParamDataType, _getHostInfo, _extractPageUrl } from 'modules/tappxBidAdapter.js';
+import { config } from 'src/config.js';
 
 const c_BIDREQUEST = {
   data: {
@@ -222,6 +223,51 @@ describe('Tappx bid adapter', function () {
       expect(data.imp[0].banner).to.not.equal(null);
       expect(data.imp[0].banner.w).to.be.oneOf([320, 50, 250, 480]);
       expect(data.imp[0].banner.h).to.be.oneOf([320, 50, 250, 480]);
+    });
+
+    it('should read page_wlh from the frame location in refererInfo, but not use it as the site page', function () {
+      const br = { ...bidderRequest, refererInfo: { page: null, topmostLocation: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad?slot=1' } };
+      const data = JSON.parse(spec.buildRequests(validBidRequests, br)[0].data);
+      expect(data.site.page).to.equal('https://publisher.example/article');
+      expect(data.site.ext.page_wlh).to.equal('https://frame.example/ad?slot=1');
+    });
+
+    describe('page meta tags', function () {
+      let metas;
+      beforeEach(function () {
+        metas = [['title', 'Site Name'], ['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+          const meta = document.createElement('meta');
+          meta.name = name;
+          meta.content = content;
+          document.head.appendChild(meta);
+          return meta;
+        });
+      });
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        config.resetConfig();
+      });
+
+      it('should send the title and keywords meta tags as site.name and site.keywords', function () {
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        assert.equal(data.site.name, 'Site Name');
+        assert.equal(data.site.keywords, 'kw-one,kw-two');
+      });
+
+      it('should not send them when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        assert.notEqual(data.site.name, 'Site Name');
+        assert.notProperty(data.site, 'keywords');
+      });
+    });
+
+    it('should send the site ref from refererInfo.ref, and none without it', function () {
+      const refererInfo = { page: 'https://video-publisher.example/watch/123', ref: null };
+      let data = JSON.parse(spec.buildRequests(validBidRequests, { ...bidderRequest, refererInfo })[0].data);
+      expect(data.site.ref).to.equal('');
+      data = JSON.parse(spec.buildRequests(validBidRequests, { ...bidderRequest, refererInfo: { ...refererInfo, ref: 'https://referring-site.example/' } })[0].data);
+      expect(data.site.ref).to.equal('https://referring-site.example/');
     });
 
     it('should properly build a video request', function () {

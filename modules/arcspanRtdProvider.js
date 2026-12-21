@@ -60,12 +60,9 @@ function alterBidRequests(reqBidsConfigObj, callback, config, userConsent) {
     var _ortb2 = {
       site: {
         name: 'arcspan',
-        domain: new URL(location.href).hostname,
         cat: _v1,
         sectioncat: _v1,
         pagecat: _v1,
-        page: location.href,
-        ref: document.referrer,
         keywords: _v1s.toString(),
         content: _content,
       },

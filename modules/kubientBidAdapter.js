@@ -1,7 +1,6 @@
 import { isArray, deepAccess, isPlainObject } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 
 const BIDDER_CODE = 'kubient';
@@ -119,9 +118,7 @@ export const spec = {
     return bidResponses;
   },
   getUserSyncs: function (syncOptions, serverResponses, gdprConsent, uspConsent) {
-    const kubientSync = kubientGetSyncInclude(config);
-
-    if (!syncOptions.pixelEnabled || kubientSync.image === 'exclude') {
+    if (!syncOptions.pixelEnabled) {
       return [];
     }
 
@@ -160,21 +157,4 @@ function kubientGetConsentGiven(gdprConsent) {
   return consentGiven;
 }
 
-function kubientGetSyncInclude(config) {
-  try {
-    const kubientSync = {};
-    if (config.getConfig('userSync').filterSettings !== null && config.getConfig('userSync').filterSettings !== undefined) {
-      const filterSettings = config.getConfig('userSync').filterSettings;
-      if (filterSettings.iframe !== null && typeof filterSettings.iframe !== 'undefined') {
-        kubientSync.iframe = ((isArray(filterSettings.image.bidders) && filterSettings.iframe.bidders.indexOf('kubient') !== -1) || filterSettings.iframe.bidders === '*') ? filterSettings.iframe.filter : 'exclude';
-      }
-      if (filterSettings.image !== null && typeof filterSettings.image !== 'undefined') {
-        kubientSync.image = ((isArray(filterSettings.image.bidders) && filterSettings.image.bidders.indexOf('kubient') !== -1) || filterSettings.image.bidders === '*') ? filterSettings.image.filter : 'exclude';
-      }
-    }
-    return kubientSync;
-  } catch (e) {
-    return null;
-  }
-}
 registerBidder(spec);
