@@ -215,8 +215,10 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
 function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
   // with serverSet the module manages storage, so an empty result would clear the ID: keep the stored one instead
   const keptBidId = isServerSet(submoduleConfig) ? parsedCriteoData.bidId : undefined;
-  const cw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) && storage.cookiesAreEnabled();
-  const lsw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) && storage.localStorageIsEnabled();
+  // as in saveOnStorage: "html5" is localStorage only, "cookie" is cookies only, anything else (no storage,
+  // "cookie&html5", "html5&cookie") is both
+  const cw = submoduleConfig?.storage?.type !== STORAGE_TYPE_LOCALSTORAGE && storage.cookiesAreEnabled();
+  const lsw = submoduleConfig?.storage?.type !== STORAGE_TYPE_COOKIES && storage.localStorageIsEnabled();
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode));
   const topUrl = extractProtocolHost(refererInfo.page);
   // TODO: should domain really be extracted from the current frame?

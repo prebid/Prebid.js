@@ -140,6 +140,19 @@ describe('CriteoId module', function () {
     expect(callBackSpy.calledOnce).to.be.true;
   });
 
+  [
+    ['no storage', undefined, true, true],
+    ['cookie', { storage: { type: 'cookie', name: 'criteoId' } }, true, false],
+    ['html5', { storage: { type: 'html5', name: 'criteoId' } }, false, true],
+    ['cookie&html5', { storage: { type: 'cookie&html5', name: 'criteoId' } }, true, true],
+    ['html5&cookie', { storage: { type: 'html5&cookie', name: 'criteoId' } }, true, true],
+  ].forEach(([desc, submoduleConfig, cw, lsw]) => it(`should tell Criteo which storages it can write with ${desc}`, function () {
+    criteoIdSubmodule.getId(submoduleConfig).callback(sinon.spy());
+    const params = new URL(server.requests[0].url).searchParams;
+    expect(params.get('cw')).to.equal(cw ? '1' : null);
+    expect(params.get('lsw')).to.equal(lsw ? '1' : null);
+  }));
+
   it('should take the domain from refererInfo.frameLocation', function () {
     const getRefererInfo = refererDetection.getRefererInfo;
     const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
