@@ -168,11 +168,18 @@ declare module './userId/spec' {
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
+function hasOptedOut() {
+  return !!storage.getDataFromLocalStorage(OPT_OUT_KEY);
+}
+
 export const exampleIdSubmodule: IdProviderSpec<typeof MODULE_NAME> = {
   name: MODULE_NAME,
   gvlid: GVLID,
   disclosureURL: 'local://modules/exampleIdSystem.json',
   decode(value) {
+    if (hasOptedOut()) {
+      return undefined;
+    }
     const id = typeof value === 'string' ? value : value?.id;
     return typeof id === 'string' && id.length > 0 ? { exampleId: id } : undefined;
   },
@@ -181,7 +188,7 @@ export const exampleIdSubmodule: IdProviderSpec<typeof MODULE_NAME> = {
       logWarn(`${MODULE_NAME}: params.partnerId must be a number`);
       return undefined;
     }
-    if (storage.getDataFromLocalStorage(OPT_OUT_KEY)) {
+    if (hasOptedOut()) {
       return undefined;
     }
     const consent = getUserSyncParams(consentData?.gdpr, consentData?.usp, consentData?.gpp);
