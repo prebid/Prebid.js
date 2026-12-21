@@ -127,6 +127,7 @@ const validParameter = {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   aliases: ['ntv'], // short code
   supportedMediaTypes: SUPPORTED_AD_TYPES,
 

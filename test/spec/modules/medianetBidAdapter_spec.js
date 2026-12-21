@@ -1716,6 +1716,10 @@ describe('Media.net bid adapter', function () {
     sandbox.restore();
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     it('should accept valid bid params', function () {
       const isValid = spec.isBidRequestValid(VALID_PARAMS);

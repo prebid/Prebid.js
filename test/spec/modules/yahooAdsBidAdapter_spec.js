@@ -188,6 +188,10 @@ describe('Yahoo Advertising Bid Adapter:', () => {
     config.resetConfig();
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('Validate basic properties', () => {
     it('should define the correct bidder code', () => {
       expect(spec.code).to.equal('yahooAds');

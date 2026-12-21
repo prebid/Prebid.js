@@ -44,6 +44,10 @@ describe('The Criteo bidding adapter', function () {
     }
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('getUserSyncs in pixel mode', function () {
     const syncOptions = {
       pixelEnabled: true

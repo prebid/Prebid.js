@@ -49,6 +49,10 @@ describe('Taboola Adapter', function () {
     auctionId: utils.generateUUID(),
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     it('should fail when bid is invalid - tagId isn`t defined', function () {
       const bid = {

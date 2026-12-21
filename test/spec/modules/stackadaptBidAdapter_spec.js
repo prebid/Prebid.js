@@ -3,6 +3,10 @@ import { spec } from 'modules/stackadaptBidAdapter';
 import { deepClone, mergeDeep, deepSetValue } from 'src/utils.js';
 
 describe('stackadaptBidAdapter', function () {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('intepretResponse() mediatypes - complete', () => {
     const defaultBidRequest = {
       'bidderRequestId': '2856b3d7c2c8e93e',
