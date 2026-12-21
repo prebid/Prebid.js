@@ -30,4 +30,16 @@ describe('Generic Analytics skinny events JSON Schema', function () {
       });
     });
   });
+
+  it('accepts bid responses and wins without a floor rule, as when the default floor applies', () => {
+    const ajv = new Ajv2020({ allErrors: true, strict: true, allowUnionTypes: true });
+    ['ortb2/request.schema.json', 'ortb2/imp.schema.json'].forEach(file => ajv.addSchema(schemas[file]));
+    const validate = ajv.compile(schemas['genericAnalyticsSkinnyEvents.schema.json']);
+    [fixtures.bidResponse, fixtures.bidWon].forEach(event => {
+      const { floorRule, ...floorData } = event.floorData;
+      expect(floorRule).to.be.a('string');
+      const withDefaultFloor = { ...event, floorData };
+      expect(validate(withDefaultFloor), JSON.stringify(validate.errors)).to.be.true;
+    });
+  });
 });

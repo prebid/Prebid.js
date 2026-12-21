@@ -953,7 +953,8 @@ export function handleSetFloorsConfig(config) {
 
 export type BidFloorData = {
   floorValue: number;
-  floorRule: string;
+  // undefined when the default floor applies
+  floorRule?: string;
   floorRuleValue: number;
   floorCurrency: Currency;
   cpmAfterAdjustments: number;
