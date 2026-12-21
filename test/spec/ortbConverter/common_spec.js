@@ -1,5 +1,6 @@
 import { DEFAULT_PROCESSORS } from '../../../libraries/ortbConverter/processors/default.js';
 import { BID_RESPONSE, IMP } from '../../../src/pbjsORTB.js';
+import { ortbConverter } from '../../../libraries/ortbConverter/converter.js';
 
 describe('common processors', () => {
   describe('bid response properties', () => {
@@ -90,6 +91,58 @@ describe('common processors', () => {
       });
     });
   });
+
+  describe('meta.seat', () => {
+    const bidderRequest = {
+      bidderCode: 'mockBidder',
+      bids: [{ bidId: 'bid1', adUnitCode: 'au', mediaTypes: { banner: { sizes: [[300, 250]] } } }]
+    };
+
+    function bidsFor(seatbid, converterConfig = {}) {
+      const converter = ortbConverter({ context: { netRevenue: true, ttl: 30, mediaType: 'banner' }, ...converterConfig });
+      const request = converter.toORTB({ bidderRequest });
+      return converter.fromORTB({
+        request,
+        response: { seatbid: [Object.assign({ bid: [{ impid: 'bid1', price: 1, adm: '<div></div>', crid: 'c' }] }, seatbid)] }
+      }).bids;
+    }
+
+    it('is set from seatbid.seat', () => {
+      expect(bidsFor({ seat: 'buyerSeat' })[0].meta.seat).to.equal('buyerSeat');
+    });
+
+    [undefined, '', 123].forEach(seat => {
+      it(`is not set when seatbid.seat is ${JSON.stringify(seat)}`, () => {
+        expect(bidsFor({ seat })[0].meta.seat).to.not.exist;
+      });
+    });
+
+    it('does not replace meta.seat set by an earlier adapter processor', () => {
+      const bids = bidsFor({ seat: 'buyerSeat' }, {
+        overrides: {
+          [BID_RESPONSE]: {
+            props(orig, bidResponse, bid, context) {
+              orig(bidResponse, bid, context);
+              bidResponse.meta.seat = 'adapterSeat';
+            }
+          }
+        }
+      });
+      expect(bids[0].meta.seat).to.equal('adapterSeat');
+    });
+
+    it('can be replaced by the adapter in bidResponse', () => {
+      const bids = bidsFor({ seat: 'buyerSeat' }, {
+        bidResponse(buildBidResponse, bid, context) {
+          const bidResponse = buildBidResponse(bid, context);
+          bidResponse.meta.seat = 'adapterSeat';
+          return bidResponse;
+        }
+      });
+      expect(bids[0].meta.seat).to.equal('adapterSeat');
+    });
+  });
+
   describe('bid imp fpd', () => {
     const impFpd = DEFAULT_PROCESSORS[IMP].secure.fn;
 

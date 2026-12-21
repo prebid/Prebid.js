@@ -2493,6 +2493,7 @@ describe('The Criteo bidding adapter', function () {
         expect(bids).to.have.lengthOf(1);
 
         const expectedBidMetaPafData = {
+          seat: 'criteo',
           paf: {
             content_id: bidPafContentId,
             transmission: pafTransmission

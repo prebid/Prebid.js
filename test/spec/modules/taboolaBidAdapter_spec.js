@@ -1090,6 +1090,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         },
@@ -1108,6 +1109,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1135,6 +1137,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1179,6 +1182,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1255,6 +1259,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         },
@@ -1273,6 +1278,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
