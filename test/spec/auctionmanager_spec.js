@@ -3023,17 +3023,19 @@ describe('auctionmanager.js', function () {
   describe('maxRequestsPerOrigin', () => {
     const ORIGIN_BIDDER = 'originBidder';
     const ENDPOINT = 'https://origin.example/bid';
+    const OTHER_ORIGIN_BIDDER = 'otherOriginBidder';
+    const OTHER_ENDPOINT = 'https://other-origin.example/bid';
     let windowScheduler, makeBidRequestsStub;
 
     function flush() {
       return new Promise(resolve => setTimeout(resolve));
     }
 
-    function startAuction(label, send = true, cbTimeout = 3000) {
+    function startAuction(label, send = true, cbTimeout = 3000, bidder = ORIGIN_BIDDER) {
       const adUnits = [{
         code: ADUNIT_CODE,
         adUnitId: ADUNIT_CODE,
-        bids: [{ bidder: ORIGIN_BIDDER, params: { label, send } }]
+        bids: [{ bidder, params: { label, send } }]
       }];
       const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout });
       auction.callBids();
@@ -3049,27 +3051,32 @@ describe('auctionmanager.js', function () {
         .respond(200, {}, '{}');
     }
 
-    async function warmUp() {
+    async function warmUp(bidder = ORIGIN_BIDDER, label = 'warmup') {
       // the auction module learns the bidder's origin from its first request
-      startAuction('warmup');
+      startAuction(label, true, 3000, bidder);
       await flush();
-      respond('warmup');
+      respond(label);
       await flush();
     }
 
-    beforeEach(() => {
-      windowScheduler = window.scheduler;
-      window.scheduler = { yield: () => Promise.resolve() };
-      adapterManager.bidderRegistry[ORIGIN_BIDDER] = {
+    function bidderSending(endpoint) {
+      return {
         callBids(bidderRequest, addBidResponse, done, ajax) {
           const { label, send } = bidderRequest.bids[0].params;
           if (send) {
-            ajax(`${ENDPOINT}?label=${label}`, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+            ajax(`${endpoint}?label=${label}`, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
           } else {
             done();
           }
         }
       };
+    }
+
+    beforeEach(() => {
+      windowScheduler = window.scheduler;
+      window.scheduler = { yield: () => Promise.resolve() };
+      adapterManager.bidderRegistry[ORIGIN_BIDDER] = bidderSending(ENDPOINT);
+      adapterManager.bidderRegistry[OTHER_ORIGIN_BIDDER] = bidderSending(OTHER_ENDPOINT);
       makeBidRequestsStub = sinon.stub(adapterManager, 'makeBidRequests').callsFake((adUnits, auctionStart, auctionId) => adUnits[0].bids.map(bid => ({
         bidderCode: bid.bidder,
         auctionId,
@@ -3089,6 +3096,7 @@ describe('auctionmanager.js', function () {
       await flush();
       makeBidRequestsStub.restore();
       delete adapterManager.bidderRegistry[ORIGIN_BIDDER];
+      delete adapterManager.bidderRegistry[OTHER_ORIGIN_BIDDER];
       if (windowScheduler == null) {
         delete window.scheduler;
       } else {
@@ -3116,6 +3124,19 @@ describe('auctionmanager.js', function () {
           respond('a');
           await flush();
           expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+        });
+
+        it('does not hold an auction for another origin behind one waiting for capacity', async () => {
+          await warmUp();
+          await warmUp(OTHER_ORIGIN_BIDDER, 'other-warmup');
+          startAuction('a');
+          startAuction('b');
+          startAuction('c', true, 3000, OTHER_ORIGIN_BIDDER);
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'other-warmup', 'a', 'c']);
+          respond('a');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'other-warmup', 'a', 'c', 'b']);
         });
 
         it('does not hold capacity for an adapter that makes no request', async () => {

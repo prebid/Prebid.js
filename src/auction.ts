@@ -61,6 +61,8 @@ const queuedCalls = [];
 // with `auctionOptions.yield`, adapters are called after `run()` returns; admission waits for them
 // so that their requests are counted against `maxRequestsPerOrigin`
 let dispatchesInProgress = 0;
+// kept apart from `queuedCalls` so that they are not held behind an auction waiting for another origin
+const awaitingDispatch = [];
 
 const pbjsInstance = getGlobal();
 
@@ -69,6 +71,7 @@ const pbjsInstance = getGlobal();
  */
 export function resetAuctionState() {
   queuedCalls.length = 0;
+  awaitingDispatch.length = 0;
   dispatchesInProgress = 0;
   [outstandingRequests, sourceInfo].forEach((ob) => Object.keys(ob).forEach((k) => { delete ob[k]; }));
 }
@@ -454,21 +457,32 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
     };
 
     if (dispatchesInProgress > 0) {
-      queuedCalls.push(call);
-    } else if (originsHaveCapacity(call)) {
-      call.run();
+      awaitingDispatch.push(call);
     } else {
-      logWarn('queueing auction due to limited endpoint capacity');
-      queuedCalls.push(call);
+      admit(call);
+    }
+
+    function admit(call) {
+      if (originsHaveCapacity(call)) {
+        call.run();
+      } else {
+        logWarn('queueing auction due to limited endpoint capacity');
+        queuedCalls.push(call);
+      }
     }
 
     function runQueuedCalls() {
+      // shift before running or admitting: with synchronous dispatch, `run` re-enters this function
       for (;;) {
-        const next = queuedCalls[0];
-        if (next == null || dispatchesInProgress > 0 || !originsHaveCapacity(next)) return;
-        // shift before running: with synchronous dispatch, `run` re-enters this function
-        queuedCalls.shift();
-        next.run();
+        if (dispatchesInProgress > 0) {
+          return;
+        } else if (queuedCalls.length > 0 && originsHaveCapacity(queuedCalls[0])) {
+          queuedCalls.shift().run();
+        } else if (awaitingDispatch.length > 0) {
+          admit(awaitingDispatch.shift());
+        } else {
+          return;
+        }
       }
     }
 
