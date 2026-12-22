@@ -344,31 +344,34 @@ describe('targeting tests', function () {
       bidExpiryStub.restore();
     });
 
+    function fakeAuction(auctionId, adUnits) {
+      const adUnitCodes = adUnits.map(adUnit => adUnit.code);
+      return {
+        getAuctionId: () => auctionId,
+        getAdUnits: () => adUnits,
+        getAdUnitCodes: () => adUnitCodes
+      };
+    }
+
+    function currentTargeting(adUnits) {
+      const auction = fakeAuction('current', adUnits);
+      const instance = newTargeting(auctionManager);
+      const codes = auction.getAdUnitCodes();
+      codes.forEach(code => instance.setLatestAuctionForAdUnit(code, auction.getAuctionId(), codes));
+      sandbox.stub(auctionManager, 'getAuctions').returns([auction]);
+      return instance;
+    }
+
     describe('when the ad unit has adserverTargeting', function () {
       const adUnitCode = '/123456/header-bid-tag-0';
       let adServerTargeting;
+      let instance;
 
-      let getAdUnitsStub;
-
-      before(function() {
+      beforeEach(function() {
         adServerTargeting = {};
-        getAdUnitsStub = sandbox.stub(auctionManager, 'getAdUnits').callsFake(function() {
-          return [
-            {
-              'code': adUnitCode,
-              [JSON_MAPPING.ADSERVER_TARGETING]: adServerTargeting
-            }
-          ];
-        });
+        instance = currentTargeting([{ code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: adServerTargeting }]);
       });
 
-      after(function() {
-        getAdUnitsStub.restore();
-      });
-
-      afterEach(function() {
-        delete adServerTargeting.test_type;
-      });
       describe('when handling different adunit targeting value types', () => {
         const pairs = [
           ['string', '2.3', '2.3'],
@@ -383,7 +386,7 @@ describe('targeting tests', function () {
           it(`accepts ${type}`, function() {
             adServerTargeting.test_type = value;
 
-            const targeting = targetingInstance.getAllTargeting([adUnitCode]);
+            const targeting = instance.getAllTargeting([adUnitCode]);
 
             expect(targeting[adUnitCode].test_type).is.equal(result);
           });
@@ -392,14 +395,14 @@ describe('targeting tests', function () {
       describe('when bidsReceived is empty', () => {
         it('includes ad unit targeting', () => {
           adServerTargeting.test = 'value';
-          const targeting = targetingInstance.getAllTargeting([adUnitCode], 0, []);
+          const targeting = instance.getAllTargeting([adUnitCode], 0, []);
           sinon.assert.match(targeting[adUnitCode], {
             test: 'value'
           });
         });
 
         it('does not look up bids received', () => {
-          targetingInstance.getAllTargeting([adUnitCode], 0, []);
+          instance.getAllTargeting([adUnitCode], 0, []);
           sinon.assert.notCalled(auctionManager.getBidsReceived);
         });
       });
@@ -409,29 +412,15 @@ describe('targeting tests', function () {
       const otherAdUnitCode = '/123456/header-bid-tag-1';
       let instance;
       let auctions;
-      let retainedAdUnits;
-
-      function fakeAuction(auctionId, adUnits) {
-        // like a real auction, this keeps the ad unit code array of the request that started it
-        const adUnitCodes = adUnits.map(adUnit => adUnit.code);
-        return {
-          getAuctionId: () => auctionId,
-          getAdUnits: () => adUnits,
-          getAdUnitCodes: () => adUnitCodes
-        };
-      }
 
       function retain(...auctionList) {
         auctions = auctionList;
-        retainedAdUnits = auctionList.flatMap(auction => auction.getAdUnits());
       }
 
       beforeEach(function () {
         instance = newTargeting(auctionManager);
         auctions = [];
-        retainedAdUnits = [];
         sandbox.stub(auctionManager, 'getAuctions').callsFake(() => auctions);
-        sandbox.stub(auctionManager, 'getAdUnits').callsFake(() => retainedAdUnits);
       });
 
       it('drops ad server targeting from an auction that is no longer the latest for its code', function () {
@@ -523,38 +512,6 @@ describe('targeting tests', function () {
         const targeting = instance.getAllTargeting([adUnitCode, otherAdUnitCode], 0, []);
 
         expect(targeting[otherAdUnitCode].overlapping).to.equal('kept');
-      });
-
-      it('merges retained auctions for a code with no recorded latest auction', function () {
-        const first = fakeAuction('auction-1', [
-          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { from_first: '1' } }
-        ]);
-        const second = fakeAuction('auction-2', [
-          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { from_second: '2' } }
-        ]);
-        retain(first, second);
-
-        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
-
-        expect(targeting[adUnitCode].from_first).to.equal('1');
-        expect(targeting[adUnitCode].from_second).to.equal('2');
-      });
-
-      it('does not treat an inherited property name as a recorded latest auction', function () {
-        const code = 'constructor';
-        retain(
-          fakeAuction('auction-1', [
-            { code, [JSON_MAPPING.ADSERVER_TARGETING]: { from_first: '1' } }
-          ]),
-          fakeAuction('auction-2', [
-            { code, [JSON_MAPPING.ADSERVER_TARGETING]: { from_second: '2' } }
-          ])
-        );
-
-        const targeting = instance.getAllTargeting([code], 0, [])[code];
-
-        expect(targeting.from_first).to.equal('1');
-        expect(targeting.from_second).to.equal('2');
       });
 
       it('records the latest request for an ad unit named __proto__', function () {
@@ -710,7 +667,7 @@ describe('targeting tests', function () {
     });
 
     it('does not include adunit targeting for ad units that are not requested', () => {
-      sandbox.stub(auctionManager, 'getAdUnits').callsFake(() => ([
+      const instance = currentTargeting([
         {
           code: 'au1',
           [JSON_MAPPING.ADSERVER_TARGETING]: { 'aut': 'v1' }
@@ -719,8 +676,10 @@ describe('targeting tests', function () {
           code: 'au2',
           [JSON_MAPPING.ADSERVER_TARGETING]: { 'aut': 'v2' }
         }
-      ]));
-      expect(targetingInstance.getAllTargeting('au1').au2).to.not.exist;
+      ]);
+      const targeting = instance.getAllTargeting('au1');
+      expect(targeting.au1.aut).to.equal('v1');
+      expect(targeting.au2).to.not.exist;
     });
 
     describe('when bidLimit is present in setConfig', function () {

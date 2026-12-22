@@ -908,24 +908,17 @@ export function newTargeting(auctionManager) {
     }
 
     const auctions = auctionManager.getAuctions();
-    let unrecordedAdUnits;
 
     return adUnitCodes.flatMap(code => {
       const auctionId = latestAuctionForAdUnit[code];
       // Publisher IDs can repeat. Match the request array too, and never fall back to
       // an older auction if the latest request has already left the cache.
-      const adUnits = auctionId == null
-        ? (unrecordedAdUnits ??= auctionManager.getAdUnits())
-        : auctions.find(auction => auction.getAuctionId() === auctionId &&
-          auction.getAdUnitCodes() === latestRequestForAdUnit[code])?.getAdUnits() ?? [];
-      return adUnits.filter(adUnit => adUnit.code === code && getTargetingObj(adUnit));
-    })
-      .reduce((result, adUnit) => {
-        const targetingValues = getTargetingValues(adUnit);
-
-        if (targetingValues)result.push({ [adUnit.code]: targetingValues });
-        return result;
-      }, []);
+      const latest = auctions.find(auction => auction.getAuctionId() === auctionId &&
+        auction.getAdUnitCodes() === latestRequestForAdUnit[code]);
+      return latest?.getAdUnits()
+        .filter(adUnit => adUnit.code === code && getTargetingObj(adUnit))
+        .map(adUnit => ({ [code]: getTargetingValues(adUnit) })) ?? [];
+    });
   }
 
   return targeting;
