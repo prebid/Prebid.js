@@ -11,6 +11,10 @@ import { submodule } from '../../src/hook.js';
 import { LiveConnect } from 'live-connect-js'; // eslint-disable-line prebid/validate-imports
 import { getStorageManager } from '../../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
+import { isActivityAllowed } from '../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../src/activities/activities.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { getHomePage } from '../../src/activities/redactor.js';
 import { DEFAULT_AJAX_TIMEOUT, MODULE_NAME, composeResult, eids, GVLID, DEFAULT_DELAY, PRIMARY_IDS, parseRequestedAttributes, makeSourceEventToSend, setUpTreatment } from './shared.js';
 
 /**
@@ -24,24 +28,61 @@ import { DEFAULT_AJAX_TIMEOUT, MODULE_NAME, composeResult, eids, GVLID, DEFAULT_
 const EVENTS_TOPIC = 'pre_lips';
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
-const calls = {
-  ajaxGet: (url, onSuccess, onError, timeout, headers) => {
-    qualifiedAjaxBuilder(MODULE_TYPE_UID, MODULE_NAME, timeout)(
-      url,
-      {
-        success: onSuccess,
-        error: onError
-      },
-      undefined,
-      {
-        method: 'GET',
-        withCredentials: true,
-        customHeaders: headers
-      }
-    );
-  },
-  pixelGet: (url, onload) => triggerPixel(url, onload)
-};
+
+const DEFAULT_COLLECTOR_URL = 'https://rp.liadm.com';
+// collector query parameters that carry the page URL, the referrer or page content, other than `pu`
+const COLLECTOR_PAGE_DETAIL_PARAMS = ['pu_rp', 'pu_rqp', 'refr', 'c'];
+
+/**
+ * `url` as it may be sent: when `transmitPageDetail` is denied to this module, a collector event
+ * (`<collectorUrl>/j` or `<collectorUrl>/p`) reports the site's home page as the page URL (`pu`),
+ * without the referrer, the page URL details or page content. Other URLs are returned unchanged.
+ */
+export function redactCollectorUrl(url, collectorUrl = DEFAULT_COLLECTOR_URL) {
+  if (typeof url !== 'string' || isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_UID, MODULE_NAME))) {
+    return url;
+  }
+  const queryStart = url.indexOf('?');
+  const endpoint = queryStart === -1 ? url : url.slice(0, queryStart);
+  if (![`${collectorUrl}/j`, `${collectorUrl}/p`].includes(endpoint)) {
+    return url;
+  }
+  // the other parameters are kept exactly as encoded by live-connect
+  const params = (queryStart === -1 ? '' : url.slice(queryStart + 1)).split('&').flatMap(param => {
+    const [key, value = ''] = param.split(/=(.*)/s);
+    if (COLLECTOR_PAGE_DETAIL_PARAMS.includes(key)) return [];
+    if (key !== 'pu') return [param];
+    let homePage = null;
+    try {
+      homePage = getHomePage(decodeURIComponent(value));
+    } catch (e) {
+      // not a decodable URL; sent without a page URL
+    }
+    return homePage ? [`pu=${encodeURIComponent(homePage)}`] : [];
+  });
+  return `${endpoint}?${params.join('&')}`;
+}
+
+function makeCalls(collectorUrl) {
+  return {
+    ajaxGet: (url, onSuccess, onError, timeout, headers) => {
+      qualifiedAjaxBuilder(MODULE_TYPE_UID, MODULE_NAME, timeout)(
+        redactCollectorUrl(url, collectorUrl),
+        {
+          success: onSuccess,
+          error: onError
+        },
+        undefined,
+        {
+          method: 'GET',
+          withCredentials: true,
+          customHeaders: headers
+        }
+      );
+    },
+    pixelGet: (url, onload) => triggerPixel(redactCollectorUrl(url, collectorUrl), onload)
+  };
+}
 
 let eventFired = false;
 let liveConnect = null;
@@ -137,7 +178,7 @@ function initializeLiveConnect(configParams) {
   }
   // The second param is the storage object, LS & Cookie manipulation uses PBJS.
   // The third param is the ajax and pixel object, the AJAX and pixel use PBJS.
-  liveConnect = liveIntentIdSubmodule.getInitializer()(liveConnectConfig, storage, calls);
+  liveConnect = liveIntentIdSubmodule.getInitializer()(liveConnectConfig, storage, makeCalls(liveConnectConfig.collectorUrl ?? DEFAULT_COLLECTOR_URL));
 
   const sourceEvent = makeSourceEventToSend(configParams);
   if (sourceEvent != null) {

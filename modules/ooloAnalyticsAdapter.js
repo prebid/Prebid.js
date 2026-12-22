@@ -1,10 +1,13 @@
-import { _each, deepClone, pick, deepSetValue, logError, logInfo } from '../src/utils.js';
+import { _each, deepClone, pick, deepSetValue, logError, logInfo, getWindowTop } from '../src/utils.js';
 import { getOrigin } from '../libraries/getOrigin/index.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const baseUrl = 'https://pbdata.oolo.io/';
 const ENDPOINTS = {
@@ -414,14 +417,15 @@ function getServerConfig() {
 
 function sendPage() {
   setTimeout(() => {
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
     const payload = {
       timestamp: Date.now(),
       screenWidth: window.screen.width,
       screenHeight: window.screen.height,
-      url: window.location.href,
+      url: refererInfo.frameLocation,
       protocol: window.location.protocol,
       origin: getOrigin(),
-      referrer: getTopWindowReferrer(),
+      referrer: refererInfo.ref || '',
       pbVersion: prebidVersion,
     };
 
@@ -452,7 +456,7 @@ function getPagePerformance() {
   let timing;
 
   try {
-    timing = window.top.performance.timing;
+    timing = getWindowTop().performance.timing;
   } catch (e) { }
 
   if (!timing) {
@@ -467,14 +471,6 @@ function getPagePerformance() {
     domContentLoadTime,
     pageLoadTime,
   };
-}
-
-function getTopWindowReferrer() {
-  try {
-    return window.top.document.referrer;
-  } catch (e) {
-    return '';
-  }
 }
 
 function generatePageViewId(min = 10000, max = 90000) {

@@ -1,17 +1,19 @@
 import {
   getViewportOffset,
   intersections,
+  isViewabilityMeasurable,
   mkIntersectionHook,
   mkPrewarmHook,
   percentInView,
   viewportIntersections,
 } from '../../../libraries/percentInView/percentInView.js';
 import * as bbox from 'libraries/boundingClientRect/boundingClientRect';
-import { enable, disable, enableFrameRect, disableFrameRect } from 'test/mocks/percentInView.js';
+import { enable, disable } from 'test/mocks/percentInView.js';
 
 import { defer } from 'src/utils/promise.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { config } from 'src/config.js';
+import * as utils from 'src/utils.js';
 
 describe('percentInView', () => {
   before(() => {
@@ -33,6 +35,7 @@ describe('percentInView', () => {
       let win, leaf, child;
       win = leaf = {};
       for (const [x, y] of offsets) {
+        // eslint-disable-next-line prebid/no-window-top -- a fake window
         win.frameElement = {
           getBoundingClientRect() {
             return { left: x, top: y };
@@ -302,6 +305,27 @@ describe('percentInView', () => {
       expect(percentInView({})).to.eql(50);
     });
 
+    it('uses the intersection ratio of an element with an area without reading its style or layout, even with a size override', () => {
+      intersection = {
+        boundingClientRect: {
+          width: 300,
+          height: 250,
+        },
+        isIntersecting: true,
+        intersectionRatio: 0.5
+      };
+      const getComputedStyle = sandbox.spy(window, 'getComputedStyle');
+      const getClientRects = sandbox.spy(Element.prototype, 'getClientRects');
+      const element = document.createElement('div');
+      document.body.appendChild(element);
+      const percent = percentInView(element, { w: 300, h: 250 });
+      element.remove();
+      expect(percent).to.eql(50);
+      sinon.assert.notCalled(getComputedStyle);
+      sinon.assert.notCalled(getClientRects);
+      sinon.assert.notCalled(bbox.getBoundingClientRect);
+    });
+
     Object.entries({
       'height': { width: 300, height: 0 },
       'width': { width: 0, height: 250 },
@@ -318,6 +342,40 @@ describe('percentInView', () => {
     });
   });
 
+  describe('detached elements', () => {
+    let element;
+    beforeEach(() => {
+      element = document.createElement('div');
+      element.style.cssText = 'width:50px;height:50px';
+    });
+
+    it('measure as 0 when there is no intersection entry', () => {
+      sandbox.stub(viewportIntersections, 'getIntersection').returns(undefined);
+      sandbox.stub(viewportIntersections, 'observe');
+      expect(percentInView(element, { w: 50, h: 50 })).to.eql(0);
+    });
+
+    it('measure as 0 even if an intersection entry reports them in view', () => {
+      sandbox.stub(viewportIntersections, 'getIntersection').returns({
+        boundingClientRect: { width: 50, height: 50 },
+        isIntersecting: true,
+        intersectionRatio: 1
+      });
+      expect(percentInView(element)).to.eql(0);
+    });
+
+    it('are not measurable', () => {
+      sandbox.stub(utils, 'inIframe').returns(false);
+      expect(isViewabilityMeasurable(element)).to.be.false;
+      document.body.appendChild(element);
+      try {
+        expect(isViewabilityMeasurable(element)).to.be.true;
+      } finally {
+        element.remove();
+      }
+    });
+  });
+
   describe('viewabilityMeasurement', () => {
     afterEach(() => {
       config.resetConfig();
@@ -328,7 +386,7 @@ describe('percentInView', () => {
       const getIntersection = sandbox.stub(viewportIntersections, 'getIntersection');
       sandbox.stub(viewportIntersections, 'observe');
       sandbox.stub(bbox, 'getBoundingClientRect').returns({ width: 1, height: 1, left: 0, top: 0, right: 1, bottom: 1 });
-      percentInView(document.createElement('div'));
+      percentInView({});
       return getIntersection.called;
     }
 
@@ -468,30 +526,6 @@ describe('percentInView', () => {
     });
   });
 
-  describe('frame rect mock', () => {
-    // only applies when karma runs the tests in an iframe, which excludes the debug page
-    if (window.frameElement == null) return;
-
-    afterEach(() => {
-      enableFrameRect();
-    });
-
-    it('reports the top window viewport while enabled', () => {
-      const { left, top, width, height } = window.frameElement.getBoundingClientRect();
-      const doc = window.top.document.documentElement;
-      expect({ left, top, width, height }).to.eql({
-        left: 0, top: 0, width: doc.clientWidth, height: doc.clientHeight
-      });
-    });
-
-    it('reports the real frame rect once disabled', () => {
-      disableFrameRect();
-      // the frame element belongs to the containing document, so its rect comes from that realm
-      const { DOMRect } = window.frameElement.ownerDocument.defaultView;
-      expect(window.frameElement.getBoundingClientRect()).to.be.instanceOf(DOMRect);
-    });
-  });
-
   describe('percentInView, with no intersection available', () => {
     let container;
 
@@ -582,6 +616,104 @@ describe('percentInView', () => {
         expect(measure(`<div style="${css}">${TARGET}</div>`)).to.eql(0);
       });
     });
+
+    it('allows a visible descendant to override an ancestor visibility:hidden', () => {
+      expect(measure(
+        '<div style="visibility:hidden"><div id="target" style="visibility:visible;width:50px;height:50px"></div></div>'
+      )).to.eql(100);
+    });
+
+    it('still applies ancestor opacity when the target overrides visibility', () => {
+      expect(measure(
+        '<div style="visibility:hidden;opacity:0"><div id="target" style="visibility:visible;width:50px;height:50px"></div></div>'
+      )).to.eql(0);
+    });
+
+    Object.entries({
+      'clip visible': 50,
+      'visible clip': 50,
+      'clip clip': 25,
+      // visible computes to auto when the other axis is hidden, so both axes clip
+      'hidden visible': 25,
+      'visible hidden': 25,
+    }).forEach(([overflow, expected]) => {
+      it(`clips the correct axes for overflow: ${overflow}`, () => {
+        expect(measure(`<div style="overflow:${overflow};width:25px;height:25px">${TARGET}</div>`)).to.eql(expected);
+      });
+    });
+
+    ['open', 'closed'].forEach(mode => {
+      it(`is clipped by a ${mode} shadow root's host`, () => {
+        container.innerHTML = '<div style="overflow:hidden;width:50px;height:25px"></div>';
+        const root = container.firstElementChild.attachShadow({ mode });
+        root.innerHTML = TARGET;
+        expect(percentInView(root.querySelector('#target'))).to.eql(50);
+      });
+
+      it(`returns 0 under a transparent ${mode} shadow root's host`, () => {
+        container.innerHTML = '<div style="opacity:0"></div>';
+        const root = container.firstElementChild.attachShadow({ mode });
+        root.innerHTML = TARGET;
+        expect(percentInView(root.querySelector('#target'))).to.eql(0);
+      });
+    });
+
+    it('walks through nested shadow roots to a clipping ancestor above their hosts', () => {
+      container.innerHTML = '<div style="overflow:hidden;width:50px;height:25px"><div></div></div>';
+      const outer = container.firstElementChild.firstElementChild.attachShadow({ mode: 'open' });
+      outer.innerHTML = '<div></div>';
+      const inner = outer.firstElementChild.attachShadow({ mode: 'closed' });
+      inner.innerHTML = TARGET;
+      expect(percentInView(inner.querySelector('#target'))).to.eql(50);
+    });
+
+    it('is clipped by a wrapper around the slot it is assigned to', () => {
+      container.innerHTML = `<div>${TARGET}</div>`;
+      const root = container.firstElementChild.attachShadow({ mode: 'open' });
+      root.innerHTML = '<div style="overflow:hidden;width:50px;height:25px"><slot></slot></div>';
+      expect(percentInView(container.querySelector('#target'))).to.eql(50);
+    });
+
+    Object.entries({
+      '<slot style="overflow:hidden"></slot>': 100,
+      '<slot style="display:block;overflow:hidden;width:50px;height:25px"></slot>': 50,
+      '<div style="overflow:hidden;width:50px;height:25px"><slot style="overflow:hidden"></slot></div>': 50,
+    }).forEach(([html, expected]) => {
+      it(`measures slotted content under ${html}`, () => {
+        container.innerHTML = `<div>${TARGET}</div>`;
+        container.firstElementChild.attachShadow({ mode: 'open' }).innerHTML = html;
+        expect(percentInView(container.querySelector('#target'))).to.eql(expected);
+      });
+    });
+
+    it('ignores overflow on a display:contents ancestor', () => {
+      expect(measure(`<div style="display:contents;overflow:hidden">${TARGET}</div>`)).to.eql(100);
+    });
+
+    it('does not use a display:contents ancestor as a containing block', () => {
+      expect(measure(
+        `<div style="overflow:hidden;width:0;height:0"><div style="display:contents;position:relative">${ABS_TARGET}</div></div>`
+      )).to.eql(100);
+    });
+
+    it('still clips against a zero-sized ancestor that has a box', () => {
+      expect(measure(`<div style="overflow:hidden;width:0;height:0">${TARGET}</div>`)).to.eql(0);
+    });
+
+    it('returns 0 when its assigned slot is transparent', () => {
+      container.innerHTML = `<div>${TARGET}</div>`;
+      const root = container.firstElementChild.attachShadow({ mode: 'open' });
+      root.innerHTML = '<slot style="display:block;opacity:0"></slot>';
+      expect(percentInView(container.querySelector('#target'))).to.eql(0);
+    });
+
+    it('returns 0 inside a hidden iframe even when its target overrides visibility', () => {
+      container.innerHTML = '<iframe style="visibility:hidden;width:100px;height:100px;border:0"></iframe>';
+      const frame = container.firstElementChild;
+      frame.contentDocument.body.style.margin = '0';
+      frame.contentDocument.body.innerHTML = '<div id="target" style="visibility:visible;width:50px;height:50px"></div>';
+      expect(percentInView(frame.contentDocument.querySelector('#target'))).to.eql(0);
+    });
   });
 
   describe('percentInView, with a size override for a collapsed element', () => {
@@ -634,6 +766,61 @@ describe('percentInView', () => {
 
     it('returns 0 for an element under a hidden ancestor', () => {
       expect(measure(`<div style="visibility:hidden">${TARGET}</div>`)).to.eql(0);
+    });
+
+    it('allows a collapsed target to override ancestor visibility', () => {
+      expect(measure(
+        '<div style="visibility:hidden"><div id="target" style="visibility:visible;width:0;height:0"></div></div>'
+      )).to.eql(100);
+    });
+
+    Object.entries({
+      'with display: none': '<div id="target" style="display:none"></div>',
+      'with the hidden attribute': '<div id="target" hidden></div>',
+      'under an ancestor with display: none': `<div style="display:none">${TARGET}</div>`,
+      'several levels under an ancestor with display: none': `<div style="display:none"><div><div>${TARGET}</div></div></div>`,
+      'with position: fixed under an ancestor with display: none': '<div style="display:none"><div id="target" style="position:fixed;top:0;left:0;width:0;height:0"></div></div>',
+      'with display: contents under an ancestor with display: none': '<div style="display:none"><div id="target" style="display:contents"></div></div>',
+    }).forEach(([where, html]) => {
+      it(`returns 0 for an element ${where}`, () => {
+        expect(measure(html)).to.eql(0);
+      });
+    });
+
+    it('measures a display: contents target with a rendered child at the overridden size', () => {
+      expect(measure('<div id="target" style="display:contents"><div style="width:50px;height:50px"></div></div>')).to.eql(100);
+    });
+
+    it('returns 0 for an element in the shadow tree of a host with display: none', () => {
+      container.innerHTML = '<div style="display:none"></div>';
+      const root = container.firstElementChild.attachShadow({ mode: 'open' });
+      root.innerHTML = TARGET;
+      expect(percentInView(root.querySelector('#target'), { w: 50, h: 50 })).to.eql(0);
+    });
+
+    it('clips the overridden size only along the overflowing axis', () => {
+      expect(measure(`<div style="overflow:clip visible;width:25px;height:25px">${TARGET}</div>`)).to.eql(50);
+    });
+
+    it('clips the overridden size against a shadow host', () => {
+      container.innerHTML = '<div style="overflow:hidden;width:50px;height:25px"></div>';
+      const root = container.firstElementChild.attachShadow({ mode: 'open' });
+      root.innerHTML = TARGET;
+      expect(percentInView(root.querySelector('#target'), { w: 50, h: 50 })).to.eql(50);
+    });
+
+    Object.entries({
+      '<slot style="overflow:hidden"></slot>': 100,
+      '<slot style="display:block;overflow:hidden;width:50px;height:25px"></slot>': 50,
+      '<div style="overflow:hidden;width:50px;height:25px"><slot style="overflow:hidden"></slot></div>': 50,
+      '<div style="display:none"><slot></slot></div>': 0,
+      '<slot style="display:none"></slot>': 0,
+    }).forEach(([html, expected]) => {
+      it(`measures the overridden size under ${html}`, () => {
+        container.innerHTML = `<div>${TARGET}</div>`;
+        container.firstElementChild.attachShadow({ mode: 'open' }).innerHTML = html;
+        expect(percentInView(container.querySelector('#target'), { w: 50, h: 50 })).to.eql(expected);
+      });
     });
   });
 

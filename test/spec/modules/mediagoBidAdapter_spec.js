@@ -8,8 +8,16 @@ import {
   getCurrentTimeToUTCString
 } from 'modules/mediagoBidAdapter.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink } from '../../../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
+import { config } from 'src/config.js';
+import * as storageManager from 'src/storageManager.js';
 import { transformSizesOrtb } from '../../../libraries/sizeUtils/tranformSize.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
+
+const pageDetailParams = () => activityParams(MODULE_TYPE_BIDDER, 'mediago');
 
 describe('mediago:BidAdapterTests', function () {
   const bidRequestData = {
@@ -116,6 +124,7 @@ describe('mediago:BidAdapterTests', function () {
   });
 
   it('should return false when token is missing', function () {
+    expect(spec.isBidRequestValid({ bidder: 'mediago' })).to.be.false;
     expect(spec.isBidRequestValid({ bidder: 'mediago', params: {} })).to.be.false;
     expect(spec.isBidRequestValid({ bidder: 'mediago', params: { publisher: 'pub1' } })).to.be.false;
   });
@@ -124,15 +133,37 @@ describe('mediago:BidAdapterTests', function () {
     expect(spec.isBidRequestValid({ bidder: 'mediago', params: { token: '' } })).to.be.false;
   });
 
-  it('should store publisher in globals when provided', function () {
-    spec.isBidRequestValid({
-      bidder: 'mediago',
-      params: { token: 'test-token', publisher: 'pub-xyz' }
-    });
-    expect(spec.isBidRequestValid({
-      bidder: 'mediago',
-      params: { token: 'test-token' }
-    })).to.be.true;
+  it('uses the current bid publisher rather than a previous validation', function () {
+    const bid = { ...bidRequestData.bids[0], params: { token: 'test-token', publisher: 'pub-xyz' } };
+    expect(spec.isBidRequestValid(bid)).to.be.true;
+    spec.isBidRequestValid({ bidder: 'mediago', params: { token: 'other-token', publisher: 'other-publisher' } });
+    const request = spec.buildRequests([bid], bidRequestData);
+    expect(request.url).to.include('tn=test-token');
+    expect(JSON.parse(request.data).site.publisher.id).to.equal('pub-xyz');
+    const withoutPublisher = { ...bid, params: { token: 'test-token' } };
+    expect(JSON.parse(spec.buildRequests([withoutPublisher], bidRequestData).data).site.publisher.id).to.be.undefined;
+  });
+
+  it('separates requests by token and publisher and keeps same-account impressions together', function () {
+    const base = bidRequestData.bids[0];
+    const makeBid = (bidId, token, publisher) => ({ ...base, bidId, params: { token, publisher } });
+    const bids = [
+      makeBid('one', 'token-a', 'pub-a'),
+      makeBid('two', 'token-a', 'pub-a'),
+      { ...makeBid('three', 'token-b', 'pub-b'), mediaTypes: { native: {} }, nativeOrtbRequest: { ver: '1.2', assets: [] } },
+      makeBid('four', 'token-a', 'pub-c')
+    ];
+    bids.forEach(bid => expect(spec.isBidRequestValid(bid)).to.be.true);
+    const requests = spec.buildRequests(bids, bidRequestData);
+    expect(requests).to.have.lengthOf(3);
+    expect(requests.map(req => req.url.split('tn=')[1])).to.deep.equal(['token-a', 'token-b', 'token-a']);
+    expect(requests.map(req => JSON.parse(req.data).site.publisher.id)).to.deep.equal(['pub-a', 'pub-b', 'pub-c']);
+    expect(requests.map(req => JSON.parse(req.data).imp.map(imp => imp.id))).to.deep.equal([['one', 'two'], ['three'], ['four']]);
+    expect(Object.keys(requests[0]._mediaTypeMap)).to.have.members(['one', 'two']);
+    expect(requests[1]._mediaTypeMap).to.deep.equal({ three: 'native' });
+    expect(JSON.parse(requests[1].data).imp[0].native).to.exist;
+    expect(requests[2]._mediaTypeMap).to.deep.equal({ four: 'banner' });
+    expect(spec.buildRequests([], bidRequestData)).to.deep.equal([]);
   });
 
   it('mediago:validate_generated_params', function () {
@@ -157,6 +188,40 @@ describe('mediago:BidAdapterTests', function () {
     const req_data = JSON.parse(request.data);
     expect(req_data.ext.pbjsversion).to.be.a('string');
     expect(req_data.ext.pbjsversion.length).to.be.above(0);
+  });
+
+  describe('page title and meta tags', function () {
+    let topDoc, originalTitle, metas;
+
+    beforeEach(function () {
+      topDoc = utils.getWindowTop().document;
+      originalTitle = topDoc.title;
+      topDoc.title = 'Page Title';
+      metas = [['description', 'Page Description'], ['keywords', 'k1, k2']].map(([name, content]) => {
+        const meta = topDoc.createElement('meta');
+        meta.setAttribute('name', name);
+        meta.setAttribute('content', content);
+        topDoc.head.appendChild(meta);
+        return meta;
+      });
+    });
+
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      topDoc.title = originalTitle;
+      config.resetConfig();
+    });
+
+    it('should send the page title, description and keywords', function () {
+      const payload = JSON.parse(spec.buildRequests(bidRequestData.bids, bidRequestData).data);
+      expect(payload.ext.page).to.include({ title: 'Page Title', desc: 'Page Description', keywords: 'k1, k2' });
+    });
+
+    it('should not send them when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const payload = JSON.parse(spec.buildRequests(bidRequestData.bids, bidRequestData).data);
+      expect(payload.ext.page).to.not.have.any.keys('title', 'desc', 'keywords');
+    });
   });
 
   describe('mediago: buildRequests', function() {
@@ -360,15 +425,14 @@ describe('mediago:BidAdapterTests', function () {
         expect(payload.device.os).to.be.a('string');
       });
 
-      it('should use userAgentData.platform when available', function() {
-        Object.defineProperty(navigator, 'userAgentData', {
-          configurable: true,
-          value: { platform: 'TestPlatform' }
-        });
+      it('should use ortb2.device.sua.platform.brand when available', function() {
         const bidRequests = makeBidRequest();
         spec.isBidRequestValid(bidRequests[0]);
-        const payload = JSON.parse(spec.buildRequests(bidRequests, baseBidderRequest).data);
-        expect(payload.device.os).to.equal('TestPlatform');
+        const payload = JSON.parse(spec.buildRequests(bidRequests, {
+          ...baseBidderRequest,
+          ortb2: { device: { sua: { platform: { brand: 'Chrome OS' } } } }
+        }).data);
+        expect(payload.device.os).to.equal('Chrome OS');
       });
     });
   });
@@ -447,6 +511,26 @@ describe('mediago: interpretResponse edge cases', function() {
     expect(bids[0].requestId).to.equal('imp-1');
   });
 
+  it('reads bids and deal IDs from every valid seat', function () {
+    const response = {
+      body: {
+        cur: 'USD',
+        seatbid: [
+          { bid: [{ impid: 'banner-1', price: 1, adm: '<div/>', crid: 'c1', w: 300, h: 250, dealid: 'deal-1' }] },
+          null,
+          { bid: 'invalid' },
+          { bid: [{ impid: 'native-1', price: 2, adm: JSON.stringify({ assets: [] }), crid: 'c2', dealid: 'deal-2' }] },
+          { bid: [{ impid: 'banner-2', price: 3, adm: '<div/>', crid: 'c3', w: 300, h: 250 }] }
+        ]
+      }
+    };
+    const bids = spec.interpretResponse(response, { _mediaTypeMap: { 'native-1': 'native' } });
+    expect(bids.map(bid => bid.requestId)).to.deep.equal(['banner-1', 'native-1', 'banner-2']);
+    expect(bids.map(bid => bid.dealId)).to.deep.equal(['deal-1', 'deal-2', '']);
+    expect(bids[1].mediaType).to.equal('native');
+    expect(spec.interpretResponse({ body: { seatbid: {} } })).to.deep.equal([]);
+  });
+
   it('should default dealId to empty string', function () {
     const response = {
       body: {
@@ -518,45 +602,45 @@ describe('mediago: getUserSyncs', function() {
 describe('mediago Bid Adapter Tests', function () {
   describe('buildRequests', () => {
     describe('getPageTitle function', function() {
-      let sandbox;
-      beforeEach(() => { sandbox = sinon.createSandbox(); });
-      afterEach(() => { sandbox.restore(); });
+      let sandbox, originalTitle;
+      beforeEach(() => { sandbox = sinon.createSandbox(); originalTitle = document.title; });
+      afterEach(() => { document.title = originalTitle; sandbox.restore(); });
 
       it('should return the top document title if available', function() {
-        const fakeTopWindow = { document: { title: 'Top Document Title', querySelector: () => ({ content: 'og' }) } };
-        expect(getPageTitle({ top: fakeTopWindow })).to.equal('Top Document Title');
+        const fakeTopWindow = { document: { title: 'Top Document Title', head: { querySelector: () => ({ content: 'og' }) } } };
+        expect(getPageTitle(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top Document Title');
       });
 
       it('should return og:title from top if title is empty', function() {
         const fakeTopWindow = {
-          document: { title: '', querySelector: sandbox.stub().withArgs('meta[property="og:title"]').returns({ content: 'Top OG Title' }) }
+          document: { title: '', head: { querySelector: sandbox.stub().withArgs('meta[property="og:title"]').returns({ content: 'Top OG Title' }) } }
         };
-        expect(getPageTitle({ top: fakeTopWindow })).to.equal('Top OG Title');
+        expect(getPageTitle(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top OG Title');
       });
 
       it('should fallback to current document title', function() {
         document.title = 'Test Page Title';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        expect(getPageTitle({ top: undefined })).to.equal('Test Page Title');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        expect(getPageTitle(pageDetailParams(), { top: undefined })).to.equal('Test Page Title');
       });
 
       it('should fallback to current og:title if document.title is empty', function() {
         document.title = '';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: 'OG Title' });
-        expect(getPageTitle({ top: undefined })).to.equal('OG Title');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns({ content: 'OG Title' });
+        expect(getPageTitle(pageDetailParams(), { top: undefined })).to.equal('OG Title');
       });
 
       it('should return empty string if nothing is found', function() {
         document.title = '';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        expect(getPageTitle({ top: undefined })).to.equal('');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        expect(getPageTitle(pageDetailParams(), { top: undefined })).to.equal('');
       });
 
       it('should handle top access exceptions and fallback to current document', function() {
         document.title = 'Current Document Title';
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageTitle(fakeWindow)).to.equal('Current Document Title');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:title"]').returns(null);
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageTitle(pageDetailParams(), fakeWindow)).to.equal('Current Document Title');
       });
     });
 
@@ -566,25 +650,32 @@ describe('mediago Bid Adapter Tests', function () {
       afterEach(() => { sandbox.restore(); });
 
       it('should return top document description if available', function() {
-        const fakeTopWindow = { document: { querySelector: sandbox.stub().withArgs('meta[name="description"]').returns({ content: 'Top Desc' }) } };
-        expect(getPageDescription({ top: fakeTopWindow })).to.equal('Top Desc');
+        const fakeTopWindow = { document: { head: { querySelector: sandbox.stub().withArgs('meta[name="description"]').returns({ content: 'Top Desc' }) } } };
+        expect(getPageDescription(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top Desc');
       });
 
       it('should return top og:description if description is not present', function() {
-        const fakeTopWindow = { document: { querySelector: sandbox.stub().withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' }) } };
-        expect(getPageDescription({ top: fakeTopWindow })).to.equal('Top OG Desc');
+        const fakeTopWindow = { document: { head: { querySelector: sandbox.stub().withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' }) } } };
+        expect(getPageDescription(pageDetailParams(), { top: fakeTopWindow })).to.equal('Top OG Desc');
+      });
+
+      it('should return an empty description, not og:description, when the description tag is present but empty', function() {
+        const querySelector = sandbox.stub();
+        querySelector.withArgs('meta[name="description"]').returns({ content: '' });
+        querySelector.withArgs('meta[property="og:description"]').returns({ content: 'Top OG Desc' });
+        expect(getPageDescription(pageDetailParams(), { top: { document: { head: { querySelector } } } })).to.equal('');
       });
 
       it('should fallback to current document on top access exception', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'Current Desc' });
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageDescription(fakeWindow)).to.equal('Current Desc');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="description"]').returns({ content: 'Current Desc' });
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageDescription(pageDetailParams(), fakeWindow)).to.equal('Current Desc');
       });
 
       it('should fallback to current og:description if description is absent and top is inaccessible', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: 'Current OG Desc' });
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageDescription(fakeWindow)).to.equal('Current OG Desc');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[property="og:description"]').returns({ content: 'Current OG Desc' });
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageDescription(pageDetailParams(), fakeWindow)).to.equal('Current OG Desc');
       });
     });
 
@@ -594,19 +685,19 @@ describe('mediago Bid Adapter Tests', function () {
       afterEach(() => { sandbox.restore(); });
 
       it('should return top document keywords if available', function() {
-        const fakeTopWindow = { document: { querySelector: sandbox.stub().withArgs('meta[name="keywords"]').returns({ content: 'k1, k2' }) } };
-        expect(getPageKeywords({ top: fakeTopWindow })).to.equal('k1, k2');
+        const fakeTopWindow = { document: { head: { querySelector: sandbox.stub().withArgs('meta[name="keywords"]').returns({ content: 'k1, k2' }) } } };
+        expect(getPageKeywords(pageDetailParams(), { top: fakeTopWindow })).to.equal('k1, k2');
       });
 
       it('should fallback to current document keywords on top access exception', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="keywords"]').returns({ content: 'k3, k4' });
-        const fakeWindow = { get top() { throw new Error('Access denied'); } };
-        expect(getPageKeywords(fakeWindow)).to.equal('k3, k4');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="keywords"]').returns({ content: 'k3, k4' });
+        const fakeWindow = { top: { get document() { throw new Error('Access denied'); } } };
+        expect(getPageKeywords(pageDetailParams(), fakeWindow)).to.equal('k3, k4');
       });
 
       it('should return empty string if no keywords meta tag', function() {
-        sandbox.stub(document, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
-        expect(getPageKeywords()).to.equal('');
+        sandbox.stub(document.head, 'querySelector').withArgs('meta[name="keywords"]').returns(null);
+        expect(getPageKeywords(pageDetailParams())).to.equal('');
       });
     });
 
@@ -623,21 +714,16 @@ describe('mediago Bid Adapter Tests', function () {
     });
 
     describe('getUserSyncs with message event listener', function() {
-      function messageHandler(event) {
-        if (!event.data || event.origin !== THIRD_PARTY_COOKIE_ORIGIN) return;
-        window.removeEventListener('message', messageHandler, true);
-        event.stopImmediatePropagation();
-        const response = event.data;
-        if (!response.optout && response.mguid) {
-          storage.setCookie(COOKIE_KEY_MGUID, response.mguid, getCurrentTimeToUTCString());
-        }
-      }
-
-      let sandbox;
+      let sandbox, messageHandler;
       beforeEach(() => {
         sandbox = sinon.createSandbox();
         sandbox.stub(storage, 'setCookie');
+        sandbox.stub(storageManager, 'getStorageManager').returns(storage);
         sandbox.stub(window, 'removeEventListener');
+        sandbox.stub(window, 'addEventListener').callsFake((type, handler) => {
+          if (type === 'message') messageHandler = handler;
+        });
+        spec.getUserSyncs({ iframeEnabled: true }, [], undefined, undefined);
       });
       afterEach(() => { sandbox.restore(); });
 
@@ -647,21 +733,40 @@ describe('mediago Bid Adapter Tests', function () {
           origin: THIRD_PARTY_COOKIE_ORIGIN,
           stopImmediatePropagation: sinon.spy()
         };
-        messageHandler(fakeEvent);
+        expect(messageHandler).to.be.a('function');
+        expect(window.addEventListener.calledWith('message', messageHandler, true)).to.be.true;
+        messageHandler.call(window, fakeEvent);
         expect(fakeEvent.stopImmediatePropagation.calledOnce).to.be.true;
         expect(window.removeEventListener.calledWith('message', messageHandler, true)).to.be.true;
         expect(storage.setCookie.calledWith(COOKIE_KEY_MGUID, '12345', sinon.match.string)).to.be.true;
       });
 
-      it('should not do anything when an invalid message is received', () => {
-        const fakeEvent = {
-          data: null,
-          origin: 'http://invalid-origin.com',
-          stopImmediatePropagation: sinon.spy()
-        };
-        messageHandler(fakeEvent);
-        expect(fakeEvent.stopImmediatePropagation.notCalled).to.be.true;
-        expect(window.removeEventListener.notCalled).to.be.true;
+      [
+        { data: null, origin: THIRD_PARTY_COOKIE_ORIGIN },
+        { data: { mguid: '12345' }, origin: 'https://invalid-origin.com' }
+      ].forEach(({ data, origin }) => {
+        it(`ignores messages with ${data ? 'the wrong origin' : 'no data'}`, () => {
+          const fakeEvent = { data, origin, stopImmediatePropagation: sinon.spy() };
+          messageHandler.call(window, fakeEvent);
+          expect(fakeEvent.stopImmediatePropagation.notCalled).to.be.true;
+          expect(window.removeEventListener.notCalled).to.be.true;
+          expect(storage.setCookie.notCalled).to.be.true;
+        });
+      });
+
+      it('does not set a cookie for an opt-out message', () => {
+        const event = { data: { optout: true, mguid: '12345' }, origin: THIRD_PARTY_COOKIE_ORIGIN, stopImmediatePropagation: sinon.spy() };
+        messageHandler.call(window, event);
+        expect(event.stopImmediatePropagation.calledOnce).to.be.true;
+        expect(window.removeEventListener.calledWith('message', messageHandler, true)).to.be.true;
+        expect(storage.setCookie.notCalled).to.be.true;
+      });
+
+      it('does not set a cookie when the message has no ID', () => {
+        const event = { data: {}, origin: THIRD_PARTY_COOKIE_ORIGIN, stopImmediatePropagation: sinon.spy() };
+        messageHandler.call(window, event);
+        expect(event.stopImmediatePropagation.calledOnce).to.be.true;
+        expect(window.removeEventListener.calledWith('message', messageHandler, true)).to.be.true;
         expect(storage.setCookie.notCalled).to.be.true;
       });
     });
@@ -995,11 +1100,26 @@ describe('mediago: Native Ad Support', function() {
       expect(request._mediaTypeMap['native-bid-1']).to.equal('native');
     });
 
-    it('should return empty imp when nativeOrtbRequest is missing', function() {
+    it('maps a generated impression ID to its media type', function() {
+      const request = spec.buildRequests([{ ...nativeBidRequests[0], bidId: undefined }], bidderRequest);
+      const impId = JSON.parse(request.data).imp[0].id;
+      expect(impId).to.be.a('string').and.not.empty;
+      expect(request._mediaTypeMap).to.deep.equal({ [impId]: 'native' });
+    });
+
+    it('does not send a request when nativeOrtbRequest is missing', function() {
       const reqsNoOrtb = [{ ...nativeBidRequests[0], nativeOrtbRequest: undefined }];
       spec.isBidRequestValid(reqsNoOrtb[0]);
-      const payload = JSON.parse(spec.buildRequests(reqsNoOrtb, bidderRequest).data);
-      expect(payload.imp[0]).to.deep.equal({});
+      expect(spec.buildRequests(reqsNoOrtb, bidderRequest)).to.deep.equal([]);
+    });
+
+    it('drops an invalid native impression while retaining valid banner and native impressions', function() {
+      const invalid = { ...nativeBidRequests[0], params: { token: 'invalid-token' }, bidId: 'invalid', nativeOrtbRequest: undefined };
+      const banner = { ...nativeBidRequests[0], bidId: 'banner', mediaTypes: { banner: { sizes: [[300, 250]] } } };
+      const request = spec.buildRequests([invalid, banner, nativeBidRequests[0]], bidderRequest);
+      const payload = JSON.parse(request.data);
+      expect(payload.imp.map(imp => imp.id)).to.deep.equal(['banner', 'native-bid-1']);
+      expect(request._mediaTypeMap).to.deep.equal({ banner: 'banner', 'native-bid-1': 'native' });
     });
 
     it('should handle mixed banner and native ad units', function() {
@@ -1044,6 +1164,7 @@ describe('mediago: Native Ad Support', function() {
       spec.isBidRequestValid(noMediaTypeReqs[0]);
       const request = spec.buildRequests(noMediaTypeReqs, bidderRequest);
       expect(request._mediaTypeMap['bid-no-mt']).to.equal('banner');
+      expect(JSON.parse(request.data).imp[0].banner).to.include({ w: 300, h: 250 });
     });
   });
 
@@ -1168,19 +1289,23 @@ describe('mediago: buildRequests endpoint routing', function() {
 
 describe('mediago: onBidWon', function() {
   let sandbox;
-  beforeEach(() => { sandbox = sinon.createSandbox(); sandbox.stub(utils, 'triggerPixel'); });
+  beforeEach(() => { sandbox = sinon.createSandbox(); sandbox.stub(pixels, 'sendPolitePixel'); });
   afterEach(() => { sandbox.restore(); });
 
   it('should call triggerPixel when nurl exists', function() {
-    spec.onBidWon({ nurl: 'https://trace.mediago.io/win?id=123' });
-    expect(utils.triggerPixel.calledOnce).to.be.true;
-    expect(utils.triggerPixel.calledWith('https://trace.mediago.io/win?id=123')).to.be.true;
+    spec.onBidWon({ bidder: 'mediago', nurl: 'https://trace.mediago.io/win?id=123' });
+    expect(pixels.sendPolitePixel.calledOnce).to.be.true;
+    expect(pixels.sendPolitePixel.calledWith('https://trace.mediago.io/win?id=123')).to.be.true;
   });
 
   it('should not call triggerPixel when nurl is empty', function() {
     spec.onBidWon({});
-    expect(utils.triggerPixel.called).to.be.false;
+    expect(pixels.sendPolitePixel.called).to.be.false;
   });
+});
+
+it('mediago: applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+  expectWinPixelsFollowBidderRules(['mediago', 'mgtechnology'], { nurl: 'https://example.com/win' });
 });
 
 describe('mediago: Native Ad Support', function() {
@@ -1318,11 +1443,10 @@ describe('mediago: Native Ad Support', function() {
       expect(payload.imp[0].ext.transactionId).to.equal('ortb2-tid-value');
     });
 
-    it('should return empty imp when nativeOrtbRequest is missing', function() {
+    it('does not send a request when nativeOrtbRequest is missing', function() {
       const reqsNoOrtb = [{ ...nativeBidRequests[0], nativeOrtbRequest: undefined }];
       spec.isBidRequestValid(reqsNoOrtb[0]);
-      const payload = JSON.parse(spec.buildRequests(reqsNoOrtb, bidderRequest).data);
-      expect(payload.imp[0]).to.deep.equal({});
+      expect(spec.buildRequests(reqsNoOrtb, bidderRequest)).to.deep.equal([]);
     });
 
     it('should not have hardcoded ip in device and set test field correctly', function() {
@@ -1474,5 +1598,233 @@ describe('mediago: Native Ad Support', function() {
       expect(nativeBid.width).to.equal(1);
       expect(nativeBid.native.ortb.assets).to.have.lengthOf(3);
     });
+  });
+});
+
+describe('mediago: OpenRTB standard dual-write fields', function () {
+  let sandbox;
+  let originalUA;
+
+  const makeBid = (overrides = {}) => ({
+    bidder: 'mediago',
+    params: { token: 'test-token', publisher: 'pub-1' },
+    mediaTypes: { banner: { sizes: [[300, 250]] } },
+    sizes: [[300, 250]],
+    bidId: 'bid-ortb-1',
+    adUnitCode: 'ad-ortb-1',
+    userIdAsEids: [],
+    ...overrides
+  });
+
+  const baseBidderRequest = {
+    bidderCode: 'mediago',
+    bidderRequestId: 'req-ortb-1',
+    refererInfo: { domain: 'example.com', page: 'https://example.com/article' },
+    timeout: 2000,
+    ortb2: {},
+  };
+
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    sandbox.stub(storage, 'getCookie').returns(null);
+    sandbox.stub(storage, 'setCookie');
+    sandbox.stub(storage, 'cookiesAreEnabled').returns(true);
+    originalUA = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+  });
+
+  afterEach(function () {
+    sandbox.restore();
+    if (originalUA) {
+      Object.defineProperty(navigator, 'userAgent', originalUA);
+    } else {
+      try { delete navigator.userAgent; } catch (e) {}
+    }
+  });
+
+  it('should dual-write GDPR consent to ORTB 2.6, ORTB 2.5 and legacy imp[0].ext fields', function () {
+    const bid = makeBid();
+    spec.isBidRequestValid(bid);
+    const payload = JSON.parse(spec.buildRequests([bid], {
+      ...baseBidderRequest,
+      ortb2: { regs: { coppa: 0 } },
+      gdprConsent: { gdprApplies: true, consentString: 'CP_TEST_CONSENT' }
+    }).data);
+
+    // Standard OpenRTB 2.6 & 2.5 top-level fields
+    expect(payload.regs.coppa).to.equal(0);
+    expect(payload.regs.gdpr).to.equal(1);
+    expect(payload.regs.ext.gdpr).to.equal(1);
+    expect(payload.user.consent).to.equal('CP_TEST_CONSENT');
+    expect(payload.user.ext.consent).to.equal('CP_TEST_CONSENT');
+    // Legacy imp[0].ext fields preserved
+    expect(payload.imp[0].ext.gdpr).to.equal(1);
+    expect(payload.imp[0].ext.consent).to.equal('CP_TEST_CONSENT');
+  });
+
+  it('sets GDPR to zero only when applicability is explicitly false', function () {
+    const payload = JSON.parse(spec.buildRequests([makeBid()], {
+      ...baseBidderRequest,
+      gdprConsent: { gdprApplies: false, consentString: 'CONSENT' }
+    }).data);
+    expect(payload.regs.gdpr).to.equal(0);
+    expect(payload.regs.ext.gdpr).to.equal(0);
+    expect(payload.imp[0].ext.gdpr).to.equal(0);
+    expect(payload.imp[0].ext.consent).to.equal('CONSENT');
+  });
+
+  [undefined, null, 'false', 0].forEach(gdprApplies => {
+    it(`does not invent GDPR applicability when it is ${String(gdprApplies)}`, function () {
+      const payload = JSON.parse(spec.buildRequests([makeBid()], {
+        ...baseBidderRequest,
+        gdprConsent: { gdprApplies, consentString: 'CONSENT' }
+      }).data);
+      expect(payload.regs).to.be.undefined;
+      expect(payload.imp[0].ext).not.to.have.property('gdpr');
+      expect(payload.imp[0].ext.consent).to.equal('CONSENT');
+      expect(payload.user.consent).to.equal('CONSENT');
+    });
+  });
+
+  it('preserves publisher-provided GDPR regulations without mutating them', function () {
+    const regs = { gdpr: 0, ext: { gdpr: 1 }, coppa: 1 };
+    const payload = JSON.parse(spec.buildRequests([makeBid()], {
+      ...baseBidderRequest,
+      ortb2: { regs },
+      gdprConsent: { gdprApplies: true, consentString: 'CONSENT' }
+    }).data);
+    expect(payload.regs).to.deep.equal({ gdpr: 0, ext: { gdpr: 1 }, coppa: 1 });
+    expect(regs).to.deep.equal({ gdpr: 0, ext: { gdpr: 1 }, coppa: 1 });
+    expect(payload.imp[0].ext.gdpr).to.equal(1);
+  });
+
+  it('retains supplied GDPR regulations when applicability is unknown', function () {
+    const regs = { gdpr: 1, ext: { gdpr: 0 } };
+    const payload = JSON.parse(spec.buildRequests([makeBid()], {
+      ...baseBidderRequest,
+      ortb2: { regs },
+      gdprConsent: { consentString: 'CONSENT' }
+    }).data);
+    expect(payload.regs).to.deep.equal(regs);
+    expect(payload.imp[0].ext).not.to.have.property('gdpr');
+    expect(payload.user.consent).to.equal('CONSENT');
+  });
+
+  it('should fallback to ortb2.user.consent when gdprConsent is absent', function () {
+    const bid = makeBid();
+    spec.isBidRequestValid(bid);
+    const payload = JSON.parse(spec.buildRequests([bid], {
+      ...baseBidderRequest,
+      ortb2: {
+        regs: { gdpr: 1 },
+        user: { consent: 'ORTB2_CONSENT' }
+      }
+    }).data);
+
+    expect(payload.regs.gdpr).to.equal(1);
+    expect(payload.user.consent).to.equal('ORTB2_CONSENT');
+    expect(payload.user.ext.consent).to.equal('ORTB2_CONSENT');
+  });
+
+  it('should dual-write eids to user.ext.eids and legacy locations, with ortb2 fallback', function () {
+    const eids = [{ source: 'pubcid.org', uids: [{ id: 'pubcid-123' }] }];
+    const bid = makeBid({ userIdAsEids: eids });
+    spec.isBidRequestValid(bid);
+    const payload = JSON.parse(spec.buildRequests([bid], baseBidderRequest).data);
+
+    expect(payload.user.ext.eids).to.deep.equal(eids);
+    expect(payload.user.id).to.equal('pubcid-123');
+    expect(payload.ext.eids).to.deep.equal(eids);
+    expect(payload.ext.bidsUserIdAsEids).to.deep.equal(eids);
+    expect(payload.eids).to.deep.equal(eids);
+
+    // Fallback to ortb2.user.ext.eids when userIdAsEids is empty
+    const bidNoEids = makeBid({ userIdAsEids: [] });
+    const ortb2Eids = [{ source: 'sharedid.org', uids: [{ id: 'shared-456' }] }];
+    const fallbackPayload = JSON.parse(spec.buildRequests([bidNoEids], {
+      ...baseBidderRequest,
+      ortb2: { user: { ext: { eids: ortb2Eids } } }
+    }).data);
+
+    expect(fallbackPayload.user.ext.eids).to.deep.equal(ortb2Eids);
+    expect(fallbackPayload.user.id).to.equal('shared-456');
+  });
+
+  it('should dual-write site.cat from ortb2.site.cat alongside ext.cat', function () {
+    const bid = makeBid();
+    spec.isBidRequestValid(bid);
+    const payload = JSON.parse(spec.buildRequests([bid], {
+      ...baseBidderRequest,
+      ortb2: { site: { cat: ['IAB1', 'IAB2'] } }
+    }).data);
+
+    expect(payload.site.cat).to.deep.equal(['IAB1', 'IAB2']);
+    expect(payload.ext.cat).to.deep.equal(['IAB1', 'IAB2']);
+
+    const emptyPayload = JSON.parse(spec.buildRequests([bid], baseBidderRequest).data);
+    expect(emptyPayload.site.cat).to.deep.equal([]);
+  });
+
+  it('should pass through ortb2.device fields and derive device.os from sua.platform.brand', function () {
+    const bid = makeBid();
+    spec.isBidRequestValid(bid);
+    const sua = {
+      browsers: [{ brand: 'Chromium', version: ['120'] }],
+      platform: { brand: 'macOS', version: ['14'] },
+      mobile: 0
+    };
+    const payload = JSON.parse(spec.buildRequests([bid], {
+      ...baseBidderRequest,
+      ortb2: {
+        device: {
+          w: 1920,
+          h: 1080,
+          ua: 'Mozilla/5.0 TestUA',
+          language: 'en-US',
+          devicetype: 2,
+          sua
+        }
+      }
+    }).data);
+
+    expect(payload.device.w).to.equal(1920);
+    expect(payload.device.h).to.equal(1080);
+    expect(payload.device.ua).to.equal('Mozilla/5.0 TestUA');
+    expect(payload.device.language).to.equal('en-US');
+    expect(payload.device.devicetype).to.equal(2);
+    expect(payload.device.sua).to.deep.equal(sua);
+    expect(payload.device.os).to.equal('macOS');
+
+    // Fallback when ortb2.device is absent
+    const fallbackPayload = JSON.parse(spec.buildRequests([bid], baseBidderRequest).data);
+    expect(fallbackPayload.device.devicetype).to.be.a('number');
+    expect(fallbackPayload.device.sua).to.be.undefined;
+  });
+
+  it('should detect Chrome OS from UA before Linux when ortb2.device.os and sua are absent', function () {
+    const bid = makeBid();
+    spec.isBidRequestValid(bid);
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    });
+
+    const payload = JSON.parse(spec.buildRequests([bid], baseBidderRequest).data);
+    expect(payload.device.os).to.equal('Chrome OS');
+  });
+
+  it('should preserve full 320x50 and 320x100 format array from mediaTypes.banner.sizes', function () {
+    const bid = makeBid({
+      mediaTypes: { banner: { sizes: [[320, 50], [320, 100]] } },
+      sizes: undefined
+    });
+    spec.isBidRequestValid(bid);
+    const payload = JSON.parse(spec.buildRequests([bid], baseBidderRequest).data);
+
+    expect(payload.imp[0].banner.w).to.equal(320);
+    expect(payload.imp[0].banner.h).to.equal(50);
+    expect(payload.imp[0].banner.format).to.deep.equal([
+      { w: 320, h: 50 },
+      { w: 320, h: 100 }
+    ]);
   });
 });

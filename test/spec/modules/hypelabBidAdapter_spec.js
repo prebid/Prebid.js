@@ -1,6 +1,5 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import * as utils from 'src/utils.js';
 
 import { spec, BIDDER_CODE, ENDPOINT_URL } from 'modules/hypelabBidAdapter.js';
 
@@ -8,6 +7,8 @@ import { BANNER } from 'src/mediaTypes.js';
 
 import 'src/prebid.js';
 import { hook } from '../../../src/hook.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const mockValidBidRequest = {
   bidder: 'hypelab',
@@ -326,7 +327,7 @@ describe('hypelabBidAdapter', function () {
     let triggerPixelStub;
 
     beforeEach(function () {
-      triggerPixelStub = sinon.stub(utils, 'triggerPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(function () {
@@ -335,6 +336,7 @@ describe('hypelabBidAdapter', function () {
 
     it('should fire burl pixel with auction price', function () {
       const bid = {
+        bidder: 'hypelab',
         cpm: 1.5,
         burl: 'https://api.hypelab.com/v1/events/burl?price=${AUCTION_PRICE}',
       };
@@ -347,6 +349,7 @@ describe('hypelabBidAdapter', function () {
 
     it('should use originalCpm when available', function () {
       const bid = {
+        bidder: 'hypelab',
         cpm: 1.2,
         originalCpm: 1.5,
         burl: 'https://api.hypelab.com/v1/events/burl?price=${AUCTION_PRICE}',
@@ -362,5 +365,9 @@ describe('hypelabBidAdapter', function () {
       spec.onBidWon({ cpm: 1.5 });
       expect(triggerPixelStub.called).to.be.false;
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['hypelab', 'hype'], { burl: 'https://example.com/burl' });
   });
 });

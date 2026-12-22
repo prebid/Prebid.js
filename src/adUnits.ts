@@ -44,6 +44,9 @@ export interface BidderParams {
    */
 }
 
+// Expand interfaces so typed params also satisfy the open Record<string, unknown> shape.
+type ParamsObject<T> = { [K in keyof T]: T[K] };
+
 export interface BaseAdUnitBidDefinition {
   /**
    * Used for conditional ads (sizeMapping or sizeMappingV2 modules).
@@ -63,7 +66,7 @@ export interface BaseAdUnitBidDefinition {
   ortb2Imp?: DeepPartial<ORTBImp>;
 }
 
-export interface AdUnitBidderBid<BIDDER extends BidderCode> extends BaseAdUnitBidDefinition {
+export interface BidderBid<BIDDER extends BidderCode> extends BaseAdUnitBidDefinition {
   /**
    * Unique code identifying the bidder.
    */
@@ -72,12 +75,29 @@ export interface AdUnitBidderBid<BIDDER extends BidderCode> extends BaseAdUnitBi
   /**
    * Bid request parameters for a given bidder.
    */
-  params: BIDDER extends keyof BidderParams ? BidderParams[BIDDER] : Record<string, unknown>;
+  params: BIDDER extends keyof BidderParams ? ParamsObject<BidderParams[BIDDER]> : Record<string, unknown>;
   /**
    * One or more s2sConfig.name. If provided, this bid will be requested only from the given S2S instance(s).
    */
   s2sConfigName?: string | string[]
 }
+
+export interface BidderBidWithOptionalParams<BIDDER extends BidderCode> extends Omit<BidderBid<BidderCode>, 'bidder' | 'params'> {
+  // Keep before `params`: comparing `params` first makes tsc intersect every bidder's params and fail with TS2590.
+  bidder: BIDDER;
+  /**
+   * Bid request parameters for a given bidder.
+   */
+  params?: BidderBid<BIDDER>['params'];
+}
+
+/** A bid as defined by the publisher; `params` may be omitted if the bidder does not require any. */
+export type AdUnitBidderBid<BIDDER extends BidderCode> =
+  // `extends unknown` distributes over unions, so that each bidder is checked against its own params.
+  BIDDER extends unknown
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    ? {} extends BidderBid<BIDDER>['params'] ? BidderBidWithOptionalParams<BIDDER> : BidderBid<BIDDER>
+    : never;
 
 export type AdUnitModuleBidder = 'pbsBidAdapter';
 
@@ -95,9 +115,13 @@ export interface AdUnitModuleBid extends BaseAdUnitBidDefinition {
   }
 }
 
-export type AdUnitBidDefinition = AdUnitModuleBid | AdUnitBidderBid<keyof BidderParams> | AdUnitBidderBid<BidderCode>;
+/** Map names separately to preserve the relationship between each bidder and its params. */
+// Keep bidder visible outside the mapping so predeclared bids also contribute to name inference.
+export type AdUnitBidDefinition<B extends BidderCode = BidderCode> = (AdUnitModuleBid
+  | { [K in keyof BidderParams]: AdUnitBidderBid<K> }[keyof BidderParams]
+  | { [K in B]: AdUnitBidderBid<K> }[B]) & { bidder?: B };
 
-export interface AdUnitDefinition {
+export interface AdUnitDefinition<B extends BidderCode = BidderCode> {
   /**
    * An identifier you create and assign to this ad unit.
    * Generally this is set to the ad slot name or the div element ID.
@@ -112,7 +136,7 @@ export interface AdUnitDefinition {
   /**
    * Bid requests representing demand partners and associated parameters.
    */
-  bids?: AdUnitBidDefinition[];
+  bids?: AdUnitBidDefinition<B>[];
   mediaTypes?: MediaTypes;
   /**
    * Used for conditional ads (sizeMapping or sizeMappingV2 modules): the ad unit is active if any of these labels is.

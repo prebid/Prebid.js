@@ -1,5 +1,5 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { parseSizesInput } from '../src/utils.js';
+import { parseSizesInput, canAccessWindowTop } from '../src/utils.js';
 
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 
@@ -14,7 +14,7 @@ import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
  */
 
 const BIDDER_CODE = 'between';
-const ENDPOINT = 'https://ads.betweendigital.com/adjson?t=prebid';
+const ENDPOINT = 'https://ads.btwnx.com/adjson?t=prebid';
 const CODE_TYPES = ['inpage', 'preroll', 'midroll', 'postroll'];
 
 export const spec = {
@@ -51,7 +51,7 @@ export const spec = {
         ord: Math.random() * 10000000000000000,
         tz: getTz(),
         fl: 0,
-        rr: getRr(),
+        rr: getRr(refInfo),
         s: i.params && i.params.s,
         bidid: i.bidId,
         transactionid: i.ortb2Imp?.ext?.tid,
@@ -174,11 +174,11 @@ export const spec = {
     syncs.push(
       {
         type: 'iframe',
-        url: 'https://ads.betweendigital.com/sspmatch-iframe'
+        url: 'https://ads.btwnx.com/sspmatch-iframe'
       },
       {
         type: 'image',
-        url: 'https://ads.betweendigital.com/sspmatch'
+        url: 'https://ads.btwnx.com/sspmatch'
       }
     );
     return syncs;
@@ -189,17 +189,12 @@ function getUsersIds({ userIdAsEids }) {
   return (userIdAsEids && userIdAsEids.length !== 0) ? userIdAsEids : [];
 }
 
-function getRr() {
-  try {
-    var td = top.document;
-    var rr = td.referrer;
-  } catch (err) { return false; }
-
-  if (typeof rr !== 'undefined' && rr.length > 0) {
-    return encodeURIComponent(rr);
-  } else if (typeof rr !== 'undefined' && rr === '') {
-    return 'direct';
+function getRr(refInfo) {
+  if (refInfo?.ref) {
+    return encodeURIComponent(refInfo.ref);
   }
+  // refererInfo.ref is null both for an empty referrer and when the top document can't be read
+  return canAccessWindowTop() ? 'direct' : false;
 }
 
 function getTz() {

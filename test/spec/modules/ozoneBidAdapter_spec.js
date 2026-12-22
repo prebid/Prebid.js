@@ -2149,6 +2149,10 @@ var multiResponse1 = {
   'headers': {}
 };
 describe('ozone Adapter', function () {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('internal function test deepSet', function() {
     it('should check deepSet means "unconditionally set element to this value, optionally building the path" and Object.assign will blend the keys together, neither will deeply merge nested objects successfully.', function () {
       let xx = {};
@@ -2490,6 +2494,13 @@ describe('ozone Adapter', function () {
     it('sends data as a string', function () {
       const request = spec.buildRequests(validBidRequests, validBidderRequest);
       expect(request.data).to.be.a('string');
+    });
+    it('reads site.page from bidderRequest.refererInfo', function () {
+      const bidderRequest = JSON.parse(JSON.stringify(validBidderRequest));
+      bidderRequest.refererInfo = { page: 'https://video-publisher.example/watch/123' };
+      const request = spec.buildRequests(validBidRequests, bidderRequest);
+      const payload = JSON.parse(request.data);
+      expect(payload.site.page).to.equal('https://video-publisher.example/watch/123');
     });
     it('sends all bid parameters', function () {
       const request = spec.buildRequests(validBidRequests, validBidderRequest);

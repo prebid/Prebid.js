@@ -1,7 +1,7 @@
 import * as bidViewability from 'modules/bidViewability.js';
 import { config } from 'src/config.js';
 import * as events from 'src/events.js';
-import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import * as sinon from 'sinon';
 import { expect } from 'chai';
 import * as prebidGlobal from 'src/prebidGlobal.js';
@@ -133,7 +133,7 @@ describe('#bidViewability', function() {
 
     beforeEach(function() {
       sandbox = sinon.createSandbox();
-      triggerPixelSpy = sandbox.spy(utils, ['triggerPixel']);
+      triggerPixelSpy = sandbox.stub(pixels, 'sendPixel');
       eventsEmitSpy = sandbox.spy(events, ['emit']);
       callBidViewableBidderSpy = sandbox.spy(adapterManager, ['callBidViewableBidder']);
       triggerBillingSpy = sandbox.spy(adapterManager, ['triggerBilling']);

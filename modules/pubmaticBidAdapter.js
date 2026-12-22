@@ -10,6 +10,8 @@ import { NATIVE_ASSET_TYPES, NATIVE_IMAGE_TYPES, PREBID_NATIVE_DATA_KEYS_TO_ORTB
 import { addDealCustomTargetings, addPMPDeals } from '../libraries/dealUtils/dealUtils.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { getMinSize } from '../libraries/sizeUtils/sizeUtils.js';
+import { parseNativeAdm } from '../libraries/parseNativeAdm/parseNativeAdm.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -153,7 +155,7 @@ const converter = ortbConverter({
     }
     if (mediaType === NATIVE && bid.adm) {
       try {
-        const adm = JSON.parse(bid.adm.replace(/\\/g, ''));
+        const adm = parseNativeAdm(bid.adm);
         bidResponse.native = { ortb: { ...adm.native } };
       } catch (ex) {
         logWarn(`${LOG_WARN_PREFIX}Error: Cannot parse native response for ad response: ${bid.adm}`);
@@ -699,18 +701,19 @@ const _handleCustomParams = (params, conf) => {
 
 /**
  * Gets the minimum size from an array of sizes
- * @param {Array} sizes - Array of size objects with w and h properties
- * @returns {Object} The smallest size object
+ * @param {Array} sizes - Array of [w, h] pairs, as in bidRequest.sizes
+ * @returns {Object} The smallest size as an object with w and h properties
  */
 function _getMinSize(sizes) {
-  return (!sizes || !sizes.length ? { w: 0, h: 0 } : sizes.reduce((min, size) => size.h * size.w < min.h * min.w ? size : min, sizes[0]));
+  const boxes = (isArray(sizes) ? sizes : []).filter(isArray).map(([w, h]) => ({ w, h }));
+  return boxes.length ? getMinSize(boxes) : { w: 0, h: 0 };
 }
 
 /**
  * Measures viewability for an element and adds it to the imp object at the ext level
  * @param {Object} imp - The impression object
  * @param {Object} bidRequest - The bid request for element identification
- * @param {Object} sizes - Sizes object with width and height properties
+ * @param {Array} sizes - Array of [w, h] pairs, as in bidRequest.sizes
  */
 export const addViewabilityToImp = (imp, bidRequest, sizes) => {
   let elementSize = { w: 0, h: 0 };
@@ -800,10 +803,9 @@ export const spec = {
     blockedIabCategories = [];
     allowedIabCategories = [];
     conf = {
-      pageURL: page || window.location.href,
-      refURL: ref || window.document.referrer,
+      refURL: ref || '',
       pubId,
-      kadpageurl: page || window.location.href,
+      kadpageurl: page || '',
       profId: profId,
       verId: verId
     };

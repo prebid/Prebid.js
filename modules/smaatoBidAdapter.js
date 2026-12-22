@@ -1,6 +1,8 @@
 import { deepAccess, deepSetValue, isEmpty, isNumber, logError, logInfo } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { parseDomain } from '../src/refererDetection.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { NATIVE_IMAGE_TYPES } from '../src/constants.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
@@ -245,17 +247,18 @@ const converter = ortbConverter({
       };
     }
 
+    const frameHostname = getFrameLocationPart(bidderRequest.refererInfo, 'hostname');
     if (request.site) {
-      request.site.id = window.location.hostname;
+      request.site.id = frameHostname;
       setPublisherId(request.site);
     } else if (request.dooh) {
-      request.dooh.id = window.location.hostname;
+      request.dooh.id = frameHostname;
       setPublisherId(request.dooh);
     } else {
       request.site = {
-        id: window.location.hostname,
-        domain: bidderRequest.refererInfo.domain || window.location.hostname,
-        page: bidderRequest.refererInfo.page || window.location.href,
+        id: frameHostname,
+        domain: bidderRequest.refererInfo.domain || parseDomain(bidderRequest.refererInfo?.topmostLocation, { noPort: true }),
+        page: bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation,
         ref: bidderRequest.refererInfo.ref,
         content: null
       };

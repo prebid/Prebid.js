@@ -213,6 +213,10 @@ describe('Holid adapter', () => {
       expect(result.meta.networkId).to.equal(42); expect(result.meta.dsa).to.deep.equal(input.ext.dsa);
       expect(input).to.deep.equal(before);
     });
+    it('takes meta.seat from ext.prebid.meta, not from the bidder-code seatbid.seat', () => {
+      expect(interpret([serverBid({ ext: { prebid: { meta: { seat: 'buyerSeat' } } } })])[0].meta.seat).to.equal('buyerSeat');
+      expect(interpret([serverBid()])[0].meta).to.not.have.property('seat');
+    });
     it('handles nurl-only creatives through standard converter', () => {
       expect(interpret([serverBid({ adm: undefined, nurl: 'https://example.invalid/ad' })])[0].adUrl).to.equal('https://example.invalid/ad');
     });

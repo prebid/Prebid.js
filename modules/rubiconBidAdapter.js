@@ -259,6 +259,7 @@ export const converter = ortbConverter({
 export const spec = {
   code: 'rubicon',
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
   /**
    * @param {RubiconBidRequest} bid

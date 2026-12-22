@@ -1,6 +1,6 @@
 import {
-  deepClone, isPlainObject, logError, shuffle, logMessage, triggerPixel, isArray, isFn,
-  logWarn, isStr, isSafariBrowser, isFirefoxBrowser, isChromeIOSBrowser, politeTriggerPixel,
+  deepClone, isPlainObject, logError, shuffle, logMessage, isArray, isFn,
+  logWarn, isStr, isSafariBrowser, isFirefoxBrowser, isChromeIOSBrowser,
   createInvisibleIframe, insertElement, runBackgroundTask, waitForElementToLoad
 } from './utils.js';
 import { config } from './config.js';
@@ -15,6 +15,8 @@ import {
 } from './activities/params.js';
 import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { activityParams } from './activities/activityParams.js';
+import { getReferrerPolicy } from './activities/pageDetail.js';
+import { qualifiedPoliteTriggerPixel, qualifiedTriggerPixel } from './pixels.js';
 import type { BidderCode } from "./types/common.d.ts";
 
 export type SyncType = 'image' | 'iframe';
@@ -41,7 +43,9 @@ export type IframeRemovalDelays = {
   all?: number | false;
 };
 
-export interface UserSyncConfig {
+// P is used by the userId module's augmentation.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export interface UserSyncConfig<P extends string = string> {
   /**
    * Enable/disable the user syncing feature. Default: true.
    */
@@ -61,9 +65,13 @@ export interface UserSyncConfig {
   syncDelay?: number;
   /**
    * Delay in milliseconds of the auction to retrieve user ids via the userId module before the auction starts.
-   * Continues auction once all IDs are retrieved or delay times out. Does not apply to bid adapter user sync pixels. Default: 0.
+   * Continues auction once all IDs are retrieved or delay times out. Does not apply to bid adapter user sync pixels. Default: 500.
    */
   auctionDelay?: number;
+  /**
+   * Use a regular timer for auctionDelay or also schedule a high-priority task to reduce overruns on busy pages.
+   */
+  auctionDelayScheduling?: 'timer' | 'urgent';
   /**
    * Enable/disable publisher to trigger user syncs by calling pbjs.triggerUserSyncs(). Default: false.
    */
@@ -97,6 +105,7 @@ export const USERSYNC_DEFAULT_CONFIG: UserSyncConfig = {
   syncsPerBidder: 5,
   syncDelay: 3000,
   auctionDelay: 500,
+  auctionDelayScheduling: 'timer',
   usePoliteSync: false
 };
 
@@ -124,11 +133,13 @@ const OWN_SYNC_IFRAMES = new WeakMap<HTMLIFrameElement, SyncIframe>();
  * @param done called once the iframe loads or is removed, or after `timeout`
  * @param timeout maximum time in milliseconds to wait for the iframe to load before calling `done`
  * @param onCleanup called before the iframe is removed, manually or automatically
+ * @param referrerPolicy referrer policy for the iframe; if omitted, the page's applies
  */
-export function insertUserSyncIframe(url: string, done?: () => void, timeout?: number, onCleanup?: () => void) {
+export function insertUserSyncIframe(url: string, done?: () => void, timeout?: number, onCleanup?: () => void, referrerPolicy?: ReferrerPolicy) {
   if (!url) return;
   const iframe = createInvisibleIframe(document, {
     sandbox: 'allow-scripts allow-same-origin',
+    ...(referrerPolicy ? { referrerPolicy } : {}),
     src: url,
   });
   const entry: SyncIframe = { onCleanup: isFn(onCleanup) ? onCleanup : undefined };
@@ -148,8 +159,8 @@ export function insertUserSyncIframe(url: string, done?: () => void, timeout?: n
   insertElement(iframe, document, 'html', true);
 }
 
-export function politeInsertUserSyncIframe(url: string, done?: () => void, timeout?: number, onCleanup?: () => void) {
-  runBackgroundTask(() => internal.insertUserSyncIframe(url, done, timeout, onCleanup));
+export function politeInsertUserSyncIframe(url: string, done?: () => void, timeout?: number, onCleanup?: () => void, referrerPolicy?: ReferrerPolicy) {
+  runBackgroundTask(() => internal.insertUserSyncIframe(url, done, timeout, onCleanup, referrerPolicy));
 }
 
 const loggedRemovalWarnings = new Set<string>();
@@ -368,11 +379,8 @@ export function newUserSync(deps) {
     forEachFire(queue.image, (sync) => {
       const [bidderName, trackingPixelUrl] = sync;
       logMessage(`Invoking image pixel user sync for bidder: ${bidderName}`);
-      if (usConfig.usePoliteSync) {
-        politeTriggerPixel(trackingPixelUrl);
-      } else {
-        triggerPixel(trackingPixelUrl);
-      }
+      const firePixel = usConfig.usePoliteSync ? qualifiedPoliteTriggerPixel : qualifiedTriggerPixel;
+      firePixel(MODULE_TYPE_BIDDER, bidderName)(trackingPixelUrl);
     });
   }
 
@@ -389,14 +397,23 @@ export function newUserSync(deps) {
     forEachFire(queue.iframe, (sync) => {
       const [bidderName, iframeUrl, onCleanup] = sync;
       logMessage(`Invoking iframe user sync for bidder: ${bidderName}`);
+      const referrerPolicy = syncReferrerPolicy(bidderName);
       if (usConfig.usePoliteSync) {
-        internal.politeInsertUserSyncIframe(iframeUrl, undefined, undefined, onCleanup);
+        internal.politeInsertUserSyncIframe(iframeUrl, undefined, undefined, onCleanup, referrerPolicy);
       } else {
-        internal.insertUserSyncIframe(iframeUrl, undefined, undefined, onCleanup);
+        internal.insertUserSyncIframe(iframeUrl, undefined, undefined, onCleanup, referrerPolicy);
       }
       // for a bidder, if iframe sync is present then remove image pixel
       removeImagePixelsForBidder(queue, bidderName);
     });
+  }
+
+  /**
+   * The referrer policy for a bidder's iframe syncs: restrictive if `transmitPageDetail` is denied to the bidder,
+   * otherwise undefined (the page's policy applies).
+   */
+  function syncReferrerPolicy(bidderName) {
+    return getReferrerPolicy(activityParams(MODULE_TYPE_BIDDER, bidderName));
   }
 
   function removeImagePixelsForBidder(queue, iframeSyncBidderName) {
