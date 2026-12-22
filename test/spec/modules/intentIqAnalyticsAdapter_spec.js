@@ -1452,8 +1452,11 @@ describe("IntentIQ tests all", function () {
         await start();
 
         expect(at46Requests()).to.have.length(1);
-        expect(stored().gdprString).to.equal('new');
+        expect(stored().gdprString).to.equal('old');
         expect(stored().pcid).to.equal('stored-pcid');
+
+        at46Requests()[0].respond(200, {}, JSON.stringify({ isOptedOut: false }));
+        expect(stored().gdprString).to.equal('new');
       });
 
       it('asks when the GPP string changes without GDPR', async function () {
@@ -1463,8 +1466,10 @@ describe("IntentIQ tests all", function () {
 
         expect(at46Requests()).to.have.length(1);
         expect(new URL(at46Requests()[0].url).searchParams.get('gpp')).to.equal('gpp-1');
-        expect(stored().gppString).to.equal('gpp-1');
         expect(stored().pcid).to.equal('stored-pcid');
+
+        at46Requests()[0].respond(200, {}, JSON.stringify({ isOptedOut: false }));
+        expect(stored().gppString).to.equal('gpp-1');
       });
 
       it('does not ask when the consent strings are unchanged and already answered', async function () {
@@ -1487,11 +1492,11 @@ describe("IntentIQ tests all", function () {
 
           expect(at46Requests()).to.have.length(2);
           expect(new URL(at46Requests()[1].url).searchParams.get('gdpr_consent')).to.equal('tcf-2');
-          expect(stored().gdprString).to.equal('tcf-2');
 
           at46Requests()[1].respond(200, {}, JSON.stringify({ isOptedOut: true }));
           expect(stored().pcid).to.equal(undefined);
           expect(stored().isOptedOut).to.equal(true);
+          expect(stored().gdprString).to.equal('tcf-2');
         });
 
         it('asks again on a win after a GPP change', async function () {
@@ -1504,7 +1509,6 @@ describe("IntentIQ tests all", function () {
 
           expect(at46Requests()).to.have.length(1);
           expect(new URL(at46Requests()[0].url).searchParams.get('gpp')).to.equal('gpp-1');
-          expect(stored().gppString).to.equal('gpp-1');
         });
 
         it('does not ask again while consent is unchanged, even before the first answer', async function () {
@@ -1544,6 +1548,32 @@ describe("IntentIQ tests all", function () {
 
         server.reset();
         await start();
+        expect(at46Requests()).to.have.length(1);
+      });
+
+      it('keeps the old consent strings after a failed request, and asks again on the next page', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1, isOptedOut: false, sCal: 1, gdprString: 'old' }));
+        consentStub.returns(gdprConsent('new'));
+        await start();
+        at46Requests()[0].respond(500, {}, '');
+
+        expect(stored().gdprString).to.equal('old');
+        expect(stored().sCal).to.equal(1);
+
+        server.reset();
+        await start();
+        expect(at46Requests()).to.have.length(1);
+        expect(new URL(at46Requests()[0].url).searchParams.get('gdpr_consent')).to.equal('new');
+      });
+
+      it('does not ask again on the same page after a failed request', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1, isOptedOut: false, sCal: 1, gdprString: 'old' }));
+        consentStub.returns(gdprConsent('new'));
+        await start();
+        at46Requests()[0].respond(500, {}, '');
+
+        events.emit(EVENTS.BID_REQUESTED);
+        events.emit(EVENTS.BID_WON, getWonRequest());
         expect(at46Requests()).to.have.length(1);
       });
 

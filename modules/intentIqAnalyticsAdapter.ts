@@ -298,6 +298,7 @@ const getDefaultInitOptions = () => {
     manageFirstPartyId: false,
     allowedStorage: ['html5'] as AllowedStorageType[],
     localFpd: undefined as any,
+    requestedCmp: undefined as any,
     reportMethod: null,
     abPercentage: null,
     userPercentage: null,
@@ -462,7 +463,7 @@ function getLocalFirstPartyData(): any {
     const key = getFirstPartyKey(partner, siloEnabled);
     // consent can change while the page is open, so the cached copy is checked against it on every use
     if (opts.localFpd) {
-      syncConsent(opts.localFpd, key, false, false);
+      syncConsent(opts.localFpd, key, false);
       return opts.localFpd;
     }
     if ((window as any)[identityGlobalName as string] || isIdModuleConfigured()) return;
@@ -476,40 +477,38 @@ function getLocalFirstPartyData(): any {
       created = true;
     }
     opts.localFpd = fpd;
-    syncConsent(fpd, key, created, true);
+    syncConsent(fpd, key, created);
     return fpd;
   } catch (e) {
     logError(e);
   }
 }
 
-function syncConsent(fpd: any, key: string, needsStore: boolean, firstLookup: boolean): void {
+// The stored consent strings are the ones the server has answered for: a change is recorded only
+// with its answer, so a failed request leaves a mismatch and is retried on the next page.
+function syncConsent(fpd: any, key: string, needsStore: boolean): void {
+  const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
   const cmpData = getCmpData();
   if ((cmpData.gdprApplies || cmpData.gdprString) && !('isOptedOut' in fpd)) {
     fpd.isOptedOut = true;
     needsStore = true;
   }
-  const cmpChanged = !isCMPStringTheSame(fpd, cmpData);
-  if (cmpChanged) {
-    fpd.gdprString = cmpData.gdprString;
-    fpd.gppString = cmpData.gppString;
-    fpd.uspString = cmpData.uspString;
-    needsStore = true;
-  }
   // storeData drops pcid/pcidDate while isOptedOut is true
-  if (needsStore) storeData(key, JSON.stringify(fpd), iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage, fpd, storage);
-  // !sCal: a pending opt-out the server never answered (e.g. a failed AT46) is retried on the next page
-  if (cmpChanged || (firstLookup && fpd.isOptedOut && !fpd.sCal)) requestConsentStatus(fpd, key);
+  if (needsStore) storeData(key, JSON.stringify(fpd), opts.allowedStorage, fpd, storage);
+
+  const needsAnswer = !isCMPStringTheSame(fpd, cmpData) || (fpd.isOptedOut && !fpd.sCal);
+  const alreadyAsked = opts.requestedCmp && isCMPStringTheSame(opts.requestedCmp, cmpData);
+  if (needsAnswer && !alreadyAsked) requestConsentStatus(fpd, key, cmpData);
 }
 
 /**
  * AT46: asks the IIQ server only for the user's opt-out status, and persists the answer.
  */
-function requestConsentStatus(fpd: any, key: string): void {
+function requestConsentStatus(fpd: any, key: string, cmpData: ReturnType<typeof getCmpData>): void {
   const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
+  opts.requestedCmp = cmpData;
   let url = `${getIiqServerAddress({ region: opts.region })}/profiles_engine/ProfilesEngineServlet?at=46&mi=10&dpi=${opts.partner}&pt=17&dpn=1`;
   url = appendFirstPartyData(url, fpd);
-  const cmpData = getCmpData();
   url = appendCMPData(url, cmpData);
   url += '&japs=' + encodeURIComponent(opts.siloEnabled === true);
   url += '&jsver=' + VERSION;
@@ -519,10 +518,14 @@ function requestConsentStatus(fpd: any, key: string): void {
   ajax(url, {
     success: (response: string) => {
       const respJson: any = tryParse(response);
-      // an answer for consent strings that have changed since is stale; the newer request answers instead
-      if (iiqAnalyticsAnalyticsAdapter.initOptions.localFpd !== fpd || !isCMPStringTheSame(fpd, cmpData) || !respJson || !('isOptedOut' in respJson)) return;
+      const current = iiqAnalyticsAnalyticsAdapter.initOptions;
+      // only the latest request's answer counts; an earlier one is for consent strings that have changed since
+      if (current.localFpd !== fpd || current.requestedCmp !== cmpData || !respJson || !('isOptedOut' in respJson)) return;
       fpd.isOptedOut = respJson.isOptedOut;
       fpd.sCal = Date.now();
+      fpd.gdprString = cmpData.gdprString;
+      fpd.gppString = cmpData.gppString;
+      fpd.uspString = cmpData.uspString;
       storeData(key, JSON.stringify(fpd), iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage, fpd, storage);
     },
     error: (error: unknown) => logError('IIQ ANALYTICS -> AT46 request failed', error)
