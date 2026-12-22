@@ -107,6 +107,8 @@ export function lookupConsentData(
         .then(() => resolve({ consentData: consentDataHandler.getConsentData() }), reject);
     }
 
+    // before the lookup starts, so that a synchronous CMP reply can replace it with `actionTimeout`
+    cmpTimeout != null && resetTimeout(cmpTimeout);
     if (findCmp == null) {
       start();
     } else {
@@ -116,7 +118,6 @@ export function lookupConsentData(
         wait: waitForCmp && cmpTimeout != null
       });
     }
-    cmpTimeout != null && resetTimeout(cmpTimeout);
   }).finally(() => {
     timeoutHandle && clearTimeout(timeoutHandle);
     stopPolling?.();
