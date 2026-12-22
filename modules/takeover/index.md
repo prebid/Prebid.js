@@ -82,7 +82,8 @@ pbjs.setConfig({
 # Ad server setup
 
 - Use GPT single-request mode, so the ad server sees every ad unit at once.
-- Target dedicated line items to `hb_tko=1` at a priority above price priority and AdX, so the ad server does not split the takeover.
+- Target dedicated line items to `hb_tko=1` at a priority above price priority and AdX.
+- The ad server still decides each ad unit on its own, so a higher-priority line item on one of the ad units, such as a sponsorship, can win it and split the takeover, even in `all` mode. Give the takeover line items the highest priority used on those ad units, or leave ad units with competing direct-sold demand out of takeovers with `excludeAdUnits`.
 - `hb_tko` and `hb_excl` are custom targeting keys, so `targetingControls.allowTargetingKeys` does not remove them; there is nothing to add to that list.
 
 # Analytics
