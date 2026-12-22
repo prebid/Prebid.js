@@ -721,6 +721,100 @@ describe('Real time module', function () {
           expect(outcome).to.equal('released');
         });
       });
+
+      describe('auctionDelay limit', () => {
+        let scheduler, postTask, reachLimit, released;
+
+        function flush() {
+          return new Promise((resolve) => setTimeout(resolve));
+        }
+
+        function configure(realTimeData) {
+          let listener;
+          rtdModule.init({ getConfig: (_key, callback) => { listener = callback; return () => {}; } });
+          listener({ realTimeData });
+        }
+
+        beforeEach(() => {
+          scheduler = window.scheduler;
+          postTask = sinon.stub().callsFake(() => new Promise((resolve) => { reachLimit = resolve; }));
+          window.scheduler = { postTask };
+          released = sinon.spy();
+          validSMWait.getBidRequestData = sinon.stub();
+          validSM.getBidRequestData = sinon.stub();
+        });
+
+        afterEach(() => {
+          if (scheduler == null) {
+            delete window.scheduler;
+          } else {
+            window.scheduler = scheduler;
+          }
+        });
+
+        [
+          ['by default', {}],
+          ['with timer scheduling', { auctionDelayScheduling: 'timer' }]
+        ].forEach(([scenario, override]) => {
+          it(`is a plain timer ${scenario}`, () => {
+            const clock = sinon.useFakeTimers();
+            try {
+              configure({ ...conf.realTimeData, ...override });
+              rtdModule.setBidRequestsData(released, { bidRequest: {} });
+              clock.tick(99);
+              sinon.assert.notCalled(released);
+              clock.tick(1);
+              sinon.assert.calledOnce(released);
+              sinon.assert.notCalled(postTask);
+            } finally {
+              clock.restore();
+            }
+          });
+        });
+
+        it('is armed at user-blocking priority with urgent scheduling and releases the auction when a priority submodule never answers', async () => {
+          configure({ ...conf.realTimeData, auctionDelayScheduling: 'urgent' });
+          rtdModule.setBidRequestsData(released, { bidRequest: {} });
+          sinon.assert.calledWith(postTask, sinon.match.func, sinon.match({ priority: 'user-blocking', delay: 100 }));
+          await flush();
+          sinon.assert.notCalled(released);
+
+          reachLimit();
+          await flush();
+          sinon.assert.calledOnce(released);
+
+          validSMWait.getBidRequestData.firstCall.args[1]();
+          await flush();
+          sinon.assert.calledOnce(released);
+        });
+
+        it('does not hold the auction for the urgent limit once every priority submodule has answered', async () => {
+          configure({ ...conf.realTimeData, auctionDelayScheduling: 'urgent' });
+          validSMWait.getBidRequestData.callsFake((_, cb) => cb());
+          rtdModule.setBidRequestsData(released, { bidRequest: {} });
+          await flush();
+          sinon.assert.calledOnce(released);
+
+          reachLimit();
+          await flush();
+          sinon.assert.calledOnce(released);
+        });
+
+        [
+          ['auctionDelay is 0', { auctionDelay: 0 }],
+          ['auctionDelay is unset', { auctionDelay: undefined }],
+          ['no submodule waits', { dataProviders: [{ name: 'validSMWait', waitForIt: false }, { name: 'validSM', waitForIt: false }] }]
+        ].forEach(([condition, override]) => {
+          it(`ignores urgent scheduling when ${condition} and releases only after every submodule was called`, async () => {
+            configure({ ...conf.realTimeData, auctionDelayScheduling: 'urgent', ...override });
+            rtdModule.setBidRequestsData(released, { bidRequest: {} });
+            sinon.assert.notCalled(postTask);
+
+            await flush();
+            sinon.assert.callOrder(validSMWait.getBidRequestData, validSM.getBidRequestData, released);
+          });
+        });
+      });
     });
   });
 
