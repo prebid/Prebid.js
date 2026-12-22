@@ -196,11 +196,17 @@ export interface IntentIqAnalyticsAdapterOptions {
   siloEnabled?: boolean;
 
   /**
-   * Storage types the adapter may use to read or persist the first-party ID when the
-   * intentIqId submodule is not loaded. Must match the submodule's `enabledStorageTypes`.
+   * Storage types the adapter may use to read or persist the first-party ID when
+   * `manageFirstPartyId` is on. Must match the intentIqId submodule's `enabledStorageTypes`.
    * Defaults to `['html5']`.
    */
   enabledStorageTypes?: AllowedStorageType[];
+
+  /**
+   * Lets the adapter read, create and store the first-party ID, and ask IntentIQ for the user's
+   * opt-out status, when the intentIqId submodule is not used. Defaults to `false`.
+   */
+  manageFirstPartyId?: boolean;
 
   /**
    * Reference to the GAM `googletag.pubads()` object for predict-score
@@ -289,6 +295,7 @@ const getDefaultInitOptions = () => {
     manualWinReportEnabled: false,
     domainName: null,
     siloEnabled: false,
+    manageFirstPartyId: false,
     allowedStorage: ['html5'] as AllowedStorageType[],
     localFpd: undefined as any,
     reportMethod: null,
@@ -339,7 +346,7 @@ function initAdapterConfig(config: any): void {
 
   const options = config?.options || {};
   iiqConfig = options;
-  const { manualWinReportEnabled, gamPredictReporting, reportMethod, reportingServerAddress, region, adUnitConfig, partner, ABTestingConfigurationSource, browserBlackList, domainName, additionalParams, siloEnabled, enabledStorageTypes } = options;
+  const { manualWinReportEnabled, gamPredictReporting, reportMethod, reportingServerAddress, region, adUnitConfig, partner, ABTestingConfigurationSource, browserBlackList, domainName, additionalParams, siloEnabled, enabledStorageTypes, manageFirstPartyId } = options;
   iiqAnalyticsAnalyticsAdapter.initOptions.manualWinReportEnabled =
             manualWinReportEnabled || false;
   iiqAnalyticsAnalyticsAdapter.initOptions.reportMethod = parseReportingMethod(reportMethod);
@@ -357,6 +364,7 @@ function initAdapterConfig(config: any): void {
   iiqAnalyticsAnalyticsAdapter.initOptions.domainName = domainName || '';
   iiqAnalyticsAnalyticsAdapter.initOptions.additionalParams = additionalParams || null;
   iiqAnalyticsAnalyticsAdapter.initOptions.siloEnabled = siloEnabled === true;
+  iiqAnalyticsAnalyticsAdapter.initOptions.manageFirstPartyId = manageFirstPartyId === true;
   iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage = defineStorageType(enabledStorageTypes);
   if (!partner) {
     logError('IIQ ANALYTICS -> partner ID is missing');
@@ -364,7 +372,9 @@ function initAdapterConfig(config: any): void {
   } else iiqAnalyticsAnalyticsAdapter.initOptions.partner = partner;
   defineGlobalVariableName();
   iiqAnalyticsAnalyticsAdapter.initOptions.adapterConfigInitialized = true;
-  allConsent.promise.then(() => getLocalFirstPartyData(), () => {});
+  if (iiqAnalyticsAnalyticsAdapter.initOptions.manageFirstPartyId) {
+    allConsent.promise.then(() => getLocalFirstPartyData(), () => {});
+  }
 }
 
 function receivePartnerData(): boolean | void {
@@ -439,10 +449,12 @@ function isIdModuleConfigured(): boolean {
 /**
  * Fallback for when the intentIqId submodule is not used: reads the first-party data from the
  * submodule's key, or creates it. A new GDPR user's pcid stays in memory until AT46 says they
- * are not opted out. Returns undefined when the ID module is used or storage is unavailable.
+ * are not opted out. Returns undefined when `manageFirstPartyId` is off, the ID module is used or
+ * storage is unavailable.
  */
 function getLocalFirstPartyData(): any {
   const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
+  if (!opts.manageFirstPartyId) return;
   if (opts.localFpd !== undefined) return opts.localFpd || undefined;
   try {
     if ((window as any)[identityGlobalName as string] || isIdModuleConfigured()) return;

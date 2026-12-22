@@ -1268,7 +1268,7 @@ describe("IntentIQ tests all", function () {
       getAuctionStub.withArgs({ auctionId }).returns({ getAuctionStart: () => timestamp });
   };
 
-  describe('first-party ID without the ID module', function () {
+  describe('first-party ID without the ID module (manageFirstPartyId)', function () {
     const PCID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     let installedModules;
     let consentStub;
@@ -1281,7 +1281,7 @@ describe("IntentIQ tests all", function () {
     const gdprConsent = (consentString) => ({ gdpr: { gdprApplies: true, consentString }, usp: null, gpp: null });
 
     async function start(options = {}) {
-      enableAnalyticWithSpecialOptions(options);
+      enableAnalyticWithSpecialOptions({ manageFirstPartyId: true, ...options });
       await allConsent.promise;
       await flush();
     }
@@ -1297,6 +1297,24 @@ describe("IntentIQ tests all", function () {
     afterEach(function () {
       getGlobal().installedModules = installedModules;
       consentStub.restore();
+    });
+
+    it('is off by default: no storage, no request and no pcid in the report', async function () {
+      consentStub.returns(gdprConsent('tcf-1'));
+      await start({ manageFirstPartyId: undefined });
+
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      expect(localStorage.getItem(FIRST_PARTY_KEY)).to.equal(null);
+      expect(at46Requests()).to.have.length(0);
+      expect(reportIiqid()).to.equal(null);
+    });
+
+    it('does not read a stored pcid when off', async function () {
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1 }));
+      await start({ manageFirstPartyId: false });
+
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      expect(reportIiqid()).to.equal(null);
     });
 
     it('creates a pcid, stores it and reports it', async function () {
@@ -1321,7 +1339,7 @@ describe("IntentIQ tests all", function () {
     });
 
     it('creates the pcid on the first win when consent has not resolved yet', function () {
-      enableAnalyticWithSpecialOptions({});
+      enableAnalyticWithSpecialOptions({ manageFirstPartyId: true });
       events.emit(EVENTS.BID_WON, getWonRequest());
       expect(reportIiqid()).to.match(PCID_RE);
       expect(reportIiqid()).to.equal(stored().pcid);
