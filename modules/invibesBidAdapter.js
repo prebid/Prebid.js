@@ -18,9 +18,11 @@ const CONSTANTS = {
   SYNC_ENDPOINT: 'https://k.r66net.com/GetUserSync',
   TIME_TO_LIVE: 300,
   DEFAULT_CURRENCY: 'EUR',
-  PREBID_VERSION: 13,
+  PREBID_VERSION: 14,
   METHOD: 'GET',
   INVIBES_VENDOR_ID: 436,
+  MAX_EIDS: 10,
+  MAX_UIDS_PER_EID: 3,
   META_TAXONOMY: ['networkId', 'networkName', 'agencyId', 'agencyName', 'advertiserId', 'advertiserName', 'advertiserDomains', 'brandId', 'brandName', 'primaryCatId', 'secondaryCatIds', 'mediaType'],
   DISABLE_USER_SYNC: true
 };
@@ -100,6 +102,43 @@ function isBidRequestValid(bid) {
   return true;
 }
 
+function getEids(userIdAsEids, bidderRequest) {
+  let eids = userIdAsEids;
+  if (!Array.isArray(eids) || eids.length === 0) {
+    eids = bidderRequest?.ortb2?.user?.ext?.eids;
+  }
+  if (!Array.isArray(eids)) {
+    return undefined;
+  }
+
+  const trimmed = [];
+  for (const eid of eids) {
+    if (trimmed.length >= CONSTANTS.MAX_EIDS) {
+      break;
+    }
+    if (!eid || typeof eid.source !== 'string' || !eid.source || !Array.isArray(eid.uids)) {
+      continue;
+    }
+
+    const uids = eid.uids
+      .filter(uid => uid && (typeof uid.id === 'string' || typeof uid.id === 'number') && String(uid.id) !== '')
+      .slice(0, CONSTANTS.MAX_UIDS_PER_EID)
+      .map(uid => {
+        const trimmedUid = { id: String(uid.id) };
+        if (Number.isInteger(uid.atype)) {
+          trimmedUid.atype = uid.atype;
+        }
+        return trimmedUid;
+      });
+
+    if (uids.length > 0) {
+      trimmed.push({ source: eid.source, uids: uids });
+    }
+  }
+
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function getUserSync(syncOptions) {
   if (syncOptions.iframeEnabled) {
     if (!(_disableUserSyncs ?? CONSTANTS.DISABLE_USER_SYNC)) {
@@ -116,7 +155,7 @@ function buildRequest(bidRequests, bidderRequest) {
   bidderRequest = bidderRequest || {};
   const _placementIds = [];
   const _adUnitCodes = [];
-  let _customEndpoint, _domainId;
+  let _customEndpoint, _userIdAsEids, _domainId;
   const _ivAuctionStart = Date.now();
   window.invibes = window.invibes || {};
   window.invibes.placementIds = window.invibes.placementIds || [];
@@ -140,6 +179,7 @@ function buildRequest(bidRequests, bidderRequest) {
     _customEndpoint = _customEndpoint || bidRequest.params.customEndpoint;
     _customUserSync = _customUserSync || bidRequest.params.customUserSync;
     _disableUserSyncs = bidRequest?.params?.disableUserSyncs;
+    _userIdAsEids = _userIdAsEids || bidRequest.userIdAsEids;
   });
 
   invibes.optIn = invibes.optIn || readGdprConsent(bidderRequest.gdprConsent, bidderRequest.uspConsent);
@@ -153,6 +193,10 @@ function buildRequest(bidRequests, bidderRequest) {
     auctionStartTime: _ivAuctionStart,
     bidVersion: CONSTANTS.PREBID_VERSION
   };
+  const eids = getEids(_userIdAsEids, bidderRequest);
+  if (eids) {
+    bidParamsJson.eids = eids;
+  }
   const data = {
     location: getDocumentLocation(bidderRequest),
     videoAdHtmlId: generateRandomId(),

@@ -570,6 +570,89 @@ describe('invibesBidAdapter:', function () {
       expect(JSON.parse(request.data.bidParamsJson)).to.not.have.property('userId');
     });
 
+    describe('eids', function () {
+      const EIDS = [
+        { source: 'pubcid.org', uids: [{ id: 'pubcid-1', atype: 1 }] },
+        { source: 'publisher.com', uids: [{ id: 'hash-1', atype: 3 }, { id: 'hash-2' }] }
+      ];
+
+      function withEids(...eidsPerBid) {
+        return bidRequests.map((bidRequest, i) => ({ ...bidRequest, userIdAsEids: eidsPerBid[i] }));
+      }
+
+      function withOrtb2Eids(eids) {
+        return { ...bidderRequestWithPageInfo, ortb2: { user: { ext: { eids } } } };
+      }
+
+      function getBidParams(bids, bidderRequest = bidderRequestWithPageInfo) {
+        return JSON.parse(spec.buildRequests(bids, bidderRequest).data.bidParamsJson);
+      }
+
+      it('sends bidVersion 14', function () {
+        expect(getBidParams(bidRequests).bidVersion).to.equal(14);
+      });
+
+      it('sends the eids of the bid request', function () {
+        expect(getBidParams(withEids(EIDS, EIDS)).eids).to.deep.equal(EIDS);
+      });
+
+      it('sends the eids when only a later bid request has them', function () {
+        expect(getBidParams(withEids(undefined, EIDS)).eids).to.deep.equal(EIDS);
+      });
+
+      it('falls back to ortb2 when the bid requests have no eids', function () {
+        expect(getBidParams(bidRequests, withOrtb2Eids(EIDS)).eids).to.deep.equal(EIDS);
+        expect(getBidParams(withEids([], []), withOrtb2Eids(EIDS)).eids).to.deep.equal(EIDS);
+      });
+
+      it('prefers the eids of the bid request over ortb2', function () {
+        const ortb2Eids = [{ source: 'other.com', uids: [{ id: 'other' }] }];
+        expect(getBidParams(withEids(EIDS, EIDS), withOrtb2Eids(ortb2Eids)).eids).to.deep.equal(EIDS);
+      });
+
+      it('sends only source, id and atype', function () {
+        const eids = [{
+          source: 'publisher.com',
+          inserter: 'inserter.com',
+          uids: [{ id: 123, atype: 1, ext: { stype: 'ppuid' } }, { id: 'hash', atype: '3' }]
+        }];
+        expect(getBidParams(withEids(eids)).eids).to.deep.equal([
+          { source: 'publisher.com', uids: [{ id: '123', atype: 1 }, { id: 'hash' }] }
+        ]);
+      });
+
+      it('sends at most 10 eids with 3 uids each', function () {
+        const eids = Array.from({ length: 12 }, (_, i) => ({
+          source: `source${i}.com`,
+          uids: Array.from({ length: 5 }, (_, j) => ({ id: `id-${i}-${j}` }))
+        }));
+        const sent = getBidParams(withEids(eids)).eids;
+        expect(sent.map(eid => eid.source)).to.deep.equal(eids.slice(0, 10).map(eid => eid.source));
+        sent.forEach((eid, i) => expect(eid.uids).to.deep.equal(eids[i].uids.slice(0, 3)));
+      });
+
+      it('skips invalid eids and uids', function () {
+        const eids = [
+          null,
+          { uids: [{ id: 'no-source' }] },
+          { source: '', uids: [{ id: 'empty-source' }] },
+          { source: 'no-uids.com' },
+          { source: 'empty-uids.com', uids: [] },
+          { source: 'invalid-uids.com', uids: [null, {}, { id: '' }, { id: { nested: true } }] },
+          { source: 'publisher.com', uids: [{ id: '' }, { id: 'hash-1' }] }
+        ];
+        expect(getBidParams(withEids(eids)).eids).to.deep.equal([
+          { source: 'publisher.com', uids: [{ id: 'hash-1' }] }
+        ]);
+      });
+
+      it('does not send eids when there are none to send', function () {
+        expect(getBidParams(bidRequests)).to.not.have.property('eids');
+        expect(getBidParams(bidRequests, withOrtb2Eids('invalid'))).to.not.have.property('eids');
+        expect(getBidParams(withEids([{ source: 'empty-uids.com', uids: [] }]))).to.not.have.property('eids');
+      });
+    });
+
     it('sends undefined lid when no cookie', function () {
       sandbox.stub(storage, 'getDataFromLocalStorage').returns(null);
       sandbox.stub(storage, 'getCookie').returns(null);
