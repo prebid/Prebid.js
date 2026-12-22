@@ -1,24 +1,14 @@
 import * as neuwo from "modules/neuwoRtdProvider";
-import { auctionManager } from "src/auctionManager.js";
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from "src/activities/activities.js";
+import { registerActivityControl } from "src/activities/rules.js";
 import { config as prebidConfig } from "src/config.js";
 import * as refererDetection from "src/refererDetection.js";
 import * as utils from "src/utils.js";
 import { server } from "test/mocks/xhr.js";
 
-const NEUWO_API_URL = "https://edge.neuwo.ai/api/aitopics/edge/v2/iab";
+const NEUWO_API_URL = "https://ctx.neuwo.ai/api/aitopics/edge/v2/iab";
 const NEUWO_API_TOKEN = "token-a";
 const PAGE_URL = "https://www.example.com/article";
-
-const MOVED_SETTINGS = [
-  "iabContentTaxonomyVersion",
-  "enableOrtb25Fields",
-  "iabTaxonomyFilters",
-  "stripAllQueryParams",
-  "stripQueryParamsForDomains",
-  "stripQueryParams",
-  "stripFragments",
-  "enrichmentShareSettings",
-];
 
 const ANSWER_HEADERS = {
   "Content-Type": "application/json",
@@ -34,11 +24,14 @@ const NEUWO_PAGE_SNIPPET = `(function (u, t) {
     try { p = w.top.location.href; } catch (e) {}
     p = p.split("#")[0];
     if (w.neuwoRtd && w.neuwoRtd.url === p) return;
-    var o = { url: p, version: "4.0.1", data: null };
+    var o = { url: p, version: "4.0.2", endpoint: u, token: t, data: null };
     try {
       var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
-      o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
-        .then(function (r) { return r.json(); })
+      var q = u + (u.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p);
+      o.data = fetch(q, s)
+        .then(function (r) {
+          return r.json().then(function (b) { return !r.ok && b ? { group: b.group } : b; });
+        })
         .catch(function () { return null; });
     } catch (e) {}
     w.neuwoRtd = o;
@@ -57,7 +50,7 @@ const NEUWO_PAGE_SNIPPET = `(function (u, t) {
 
 const NEXT_URL = "https://www.example.com/next-article";
 
-const SNIPPET_API_URL = "https://ctx.neuwo.ai/api/aitopics/edge/v2/iab";
+const OTHER_API_URL = "https://api.example.com/api/aitopics/edge/v2/iab";
 
 const UNPARSEABLE_API_URL = "https://[";
 
@@ -134,8 +127,25 @@ function bidsConfiglike() {
 
 function auction(conf, bidsConfig = bidsConfiglike()) {
   const callback = sinon.spy();
-  neuwo.getBidRequestData(bidsConfig, callback, conf, "consent data");
-  return { bidsConfig, callback };
+  let active = true;
+  neuwo.getBidRequestData(bidsConfig, callback, conf, "consent data", 500, () => active);
+  return {
+    bidsConfig,
+    callback,
+    release: () => {
+      active = false;
+    },
+  };
+}
+
+function denyPageDetailToNeuwo() {
+  return registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, "test", (params) =>
+    params.component === "rtd.NeuwoRTDModule" ? { allow: false } : undefined
+  );
+}
+
+function homePageOf(url) {
+  return new URL(url).origin + "/";
 }
 
 function groupOf(bidsConfig) {
@@ -151,13 +161,13 @@ function snippetResponse(status, body) {
 }
 
 function snippetWindow(href, extra = {}) {
-  const win = {
+  const stub = {
     location: { href },
     fetch: sinon.stub().resolves(snippetResponse(200, okBody())),
     AbortSignal: { timeout: sinon.stub().returns(new AbortController().signal) },
   };
-  win.top = win;
-  return Object.assign(win, extra);
+  stub.top = stub;
+  return Object.assign(stub, extra);
 }
 
 function historyWindow(href, extra = {}) {
@@ -179,13 +189,14 @@ function historyWindow(href, extra = {}) {
   return win;
 }
 
-function runPageSnippet(win) {
+function runPageSnippet(win, endpoint = NEUWO_API_URL, token = NEUWO_API_TOKEN) {
+  const snippet = NEUWO_PAGE_SNIPPET.replace("<TOKEN>", token).replace(`"${NEUWO_API_URL}"`, JSON.stringify(endpoint));
   // eslint-disable-next-line no-new-func
-  new Function("window", "fetch", "AbortSignal", NEUWO_PAGE_SNIPPET.replace("<TOKEN>", NEUWO_API_TOKEN))(
-    win,
-    win.fetch,
-    win.AbortSignal
-  );
+  new Function("window", "fetch", "AbortSignal", snippet)(win, win.fetch, win.AbortSignal);
+}
+
+function snippetFields(url = PAGE_URL) {
+  return { url, version: "4.0.2", endpoint: NEUWO_API_URL, token: NEUWO_API_TOKEN };
 }
 
 function pageSnippet(href, response) {
@@ -246,7 +257,7 @@ describe("neuwoRtdModule", function () {
       expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
     });
 
-    describe("endpoint URL check", function () {
+    describe("configuration warnings", function () {
       let logWarnStub;
 
       beforeEach(function () {
@@ -268,51 +279,18 @@ describe("neuwoRtdModule", function () {
       }
 
       it("should not warn for an /edge/v2/iab URL", function () {
-        expect(initWithUrl("https://edge.neuwo.ai/api/aitopics/edge/v2/iab")).to.be.true;
+        expect(initWithUrl("https://api.example.com/api/aitopics/edge/v2/iab")).to.be.true;
         expect(logWarnStub.called, "should not warn").to.be.false;
       });
 
       it("should not warn for an /edge/v2/iab URL with a trailing slash", function () {
-        expect(initWithUrl("https://edge.neuwo.ai/api/aitopics/edge/v2/iab/")).to.be.true;
+        expect(initWithUrl("https://api.example.com/api/aitopics/edge/v2/iab/")).to.be.true;
         expect(logWarnStub.called, "should not warn").to.be.false;
       });
 
       it("should not warn for an /edge/v2/iab URL with query parameters", function () {
-        expect(initWithUrl("https://edge.neuwo.ai/api/aitopics/edge/v2/iab?environment=production")).to.be.true;
+        expect(initWithUrl("https://api.example.com/api/aitopics/edge/v2/iab?environment=production")).to.be.true;
         expect(logWarnStub.called, "should not warn").to.be.false;
-      });
-
-      describe("the 3.x /edge/v1/iab endpoint", function () {
-        let logErrorStub;
-
-        beforeEach(function () {
-          logErrorStub = sinon.stub(utils, "logError");
-        });
-
-        afterEach(function () {
-          logErrorStub.restore();
-        });
-
-        [
-          "https://edge.neuwo.ai/api/aitopics/edge/v1/iab",
-          "https://edge.neuwo.ai/api/aitopics/edge/v1/iab/",
-          "https://edge.neuwo.ai/api/aitopics/edge/v1/iab?environment=production",
-        ].forEach((neuwoApiUrl) => {
-          it(`should refuse to initialise with an error naming /edge/v2/iab for ${neuwoApiUrl}`, function () {
-            expect(initWithUrl(neuwoApiUrl)).to.be.false;
-            expect(logErrorStub.calledOnce, "should log one error").to.be.true;
-            expect(logErrorStub.firstCall.args[0]).to.equal("NeuwoRTDModule");
-            expect(logErrorStub.firstCall.args.join(" ")).to.match(/\/edge\/v1\/iab.*\/edge\/v2\/iab/);
-            expect(logWarnStub.called, "should not also warn").to.be.false;
-            expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
-          });
-        });
-
-        it("should still only warn when /edge/v1/iab appears only in the query string", function () {
-          expect(initWithUrl("https://proxy.example.com/api?redirect=/edge/v1/iab")).to.be.true;
-          expect(logErrorStub.called, "should not log an error").to.be.false;
-          expectEndpointWarning();
-        });
       });
 
       it("should warn but still initialise when the URL has another path", function () {
@@ -329,53 +307,14 @@ describe("neuwoRtdModule", function () {
         expect(initWithUrl("/api/aitopics/edge/v2/iab")).to.be.true;
         expectEndpointWarning();
       });
-    });
 
-    describe("3.x settings", function () {
-      let logWarnStub;
-
-      beforeEach(function () {
-        logWarnStub = sinon.stub(utils, "logWarn");
-      });
-
-      afterEach(function () {
-        logWarnStub.restore();
-      });
-
-      function warningsNaming(name) {
-        const pattern = new RegExp("\\b" + name + "\\b");
-        return logWarnStub.getCalls().filter((call) => pattern.test(call.args[2]));
-      }
-
-      MOVED_SETTINGS.forEach((name) => {
-        it(`should warn once that ${name} moved to the Neuwo portal and ignore it`, function () {
-          expect(neuwo.neuwoRtdModule.init(config({ websiteToAnalyseUrl: PAGE_URL, [name]: true }))).to.be.true;
-
-          expect(logWarnStub.calledOnce, "should warn once").to.be.true;
-          expect(warningsNaming(name).length, "the warning should name the setting").to.equal(1);
-          expect(logWarnStub.firstCall.args[2]).to.match(/moved to the Neuwo portal/);
-          expect(server.requests[0].url, "the setting should not reach the request").to.equal(apiUrlFor(PAGE_URL));
-        });
-      });
-
-      it("should warn once for each 3.x setting when all eight are given", function () {
-        const params = { websiteToAnalyseUrl: PAGE_URL };
-        MOVED_SETTINGS.forEach((name) => {
-          params[name] = true;
-        });
+      it("should not warn about its optional params or about params it does not read", function () {
+        const params = { websiteToAnalyseUrl: PAGE_URL, enableCache: false, unknownParam: true };
 
         expect(neuwo.neuwoRtdModule.init(config(params))).to.be.true;
 
-        expect(logWarnStub.callCount, "one warning per setting").to.equal(MOVED_SETTINGS.length);
-        MOVED_SETTINGS.forEach((name) => {
-          expect(warningsNaming(name).length, name + " should be named once").to.equal(1);
-        });
-      });
-
-      it("should not warn about the 4.0.0 parameters", function () {
-        expect(neuwo.neuwoRtdModule.init(config({ websiteToAnalyseUrl: PAGE_URL, enableCache: false }))).to.be.true;
-
         expect(logWarnStub.called, "should not warn").to.be.false;
+        expect(server.requests[0].url, "unknown params should not reach the request").to.equal(apiUrlFor(PAGE_URL));
       });
     });
 
@@ -437,6 +376,23 @@ describe("neuwoRtdModule", function () {
           expect(getRefererInfoSpy.called, "a later pageUrl must still reach the rest of Prebid").to.be.false;
         } finally {
           getRefererInfoSpy.restore();
+        }
+      });
+
+      it("should send only the site's home page from init when transmitPageDetail is denied to the module", function () {
+        const detectRefererStub = sinon
+          .stub(refererDetection, "detectReferer")
+          .returns(() => ({ page: "https://www.example.com/news/story?id=7" }));
+        const allowPageDetail = denyPageDetailToNeuwo();
+
+        try {
+          neuwo.neuwoRtdModule.init(config());
+
+          expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+          expect(server.requests[0].url).to.equal(apiUrlFor("https://www.example.com/"));
+        } finally {
+          allowPageDetail();
+          detectRefererStub.restore();
         }
       });
 
@@ -545,17 +501,15 @@ describe("neuwoRtdModule", function () {
       }
     });
 
-    it("should read the page from Prebid's referer info by default", function () {
-      const getRefererInfoStub = sinon
-        .stub(refererDetection, "getRefererInfo")
-        .returns({ page: "https://www.example.com/referer" });
+    it("should read the page from Prebid's referer info, as the module may see it, by default", function () {
+      const page = refererDetection.getUnredactedRefererInfo().page;
+      expect(page, "the test page should have more than its home page").to.not.equal(homePageOf(page));
+      const allowPageDetail = denyPageDetailToNeuwo();
 
       try {
-        expect(neuwo.buildNeuwoApiUrl(config().params)).to.equal(
-          NEUWO_API_URL + "?token=token-a&url=https%3A%2F%2Fwww.example.com%2Freferer"
-        );
+        expect(neuwo.buildNeuwoApiUrl(config().params)).to.equal(apiUrlFor(homePageOf(page)));
       } finally {
-        getRefererInfoStub.restore();
+        allowPageDetail();
       }
     });
 
@@ -623,6 +577,14 @@ describe("neuwoRtdModule", function () {
     it("should make a 404 body valid but not final", function () {
       expect(neuwo.toAnswer({ detail: "No data yet available", group: "baseline" })).to.deep.equal({
         group: "baseline",
+        ortb2: undefined,
+        final: false,
+      });
+    });
+
+    it("should keep only the group of an error body, even with an ortb2 object", function () {
+      expect(neuwo.toAnswer(okBody(), false)).to.deep.equal({
+        group: "enriched",
         ortb2: undefined,
         final: false,
       });
@@ -795,6 +757,18 @@ describe("neuwoRtdModule", function () {
       expect(bidsConfig.ortb2Fragments.global).to.deep.equal({});
       expect(logWarnStub.called, "should not warn").to.be.false;
     });
+
+    it("should write nothing and not warn for empty arrays", function () {
+      const bidsConfig = bidsConfiglike();
+
+      neuwo.mergeOrtb2(bidsConfig, {
+        site: { cat: [], sectioncat: [], pagecat: [], content: { cat: [], data: [] } },
+        user: { data: [] },
+      });
+
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({});
+      expect(logWarnStub.called, "should not warn").to.be.false;
+    });
   });
 
   describe("getBidRequestData", function () {
@@ -808,6 +782,48 @@ describe("neuwoRtdModule", function () {
 
       expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
       expect(callback.calledOnce, "should continue the auction once").to.be.true;
+    });
+
+    it("should analyse the current page when websiteToAnalyseUrl is not set", function () {
+      const { callback } = auction(config());
+
+      expect(server.requests.length, "should call the Neuwo API").to.equal(1);
+      expect(server.requests[0].url).to.equal(apiUrlFor(refererDetection.getUnredactedRefererInfo().page));
+      expect(callback.called, "should wait for the answer").to.be.false;
+    });
+
+    it("should analyse only the site's home page when transmitPageDetail is denied to the module", function () {
+      const page = refererDetection.getUnredactedRefererInfo().page;
+      expect(page, "the test page should have more than its home page").to.not.equal(homePageOf(page));
+      const allowPageDetail = denyPageDetailToNeuwo();
+
+      try {
+        auction(config());
+
+        expect(server.requests[0].url).to.equal(apiUrlFor(homePageOf(page)));
+      } finally {
+        allowPageDetail();
+      }
+    });
+
+    it("should drop __proto__ keys from the answer before merging it", async function () {
+      const logWarnStub = sinon.stub(utils, "logWarn");
+
+      try {
+        const { bidsConfig } = auction(pageConfig("proto"));
+        respond(
+          server.requests[0],
+          200,
+          '{"group":"enriched","ortb2":{"user":{"data":[{"name":"www.neuwo.ai","segment":[{"id":"49"}],"__proto__":{"polluted":true}}]}}}'
+        );
+        await flushPromises();
+
+        const merged = bidsConfig.ortb2Fragments.global.user.data[0];
+        expect(Object.keys(merged)).to.deep.equal(["name", "segment"]);
+        expect(merged.polluted, "the prototype should be untouched").to.be.undefined;
+      } finally {
+        logWarnStub.restore();
+      }
     });
 
     it("should merge nothing for a baseline answer and call back once", async function () {
@@ -997,6 +1013,58 @@ describe("neuwoRtdModule", function () {
       });
     });
 
+    [
+      { name: "a network error", answer: (request) => request.error() },
+      { name: "a server error", answer: (request) => respond(request, 500, "Internal Server Error") },
+      { name: "a body without a valid group", answer: (request) => respondOk(request, { group: "x" }) },
+    ].forEach(({ name, answer }) => {
+      it(`should log ${name} as a warning, not as an error`, async function () {
+        const logErrorStub = sinon.stub(utils, "logError");
+        const logWarnStub = sinon.stub(utils, "logWarn");
+
+        try {
+          auction(pageConfig("warn-" + name.replace(/ /g, "-")));
+          answer(server.requests[0]);
+          await flushPromises();
+
+          expect(logErrorStub.called, "should not log an error").to.be.false;
+          expect(
+            logWarnStub.getCalls().some((call) => call.args.includes("No valid answer from the Neuwo API:")),
+            "should warn"
+          ).to.be.true;
+        } finally {
+          logErrorStub.restore();
+          logWarnStub.restore();
+        }
+      });
+    });
+
+    it("should use only the group of an error answer that carries ortb2, and request again on the next call", async function () {
+      const conf = pageConfig("error-with-ortb2");
+      const { bidsConfig, callback } = auction(conf);
+
+      respond(server.requests[0], 500, okBody());
+      await flushPromises();
+
+      expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+      expect(groupOf(bidsConfig)).to.equal("enriched");
+      auction(conf);
+      expect(server.requests.length, "the next call should request again").to.equal(2);
+    });
+
+    it("should merge the answer when RTD passes no isAuctionActive", async function () {
+      const bidsConfig = bidsConfiglike();
+      const callback = sinon.spy();
+
+      neuwo.getBidRequestData(bidsConfig, callback, pageConfig("no-is-auction-active"), "consent data", 500);
+      respondOk(server.requests[0]);
+      await flushPromises();
+
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+    });
+
     it("should call back once and log the error when merging throws", async function () {
       const logErrorStub = sinon.stub(utils, "logError");
 
@@ -1113,17 +1181,6 @@ describe("neuwoRtdModule", function () {
   });
 
   describe("getTargetingData", function () {
-    let getAuctionStub;
-
-    afterEach(function () {
-      getAuctionStub?.restore();
-      getAuctionStub = undefined;
-    });
-
-    function startAuctionBeforeAnswer() {
-      getAuctionStub = sinon.stub(auctionManager.index, "getAuction").returns({});
-    }
-
     it("should set no key without an auction or before its answer", function () {
       expect(neuwo.getTargetingData(["div-1"]), "no auction").to.deep.equal({});
 
@@ -1132,12 +1189,17 @@ describe("neuwoRtdModule", function () {
       expect(groupOf(bidsConfig), "a pending request is no answer").to.be.undefined;
     });
 
-    it("should give the auction an id, and keep the one it already has", function () {
+    it("should give each auction its own id, keep the one it already has, and label each by its id", async function () {
       const { bidsConfig } = auction(pageConfig("targeting"));
+      const { bidsConfig: other } = auction(pageConfig("targeting"));
       const { bidsConfig: ownId } = auction(pageConfig("targeting"), { auctionId: "auction-1", ortb2Fragments: { global: {} } });
+      respondOk(server.requests[0]);
+      await flushPromises();
 
       expect(bidsConfig.auctionId).to.be.a("string").and.not.be.empty;
+      expect(other.auctionId, "should generate a new id per auction").to.not.equal(bidsConfig.auctionId);
       expect(ownId.auctionId).to.equal("auction-1");
+      [bidsConfig, other, ownId].forEach((labelled) => expect(groupOf(labelled)).to.equal("enriched"));
     });
 
     it("should set the group of the answer that served the auction for every ad unit code", async function () {
@@ -1203,18 +1265,17 @@ describe("neuwoRtdModule", function () {
       { name: "an enriched 200", answer: (request) => respondOk(request) },
       { name: "a baseline 404", answer: (request) => respondNotReady(request, "baseline") },
     ].forEach(({ name, answer }) => {
-      it(`should neither label nor enrich an auction that started before ${name} arrived`, async function () {
+      it(`should neither label nor enrich an auction that RTD released before ${name} arrived`, async function () {
         const logWarnStub = sinon.stub(utils, "logWarn");
         try {
-          const { bidsConfig, callback } = auction(pageConfig("late"));
-          startAuctionBeforeAnswer();
+          const { bidsConfig, callback, release } = auction(pageConfig("late"));
+          release();
           answer(server.requests[0]);
           await flushPromises();
 
           expect(groupOf(bidsConfig)).to.be.undefined;
           expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
           expect(callback.calledOnce, "should still call back once").to.be.true;
-          expect(getAuctionStub.calledWith({ auctionId: bidsConfig.auctionId }), "should look up its own auction").to.be.true;
           expect(logWarnStub.calledWithMatch("NeuwoRTDModule", sinon.match.any, sinon.match(/after the auction started/)), "should warn").to.be.true;
         } finally {
           logWarnStub.restore();
@@ -1224,12 +1285,9 @@ describe("neuwoRtdModule", function () {
 
     it("should keep a late answer for the next auction on the page", async function () {
       const conf = pageConfig("late");
-      auction(conf);
-      startAuctionBeforeAnswer();
+      auction(conf).release();
       respondOk(server.requests[0]);
       await flushPromises();
-      getAuctionStub.restore();
-      getAuctionStub = undefined;
 
       const { bidsConfig } = auction(conf);
       await flushPromises();
@@ -1304,15 +1362,27 @@ describe("neuwoRtdModule", function () {
     });
 
     describe("the snippet", function () {
-      it("should store the page, the version and a data promise in window.neuwoRtd", function () {
+      it("should store the page, the version, the endpoint, the token and a data promise in window.neuwoRtd", function () {
         const win = snippetWindow(PAGE_URL);
 
         runPageSnippet(win);
 
-        expect(Object.keys(win.neuwoRtd)).to.deep.equal(["url", "version", "data"]);
+        expect(Object.keys(win.neuwoRtd)).to.deep.equal(["url", "version", "endpoint", "token", "data"]);
         expect(win.neuwoRtd.url).to.equal(PAGE_URL);
-        expect(win.neuwoRtd.version).to.equal("4.0.1");
+        expect(win.neuwoRtd.version).to.equal("4.0.2");
+        expect(win.neuwoRtd.endpoint).to.equal(NEUWO_API_URL);
+        expect(win.neuwoRtd.token).to.equal(NEUWO_API_TOKEN);
         expect(win.neuwoRtd.data).to.be.an.instanceof(Promise);
+      });
+
+      it("should join with & when the endpoint already has a query", function () {
+        const win = snippetWindow(PAGE_URL);
+
+        runPageSnippet(win, NEUWO_API_URL + "?environment=production");
+
+        expect(win.fetch.firstCall.args[0]).to.equal(
+          NEUWO_API_URL + "?environment=production&token=token-a&url=" + encodeURIComponent(PAGE_URL)
+        );
       });
 
       it("should ask the endpoint about the page with the token and a 3-second timeout", function () {
@@ -1323,21 +1393,30 @@ describe("neuwoRtdModule", function () {
         expect(win.AbortSignal.timeout.calledOnceWithExactly(3000), "should time out after 3 seconds").to.be.true;
         expect(win.fetch.calledOnce, "should fetch once").to.be.true;
         expect(win.fetch.firstCall.args[0]).to.equal(
-          SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
+          NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
         );
         expect(win.fetch.firstCall.args[1].signal).to.equal(win.AbortSignal.timeout.firstCall.returnValue);
       });
 
+      it("should resolve data to the parsed body of a 200", async function () {
+        const body = okBody("baseline");
+        const win = snippetWindow(PAGE_URL, { fetch: sinon.stub().resolves(snippetResponse(200, body)) });
+
+        runPageSnippet(win);
+
+        expect(await win.neuwoRtd.data).to.deep.equal(body);
+      });
+
       [
-        { name: "a 200", status: 200, body: okBody("baseline") },
         { name: "a 404", status: 404, body: notReadyBody("baseline") },
+        { name: "a server error that carries ortb2", status: 500, body: okBody("baseline") },
       ].forEach(({ name, status, body }) => {
-        it(`should resolve data to the parsed body of ${name}`, async function () {
+        it(`should resolve data to only the group of ${name}`, async function () {
           const win = snippetWindow(PAGE_URL, { fetch: sinon.stub().resolves(snippetResponse(status, body)) });
 
           runPageSnippet(win);
 
-          expect(await win.neuwoRtd.data).to.deep.equal(body);
+          expect(await win.neuwoRtd.data).to.deep.equal({ group: "baseline" });
         });
       });
 
@@ -1377,7 +1456,7 @@ describe("neuwoRtdModule", function () {
 
         expect(win.neuwoRtd.url).to.equal(PAGE_URL + "?id=7");
         expect(win.fetch.firstCall.args[0]).to.equal(
-          SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL + "?id=7")
+          NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL + "?id=7")
         );
       });
 
@@ -1387,7 +1466,7 @@ describe("neuwoRtdModule", function () {
         runPageSnippet(win);
 
         expect(win.neuwoRtd.url).to.equal(PAGE_URL);
-        expect(win.fetch.firstCall.args[0]).to.equal(SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL));
+        expect(win.fetch.firstCall.args[0]).to.equal(NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL));
       });
 
       it("should use its own address when it cannot read the top window's", function () {
@@ -1402,11 +1481,11 @@ describe("neuwoRtdModule", function () {
         runPageSnippet(win);
 
         expect(win.neuwoRtd.url).to.equal(frameUrl);
-        expect(win.fetch.firstCall.args[0]).to.equal(SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(frameUrl));
+        expect(win.fetch.firstCall.args[0]).to.equal(NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(frameUrl));
       });
 
       it("should do nothing when window.neuwoRtd already exists", function () {
-        const existing = { url: PAGE_URL, version: "4.0.0", data: null };
+        const existing = { url: PAGE_URL, version: "4.0.2", data: null };
         const win = historyWindow(PAGE_URL);
         win.neuwoRtd = existing;
         const { pushState, replaceState } = win.history;
@@ -1425,7 +1504,7 @@ describe("neuwoRtdModule", function () {
 
         expect(() => runPageSnippet(win)).to.not.throw();
 
-        expect(win.neuwoRtd).to.deep.equal({ url: PAGE_URL, version: "4.0.1", data: null });
+        expect(win.neuwoRtd).to.deep.equal({ ...snippetFields(), data: null });
       });
 
       describe("address changes", function () {
@@ -1445,11 +1524,11 @@ describe("neuwoRtdModule", function () {
             expect(result, "should return the original's result").to.equal("original result");
             expect(win.fetch.calledTwice, "should ask again").to.be.true;
             expect(win.fetch.secondCall.args[0]).to.equal(
-              SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(NEXT_URL)
+              NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(NEXT_URL)
             );
             expect(win.neuwoRtd).to.not.equal(first);
             expect(win.neuwoRtd.url).to.equal(NEXT_URL);
-            expect(win.neuwoRtd.version).to.equal("4.0.1");
+            expect(win.neuwoRtd.version).to.equal("4.0.2");
             expect(await win.neuwoRtd.data).to.deep.equal(okBody("baseline"));
           });
         });
@@ -1463,7 +1542,7 @@ describe("neuwoRtdModule", function () {
           expect(win.fetch.calledTwice, "should ask again").to.be.true;
           expect(win.neuwoRtd.url).to.equal(PAGE_URL);
           expect(win.fetch.secondCall.args[0]).to.equal(
-            SNIPPET_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
+            NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
           );
         });
 
@@ -1497,7 +1576,7 @@ describe("neuwoRtdModule", function () {
 
           expect(() => win.history.pushState({}, "", NEXT_URL)).to.not.throw();
 
-          expect(win.neuwoRtd).to.deep.equal({ url: NEXT_URL, version: "4.0.1", data: null });
+          expect(win.neuwoRtd).to.deep.equal({ ...snippetFields(NEXT_URL), data: null });
         });
 
         it("should keep history working when reading the address throws", function () {
@@ -1577,13 +1656,114 @@ describe("neuwoRtdModule", function () {
         expect(groupOf(bidsConfig)).to.equal("baseline");
       });
 
-      it("should not warn when only the query or the fragment differs", async function () {
+      it("should adopt the snippet without a warning when only the query or the fragment differs", async function () {
         window.neuwoRtd = pageSnippet(PAGE_URL + "?utm_source=x#top", snippetResponse(200, okBody()));
+        const conf = snippetConfig();
 
-        neuwo.neuwoRtdModule.init(snippetConfig());
+        neuwo.neuwoRtdModule.init(conf);
+        const { bidsConfig } = auction(conf);
         await snippetAnswered();
 
         expect(logWarnStub.called, "should not warn").to.be.false;
+        expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      });
+
+      [
+        { name: "used another endpoint", run: (win) => runPageSnippet(win, OTHER_API_URL), shown: OTHER_API_URL },
+        { name: "used another token", run: (win) => runPageSnippet(win, NEUWO_API_URL, "token-b"), shown: NEUWO_API_URL },
+        {
+          name: "has no endpoint or token",
+          run: (win) => {
+            win.neuwoRtd = { url: PAGE_URL, version: "4.0.2", data: Promise.resolve(okBody("baseline")) };
+          },
+          shown: undefined,
+        },
+      ].forEach(({ name, run, shown }) => {
+        it(`should warn once and make its own request when the snippet ${name}`, async function () {
+          const win = snippetWindow(PAGE_URL, { fetch: sinon.stub().resolves(snippetResponse(200, okBody("baseline"))) });
+          run(win);
+          window.neuwoRtd = win.neuwoRtd;
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          auction(conf);
+          await snippetAnswered();
+
+          expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+          expect(logWarnStub.firstCall.args.join(" ")).to.match(/endpoint or token is missing or differs/);
+          expect(logWarnStub.firstCall.args.slice(3)).to.deep.equal([shown, "instead of", NEUWO_API_URL]);
+          expect(logWarnStub.firstCall.args.join(" "), "should not log the token").to.not.match(/token-[ab]/);
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          respondOk(server.requests[0]);
+          await flushPromises();
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(groupOf(bidsConfig)).to.equal("enriched");
+        });
+      });
+
+      it("should not warn about the 3-second limit once the snippet has answered", async function () {
+        const clock = sinon.useFakeTimers();
+
+        try {
+          window.neuwoRtd = { ...snippetFields(), data: Promise.resolve(okBody()) };
+          neuwo.neuwoRtdModule.init(snippetConfig());
+          await clock.tickAsync(3000);
+        } finally {
+          clock.restore();
+        }
+
+        expect(logWarnStub.called, "should not warn").to.be.false;
+      });
+
+      it("should log snippet data that rejects as a warning, not as an error", async function () {
+        const logErrorStub = sinon.stub(utils, "logError");
+
+        try {
+          window.neuwoRtd = { ...snippetFields(), data: Promise.reject(new Error("replaced by the page")) };
+          neuwo.neuwoRtdModule.init(snippetConfig());
+          await snippetAnswered();
+
+          expect(logErrorStub.called, "should not log an error").to.be.false;
+          expect(
+            logWarnStub.getCalls().some((call) => call.args.includes("No answer from the Neuwo page snippet:")),
+            "should warn"
+          ).to.be.true;
+        } finally {
+          logErrorStub.restore();
+        }
+      });
+
+      it("should stop waiting for a snippet that does not answer within 3 seconds and request at the next auction", async function () {
+        const clock = sinon.useFakeTimers();
+        let first;
+
+        try {
+          window.neuwoRtd = { ...snippetFields(), data: new Promise(() => {}) };
+          const conf = snippetConfig();
+          neuwo.neuwoRtdModule.init(conf);
+          first = auction(conf);
+          await clock.tickAsync(2999);
+          expect(first.callback.called, "should still wait before 3 seconds").to.be.false;
+          await clock.tickAsync(1);
+        } finally {
+          clock.restore();
+        }
+        await flushPromises();
+
+        expect(first.callback.calledOnce, "should continue the auction once").to.be.true;
+        expect(first.bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+        expect(
+          logWarnStub.getCalls().some((call) => /within 3000 ms/.test(call.args.join(" "))),
+          "should warn about the snippet"
+        ).to.be.true;
+        expect(server.requests.length, "should not call the Neuwo API yet").to.equal(0);
+        const { bidsConfig } = auction(snippetConfig());
+        expect(server.requests.length, "the next auction should request").to.equal(1);
+        respondOk(server.requests[0]);
+        await flushPromises();
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
       });
 
       [
@@ -1762,7 +1942,7 @@ describe("neuwoRtdModule", function () {
           const conf = snippetConfig();
 
           const unhandled = await unhandledRejectionsDuring(async () => {
-            window.neuwoRtd = { url: PAGE_URL, version: "4.0.0", data: data() };
+            window.neuwoRtd = { ...snippetFields(), data: data() };
             neuwo.neuwoRtdModule.init(conf);
             expect(server.requests.length, "init should wait for the snippet").to.equal(0);
             await snippetAnswered();
@@ -1779,12 +1959,12 @@ describe("neuwoRtdModule", function () {
       });
 
       [
-        { name: "a 3.x snippet", legacy: { group: "enriched" }, found: /no version/ },
-        { name: "another version", legacy: { version: "3.9.0", url: PAGE_URL }, found: /3\.9\.0/ },
-        { name: "a non-string version", legacy: { version: 4, url: PAGE_URL }, found: /4/ },
-      ].forEach(({ name, legacy, found }) => {
+        { name: "a snippet without a version", snippet: { group: "enriched" }, found: /no version/ },
+        { name: "another version", snippet: { version: "5.0.0", url: PAGE_URL }, found: /5\.0\.0/ },
+        { name: "a non-string version", snippet: { version: 4, url: PAGE_URL }, found: /4/ },
+      ].forEach(({ name, snippet, found }) => {
         it(`should warn once, not adopt it and make its own request for ${name}`, async function () {
-          window.neuwoRtd = { ...legacy, data: Promise.resolve({ ortb2: enrichedOrtb2() }) };
+          window.neuwoRtd = { ...snippet, data: Promise.resolve({ ortb2: enrichedOrtb2() }) };
           const conf = snippetConfig();
 
           neuwo.neuwoRtdModule.init(conf);
@@ -1801,8 +1981,8 @@ describe("neuwoRtdModule", function () {
         });
       });
 
-      it("should adopt a 4.0.0 snippet without its own request", async function () {
-        window.neuwoRtd = { ...pageSnippet(PAGE_URL, snippetResponse(200, okBody())), version: "4.0.0" };
+      it("should adopt another 4.x snippet version without its own request", async function () {
+        window.neuwoRtd = { ...pageSnippet(PAGE_URL, snippetResponse(200, okBody())), version: "4.1.0" };
         const conf = snippetConfig();
 
         neuwo.neuwoRtdModule.init(conf);
@@ -1815,8 +1995,8 @@ describe("neuwoRtdModule", function () {
         expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
       });
 
-      it("should adopt a 4.0.0 snippet whose data is null as no answer and ask again at the first auction", async function () {
-        window.neuwoRtd = { url: PAGE_URL, version: "4.0.0", data: null };
+      it("should adopt a 4.x snippet whose data is null as no answer and ask again at the first auction", async function () {
+        window.neuwoRtd = { ...snippetFields(), data: null };
         const conf = snippetConfig();
 
         neuwo.neuwoRtdModule.init(conf);
@@ -1846,7 +2026,7 @@ describe("neuwoRtdModule", function () {
         expect(server.requests.length, "the second auction should request again").to.equal(1);
       });
 
-      [null, undefined, "x", true, ["data"], { url: PAGE_URL, version: "4.0.0" }].forEach((value) => {
+      [null, undefined, "x", true, ["data"], { url: PAGE_URL, version: "4.0.2" }].forEach((value) => {
         it(`should make its own request in init when window.neuwoRtd is ${JSON.stringify(value)}`, function () {
           window.neuwoRtd = value;
 
@@ -1868,9 +2048,9 @@ describe("neuwoRtdModule", function () {
         await snippetAnswered();
 
         expect(window.neuwoRtd).to.equal(snippet);
-        expect(Object.keys(snippet)).to.deep.equal(["url", "version", "data"]);
+        expect(Object.keys(snippet)).to.deep.equal(["url", "version", "endpoint", "token", "data"]);
         expect(snippet.url).to.equal(PAGE_URL);
-        expect(snippet.version).to.equal("4.0.1");
+        expect(snippet.version).to.equal("4.0.2");
         expect(snippet.data).to.equal(data);
       });
     });

@@ -1,7 +1,6 @@
 /**
  * @module neuwoRtdProvider
- * @version 4.0.1
- * @author Grzegorz Malisz
+ * @version 4.0.2
  * @see {project-root-directory}/integrationExamples/gpt/neuwoRtdProvider_example.html for an example/testing page.
  * @see {project-root-directory}/test/spec/modules/neuwoRtdProvider_spec.js for unit tests.
  * @description
@@ -11,21 +10,23 @@
  * Neuwo portal, draws the enrichment share group and answers with ready-made OpenRTB 2 data. In the enriched group,
  * the module merges that data into the bid request's global ORTB2 fragments. It also sets the `neuwo_rtd_group`
  * ad server targeting key from the answer that served the auction. When the Neuwo page snippet has already asked
- * the Edge API about the page, the module adopts the snippet's answer from `window.neuwoRtd`, in its own frame or in
- * the same-origin top page, instead of asking again.
+ * the Edge API about the page with the same endpoint and token, the module adopts the snippet's answer from
+ * `window.neuwoRtd`, in its own frame or in the same-origin top page, instead of asking again.
  *
  * @see {@link https://docs.prebid.org/dev-docs/add-rtd-submodule.html} for more information on development of Prebid.js RTD modules.
  * @see {@link https://docs.prebid.org/features/firstPartyData.html} for more information on Prebid.js First Party Data.
  * @see {@link https://www.neuwo.ai/} for more information on the Neuwo API.
  */
 
+import { activityParams } from "../src/activities/activityParams.js";
+import { MODULE_TYPE_RTD } from "../src/activities/modules.js";
+import { redactor } from "../src/activities/redactor.js";
 import { ajax } from "../src/ajax.js";
-import { auctionManager } from "../src/auctionManager.js";
-import { config } from "../src/config.js";
 import { submodule } from "../src/hook.js";
 import { detectReferer, getRefererInfo } from "../src/refererDetection.js";
+import { parseUntrustedJSON } from "../src/utils/untrustedJson.js";
 import {
-  deepAccess,
+  debugTurnedOn,
   deepClone,
   deepSetValue,
   generateUUID,
@@ -40,12 +41,16 @@ import {
   mergeDeep,
 } from "../src/utils.js";
 
+/**
+ * @typedef {import('./neuwoRtdProvider.d.ts').NeuwoRtdProviderParams} NeuwoRtdProviderParams
+ * @typedef {import('./rtdModule/spec.js').RTDProviderConfig<'NeuwoRTDModule'>} NeuwoRtdConfig
+ */
+
 const MODULE_NAME = "NeuwoRTDModule";
-const MODULE_VERSION = "4.0.1";
+const MODULE_VERSION = "4.0.2";
 const SNIPPET_MAJOR = "4";
 
 const API_PATH = /\/edge\/v2\/iab\/?$/;
-const OLD_API_PATH = /\/edge\/v1\/iab\/?$/;
 
 const ENRICHMENT_GROUP_KEY = "neuwo_rtd_group";
 const ENRICHMENT_GROUPS = {
@@ -62,26 +67,9 @@ const ORTB2_PATHS = [
   "user.data",
 ];
 
-const MOVED_SETTINGS = [
-  "iabContentTaxonomyVersion",
-  "enableOrtb25Fields",
-  "iabTaxonomyFilters",
-  "stripAllQueryParams",
-  "stripQueryParamsForDomains",
-  "stripQueryParams",
-  "stripFragments",
-  "enrichmentShareSettings",
-];
-
-const URL_CLEANING_SETTINGS = [
-  "stripAllQueryParams",
-  "stripQueryParamsForDomains",
-  "stripQueryParams",
-  "stripFragments",
-];
-
 const MAX_CACHE_ENTRIES = 10;
 const MAX_SERVED_AUCTIONS = 50;
+const SNIPPET_TIMEOUT = 3000;
 let answerRequests = {};
 const groupByAuction = new Map();
 let checkedSnippets = new WeakSet();
@@ -97,12 +85,14 @@ export function clearCache() {
 }
 
 /**
- * Validates the configuration and starts the Neuwo API request for the page, or adopts the page snippet's answer, so
- * the first auction does not have to.
+ * Checks the configuration and starts the Neuwo API request for the page, or adopts the page snippet's answer, so
+ * the first auction does not have to. Reads the page past Prebid's referer cache, redacted for this module as
+ * `getRefererInfo()` would be, so a `pageUrl` set later still reaches the rest of Prebid.js.
  *
- * @param {Object} moduleConfig The module configuration.
+ * @param {NeuwoRtdConfig} moduleConfig The module configuration.
  * @param {Object} userConsent The user consent object.
- * @returns {boolean} `true` if the module is configured correctly, otherwise `false`.
+ * @returns {boolean} `true` when the API URL and the token are set, otherwise `false`. An API URL that does not end in
+ *   `/edge/v2/iab` only logs a warning.
  */
 function init(moduleConfig, userConsent) {
   logInfo(MODULE_NAME, "init():", "Version " + MODULE_VERSION, moduleConfig, userConsent);
@@ -115,33 +105,18 @@ function init(moduleConfig, userConsent) {
     logError(MODULE_NAME, "init():", "Missing Neuwo API Token");
     return false;
   }
-  if (apiPathMatches(params.neuwoApiUrl, OLD_API_PATH)) {
-    logError(
-      MODULE_NAME,
-      "init():",
-      "The Neuwo API URL is the 3.x /edge/v1/iab endpoint, which answers without the portal settings; set neuwoApiUrl to the /edge/v2/iab path. Not starting with:",
-      params.neuwoApiUrl
-    );
-    return false;
-  }
-  if (!apiPathMatches(params.neuwoApiUrl, API_PATH)) {
+  if (!isEdgeApiUrl(params.neuwoApiUrl)) {
     logWarn(
       MODULE_NAME,
       "init():",
-      "There may be a problem with the Neuwo API URL: expected an absolute URL ending in /edge/v2/iab, got:",
+      "There may be a problem with the Neuwo API URL: expected an absolute URL ending in /edge/v2/iab. Got:",
       params.neuwoApiUrl
     );
   }
-  MOVED_SETTINGS.filter((name) => params[name] !== undefined).forEach((name) => {
-    const cleaning = URL_CLEANING_SETTINGS.includes(name)
-      ? ". The module sends the page URL without its fragment and the Neuwo server applies the portal's cleaning after receiving it; to keep query strings in the browser, set websiteToAnalyseUrl and leave out the page snippet"
-      : "";
-    logWarn(MODULE_NAME, "init():", "Ignoring " + name + ": this setting moved to the Neuwo portal" + cleaning);
-  });
-  const referer = detectReferer(window)();
+  const referer = redactor(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).refererInfo(detectReferer(window)());
   const apiUrl = buildNeuwoApiUrl(params, () => referer);
   if (apiUrl && !answerRequests[apiUrl]) {
-    startRequest(apiUrl, params.websiteToAnalyseUrl || referer.page);
+    startRequest(apiUrl, params.websiteToAnalyseUrl || referer.page, params);
   }
   return true;
 }
@@ -149,28 +124,29 @@ function init(moduleConfig, userConsent) {
 /**
  * Waits for the Neuwo API answer for the page and, in the enriched group, merges its `ortb2` into the bid request.
  * Waits on the stored request for the URL when there is one. Otherwise it adopts a page snippet that analysed the
- * page and has not been adopted before, and starts a request when there is none. With `enableCache` off,
- * only the request started by `init()` (its own or the page snippet's) is shared, and only with the first auction;
- * every other auction makes its own request, even when auctions overlap.
+ * page with the same endpoint and token and has not been checked before, and starts a request when there is none.
+ * With `enableCache` off, only the request started by `init()` (its own or the page snippet's) is shared, and only
+ * with the first auction; every other auction makes its own request, even when auctions overlap.
  *
- * Gives the auction an id when it has none, and keeps the group of an answer that arrives before the auction starts
- * for `getTargetingData()`. An answer that arrives after the auction started neither enriches nor labels it.
+ * Gives the auction an id when it has none, and keeps the group of an answer that arrives while RTD still holds the
+ * request for `getTargetingData()`. An answer that arrives after RTD released the request neither enriches nor
+ * labels the auction.
  *
  * @param {Object} reqBidsConfigObj The bid request configuration object.
  * @param {function} callback The callback function to continue the auction.
- * @param {Object} moduleConfig The module configuration.
- * @param {Object} moduleConfig.params Configuration parameters.
- * @param {string} moduleConfig.params.neuwoApiUrl The Neuwo Edge API /edge/v2/iab endpoint URL.
- * @param {string} moduleConfig.params.neuwoApiToken The Neuwo API authentication token.
- * @param {string} [moduleConfig.params.websiteToAnalyseUrl] Optional URL to analyse instead of the current page.
- * @param {boolean} [moduleConfig.params.enableCache=true] If true, keeps a final answer per URL to avoid redundant requests.
+ * @param {NeuwoRtdConfig} moduleConfig The module configuration.
  * @param {Object} userConsent The user consent object.
+ * @param {number} timeout The time RTD waits for its providers.
+ * @param {function(): boolean} [isAuctionActive] Returns `false` once RTD has released the request; without it, the
+ *   auction counts as active.
  */
 export function getBidRequestData(
   reqBidsConfigObj,
   callback,
   moduleConfig,
-  userConsent
+  userConsent,
+  timeout,
+  isAuctionActive
 ) {
   logInfo(
     MODULE_NAME,
@@ -179,8 +155,7 @@ export function getBidRequestData(
     moduleConfig
   );
 
-  const { websiteToAnalyseUrl, enableCache } = moduleConfig.params;
-  const page = websiteToAnalyseUrl || getRefererInfo().page;
+  const page = moduleConfig.params.websiteToAnalyseUrl || readPageReferer().page;
   const apiUrl = buildNeuwoApiUrl(moduleConfig.params, () => ({ page }));
   if (!apiUrl) {
     callback();
@@ -190,12 +165,12 @@ export function getBidRequestData(
   const auctionId = reqBidsConfigObj.auctionId || generateUUID();
   reqBidsConfigObj.auctionId = auctionId;
 
-  requestAnswer(apiUrl, page, enableCache)
+  requestAnswer(apiUrl, page, moduleConfig.params)
     .then((answer) => {
       if (!answer) {
         return;
       }
-      if (auctionManager.index.getAuction({ auctionId })) {
+      if (isAuctionActive?.() === false) {
         logWarn(
           MODULE_NAME,
           "getBidRequestData():",
@@ -240,14 +215,25 @@ export function getTargetingData(adUnitCodes, moduleConfig, userConsent, auction
 //
 
 /**
- * Builds the full Neuwo API URL for the page to analyse.
+ * Returns Prebid's referer info as this module may see it: with `transmitPageDetail` denied, its pages are the site's
+ * home page.
  *
- * @param {Object} params The module configuration parameters, as documented on `getBidRequestData`.
- * @param {function} [readReferer=getRefererInfo] Returns the referer info whose `page` is analysed; `init()` passes an
+ * @returns {Object} The referer info.
+ */
+function readPageReferer() {
+  return getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME));
+}
+
+/**
+ * Builds the full Neuwo API URL for the page to analyse: the endpoint with the token and the page URL without its
+ * fragment, plus `debug=1` when Prebid debug is on.
+ *
+ * @param {NeuwoRtdProviderParams} params The module configuration parameters.
+ * @param {function} [readReferer=readPageReferer] Returns the referer info whose `page` is analysed; `init()` passes an
  *   uncached reader so it does not fix the page URL that the rest of Prebid.js reads before a later `pageUrl`.
  * @returns {string|null} The full API URL, or `null` when there is no URL to analyse.
  */
-export function buildNeuwoApiUrl(params, readReferer = getRefererInfo) {
+export function buildNeuwoApiUrl(params, readReferer = readPageReferer) {
   const { neuwoApiUrl, neuwoApiToken, websiteToAnalyseUrl } = params;
   const page = websiteToAnalyseUrl || readReferer().page;
   if (!page) {
@@ -263,28 +249,29 @@ export function buildNeuwoApiUrl(params, readReferer = getRefererInfo) {
     encodeURIComponent(neuwoApiToken) +
     "&url=" +
     encodeURIComponent(pageUrl);
-  return config.getConfig("debug") ? apiUrl + "&debug=1" : apiUrl;
+  return debugTurnedOn() ? apiUrl + "&debug=1" : apiUrl;
 }
 
 /**
  * Turns a parsed Neuwo API body into an answer.
  *
- * @param {*} body The parsed body of a 200 or 404 answer.
- * @returns {{group: string, ortb2: (Object|undefined), final: boolean}|null} The answer, final when it carries an
- *   `ortb2` object, or `null` when the body has no valid group.
+ * @param {*} body The parsed body of an answer.
+ * @param {boolean} [succeeded=true] Whether the API answered with a success status; only such an answer can be final.
+ * @returns {{group: string, ortb2: (Object|undefined), final: boolean}|null} The answer, final when it succeeded and
+ *   carries an `ortb2` object, or `null` when the body has no valid group.
  */
-export function toAnswer(body) {
+export function toAnswer(body, succeeded = true) {
   if (!isPlainObject(body) || !Object.values(ENRICHMENT_GROUPS).includes(body.group)) {
     return null;
   }
-  const final = isPlainObject(body.ortb2);
+  const final = succeeded && isPlainObject(body.ortb2);
   return { group: body.group, ortb2: final ? body.ortb2 : undefined, final };
 }
 
 /**
  * Merges copies of the allowed paths of an answer's `ortb2` into the global ORTB2 fragments, keeping existing values.
- * An allowed path holds an array of strings (`cat` paths) or of objects (`data` paths); anything else is not written.
- * Warns once about that and about anything else in `ortb2`, which is ignored.
+ * An allowed path holds an array of strings (`cat` paths) or of objects (`data` paths); an empty array is skipped, and
+ * anything else is not written. Warns once about that and about anything else in `ortb2`, which is ignored.
  *
  * @param {Object} reqBidsConfigObj The bid request configuration object.
  * @param {Object} ortb2 The `ortb2` object of a final answer.
@@ -293,8 +280,8 @@ export function mergeOrtb2(reqBidsConfigObj, ortb2) {
   const allowed = {};
   const ignored = [];
   ORTB2_PATHS.forEach((path) => {
-    const value = deepAccess(ortb2, path);
-    if (value === undefined) {
+    const value = valueAt(ortb2, path);
+    if (value === undefined || (isArray(value) && value.length === 0)) {
       return;
     }
     const isItem = path.endsWith(".data") ? isPlainObject : isStr;
@@ -328,6 +315,24 @@ export function samePage(a, b) {
   }
 }
 
+/**
+ * Reads the value at a dot-separated path.
+ *
+ * @param {Object} obj The object to read.
+ * @param {string} path The path, such as `site.content.cat`.
+ * @returns {*} The value, or `undefined` when any part of the path is missing.
+ */
+function valueAt(obj, path) {
+  return path.split(".").reduce((value, key) => value?.[key], obj);
+}
+
+/**
+ * Lists the paths of an `ortb2` object that are neither an allowed path nor an object holding one.
+ *
+ * @param {Object} obj The object to search: the `ortb2` object, or an object in it that holds allowed paths.
+ * @param {string} prefix The path of `obj` followed by a dot, or `""` for the `ortb2` object.
+ * @returns {string[]} The ignored paths.
+ */
 function findIgnoredPaths(obj, prefix) {
   const ignored = [];
   Object.keys(obj).forEach((key) => {
@@ -346,7 +351,8 @@ function findIgnoredPaths(obj, prefix) {
 }
 
 /**
- * Calls the Neuwo API. The body is parsed on success and on error, since a 404 carries the group.
+ * Calls the Neuwo API. The body is parsed on success and on error, since a 404 carries the group, but only a success
+ * can give a final answer. A failed call, a timeout or a body without a valid group logs a warning.
  *
  * @param {string} apiUrl The full API URL.
  * @returns {Promise<Object|null>} The answer from `toAnswer`, or `null` when there is no valid answer.
@@ -354,26 +360,32 @@ function findIgnoredPaths(obj, prefix) {
 function callNeuwoApi(apiUrl) {
   logInfo(MODULE_NAME, "callNeuwoApi():", "Calling Neuwo API Endpoint:", apiUrl);
   return new Promise((resolve) => {
-    const settle = (responseText) => {
+    const settle = (responseText, succeeded) => {
       const body = parseJson(responseText);
-      const answer = toAnswer(body);
+      const answer = toAnswer(body, succeeded);
       if (answer) {
         logInfo(MODULE_NAME, "callNeuwoApi():", "Neuwo API answer:", body);
       } else {
-        logError(MODULE_NAME, "callNeuwoApi():", "No valid answer from the Neuwo API:", responseText);
+        logWarn(MODULE_NAME, "callNeuwoApi():", "No valid answer from the Neuwo API:", responseText);
       }
       resolve(answer);
     };
     ajax(apiUrl, {
-      success: settle,
-      error: (statusText, xhr) => settle(xhr.responseText),
+      success: (responseText) => settle(responseText, true),
+      error: (statusText, xhr) => settle(xhr.responseText, false),
     });
   });
 }
 
+/**
+ * Parses a Neuwo API body with `parseUntrustedJSON`, which drops the keys that could change object prototypes.
+ *
+ * @param {string} text The body text.
+ * @returns {*} The parsed body, or `null` when it is not valid JSON.
+ */
 function parseJson(text) {
   try {
-    return JSON.parse(text);
+    return parseUntrustedJSON(text);
   } catch (e) {
     return null;
   }
@@ -386,11 +398,13 @@ function parseJson(text) {
  *
  * @param {string} apiUrl The full API URL, used as the key.
  * @param {string} page The page the API URL asks about.
- * @param {boolean} [enableCache=true] If true, keeps a final answer for later auctions.
+ * @param {NeuwoRtdProviderParams} params The module configuration parameters; with `enableCache` (default `true`)
+ *   off, the request is not kept.
  * @returns {Promise<Object|null>} The answer, or `null` when there is none.
  */
-function requestAnswer(apiUrl, page, enableCache = true) {
-  const request = answerRequests[apiUrl] || startRequest(apiUrl, page);
+function requestAnswer(apiUrl, page, params) {
+  const { enableCache = true } = params;
+  const request = answerRequests[apiUrl] || startRequest(apiUrl, page, params);
   if (!enableCache) {
     delete answerRequests[apiUrl];
   }
@@ -398,19 +412,27 @@ function requestAnswer(apiUrl, page, enableCache = true) {
 }
 
 /**
- * Stores and returns a request for an API URL: the answer of a page snippet that analysed the page, or a new call.
+ * Stores and returns a request for an API URL: the answer of a page snippet that analysed the page with the same
+ * endpoint and token, or a new call.
  *
  * @param {string} apiUrl The full API URL, used as the key.
  * @param {string} page The page the API URL asks about.
+ * @param {NeuwoRtdProviderParams} params The module configuration parameters.
  * @returns {Promise<Object|null>} The answer, or `null` when there is none.
  */
-function startRequest(apiUrl, page) {
-  const snippetAnswer = pageSnippetAnswer(page);
+function startRequest(apiUrl, page, params) {
+  const snippetAnswer = pageSnippetAnswer(page, params);
   return snippetAnswer
     ? storeRequest(apiUrl, snippetAnswer, "Neuwo page snippet")
     : storeRequest(apiUrl, callNeuwoApi(apiUrl));
 }
 
+/**
+ * Keeps the group of the answer that served an auction, for the latest `MAX_SERVED_AUCTIONS` auctions.
+ *
+ * @param {string} auctionId The auction id.
+ * @param {string} group The group of the answer.
+ */
 function storeGroup(auctionId, group) {
   groupByAuction.set(auctionId, group);
   if (groupByAuction.size > MAX_SERVED_AUCTIONS) {
@@ -418,6 +440,16 @@ function storeGroup(auctionId, group) {
   }
 }
 
+/**
+ * Stores a request under its API URL, first evicting the oldest one when `MAX_CACHE_ENTRIES` are stored. The stored
+ * request never rejects, and one that ends without a final answer removes itself while it is still the stored one,
+ * so the next auction asks again.
+ *
+ * @param {string} apiUrl The full API URL, used as the key.
+ * @param {Promise<Object|null>} pendingAnswer The answer of the API call or of the page snippet.
+ * @param {string} [source="Neuwo API request"] What the warning names as the source.
+ * @returns {Promise<Object|null>} The stored request.
+ */
 function storeRequest(apiUrl, pendingAnswer, source = "Neuwo API request") {
   // Object.keys() preserves string insertion order in modern JS engines.
   const keys = Object.keys(answerRequests);
@@ -426,7 +458,7 @@ function storeRequest(apiUrl, pendingAnswer, source = "Neuwo API request") {
   }
   const request = pendingAnswer
     .catch((ex) => {
-      logError(MODULE_NAME, "storeRequest():", "No answer from the " + source + ":", ex);
+      logWarn(MODULE_NAME, "storeRequest():", "No answer from the " + source + ":", ex);
       return null;
     })
     .then((answer) => {
@@ -440,25 +472,45 @@ function storeRequest(apiUrl, pendingAnswer, source = "Neuwo API request") {
 }
 
 /**
- * Adopts the answer of a page snippet that analysed the page: the one in the module's own frame, otherwise the one in
- * the top page when the browser lets the module read it. Each snippet is checked once, so an adopted answer that is
- * not kept, or a snippet that cannot be used, never serves a later auction.
+ * Adopts the answer of a page snippet that analysed the page with the same endpoint and token: the one in the module's
+ * own frame, otherwise the one in the top page when the browser lets the module read it. Each snippet is checked
+ * once, so an adopted answer that is not kept, or a snippet that cannot be used, never serves a later auction. Waits
+ * `SNIPPET_TIMEOUT` ms at most for the snippet's answer, and treats no answer by then as none.
  *
  * @param {string} pageUrl The page the module analyses.
- * @returns {Promise<Object|null>|null} The snippet's answer, or `null` when no unchecked snippet analysed the page.
+ * @param {NeuwoRtdProviderParams} params The module configuration parameters.
+ * @returns {Promise<Object|null>|null} The snippet's answer, or `null` when no unchecked snippet can serve the page.
  */
-function pageSnippetAnswer(pageUrl) {
+function pageSnippetAnswer(pageUrl, params) {
   const snippet = pageSnippets().find((candidate) => {
     checkedSnippets.add(candidate);
-    return usableSnippet(candidate, pageUrl);
+    return usableSnippet(candidate, pageUrl, params);
   });
   if (!snippet) {
     return null;
   }
   logInfo(MODULE_NAME, "pageSnippetAnswer():", "Using the answer from the Neuwo page snippet for", snippet.url);
-  return Promise.resolve(snippet.data).then(toAnswer);
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      logWarn(
+        MODULE_NAME,
+        "pageSnippetAnswer():",
+        "No answer from the Neuwo page snippet within " + SNIPPET_TIMEOUT + " ms; the next auction asks the API."
+      );
+      resolve(null);
+    }, SNIPPET_TIMEOUT);
+  });
+  const data = Promise.resolve(snippet.data).finally(() => clearTimeout(timer));
+  return Promise.race([data, timeout]).then((body) => toAnswer(body));
 }
 
+/**
+ * Lists the page snippets that carry `data` and were not checked before: the one in the module's own frame, then the
+ * one in the top page when the browser lets the module read it.
+ *
+ * @returns {Object[]} The snippet objects.
+ */
 function pageSnippets() {
   const own = getWindowSelf();
   const snippets = [own.neuwoRtd];
@@ -473,7 +525,17 @@ function pageSnippets() {
   );
 }
 
-function usableSnippet(snippet, pageUrl) {
+/**
+ * Tells whether a page snippet can serve the page: its version has the module's snippet major, it called the same
+ * endpoint with the same token as the module's params, and it analysed the same host and path. Logs a warning for a
+ * snippet that cannot, without the token.
+ *
+ * @param {Object} snippet The snippet object from `window.neuwoRtd`.
+ * @param {string} pageUrl The page the module analyses.
+ * @param {NeuwoRtdProviderParams} params The module configuration parameters.
+ * @returns {boolean} `true` when the module can adopt the snippet's answer, otherwise `false`.
+ */
+function usableSnippet(snippet, pageUrl, params) {
   if (!isStr(snippet.version) || !snippet.version.startsWith(SNIPPET_MAJOR + ".")) {
     logWarn(
       MODULE_NAME,
@@ -483,6 +545,17 @@ function usableSnippet(snippet, pageUrl) {
         "). Replace it with the " +
         SNIPPET_MAJOR +
         ".x snippet. Ignoring it and requesting the answer instead."
+    );
+    return false;
+  }
+  if (snippet.endpoint !== params.neuwoApiUrl || snippet.token !== params.neuwoApiToken) {
+    logWarn(
+      MODULE_NAME,
+      "pageSnippetAnswer():",
+      "Ignoring a Neuwo page snippet whose API endpoint or token is missing or differs from the params:",
+      snippet.endpoint,
+      "instead of",
+      params.neuwoApiUrl
     );
     return false;
   }
@@ -501,20 +574,20 @@ function usableSnippet(snippet, pageUrl) {
 }
 
 /**
- * Checks that the Neuwo API URL is an absolute URL whose path matches an endpoint path.
+ * Tells whether the configured Neuwo API URL is an absolute URL whose path ends in `/edge/v2/iab`.
  *
  * @param {string} url The configured Neuwo API URL.
- * @param {RegExp} path `API_PATH` for the /edge/v2/iab endpoint, `OLD_API_PATH` for the 3.x /edge/v1/iab one.
- * @returns {boolean} `true` if the URL is absolute and its path matches, otherwise `false`.
+ * @returns {boolean} `true` if the URL is absolute and its path ends in `/edge/v2/iab`, otherwise `false`.
  */
-function apiPathMatches(url, path) {
+function isEdgeApiUrl(url) {
   try {
-    return path.test(new URL(url).pathname);
+    return API_PATH.test(new URL(url).pathname);
   } catch (e) {
     return false;
   }
 }
 
+/** @type {import('./rtdModule/spec.js').RtdProviderSpec<'NeuwoRTDModule'>} */
 export const neuwoRtdModule = {
   name: MODULE_NAME,
   init,

@@ -23,11 +23,14 @@
     try { p = w.top.location.href; } catch (e) {}
     p = p.split("#")[0];
     if (w.neuwoRtd && w.neuwoRtd.url === p) return;
-    var o = { url: p, version: "4.0.1", data: null };
+    var o = { url: p, version: "4.0.2", endpoint: u, token: t, data: null };
     try {
       var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
-      o.data = fetch(u + "?token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p), s)
-        .then(function (r) { return r.json(); })
+      var q = u + (u.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p);
+      o.data = fetch(q, s)
+        .then(function (r) {
+          return r.json().then(function (b) { return !r.ok && b ? { group: b.group } : b; });
+        })
         .catch(function () { return null; });
     } catch (e) {}
     w.neuwoRtd = o;
@@ -71,9 +74,9 @@
                     }
                 },
                 bids: [{
-                    bidder: "appnexus",
+                    bidder: "msft",
                     params: {
-                        placementId: 13144370
+                        placement_id: 13144370
                     }
                 }]
             },
@@ -85,9 +88,9 @@
                     }
                 },
                 bids: [{
-                    bidder: "appnexus",
+                    bidder: "msft",
                     params: {
-                        placementId: 13144370
+                        placement_id: 13144370
                     }
                 }]
             }
@@ -216,13 +219,13 @@
             npm ci
 
             // Run a local development server
-            npx gulp serve --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
+            npx gulp serve --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
 
             // No tests
-            npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter
+            npx gulp serve-fast --modules=rtdModule,neuwoRtdProvider,msftBidAdapter
 
             // Only tests
-            npx gulp test-only --modules=rtdModule,neuwoRtdProvider,appnexusBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
+            npx gulp test-only --modules=rtdModule,neuwoRtdProvider,msftBidAdapter --file=test/spec/modules/neuwoRtdProvider_spec.js
         </code>
     </div>
 
