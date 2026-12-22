@@ -20,7 +20,8 @@ interface MsftOptionalBidParams {
 interface MsftPlacementIdParams extends MsftOptionalBidParams {
   /** Microsoft Monetize placement ID. */
   placement_id: number;
-  member?: never;
+  /** Microsoft Monetize member ID. */
+  member?: number;
   inv_code?: never;
 }
 
@@ -32,7 +33,7 @@ interface MsftInvCodeParams extends MsftOptionalBidParams {
   inv_code: string;
 }
 
-/** Parameters accepted by the Microsoft bidder adapter: either `placement_id`, or `member` together with `inv_code`. */
+/** Parameters accepted by the Microsoft bidder adapter: either `placement_id` (optionally with `member`), or `member` together with `inv_code`. */
 export type MsftBidParams = MsftPlacementIdParams | MsftInvCodeParams;
 
 declare module '../src/adUnits' {
