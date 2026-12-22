@@ -329,6 +329,8 @@ const iiqAnalyticsAnalyticsAdapter: any = Object.assign(adapter({ url: DEFAULT_U
           if (hasCmpMismatch) {
             pbjs.refreshUserIds({ submoduleNames: ['intentIqId'] });
           }
+        } else {
+          getLocalFirstPartyData();
         }
         break;
       }
@@ -455,43 +457,49 @@ function isIdModuleConfigured(): boolean {
 function getLocalFirstPartyData(): any {
   const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
   if (!opts.manageFirstPartyId) return;
-  if (opts.localFpd !== undefined) return opts.localFpd || undefined;
   try {
-    if ((window as any)[identityGlobalName as string] || isIdModuleConfigured()) return;
     const { allowedStorage, siloEnabled, partner } = opts;
+    const key = getFirstPartyKey(partner, siloEnabled);
+    // consent can change while the page is open, so the cached copy is checked against it on every use
+    if (opts.localFpd) {
+      syncConsent(opts.localFpd, key, false, false);
+      return opts.localFpd;
+    }
+    if ((window as any)[identityGlobalName as string] || isIdModuleConfigured()) return;
     if (!canUseStorage(allowedStorage)) return;
 
-    const key = getFirstPartyKey(partner, siloEnabled);
     const fpd: any = tryParse(readData(key, allowedStorage, storage) as string) || {};
-    const cmpData = getCmpData();
-    let needsStore = false;
-
+    let created = false;
     if (!fpd.pcid) {
       fpd.pcid = generateGUID();
       fpd.pcidDate = Date.now();
-      needsStore = true;
+      created = true;
     }
-    if ((cmpData.gdprApplies || cmpData.gdprString) && !('isOptedOut' in fpd)) {
-      fpd.isOptedOut = true;
-      needsStore = true;
-    }
-    const cmpChanged = !isCMPStringTheSame(fpd, cmpData);
-    if (cmpChanged) {
-      fpd.gdprString = cmpData.gdprString;
-      fpd.gppString = cmpData.gppString;
-      fpd.uspString = cmpData.uspString;
-      needsStore = true;
-    }
-    // storeData drops pcid/pcidDate while isOptedOut is true
-    if (needsStore) storeData(key, JSON.stringify(fpd), allowedStorage, fpd, storage);
-
     opts.localFpd = fpd;
-    // !sCal: a pending opt-out the server never answered (e.g. a failed AT46) is retried on the next page
-    if (cmpChanged || (fpd.isOptedOut && !fpd.sCal)) requestConsentStatus(fpd, key);
+    syncConsent(fpd, key, created, true);
     return fpd;
   } catch (e) {
     logError(e);
   }
+}
+
+function syncConsent(fpd: any, key: string, needsStore: boolean, firstLookup: boolean): void {
+  const cmpData = getCmpData();
+  if ((cmpData.gdprApplies || cmpData.gdprString) && !('isOptedOut' in fpd)) {
+    fpd.isOptedOut = true;
+    needsStore = true;
+  }
+  const cmpChanged = !isCMPStringTheSame(fpd, cmpData);
+  if (cmpChanged) {
+    fpd.gdprString = cmpData.gdprString;
+    fpd.gppString = cmpData.gppString;
+    fpd.uspString = cmpData.uspString;
+    needsStore = true;
+  }
+  // storeData drops pcid/pcidDate while isOptedOut is true
+  if (needsStore) storeData(key, JSON.stringify(fpd), iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage, fpd, storage);
+  // !sCal: a pending opt-out the server never answered (e.g. a failed AT46) is retried on the next page
+  if (cmpChanged || (firstLookup && fpd.isOptedOut && !fpd.sCal)) requestConsentStatus(fpd, key);
 }
 
 /**
@@ -501,7 +509,8 @@ function requestConsentStatus(fpd: any, key: string): void {
   const opts = iiqAnalyticsAnalyticsAdapter.initOptions;
   let url = `${getIiqServerAddress({ region: opts.region })}/profiles_engine/ProfilesEngineServlet?at=46&mi=10&dpi=${opts.partner}&pt=17&dpn=1`;
   url = appendFirstPartyData(url, fpd);
-  url = appendCMPData(url, getCmpData());
+  const cmpData = getCmpData();
+  url = appendCMPData(url, cmpData);
   url += '&japs=' + encodeURIComponent(opts.siloEnabled === true);
   url += '&jsver=' + VERSION;
   url += '&source=' + PREBID;
@@ -510,7 +519,8 @@ function requestConsentStatus(fpd: any, key: string): void {
   ajax(url, {
     success: (response: string) => {
       const respJson: any = tryParse(response);
-      if (iiqAnalyticsAnalyticsAdapter.initOptions.localFpd !== fpd || !respJson || !('isOptedOut' in respJson)) return;
+      // an answer for consent strings that have changed since is stale; the newer request answers instead
+      if (iiqAnalyticsAnalyticsAdapter.initOptions.localFpd !== fpd || !isCMPStringTheSame(fpd, cmpData) || !respJson || !('isOptedOut' in respJson)) return;
       fpd.isOptedOut = respJson.isOptedOut;
       fpd.sCal = Date.now();
       storeData(key, JSON.stringify(fpd), iiqAnalyticsAnalyticsAdapter.initOptions.allowedStorage, fpd, storage);

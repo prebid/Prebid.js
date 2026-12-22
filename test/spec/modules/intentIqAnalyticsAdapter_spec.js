@@ -1474,6 +1474,65 @@ describe("IntentIQ tests all", function () {
         expect(at46Requests()).to.have.length(0);
       });
 
+      describe('when consent changes while the page is open', function () {
+        it('asks again on the next auction, and removes the pcid on an opt-out', async function () {
+          consentStub.returns(gdprConsent('tcf-1'));
+          await start();
+          at46Requests()[0].respond(200, {}, JSON.stringify({ isOptedOut: false }));
+          const pcid = stored().pcid;
+          expect(pcid).to.match(PCID_RE);
+
+          consentStub.returns(gdprConsent('tcf-2'));
+          events.emit(EVENTS.BID_REQUESTED);
+
+          expect(at46Requests()).to.have.length(2);
+          expect(new URL(at46Requests()[1].url).searchParams.get('gdpr_consent')).to.equal('tcf-2');
+          expect(stored().gdprString).to.equal('tcf-2');
+
+          at46Requests()[1].respond(200, {}, JSON.stringify({ isOptedOut: true }));
+          expect(stored().pcid).to.equal(undefined);
+          expect(stored().isOptedOut).to.equal(true);
+        });
+
+        it('asks again on a win after a GPP change', async function () {
+          localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1 }));
+          await start();
+          expect(at46Requests()).to.have.length(0);
+
+          consentStub.returns({ gdpr: null, usp: null, gpp: { gppString: 'gpp-1' } });
+          events.emit(EVENTS.BID_WON, getWonRequest());
+
+          expect(at46Requests()).to.have.length(1);
+          expect(new URL(at46Requests()[0].url).searchParams.get('gpp')).to.equal('gpp-1');
+          expect(stored().gppString).to.equal('gpp-1');
+        });
+
+        it('does not ask again while consent is unchanged, even before the first answer', async function () {
+          consentStub.returns(gdprConsent('tcf-1'));
+          await start();
+          events.emit(EVENTS.BID_REQUESTED);
+          events.emit(EVENTS.BID_WON, getWonRequest());
+          events.emit(EVENTS.BID_REQUESTED);
+          expect(at46Requests()).to.have.length(1);
+        });
+
+        it('ignores the answer for the earlier consent string', async function () {
+          consentStub.returns(gdprConsent('tcf-1'));
+          await start();
+          consentStub.returns(gdprConsent('tcf-2'));
+          events.emit(EVENTS.BID_REQUESTED);
+          const [first, second] = at46Requests();
+
+          first.respond(200, {}, JSON.stringify({ isOptedOut: false }));
+          expect(stored().pcid).to.equal(undefined);
+          expect(stored().sCal).to.equal(undefined);
+
+          second.respond(200, {}, JSON.stringify({ isOptedOut: false }));
+          expect(stored().pcid).to.match(PCID_RE);
+          expect(stored().gdprString).to.equal('tcf-2');
+        });
+      });
+
       it('retries on the next page view after a failed request', async function () {
         consentStub.returns(gdprConsent('tcf-1'));
         await start();
