@@ -865,20 +865,25 @@ describe('consentManagement', function () {
               tcString: 'mock-consent-string',
               vendorData: {}
             });
-            await setConsentConfig({
-              timeout: 1000,
-              actionTimeout: 100,
-              cmpApi: 'iab',
-              defaultGdprScope: true
-            });
-            let hookRan = false;
-            consentConfig.requestBidsHook(() => {
-              hookRan = true;
-            }, {});
-            return new Promise((resolve) => setTimeout(resolve, 200))
-              .then(() => {
-                expect(hookRan).to.be.true;
+            const clock = sinon.useFakeTimers();
+            try {
+              setConsentConfig({
+                timeout: 1000,
+                actionTimeout: 100,
+                cmpApi: 'iab',
+                defaultGdprScope: true
               });
+              let hookRan = false;
+              consentConfig.requestBidsHook(() => {
+                hookRan = true;
+              }, {});
+              await clock.tickAsync(99);
+              expect(hookRan).to.be.false;
+              await clock.tickAsync(1);
+              expect(hookRan).to.be.true;
+            } finally {
+              clock.restore();
+            }
           });
 
           it('should still pick up consent data when actionTimeout is 0', async () => {
