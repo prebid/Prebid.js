@@ -1876,6 +1876,19 @@ describe('bidderFactory', () => {
       expect(ajaxStub.firstCall.args[2]).to.equal(compressedPayload); // Ensure compressed data is sent
     });
 
+    it('should set gzip=1 on a compressed request whose url has gzip=0', async function () {
+      isGzipSupportedStub.resolves(true);
+      gzipStub.resolves('compressedData');
+      getParameterByNameStub.withArgs(DEBUG_MODE).returns('false');
+      debugTurnedOnStub.returns(false);
+      url = 'https://test.url.com/?gzip=0';
+
+      await runRequest();
+      expect(ajaxStub.calledOnce).to.be.true;
+      expect(ajaxStub.firstCall.args[0]).to.equal('https://test.url.com/?gzip=1');
+      expect(ajaxStub.firstCall.args[2]).to.equal('compressedData');
+    });
+
     it('should send the request normally if gzip is not supported', async () => {
       isGzipSupportedStub.resolves(false);
       getParameterByNameStub.withArgs(DEBUG_MODE).returns('false');

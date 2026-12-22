@@ -612,9 +612,7 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
               return compressDataWithGZip(request.data)
                 .then(wrapCallback(compressedPayload => {
                   const url = new URL(request.url);
-                  if (!url.searchParams.has('gzip')) {
-                    url.searchParams.set('gzip', '1');
-                  }
+                  url.searchParams.set('gzip', '1');
                   callAjax({ url: url.href, payload: compressedPayload });
                 }));
             } else {
