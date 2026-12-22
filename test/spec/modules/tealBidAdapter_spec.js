@@ -204,6 +204,10 @@ const buildRequest = (params) => {
 };
 
 describe('Teal Bid Adaper', function () {
+  it('should have alwaysHasCapacity set to true', () => {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('buildRequests', () => {
     const { data, url } = buildRequest();
     it('should give the correct URL', () => {

@@ -34,6 +34,7 @@ export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVL_ID,
+  alwaysHasCapacity: true,
   supportedMediaTypes: ['video', 'banner'],
   /**
    * Determines whether or not the given bid request is valid.

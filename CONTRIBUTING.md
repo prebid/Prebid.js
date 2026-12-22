@@ -6,8 +6,9 @@ master branch.
 Pull requests must have 80% code coverage before being considered for merge.
 Additional details about the process can be found [here](./PR_REVIEW.md).
 
-Whenever possible, new modules should provide TypeScript types for their public interface.
-Examples of public interface are bid parameters and configuration (including configuration for analytics, userId, or real time data modules). 
+New modules and changes to module parameters must provide exported TypeScript types for their public interface.
+Define them in a TypeScript module, or import them into a JavaScript module from an adjacent `.d.ts` file.
+Examples of public interfaces are bid parameters and configuration for analytics, userId, and real time data modules.
 
 There are more details available if you'd like to contribute a [bid adapter](https://docs.prebid.org/dev-docs/bidder-adaptor.html) or [analytics adapter](https://docs.prebid.org/dev-docs/integrate-with-the-prebid-analytics-api.html).
 

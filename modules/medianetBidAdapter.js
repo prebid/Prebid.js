@@ -404,6 +404,7 @@ export const spec = {
 
   code: BIDDER_CODE,
   gvlid: GLOBAL_VENDOR_ID,
+  alwaysHasCapacity: true,
   aliases,
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
 

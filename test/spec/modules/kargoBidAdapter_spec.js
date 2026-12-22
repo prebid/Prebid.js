@@ -214,6 +214,10 @@ describe('kargo adapter tests', function() {
     getGlobal().bidderSettings = oldBidderSettings;
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('gvlid', function() {
     it('exposes the gvlid (global vendor list ID) of 972', function() {
       expect(spec.gvlid).to.exist.and.equal(972);

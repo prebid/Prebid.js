@@ -2,6 +2,7 @@ import { deepAccess, deepClone, deepSetValue, isStr, triggerPixel } from '../src
 import { BANNER } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
+import { BID_RESPONSE } from '../src/pbjsORTB.js';
 
 /** @typedef {import('./holidBidAdapter.d.ts').HolidBidderParams} HolidBidderParams */
 
@@ -59,6 +60,12 @@ const converter = ortbConverter({
     if (isStr(bidderRequest.usPrivacy)) deepSetValue(request, 'regs.ext.us_privacy', bidderRequest.usPrivacy);
     if (bid.userIdAsEids) deepSetValue(request, 'user.ext.eids', deepClone(bid.userIdAsEids));
     return request;
+  },
+  overrides: {
+    [BID_RESPONSE]: {
+      // seatbid.seat is the Prebid Server bidder code; meta.seat comes from ext.prebid.meta
+      seat: false
+    }
   },
   bidResponse(buildBidResponse, bid, context) {
     // no size check: core fills in a missing banner size from the ad unit, or rejects the bid

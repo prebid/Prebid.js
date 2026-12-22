@@ -69,6 +69,10 @@ describe('Seedtag Adapter', function () {
     mockGpt.enable();
     sandbox.restore();
   });
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid method', function () {
     describe('returns true', function () {
       describe('when banner slot config has all mandatory params', () => {

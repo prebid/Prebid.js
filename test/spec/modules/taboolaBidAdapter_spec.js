@@ -49,6 +49,10 @@ describe('Taboola Adapter', function () {
     auctionId: utils.generateUUID(),
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     it('should fail when bid is invalid - tagId isn`t defined', function () {
       const bid = {
@@ -1086,6 +1090,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         },
@@ -1104,6 +1109,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1131,6 +1137,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1175,6 +1182,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1251,6 +1259,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         },
@@ -1269,6 +1278,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }

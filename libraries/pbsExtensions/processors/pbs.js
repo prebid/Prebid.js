@@ -56,6 +56,10 @@ export const PBS_PROCESSORS = {
         bidResponse.adapterCode = bid?.ext?.prebid?.meta?.adaptercode || context.bidRequest?.bidder || bidResponse.bidderCode;
       }
     },
+    seat: {
+      // disables the default: in PBS responses seatbid.seat is the bidder code, and meta.seat comes from ext.prebid.meta
+      fn() {}
+    },
     pbsBidId: {
       // sets bidResponse.pbsBidId from ext.prebid.bidid
       fn(bidResponse, bid) {

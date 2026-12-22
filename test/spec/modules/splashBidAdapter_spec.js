@@ -608,7 +608,7 @@ describe('splashBidAdapter', () => {
         ad: '<div>standard creative</div>',
       });
       expect(bid.meta).to.deep.equal({
-        advertiserDomains: ['advertiser.example'], dsa, primaryCatId: 'IAB1-1', secondaryCatIds: ['IAB1-2'], attr: [1],
+        seat: 'splash', advertiserDomains: ['advertiser.example'], dsa, primaryCatId: 'IAB1-1', secondaryCatIds: ['IAB1-2'], attr: [1],
       });
       expect(bid).not.to.have.any.keys('renderer', 'adUrl', 'eventtrackers');
     });
