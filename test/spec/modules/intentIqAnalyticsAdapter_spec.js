@@ -1317,6 +1317,17 @@ describe("IntentIQ tests all", function () {
       expect(reportIiqid()).to.equal(null);
     });
 
+    it('does nothing when analytics is disabled before consent resolves', async function () {
+      consentStub.returns(gdprConsent('tcf-1'));
+      enableAnalyticWithSpecialOptions({ manageFirstPartyId: true });
+      iiqAnalyticsAnalyticsAdapter.disableAnalytics();
+      await allConsent.promise;
+      await flush();
+
+      expect(localStorage.getItem(FIRST_PARTY_KEY)).to.equal(null);
+      expect(at46Requests()).to.have.length(0);
+    });
+
     it('creates a pcid, stores it and reports it', async function () {
       await start();
       const fpd = stored();
