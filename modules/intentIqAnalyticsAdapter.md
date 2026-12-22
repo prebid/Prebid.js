@@ -14,7 +14,7 @@ No registration for this module is required.
 
 ### Intent IQ Universal ID Configuration
 
-**IMPORTANT**: only effective when Intent IQ Universal ID module be installed and configured. [(How-To)](https://docs.prebid.org/dev-docs/modules/userid-submodules/intentiq.html)
+**IMPORTANT**: the Intent IQ Analytics Adapter is designed to work together with the Intent IQ Universal ID module, so install and configure both. [(How-To)](https://docs.prebid.org/dev-docs/modules/userid-submodules/intentiq.html) Do not run the analytics adapter without the Universal ID module unless you have agreed it with the Intent IQ team first. See [Using the adapter without the Intent IQ Universal ID module](#using-the-adapter-without-the-intent-iq-universal-id-module).
 
 ### Analytics Options
 
@@ -34,8 +34,8 @@ No registration for this module is required.
 | options.gamObjectReference | Optional | Object | This is a reference to the Google Ad Manager (GAM) object, which will be used to set targeting. If this parameter is not provided, the group reporting will not be configured. | `googletag` |
 | options.browserBlackList | Optional | String | This is the name of a browser that can be added to a blacklist. | `"chrome"` |
 | options.domainName | Optional | String | Specifies the domain of the page in which the IntentIQ object is currently running and serving the impression. This domain will be used later in the revenue reporting breakdown by domain. For example, cnn.com. It identifies the primary source of requests to the IntentIQ servers, even within nested web pages. | `"currentDomain.com"` |
-| options.siloEnabled | Optional | Boolean | Stores first-party data under a partner-specific key. Must match the `siloEnabled` value of the intentIqId module. Default is `false`. | `false` |
-| options.enabledStorageTypes | Optional | Array | Storage the adapter may use for the first-party ID when the intentIqId module is not loaded. In that case the adapter reads the ID from the same key the ID module uses, or creates and stores one there. It never calls the IntentIQ server. Must match the `enabledStorageTypes` of the intentIqId module. Default is `["html5"]`. | `["html5", "cookie"]` |
+| options.siloEnabled | Optional | Boolean | Stores first-party data under a partner-specific key (`_iiq_fdata_p_<partner>` instead of `_iiq_fdata`). Only used when the intentIqId module is not installed or not configured. If you also run the intentIqId module on other pages of your site, use the same value as its `siloEnabled`. Default is `false`. | `false` |
+| options.enabledStorageTypes | Optional | Array | Storage the adapter may use for the first-party ID when the intentIqId module is not installed or not configured. Possible values: `"html5"` (local storage), `"cookie"`. The adapter reads the ID from the key the intentIqId module uses, or creates one and stores it there. It may also ask the IntentIQ server for the user's opt-out status (see [Using the adapter without the Intent IQ Universal ID module](#using-the-adapter-without-the-intent-iq-universal-id-module)). If you also run the intentIqId module on other pages of your site, use the same value as its `enabledStorageTypes`. Default is `["html5"]`. | `["html5", "cookie"]` |
 | options. additionalParams | Optional | Array | This parameter allows sending additional custom key-value parameters with specific destination logic (sync, VR, winreport). Each custom parameter is defined as an object in the array. | `[ { parameterName: “abc”, parameterValue: 123, destination: [1,1,0] } ]` |
 | options. additionalParams[0].parameterName | Optional | String | Name of the custom parameter. This will be sent as a query parameter. | `"abc"` |
 | options. additionalParams[0].parameterValue | Optional | String / Number | Value to assign to the parameter. | `123` |
@@ -59,11 +59,40 @@ pbjs.enableAnalytics({
 });
 ```
 
+### Using the adapter without the Intent IQ Universal ID module
+
+**IMPORTANT**: the analytics adapter and the Intent IQ Universal ID module work as a pair, and the adapter should not be used on its own. Before running the analytics adapter without the Universal ID module, contact the Intent IQ team.
+
+The adapter treats the Intent IQ Universal ID module as in use when the module is included in the Prebid.js build **and** `intentIqId` is listed in `userSync.userIds`. Otherwise the adapter manages the first-party ID (`pcid`) itself:
+
+- It reads the first-party data from `_iiq_fdata` (or `_iiq_fdata_p_<partner>` with `siloEnabled: true`), using the storage types allowed by `enabledStorageTypes`. If no ID is stored, it creates one and stores it there.
+- It writes only that key, through Prebid's storage manager, so the publisher's activity controls and consent enforcement apply. If storage is not available, it neither reads nor creates an ID.
+- The adapter asks the IntentIQ server for the user's opt-out status (a status request only, not an ID request) whenever the consent strings (TCF, GPP or US Privacy) differ from the ones stored with the ID, and when GDPR applies and the server has not answered yet.
+- When GDPR applies, a new ID is kept in memory and is not stored until the server confirms that the user has not opted out.
+- If the user has opted out, the ID is used only for the current page view and is never stored, and any stored copy is removed. A new ID is created on the next page view.
+- With the Intent IQ Universal ID module in use, none of this runs: the module manages the first-party data and the adapter uses what the module provides.
+
+Requests to the IntentIQ server use the `region` option, so set `region: "gdpr"` for GDPR traffic.
+
+#### Example Configuration without the Intent IQ Universal ID module
+
+```js
+pbjs.enableAnalytics({
+   provider: "iiqAnalytics",
+   options: {
+      partner: 123456, // valid partner id
+      region: "gdpr", // only for GDPR traffic
+      enabledStorageTypes: ["html5"],
+      siloEnabled: false,
+   },
+});
+```
+
 ### Manual Report Trigger with reportExternalWin
 
 The reportExternalWin function allows for manual reporting, meaning that reports will not be sent automatically but only when triggered manually.
 
-To enable this manual reporting functionality, you must set the manualWinReportEnabled parameter in Intent IQ Unified ID module configuration is true. Once enabled, reports can be manually triggered using the reportExternalWin function.
+To enable this manual reporting functionality, you must set the `manualWinReportEnabled` option of this analytics adapter to `true`. Once enabled, reports can be manually triggered using the reportExternalWin function.
 
 ### Calling the reportExternalWin Function
 
