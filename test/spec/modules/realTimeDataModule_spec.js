@@ -522,9 +522,11 @@ describe('Real time module', function () {
         }
       };
       const request = { ortb2Fragments };
+      // setBidRequestsData catches what a provider throws, so the provider only records what it saw
+      let observedGlobalEids, observedBidderAEids;
       getBidRequestDataStub.callsFake((req) => {
-        expect(req.ortb2Fragments.global.user.eids).to.not.exist;
-        expect(req.ortb2Fragments.bidder.bidderA.user.eids).to.not.exist;
+        observedGlobalEids = req.ortb2Fragments.global.user.eids;
+        observedBidderAEids = req.ortb2Fragments.bidder.bidderA.user.eids;
         req.ortb2Fragments.global.user.yob = 123;
         req.ortb2Fragments.bidder.bidderB = {
           user: {
@@ -533,6 +535,8 @@ describe('Real time module', function () {
         };
       });
       rtdModule.setBidRequestsData(() => {
+        expect(observedGlobalEids).to.not.exist;
+        expect(observedBidderAEids).to.not.exist;
         expect(request.ortb2Fragments.global.user.eids).to.eql(['id']);
         expect(request.ortb2Fragments.bidder.bidderB?.user?.yob).to.not.exist;
         done();
