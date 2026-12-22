@@ -528,6 +528,7 @@ function getImpression(bid) {
 
 export const spec = {
   gvlid: BIDDER.GVLID,
+  alwaysHasCapacity: true,
   code: BIDDER.CODE,
   isBidRequestValid,
   buildRequests,

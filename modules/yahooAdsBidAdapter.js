@@ -683,6 +683,7 @@ function createRenderer(bidderRequest, bidResponse) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   aliases: BIDDER_ALIASES,
   supportedMediaTypes: [BANNER, VIDEO],
 

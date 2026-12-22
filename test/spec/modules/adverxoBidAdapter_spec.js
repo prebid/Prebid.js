@@ -407,6 +407,7 @@ describe('Adverxo Bid Adapter', () => {
           height: 250,
           mediaType: 'banner',
           meta: {
+            seat: 'test-seat',
             advertiserDomains: ['test.com'],
           },
           netRevenue: true,
@@ -491,6 +492,7 @@ describe('Adverxo Bid Adapter', () => {
             height: 250,
             mediaType: 'native',
             meta: {
+              seat: 'test-seat',
               advertiserDomains: ['test.com'],
             },
             netRevenue: true,
@@ -556,6 +558,7 @@ describe('Adverxo Bid Adapter', () => {
             height: 250,
             mediaType: 'video',
             meta: {
+              seat: 'test-seat',
               advertiserDomains: ['test.com'],
             },
             netRevenue: true,
@@ -615,6 +618,7 @@ describe('Adverxo Bid Adapter', () => {
             height: 250,
             mediaType: 'video',
             meta: {
+              seat: 'test-seat',
               advertiserDomains: ['test.com'],
             },
             netRevenue: true,

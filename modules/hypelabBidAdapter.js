@@ -5,8 +5,9 @@ import {
   getWinDimensions,
   mergeDeep,
   replaceAuctionPrice,
-  triggerPixel,
 } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import {
   getWalletPresence,
@@ -105,7 +106,7 @@ function interpretResponse(response, request) {
 
 function onBidWon(bid) {
   if (bid.burl) {
-    triggerPixel(replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
   }
 }
 

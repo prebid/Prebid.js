@@ -114,6 +114,19 @@ export function detectReferer(win) {
     }
   }
 
+  /**
+   * Whether a frame's referrer can be the URL of the window above it. A frame that has navigated itself has its own
+   * previous page as referrer, so where the browser lists that window's origin, the referrer must be on it.
+   */
+  function isAncestorUrl(referrer: string, ancestorOrigin?: string): boolean {
+    try {
+      return new URL(referrer).origin === new URL(ancestorOrigin).origin;
+    } catch (e) {
+      // no origin listed, or an opaque one ("null"): nothing to check the referrer against
+      return true;
+    }
+  }
+
   // TODO: the meaning of "reachedTop" seems to be intentionally ambiguous - best to leave them out of
   // the typedef for now. (for example, unit tests enforce that "reachedTop" should be false in some situations where we
   // happily provide a location for the top).
@@ -183,7 +196,7 @@ export function detectReferer(win) {
             // the referrer to an iframe is the parent window
             const referrer = previousWindow.document.referrer;
 
-            if (referrer) {
+            if (referrer && isAncestorUrl(referrer, ancestors?.[level - 1])) {
               foundLocation = referrer;
 
               if (currentWindow === top) {

@@ -289,6 +289,10 @@ const elementParent = {
 };
 
 describe('Undertone Adapter', () => {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('request', () => {
     it('should validate bid request', () => {
       expect(spec.isBidRequestValid(validBidReq)).to.equal(true);

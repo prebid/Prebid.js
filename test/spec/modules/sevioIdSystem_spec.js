@@ -167,14 +167,14 @@ describe('Sevio ID System', function () {
       expect(server.requests.length).to.equal(0);
     });
 
-    it('posts JSON with credentials, the client ID and the privacy signals', function () {
+    it('posts JSON as text/plain with credentials, the client ID and the privacy signals', function () {
       getId(validConfig, consentData).callback(sinon.spy());
       expect(server.requests.length).to.equal(1);
       const request = server.requests[0];
       expect(request.method).to.equal('POST');
       expect(request.withCredentials).to.be.true;
       expect(request.url).to.equal(ID_ENDPOINT);
-      expect(request.requestHeaders['Content-Type']).to.match(/^application\/json/);
+      expect(request.requestHeaders['Content-Type']).to.match(/^text\/plain/);
       expect(requestBody(request)).to.deep.equal({
         client_id: CLIENT_ID,
         privacy: {

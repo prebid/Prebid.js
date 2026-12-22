@@ -58,6 +58,7 @@ function getBannerCoords(bidRequest) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: 677,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO],
   /**
    * @param {UndertoneBidRequest} bid

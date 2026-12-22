@@ -29,6 +29,7 @@ type Nexx360BidParams = RequireAtLeastOne<{
   customId?: string;
   bidders?: Record<string, unknown>;
   disabledSsps?: string[];
+  enabledSsps?: string[];
 }, "tagId" | "placement">;
 
 declare module '../src/adUnits' {

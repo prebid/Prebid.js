@@ -60,8 +60,10 @@ import { CONSENT_GDPR, CONSENT_GPP, CONSENT_USP, coppaDataHandler, type ConsentD
  *   supportedMediaTypes: ['video', 'native'],
  *   isBidRequestValid: function(paramsObject) { return true/false },
  *   buildRequests: function(bidRequests, bidderRequest) { return some ServerRequest(s) },
- *   interpretResponse: function(oneServerResponse) { return some Bids, or throw an error. }
+ *   interpretResponse: function(oneServerResponse) { return validBids; }
  * });
+ *
+ * Log and skip malformed bids; throwing discards every bid in the response.
  *
  * @see BidderSpec for the full API and more thorough descriptions.
  *
