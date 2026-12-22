@@ -11,7 +11,7 @@ import { registerOrtbProcessor, REQUEST } from '../src/pbjsORTB.js';
 import { enrichFPD } from '../src/fpd/enrichment.js';
 import { configParser } from '../libraries/consentManagement/cmUtils.js';
 import { createCmpEventManager, type CmpEventManager } from '../libraries/cmp/cmpEventUtils.js';
-import { CONSENT_GDPR } from "../src/consentHandler.ts";
+import { CONSENT_GCM, CONSENT_GDPR, CONSENT_GPP, CONSENT_USP } from "../src/consentHandler.ts";
 import type { CMConfig } from "../libraries/consentManagement/cmUtils.ts";
 import { TCF_CMP_VERSION } from '../libraries/consentManagement/consentUtils.js';
 import type { TCFConsentData } from '../src/types/consent/tcf.d.ts';
@@ -154,6 +154,11 @@ export function removeCmpListener() {
   resetConsentData();
 }
 
+/**
+ * Framework sections of `consentManagement` config.
+ */
+const CONSENT_SECTIONS = [CONSENT_GDPR, CONSENT_USP, CONSENT_GPP, CONSENT_GCM];
+
 const parseConfig = configParser({
   namespace: 'gdpr',
   displayName: 'TCF',
@@ -168,9 +173,9 @@ const parseConfig = configParser({
  * A configuration function that initializes some module variables, as well as add a hook into the requestBids function
  */
 export function setConsentConfig(config) {
-  // if `config.gdpr`, `config.usp` or `config.gpp` exist, assume new config format.
-  // else for backward compatability, just use `config`
-  const tcfConfig: TCFCMConfig = config && (config.gdpr || config.usp || config.gpp ? config.gdpr : config);
+  // A config that sets any framework section reads TCF settings from `config.gdpr`;
+  // a config with none of them is itself the TCF config.
+  const tcfConfig: TCFCMConfig = config && (CONSENT_SECTIONS.some(section => config[section]) ? config.gdpr : config);
   if ((tcfConfig?.consentData as any)?.getTCData != null) {
     tcfConfig.consentData = (tcfConfig.consentData as any).getTCData;
   }

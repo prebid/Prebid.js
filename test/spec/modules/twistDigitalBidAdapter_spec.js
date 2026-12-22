@@ -22,6 +22,7 @@ import {
   getTopWindowQueryParams
 } from '../../../libraries/vidazooUtils/bidderUtils.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { getWindowTop } from '../../../src/utils.js';
 
 export const TEST_ID_SYSTEMS = ['britepoolid', 'criteoId', 'id5id', 'idl_env', 'lipb', 'netId', 'parrableId', 'pubcid', 'tdid', 'pubProvidedId'];
 
@@ -357,7 +358,7 @@ describe('TwistDigitalBidAdapter', function () {
           publisherId: '59ac17c192832d0011283fe3',
           url: 'https%3A%2F%2Fwww.greatsite.com',
           referrer: 'https://www.somereferrer.com',
-          res: `${window.top.screen.width}x${window.top.screen.height}`,
+          res: `${getWindowTop().screen.width}x${getWindowTop().screen.height}`,
           schain: VIDEO_BID.schain,
           sizes: ['545x307'],
           sua: {
@@ -471,7 +472,7 @@ describe('TwistDigitalBidAdapter', function () {
           bidderVersion: adapter.version,
           prebidVersion: version,
           schain: BID.schain,
-          res: `${window.top.screen.width}x${window.top.screen.height}`,
+          res: `${getWindowTop().screen.width}x${getWindowTop().screen.height}`,
           mediaTypes: [BANNER],
           uqs: getTopWindowQueryParams(),
           'ext.param1': 'loremipsum',
@@ -562,7 +563,7 @@ describe('TwistDigitalBidAdapter', function () {
         bidderVersion: adapter.version,
         prebidVersion: version,
         schain: BID.schain,
-        res: `${window.top.screen.width}x${window.top.screen.height}`,
+        res: `${getWindowTop().screen.width}x${getWindowTop().screen.height}`,
         mediaTypes: [BANNER],
         uqs: getTopWindowQueryParams(),
         'ext.param1': 'loremipsum',
@@ -1057,6 +1058,7 @@ describe('TwistDigitalBidAdapter', function () {
     });
     it('should send keepalive ajax GET if nurl exists', function () {
       const bid = {
+        bidder: 'twistdigital',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',
@@ -1087,6 +1089,7 @@ describe('TwistDigitalBidAdapter', function () {
     it('should not send ping if nurl does not exist', function () {
       const beforeCount = server.requests.length;
       const bid = {
+        bidder: 'twistdigital',
         adUnitCode: 'div-gpt-ad-12345-0',
         adId: '2d52001cabd527',
         auctionId: '1fdb5ff1b6eaa7',

@@ -1,5 +1,7 @@
 import { expect } from 'chai';
 import { spec, storage } from 'modules/widespaceBidAdapter.js';
+import { config } from 'src/config.js';
+import { deepClone } from 'src/utils.js';
 
 describe('+widespaceAdatperTest', function () {
   // Dummy bid request
@@ -197,6 +199,25 @@ describe('+widespaceAdatperTest', function () {
     it('-bidRequest options have header type', function () {
       expect(request[0].options.contentType).to.exist;
     });
+
+    it('-bidRequest takes the page URL and referrer from refererInfo', function () {
+      const [req] = spec.buildRequests(bidRequest, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/article?a=1#frag', frameLocation: 'https://frame.example/ad', ref: 'https://referrer.example/' }
+      });
+      const data = new URLSearchParams(req.data);
+      expect(data.get('referer')).to.equal('https://top.example/article?a=1');
+      expect(data.get('adSpaceHttpRefUrl')).to.equal('https://referrer.example/');
+    });
+
+    it('-bidRequest never falls back to the browser', function () {
+      let [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://frame.example/', ref: null } });
+      let data = new URLSearchParams(req.data);
+      expect(data.has('adSpaceHttpRefUrl')).to.equal(false);
+      [req] = spec.buildRequests(bidRequest, { ...bidderRequest, refererInfo: { page: 'https://page.example/', topmostLocation: null, frameLocation: null, ref: null } });
+      data = new URLSearchParams(req.data);
+      expect(data.has('referer')).to.equal(false);
+    });
   });
 
   describe('+interpretResponse', function () {
@@ -260,5 +281,59 @@ describe('+widespaceAdatperTest', function () {
       const userSync_test5 = spec.getUserSyncs({}, []);
       expect(Array.isArray(userSync_test5)).to.equal(true);
     });
+  });
+
+  describe('+pixel sync limit (hb.spb)', function () {
+    let savedUserSync;
+    const spb = () =>
+      new URLSearchParams(spec.buildRequests(bidRequest, bidderRequest)[0].data).get('hb.spb');
+
+    beforeEach(function () {
+      savedUserSync = deepClone(config.getConfig('userSync'));
+    });
+
+    afterEach(function () {
+      config.setConfig({ userSync: savedUserSync });
+    });
+
+    it('-sends the configured sync limit when syncs are enabled and image syncs are allowed', function () {
+      config.setConfig({
+        userSync: {
+          syncEnabled: true,
+          syncsPerBidder: 3,
+          filterSettings: { image: { bidders: '*', filter: 'include' } }
+        }
+      });
+      expect(spb()).to.equal('3');
+    });
+
+    it('-sends -1 when user syncs are disabled', function () {
+      config.setConfig({
+        userSync: {
+          syncEnabled: false,
+          syncsPerBidder: 3,
+          filterSettings: { image: { bidders: '*', filter: 'include' } }
+        }
+      });
+      expect(spb()).to.equal('-1');
+    });
+
+    it('-sends -1 when image syncs are not allowed for widespace', function () {
+      config.setConfig({
+        userSync: {
+          syncEnabled: true,
+          syncsPerBidder: 3,
+          filterSettings: { image: { bidders: ['widespace'], filter: 'exclude' } }
+        }
+      });
+      expect(spb()).to.equal('-1');
+    });
+  });
+});
+
+describe('widespaceBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(2624);
+    expect(spec.gvlid).to.be.undefined;
   });
 });

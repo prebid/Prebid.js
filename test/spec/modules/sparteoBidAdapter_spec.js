@@ -68,7 +68,7 @@ const VALID_REQUEST_BANNER = {
           'h': 1,
           'w': 1
         }],
-        'topframe': 0
+        'topframe': 1
       },
       'ext': {
         'sparteo': {
@@ -152,7 +152,7 @@ const VALID_REQUEST = {
           'h': 1,
           'w': 1
         }],
-        'topframe': 0
+        'topframe': 1
       },
       'ext': {
         'sparteo': {
@@ -394,7 +394,7 @@ describe('SparteoAdapter', function () {
             netRevenue: true,
             ttl: TTL,
             mediaType: 'banner',
-            meta: {},
+            meta: { seat: 'sparteo' },
             ad: '<div style=\"position:absolute;left:0px;top:0px;visibility:hidden;\"><img src=\"https://t.bidder.sparteo.com/img\"></div>script'
           }
         ];
@@ -414,7 +414,7 @@ describe('SparteoAdapter', function () {
             netRevenue: true,
             ttl: TTL,
             mediaType: 'video',
-            meta: {},
+            meta: { seat: 'sparteo' },
             nurl: 'https://t.bidder.sparteo.com/img',
             vastUrl: 'https://pbs.tet.com/cache?uuid=1234',
             vastXml: 'tag'

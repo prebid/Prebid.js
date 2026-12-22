@@ -1,4 +1,4 @@
-import { isEmpty, parseSizesInput, isGptPubadsDefined, getWinDimensions } from '../src/utils.js';
+import { isEmpty, parseSizesInput, isGptPubadsDefined, getWinDimensions, getWindowTop } from '../src/utils.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -6,12 +6,14 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { serializeSupplyChain } from '../libraries/schainSerializer/schainSerializer.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('./eplanningBidAdapter.d.ts').EplanningBidParams} EplanningBidParams
  */
 
 const BIDDER_CODE = 'eplanning';
+const GVLID = 90;
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 const rnd = Math.random();
 const DEFAULT_SV = 'pbjs.e-planning.net';
@@ -35,6 +37,7 @@ const MAX_LEN_URL = 255;
 
 export const spec = {
   code: BIDDER_CODE,
+  gvlid: GVLID,
   supportedMediaTypes: [BANNER, VIDEO],
 
   isBidRequestValid: function(bid) {
@@ -53,7 +56,7 @@ export const spec = {
     const spaces = getSpaces(bidRequests, urlConfig.ml);
     // TODO: do the fallbacks make sense here?
     const pageUrl = bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation;
-    const domain = bidderRequest.refererInfo.domain || window.location.host;
+    const domain = bidderRequest.refererInfo.domain || getFrameLocationPart(bidderRequest.refererInfo, 'host');
     if (urlConfig.t) {
       url = 'https://' + urlConfig.isv + '/layers/t_pbjs_2.json';
       params = {};
@@ -352,7 +355,7 @@ function getViewabilityData(bid) {
 
 function getCharset() {
   try {
-    return window.top.document.charset || window.top.document.characterSet;
+    return getWindowTop().document.charset || getWindowTop().document.characterSet;
   } catch (e) {
     return document.charset || document.characterSet;
   }

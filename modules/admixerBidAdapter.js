@@ -42,20 +42,11 @@ export const spec = {
     // convert Native ORTB definition to old-style prebid native definition
     validRequest = convertOrtbRequestToProprietaryNative(validRequest);
 
-    let w;
-    let docRef;
-    do {
-      w = w ? w.parent : window;
-      try {
-        docRef = w.document.referrer;
-      } catch (e) {
-        break;
-      }
-    } while (w !== window.top);
     const payload = {
       imps: [],
       ortb2: bidderRequest.ortb2,
-      docReferrer: docRef
+      // the page's referrer
+      docReferrer: bidderRequest.refererInfo?.ref || ''
     };
     let endpointUrl;
     if (bidderRequest) {

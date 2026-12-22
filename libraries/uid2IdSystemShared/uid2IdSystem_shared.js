@@ -1,4 +1,5 @@
-import { noCredsAjax as ajax } from '../../src/ajax.js';
+import { qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
 import { cyrb53Hash, logError } from '../../src/utils.js';
 
 export const Uid2CodeVersion = '1.1';
@@ -31,7 +32,7 @@ export function normalizeEmail(email) {
   if (!email || !email.length) return;
 
   const parsedEmail = email.trim().toLowerCase();
-  if (parsedEmail.indexOf(' ') > 0) return;
+  if (/\s/.test(parsedEmail)) return;
 
   const parts = parsedEmail.split('@');
   if (parts.length !== 2 || parts.some(part => part === '')) return;
@@ -56,6 +57,7 @@ export async function sha256Base64(value) {
 export class Uid2ApiClient {
   constructor(opts, clientId, logInfo, logWarn) {
     this._baseUrl = opts.baseUrl;
+    this._ajax = qualifiedAjaxBuilder(MODULE_TYPE_UID, opts.moduleName);
     this._clientVersion = clientId;
     this._logInfo = (...args) => logInfoWrapper(logInfo, ...args);
     this._logWarn = logWarn;
@@ -96,7 +98,7 @@ export class Uid2ApiClient {
       rejectPromise = reject;
     });
     this._logInfo('Sending refresh request', refreshDetails);
-    ajax(url, {
+    this._ajax(url, {
       success: (responseText) => {
         try {
           if (!refreshDetails.refresh_response_key) {
@@ -144,6 +146,7 @@ export class Uid2ApiClient {
       }
     }, refreshDetails.refresh_token, {
       method: 'POST',
+      withCredentials: false,
       customHeaders: {
         'X-UID2-Client-Version': this._clientVersion
       }
@@ -230,9 +233,9 @@ export class Uid2StorageManager {
   }
 }
 
-function refreshTokenAndStore(baseUrl, token, clientId, storageManager, _logInfo, _logWarn) {
+function refreshTokenAndStore(baseUrl, token, clientId, moduleName, storageManager, _logInfo, _logWarn) {
   _logInfo('UID2 base url provided: ', baseUrl);
-  const client = new Uid2ApiClient({ baseUrl }, clientId, _logInfo, _logWarn);
+  const client = new Uid2ApiClient({ baseUrl, moduleName }, clientId, _logInfo, _logWarn);
   return client.callRefreshApi(token).then((response) => {
     _logInfo('Refresh endpoint responded with:', response);
     const tokens = {
@@ -345,13 +348,14 @@ if (FEATURES.UID2_CSTG) {
       baseUrl,
       cstgOpts,
       cstgIdentity,
+      moduleName,
       storageManager,
       _logInfo,
       _logWarn
     ) {
       _logInfo('UID2 cstg opts provided: ', JSON.stringify(cstgOpts));
       const client = new UID2CstgApiClient(
-        { baseUrl, cstg: cstgOpts },
+        { baseUrl, moduleName, cstg: cstgOpts },
         _logInfo,
         _logWarn
       );
@@ -408,6 +412,7 @@ if (FEATURES.UID2_CSTG) {
   class UID2CstgApiClient {
     constructor(opts, logInfo, logWarn) {
       this._baseUrl = opts.baseUrl;
+      this._ajax = qualifiedAjaxBuilder(MODULE_TYPE_UID, opts.moduleName);
       this._serverPublicKey = opts.cstg.serverPublicKey;
       this._subscriptionId = opts.cstg.subscriptionId;
       this._logInfo = (...args) => logInfoWrapper(logInfo, ...args);
@@ -504,7 +509,7 @@ if (FEATURES.UID2_CSTG) {
       });
 
       this._logInfo('Sending CSTG request', requestBody);
-      ajax(
+      this._ajax(
         url,
         {
           success: async (responseText, xhr) => {
@@ -572,7 +577,7 @@ if (FEATURES.UID2_CSTG) {
           },
         },
         JSON.stringify(requestBody),
-        { method: 'POST' }
+        { method: 'POST', withCredentials: false }
       );
       return promise;
     }
@@ -745,7 +750,11 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
       }
 
       if (!storedTokens || Date.now() > storedTokens.latestToken.refresh_expires) {
-        const promise = clientSideTokenGenerator.generateTokenAndStore(config.apiBaseUrl, config.cstg, cstgIdentity, storageManager, logInfo, _logWarn);
+        const promise = clientSideTokenGenerator.generateTokenAndStore(config.apiBaseUrl, config.cstg, cstgIdentity, config.moduleName, storageManager, logInfo, _logWarn);
+        // The request starts now, but with auctionDelay 0 the userId module runs the callback (and its catch)
+        // only after AUCTION_END + syncDelay. Mark the promise handled now, so a failure before then isn't an
+        // unhandled rejection. The callback still sees the rejection and logs it.
+        promise.catch(() => {});
         logInfo('Generate token using CSTG');
         return {
           callback: (cb) => {
@@ -767,7 +776,8 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
     return { id: null };
   }
   if (Date.now() > newestAvailableToken.identity_expires) {
-    const promise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, storageManager, logInfo, _logWarn);
+    const promise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, config.moduleName, storageManager, logInfo, _logWarn);
+    promise.catch(() => {});
     logInfo('Token is expired but can be refreshed, attempting refresh.');
     return {
       callback: (cb) => {
@@ -791,7 +801,8 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
   // Return both immediate id and callback so idObj gets updated when refresh completes.
   if (Date.now() > newestAvailableToken.refresh_from) {
     logInfo(`Refreshing token in background with low priority.`);
-    const refreshPromise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, storageManager, logInfo, _logWarn);
+    const refreshPromise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, config.moduleName, storageManager, logInfo, _logWarn);
+    refreshPromise.catch(() => {});
     return {
       id: tokens,
       callback: (cb) => {

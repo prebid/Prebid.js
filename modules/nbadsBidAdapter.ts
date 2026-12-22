@@ -54,7 +54,7 @@ const AUCTION_PATH = '/openrtb2/auction';
  * nearest gateway region; regional routing lives behind it, not in this table.
  */
 const GATEWAY_HOSTS: Record<string, string> = {
-  prod: 'https://us.nexbids.com',
+  prod: 'https://pub.nexbids.com',
   test: 'https://test.ssp.nexbids.com'
 };
 const DEFAULT_TTL = 300;

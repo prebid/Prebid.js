@@ -133,6 +133,10 @@ describe('triplelift oRTB bid adapter', function () {
     };
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('inherited functions', function () {
     it('exists and is a function', function () {
       expect(adapter.callBids).to.exist.and.to.be.a('function');
@@ -1456,20 +1460,26 @@ describe('triplelift oRTB bid adapter', function () {
       expect(url).to.match(/(\?|&)us_privacy=1YYY/);
     });
 
-    it('should return coppa param when COPPA config is set to true', function() {
-      sinon.stub(config, 'getConfig').withArgs('coppa').returns(true);
-      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
-      config.getConfig.restore();
+    it('should return coppa param when ortb2.regs.coppa is 1', function() {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequest, ortb2: { ...bidderRequest.ortb2, regs: { coppa: 1 } } })[0];
       const url = request.url;
       expect(url).to.match(/(\?|&)coppa=true/);
     });
 
-    it('should not return coppa param when COPPA config is set to false', function() {
-      sinon.stub(config, 'getConfig').withArgs('coppa').returns(false);
-      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
-      config.getConfig.restore();
+    it('should not return coppa param when ortb2.regs.coppa is 0', function() {
+      const request = spec.buildRequests(bidRequests, { ...bidderRequest, ortb2: { ...bidderRequest.ortb2, regs: { coppa: 0 } } })[0];
       const url = request.url;
       expect(url).not.to.match(/(\?|&)coppa=/);
+    });
+
+    it('should not read coppa from the global config', function() {
+      config.setConfig({ coppa: true });
+      try {
+        const url = spec.buildRequests(bidRequests, bidderRequest)[0].url;
+        expect(url).not.to.match(/(\?|&)coppa=/);
+      } finally {
+        config.resetConfig();
+      }
     });
 
     it('should return schain when present', function() {

@@ -23,6 +23,7 @@ import { UID1_EIDS } from 'libraries/uid1Eids/uid1Eids.js';
 import { createEidsArray, EID_CONFIG } from 'modules/userId/eids.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
+import * as promises from 'src/utils/promise.js';
 import * as events from 'src/events.js';
 import { EVENTS } from 'src/constants.js';
 import { getGlobal } from 'src/prebidGlobal.js';
@@ -176,7 +177,8 @@ describe('User ID', function () {
 
   function expectImmediateBidHook(...args) {
     return runBidsHook(...args).then(() => {
-      startDelay.calledWith(0);
+      // resolving `startDelay` simulates the auction delay timing out
+      sinon.assert.calledWith(startDelay, auctionDelay);
       return startDelay.resolve();
     });
   }
@@ -292,6 +294,20 @@ describe('User ID', function () {
           expect(getValidSubmoduleConfigs([mockConfig()])[0].storage[param]).to.not.exist;
           sinon.assert.notCalled(utils.logWarn);
         });
+      });
+    });
+
+    describe('serverSet parameter', () => {
+      [true, false].forEach(value => {
+        it(`should accept ${value}`, () => {
+          expect(getValidSubmoduleConfigs([mockConfig({ serverSet: value })])[0].storage.serverSet).to.equal(value);
+          sinon.assert.notCalled(utils.logWarn);
+        });
+      });
+
+      it('should log a warning and be ignored when not a boolean', () => {
+        expect(getValidSubmoduleConfigs([mockConfig({ serverSet: 'true' })])[0].storage.serverSet).to.not.exist;
+        sinon.assert.called(utils.logWarn);
       });
     });
   });
@@ -470,6 +486,182 @@ describe('User ID', function () {
         expect(scriptWrites.slice(writesBeforePixel).filter(w => w.startsWith('pubcid='))).to.eql([]);
       } finally {
         delete document.cookie;
+        triggerPixel.restore();
+      }
+    });
+
+    function userIdsAfterCallbacks() {
+      return Promise.race([
+        getGlobal().getUserIdsAsync(),
+        new Promise((resolve, reject) => setTimeout(() => reject(new Error('getUserIdsAsync did not resolve')), 1000))
+      ]);
+    }
+
+    function recordCookieWrites() {
+      const domain = sharedIdSystemSubmodule.domainOverride?.();
+      let proto = Object.getPrototypeOf(document);
+      while (proto && !Object.getOwnPropertyDescriptor(proto, 'cookie')) proto = Object.getPrototypeOf(proto);
+      const nativeCookie = Object.getOwnPropertyDescriptor(proto, 'cookie');
+      const writes = [];
+      Object.defineProperty(document, 'cookie', {
+        configurable: true,
+        get() { return nativeCookie.get.call(document); },
+        set(value) {
+          writes.push(value);
+          nativeCookie.set.call(document, value);
+        }
+      });
+      return {
+        writes,
+        setFromServer: (cookie) => nativeCookie.set.call(document, `${cookie}${domain ? `; domain=${domain}` : ''}`),
+        restore: () => { delete document.cookie; }
+      };
+    }
+
+    it('Returning visit with pixelUrl and extend: an ID the endpoint deleted is dropped', async function () {
+      let customConfig = getConfigMock(['pubCommonId', 'pubcid_alt', 'cookie']);
+      customConfig = addConfig(customConfig, 'params', { extend: true, pixelUrl: '/any/pubcid/url' });
+      customConfig.userSync.auctionDelay = 10;
+      const triggerPixel = sinon.stub(utils, 'triggerPixel').callsFake((url, done) => {
+        eraseCookie('pubcid_alt');
+        setTimeout(done);
+      });
+      const getId = sinon.spy(sharedIdSystemSubmodule, 'getId');
+      const extendId = sinon.spy(sharedIdSystemSubmodule, 'extendId');
+      try {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        // a consent hash matching the current one, so that the stored ID is extended rather than fetched again
+        coreStorage.setCookie('pubcid_alt_cst', getConsentHash(), (new Date(Date.now() + 20000)).toUTCString(), undefined, sharedIdSystemSubmodule.domainOverride?.());
+        config.setConfig(customConfig);
+        expect(await userIdsAfterCallbacks()).to.eql({});
+        sinon.assert.calledOnce(extendId);
+        sinon.assert.notCalled(getId);
+        sinon.assert.calledOnce(triggerPixel);
+        expect(await getGlobalEids() ?? []).to.eql([]);
+        expect(coreStorage.getCookie('pubcid_alt')).to.not.be.ok;
+        expect(coreStorage.getCookie('pubcid_alt_cst')).to.not.be.ok;
+      } finally {
+        triggerPixel.restore();
+        getId.restore();
+        extendId.restore();
+        eraseCookie('pubcid_alt_cst');
+      }
+    });
+
+    it('Returning visit with pixelUrl that runs getId again: the stored ID is not rewritten from script', async function () {
+      let customConfig = getConfigMock(['pubCommonId', 'pubcid', 'cookie']);
+      customConfig = addConfig(customConfig, 'params', { pixelUrl: '/any/pubcid/url' });
+      customConfig.userSync.auctionDelay = 10;
+      // without a stored consent hash, getId runs rather than extendId
+      eraseCookie('pubcid_cst');
+      const cookies = recordCookieWrites();
+      cookies.setFromServer('pubcid=server-set-id; path=/');
+      const triggerPixel = sinon.stub(utils, 'triggerPixel').callsFake((url, done) => setTimeout(done));
+      const getId = sinon.spy(sharedIdSystemSubmodule, 'getId');
+      try {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        config.setConfig(customConfig);
+        expect(await userIdsAfterCallbacks()).to.eql({ pubcid: 'server-set-id' });
+        sinon.assert.calledOnce(getId);
+        sinon.assert.calledOnce(triggerPixel);
+        expect(cookies.writes.filter(w => w.startsWith('pubcid='))).to.eql([]);
+        expect(cookies.writes.some(w => w.startsWith('pubcid_cst='))).to.be.true;
+      } finally {
+        cookies.restore();
+        triggerPixel.restore();
+        getId.restore();
+        eraseCookie('pubcid_cst');
+      }
+    });
+
+    it('First visit with pixelUrl: an ID the endpoint restored is adopted without being rewritten from script', async function () {
+      let customConfig = getConfigMock(['pubCommonId', 'pubcid', 'cookie']);
+      customConfig = addConfig(customConfig, 'params', { pixelUrl: '/any/pubcid/url' });
+      customConfig.userSync.auctionDelay = 10;
+      const cookies = recordCookieWrites();
+      let writesBeforePixel = null;
+      const triggerPixel = sinon.stub(utils, 'triggerPixel').callsFake((url, done) => {
+        writesBeforePixel = cookies.writes.length;
+        cookies.setFromServer('pubcid=restored-by-server; path=/');
+        setTimeout(done);
+      });
+      try {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        config.setConfig(customConfig);
+        expect(await userIdsAfterCallbacks()).to.eql({ pubcid: 'restored-by-server' });
+        expect(cookies.writes.slice(writesBeforePixel).filter(w => w.startsWith('pubcid='))).to.eql([]);
+        // the consent hash is still recorded, so the next page view doesn't run getId again
+        expect(cookies.writes.slice(writesBeforePixel).some(w => w.startsWith('pubcid_cst='))).to.be.true;
+      } finally {
+        cookies.restore();
+        triggerPixel.restore();
+        eraseCookie('pubcid_cst');
+      }
+    });
+
+    it('First visit with pixelUrl and create: false: the ID the endpoint sets is adopted without being rewritten from script', async function () {
+      let customConfig = getConfigMock(['pubCommonId', 'pubcid', 'cookie']);
+      customConfig = addConfig(customConfig, 'params', { pixelUrl: '/any/pubcid/url', create: false });
+      customConfig.userSync.auctionDelay = 10;
+      const cookies = recordCookieWrites();
+      const triggerPixel = sinon.stub(utils, 'triggerPixel').callsFake((url, done) => {
+        cookies.setFromServer('pubcid=server-generated-id; path=/');
+        setTimeout(done);
+      });
+      try {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        config.setConfig(customConfig);
+        expect(await userIdsAfterCallbacks()).to.eql({ pubcid: 'server-generated-id' });
+        expect(cookies.writes.filter(w => w.startsWith('pubcid='))).to.eql([]);
+      } finally {
+        cookies.restore();
+        triggerPixel.restore();
+        eraseCookie('pubcid_cst');
+      }
+    });
+
+    it('First visit with pixelUrl: an ID the endpoint deleted is dropped', async function () {
+      let customConfig = getConfigMock(['pubCommonId', 'pubcid', 'cookie']);
+      customConfig = addConfig(customConfig, 'params', { pixelUrl: '/any/pubcid/url' });
+      customConfig.userSync.auctionDelay = 10;
+      const triggerPixel = sinon.stub(utils, 'triggerPixel').callsFake((url, done) => {
+        eraseCookie('pubcid');
+        setTimeout(done);
+      });
+      try {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        config.setConfig(customConfig);
+        expect(await userIdsAfterCallbacks()).to.eql({});
+        sinon.assert.calledOnce(triggerPixel);
+        expect(coreStorage.getCookie('pubcid')).to.not.be.ok;
+        expect(coreStorage.getCookie('pubcid_cst')).to.not.be.ok;
+      } finally {
+        triggerPixel.restore();
+        eraseCookie('pubcid_cst');
+      }
+    });
+
+    it('pixelUrl without storage: the ID getId provides is kept after the pixel', async function () {
+      const triggerPixel = sinon.stub(utils, 'triggerPixel').callsFake((url, done) => setTimeout(done));
+      try {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'pubCommonId', params: { pixelUrl: '/any/pubcid/url' } }]
+          }
+        });
+        const ids = await userIdsAfterCallbacks();
+        sinon.assert.calledOnce(triggerPixel);
+        expect(ids.pubcid).to.be.a('string').and.not.be.empty;
+        expect(triggerPixel.firstCall.args[0]).to.include(ids.pubcid);
+      } finally {
         triggerPixel.restore();
       }
     });
@@ -1175,12 +1367,12 @@ describe('User ID', function () {
         init(config);
         setSubmoduleRegistry([{
           name: 'mockId',
-          getId: function (_1, _2, storedId) {
+          getId: function (_1, _2, storedId, handle) {
             expect(storedId).to.not.exist;
             setVal('laterValue');
             return {
-              callback(_, readId) {
-                expect(readId()).to.eql('laterValue');
+              callback() {
+                expect(handle.get()).to.eql('laterValue');
                 done();
               }
             };
@@ -1203,6 +1395,264 @@ describe('User ID', function () {
             ]
           }
         });
+      });
+    });
+
+    describe('getId / extendId handle', () => {
+      const TEST_KEY = 'testStorageKey';
+      const read = (suffix = '') => coreStorage.getDataFromLocalStorage(TEST_KEY + suffix);
+
+      function reset() {
+        ['', '_exp', '_cst', '_last'].forEach(suffix => coreStorage.removeDataFromLocalStorage(TEST_KEY + suffix));
+      }
+
+      beforeEach(reset);
+      afterEach(reset);
+
+      function run(getId, stored) {
+        if (stored) {
+          coreStorage.setDataInLocalStorage(TEST_KEY, stored);
+          coreStorage.setDataInLocalStorage(TEST_KEY + '_exp', '');
+        }
+        init(config);
+        setSubmoduleRegistry([{
+          name: 'mockId',
+          getId,
+          decode: (value) => ({ mid: value })
+        }]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'mockId', storage: { type: 'html5', name: TEST_KEY, expires: 1 } }]
+          }
+        });
+        return getGlobal().getUserIdsAsync();
+      }
+
+      async function waitFor(condition) {
+        for (let i = 0; i < 100 && !condition(); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
+
+      const withCallback = (fn) => (config, consent, storedId, handle) => ({
+        callback: (setId) => fn(setId, handle)
+      });
+
+      describe('from the callback', () => {
+        it('should keep the current ID when setId is empty and storage was not used', async () => {
+          const ids = await run(withCallback((setId) => setId()), 'stored');
+          expect(ids).to.eql({ mid: 'stored' });
+          expect(read()).to.equal('stored');
+        });
+
+        it('should drop the ID from memory and storage on remove() and an empty setId', async () => {
+          const ids = await run(withCallback((setId, handle) => {
+            handle.remove();
+            setId();
+          }), 'stored');
+          expect(ids).to.eql({});
+          expect(read()).to.not.exist;
+        });
+
+        it('should not store the reported ID after touch(), but renew the bookkeeping', async () => {
+          const ids = await run(withCallback((setId, handle) => {
+            expect(handle.get()).to.equal('stored');
+            handle.touch();
+            setId('other');
+          }), 'stored');
+          expect(ids).to.eql({ mid: 'other' });
+          expect(read()).to.equal('stored');
+          expect(read('_cst')).to.exist;
+          expect(new Date(read('_exp')).getTime()).to.be.greaterThan(Date.now());
+        });
+
+        it('should store the value given to set()', async () => {
+          const ids = await run(withCallback((setId, handle) => {
+            handle.set('newValue');
+            setId('newValue');
+          }));
+          expect(ids).to.eql({ mid: 'newValue' });
+          expect(read()).to.equal('newValue');
+        });
+
+        it('should complete even when the reported ID cannot be stored', async () => {
+          sandbox.stub(utils, 'logError');
+          const circular = { id: 'value' };
+          circular.self = circular;
+          const ids = await Promise.race([
+            run(withCallback((setId) => setId(circular))),
+            new Promise((resolve, reject) => setTimeout(() => reject(new Error('getUserIdsAsync did not resolve')), 1000))
+          ]);
+          expect(ids.mid.id).to.equal('value');
+          expect(read()).to.not.exist;
+          sinon.assert.called(utils.logError);
+        });
+
+        it('should ignore storage calls made after setId, but apply later IDs', async () => {
+          const ids = await run(withCallback((setId, handle) => {
+            setId('fresh');
+            handle.remove();
+            setId('late');
+          }), 'stored');
+          expect(ids).to.eql({ mid: 'late' });
+          expect(read()).to.equal('late');
+          sinon.assert.calledWith(utils.logWarn, sinon.match('ignoring storage remove()'));
+        });
+
+        it('should count a submodule that calls setId twice as done once', async () => {
+          const OTHER_KEY = TEST_KEY + 'Other';
+          let otherSetId;
+          try {
+            init(config);
+            setSubmoduleRegistry([
+              {
+                name: 'mockId',
+                getId: () => ({ callback: (setId) => { setId('first'); setId('second'); } }),
+                decode: (value) => ({ mid: value })
+              },
+              {
+                name: 'otherId',
+                getId: () => ({ callback: (setId) => { otherSetId = setId; } }),
+                decode: (value) => ({ oid: value })
+              }
+            ]);
+            config.setConfig({
+              userSync: {
+                auctionDelay: 10,
+                userIds: [
+                  { name: 'mockId', storage: { type: 'html5', name: TEST_KEY, expires: 1 } },
+                  { name: 'otherId', storage: { type: 'html5', name: OTHER_KEY, expires: 1 } }
+                ]
+              }
+            });
+            let resolved = false;
+            const ids = getGlobal().getUserIdsAsync().then((ids) => { resolved = true; return ids; });
+            await waitFor(() => otherSetId != null);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(resolved).to.be.false;
+            otherSetId('other');
+            expect(await ids).to.eql({ mid: 'second', oid: 'other' });
+          } finally {
+            ['', '_exp', '_cst', '_last'].forEach(suffix => coreStorage.removeDataFromLocalStorage(OTHER_KEY + suffix));
+          }
+        });
+      });
+
+      describe('from getId itself', () => {
+        it('should keep decoding the stored ID when getId returns nothing and storage was not used', async () => {
+          const ids = await run(() => undefined, 'stored');
+          expect(ids).to.eql({ mid: 'stored' });
+        });
+
+        it('should drop the stored ID on remove() and an empty response', async () => {
+          const ids = await run((config, consent, storedId, handle) => {
+            expect(storedId).to.equal('stored');
+            handle.remove();
+          }, 'stored');
+          expect(ids).to.eql({});
+          expect(read()).to.not.exist;
+        });
+
+        it('should neither store nor write anything after manage()', async () => {
+          const ids = await run((config, consent, storedId, handle) => {
+            handle.manage();
+            return { id: 'other' };
+          }, 'stored');
+          expect(ids).to.eql({ mid: 'other' });
+          expect(read()).to.equal('stored');
+          expect(read('_cst')).to.not.exist;
+        });
+
+        it('should clear the ID on manage() and an empty response', async () => {
+          const ids = await run((config, consent, storedId, handle) => {
+            handle.manage();
+          }, 'stored');
+          expect(ids).to.eql({});
+          expect(read()).to.equal('stored');
+        });
+
+        it('should not store the returned ID after touch()', async () => {
+          const ids = await run((config, consent, storedId, handle) => {
+            handle.touch();
+            return { id: 'other' };
+          }, 'stored');
+          expect(ids).to.eql({ mid: 'other' });
+          expect(read()).to.equal('stored');
+        });
+
+        it('should give the submodule storage access only', async () => {
+          let handle;
+          await run((config, consent, storedId, h) => { handle = h; });
+          expect(Object.keys(handle).sort()).to.eql(['get', 'manage', 'remove', 'set', 'touch']);
+        });
+      });
+
+      it('should still pass the stored value getter to the callback', async () => {
+        let getter;
+        coreStorage.setDataInLocalStorage(TEST_KEY + '_last', 'last-value');
+        await run(() => ({ callback: (setId, getStoredValue) => { getter = getStoredValue; setId(); } }), 'stored');
+        expect(getter()).to.equal('stored');
+        expect(getter('last')).to.equal('last-value');
+      });
+
+      it('should not write an html5 expiry on touch() when nothing is stored', async () => {
+        const ids = await run(withCallback((setId, handle) => {
+          handle.touch();
+          setId();
+        }));
+        expect(ids).to.eql({});
+        expect(read('_exp')).to.not.exist;
+      });
+
+      it('should read a value-less html5 expiry as nothing stored', async () => {
+        coreStorage.setDataInLocalStorage(TEST_KEY + '_exp', new Date(Date.now() + 60000).toUTCString());
+        let seen;
+        await run(withCallback((setId, handle) => {
+          seen = handle.get();
+          setId();
+        }));
+        expect(seen).to.be.undefined;
+      });
+
+      it('should not run a callback left by an invocation that a refresh replaced with one returning an ID', async () => {
+        const leftover = sinon.stub();
+        const getId = sinon.stub();
+        getId.onFirstCall().returns({ callback: leftover });
+        getId.returns({ id: 'fresh' });
+        init(config);
+        setSubmoduleRegistry([{ name: 'mockId', getId, decode: (value) => ({ mid: value }) }]);
+        config.setConfig({
+          userSync: {
+            // callbacks wait for the end of an auction, which never comes here
+            auctionDelay: 0,
+            userIds: [{ name: 'mockId', storage: { type: 'html5', name: TEST_KEY, expires: 1 } }]
+          }
+        });
+        await waitFor(() => getId.called);
+        sinon.assert.calledOnce(getId);
+        const ids = await Promise.race([
+          getGlobal().refreshUserIds(),
+          new Promise((resolve, reject) => setTimeout(() => reject(new Error('refreshUserIds did not resolve')), 1000))
+        ]);
+        expect(ids).to.eql({ mid: 'fresh' });
+        sinon.assert.notCalled(leftover);
+      });
+
+      it('should ignore an invocation superseded by a refresh', async () => {
+        const invocations = [];
+        run(withCallback((setId, handle) => {
+          invocations.push({ setId, handle });
+          if (invocations.length > 1) setId('current');
+        }), 'stored');
+        await waitFor(() => invocations.length > 0);
+        expect(invocations).to.have.length(1);
+        expect(await getGlobal().refreshUserIds()).to.eql({ mid: 'current' });
+        const [stale] = invocations;
+        stale.handle.remove();
+        stale.setId('stale');
+        expect(read()).to.equal('current');
+        expect(getGlobal().getUserIds()).to.eql({ mid: 'current' });
       });
     });
 
@@ -1368,6 +1818,133 @@ describe('User ID', function () {
         };
       });
 
+      it('should ignore a callback that completes after a refresh started a newer one', () => {
+        startInit();
+        const refreshedCallback = sinon.stub();
+        return clearStack().then(() => {
+          sinon.assert.calledOnce(mockIdCallback); // still pending
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ callback: refreshedCallback }));
+          getGlobal().refreshUserIds();
+          return clearStack();
+        }).then(() => {
+          refreshedCallback.callArg(0, { MOCKID: 'fresh' });
+          // the first callback completes late, with an older id
+          mockIdCallback.callArg(0, { MOCKID: 'stale' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          expect(coreStorage.getCookie('MOCKID')).to.include('fresh');
+        });
+      });
+
+      it('should ignore a callback that completes after a refresh returned an id without a callback', () => {
+        startInit();
+        return clearStack().then(() => {
+          sinon.assert.calledOnce(mockIdCallback); // still pending
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ id: { MOCKID: 'fresh' } }));
+          return getGlobal().refreshUserIds().then(clearStack);
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          // the first callback completes late, with an older id
+          mockIdCallback.callArg(0, { MOCKID: 'stale' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          expect(coreStorage.getCookie('MOCKID')).to.include('fresh');
+        });
+      });
+
+      it('should keep a callback in flight when the same config is applied again', () => {
+        startInit();
+        return clearStack().then(() => {
+          config.setConfig({
+            userSync: {
+              auctionDelay: 10,
+              userIds: [{
+                name: 'mockId',
+                storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          mockIdCallback.callArg(0, { MOCKID: 'kept' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('kept');
+          expect(coreStorage.getCookie('MOCKID')).to.include('kept');
+        });
+      });
+
+      it('should ignore a callback from before a config update once a refresh supersedes it', () => {
+        startInit();
+        return clearStack().then(() => {
+          // this creates a new submodule container, but the pending callback belongs to the old one
+          config.setConfig({
+            userSync: {
+              auctionDelay: 10,
+              userIds: [{
+                name: 'mockId',
+                storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ id: { MOCKID: 'fresh' } }));
+          return getGlobal().refreshUserIds().then(clearStack);
+        }).then(() => {
+          mockIdCallback.callArg(0, { MOCKID: 'stale' });
+          return clearStack();
+        }).then(() => {
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+          expect(coreStorage.getCookie('MOCKID')).to.include('fresh');
+        });
+      });
+
+      it('should not wait on the callback a filtered refresh superseded for the submodule it names', () => {
+        startInit();
+        const refreshedCallback = sinon.stub();
+        let resolved = false;
+        return clearStack().then(() => {
+          // the original callback never completes
+          mockIdSystem.getId = sinon.stub().callsFake(() => ({ callback: refreshedCallback }));
+          getGlobal().refreshUserIds({ submoduleNames: ['mockId'] }).then(() => { resolved = true; });
+          return clearStack();
+        }).then(() => {
+          expect(resolved).to.be.false; // the replacement is still pending
+          refreshedCallback.callArg(0, { MOCKID: 'fresh' });
+          return clearStack();
+        }).then(() => {
+          expect(resolved).to.be.true;
+          expect(getGlobal().getUserIds().mid).to.equal('fresh');
+        });
+      });
+
+      it('should ignore a callback that completes after the ID system was reinitialized', () => {
+        startInit();
+        return clearStack().then(() => {
+          const lateCallback = mockIdCallback;
+          mockIdCallback = sinon.stub();
+          startInit();
+          lateCallback.callArg(0, { MOCKID: 'stale' });
+          return clearStack();
+        }).then(() => {
+          expect(coreStorage.getCookie('MOCKID')).to.not.be.ok;
+        });
+      });
+
+      it('should complete the batch when handling an asynchronous callback result throws', () => {
+        const logError = sinon.stub(utils, 'logError');
+        mockIdSystem.decode = () => { throw new Error('decode failed'); };
+        startInit();
+        let resolved = false;
+        return clearStack().then(() => {
+          getGlobal().getUserIdsAsync().then(() => { resolved = true; });
+          mockIdCallback.callArg(0, MOCK_ID);
+          return clearStack();
+        }).then(() => {
+          expect(resolved).to.be.true;
+          sinon.assert.called(logError);
+        }).finally(() => logError.restore());
+      });
+
       ['refreshUserIds', 'getUserIdsAsync'].forEach(method => {
         it(`should still resolve promises returned by ${method}`, () => {
           startInit();
@@ -1389,6 +1966,21 @@ describe('User ID', function () {
           allConsent.reset();
           gdprDataHandler.enable();
         });
+        it('finishes pending ID initialization with the replacement consent', async () => {
+          mockIdCallback.callsFake(cb => cb(MOCK_ID));
+          startInit();
+          const ids = getGlobal().getUserIdsAsync();
+          await clearStack();
+          sinon.assert.notCalled(mockIdSystem.getId);
+          gdprDataHandler.reset();
+          gdprDataHandler.enable();
+          gdprDataHandler.setConsentData({ consentString: 'replacement' });
+          expect(await ids).to.deep.equal(getGlobal().getUserIds());
+          sinon.assert.calledWith(mockIdSystem.getId, sinon.match.any, sinon.match({
+            gdpr: { consentString: 'replacement' }
+          }));
+        });
+
         it('should not trigger if consent changes before first init', async () => {
           gdprDataHandler.setConsentData({ 'consentString': 'first' });
           startInit();
@@ -1427,13 +2019,102 @@ describe('User ID', function () {
         });
       });
 
+      describe('when storage access changes after init', () => {
+        let allowStorage, unregisterRule;
+        beforeEach(() => {
+          unregisterRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'testStorageAccess', (params) => {
+            if (params[ACTIVITY_PARAM_COMPONENT_TYPE] === MODULE_TYPE_UID && !allowStorage) {
+              return { allow: false };
+            }
+          });
+          mockIdCallback.callsFake((cb) => cb(MOCK_ID));
+        });
+        afterEach(() => {
+          unregisterRule();
+        });
+
+        function expectNoId() {
+          sinon.assert.notCalled(mockIdSystem.getId);
+          expect(getGlobal().getUserIds()).to.eql({});
+        }
+
+        function expectId() {
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(mockIdSystem.getId.getCall(0).args[0].enabledStorageTypes).to.eql(['cookie']);
+          expect(getGlobal().getUserIds()).to.eql({ mid: '1111' });
+          expect(coreStorage.getCookie('MOCKID')).to.include('1111');
+        }
+
+        it('should fetch IDs on refreshUserIds once access is granted', async () => {
+          allowStorage = false;
+          startInit();
+          await clearStack();
+          expectNoId();
+          allowStorage = true;
+          await getGlobal().refreshUserIds();
+          expectId();
+        });
+
+        it('should fetch IDs on a consent change that grants access', async () => {
+          consentSandbox.restore();
+          allConsent.reset();
+          gdprDataHandler.enable();
+          allowStorage = false;
+          gdprDataHandler.setConsentData({ consentString: 'denied' });
+          startInit();
+          await clearStack();
+          expectNoId();
+          allowStorage = true;
+          gdprDataHandler.setConsentData({ consentString: 'granted' });
+          await clearStack();
+          expectId();
+        });
+
+        it('should drop IDs, and leave storage alone, on a refresh after access is revoked', async () => {
+          allowStorage = true;
+          startInit();
+          await clearStack();
+          expectId();
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(getGlobal().getUserIds()).to.eql({});
+          allowStorage = true;
+          expect(coreStorage.getCookie('MOCKID')).to.include('1111');
+        });
+
+        it('should still delete stored IDs on requestDataDeletion after access is revoked', async () => {
+          allowStorage = true;
+          startInit();
+          await clearStack();
+          expectId();
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          requestDataDeletion(sinon.stub());
+          expect(coreStorage.getCookie('MOCKID')).to.not.exist;
+        });
+
+        it('should ignore a callback that completes after access is revoked', async () => {
+          allowStorage = true;
+          mockIdCallback.reset();
+          startInit();
+          await clearStack();
+          sinon.assert.calledOnce(mockIdCallback);
+          allowStorage = false;
+          await getGlobal().refreshUserIds();
+          mockIdCallback.callArg(0, MOCK_ID);
+          await clearStack();
+          expect(getGlobal().getUserIds()).to.eql({});
+        });
+      });
+
       it('should not stop auctions', (done) => {
         // simulate an infinite `auctionDelay`; refreshing should still allow the auction to continue
         // as soon as ID submodules have completed init
         startInit();
         startAuctionHook(() => {
           done();
-        }, { adUnits: [getAdUnitMock()] }, { delay: delay() });
+        }, { adUnits: [getAdUnitMock()] }, { mkDelay: delay() }); // the auction delay never times out, so only the IDs can start the auction
         getGlobal().refreshUserIds();
         clearStack().then(() => {
           // simulate init complete
@@ -1555,6 +2236,72 @@ describe('User ID', function () {
           });
         });
 
+        it('should wait for the other submodules of a batch, but not for the one a filtered refresh superseded', () => {
+          // mockId and otherId start in the same batch; mockId's original callback never completes
+          startBoth();
+          const refreshedMockCallback = sinon.stub();
+          let resolved = false;
+          return clearStack().then(() => {
+            mockIdSystem.getId = sinon.stub().callsFake(() => ({ callback: refreshedMockCallback }));
+            getGlobal().refreshUserIds({ submoduleNames: ['mockId'] }).then(() => { resolved = true; });
+            return clearStack();
+          }).then(() => {
+            refreshedMockCallback.callArg(0, { MOCKID: 'fresh' });
+            return clearStack();
+          }).then(() => {
+            expect(resolved).to.be.false; // otherId is still fetching
+            otherIdCallback.callArg(0, { OTHERID: 'other' });
+            return clearStack();
+          }).then(() => {
+            expect(resolved).to.be.true;
+            expect(getGlobal().getUserIds()).to.deep.equal({ mid: 'fresh', oid: 'other' });
+          });
+        });
+
+        it('should not let a superseded refresh register work for a submodule added before it ran', () => {
+          // Before the first refresh runs, otherId is configured and a second refresh is requested.
+          // The first refresh still runs, and gets a callback from otherId that never completes. The second
+          // refresh replaces that callback, so a later refresh of mockId alone must not wait for it.
+          const callbacks = { mockId: [], otherId: [] };
+          const recordCallback = (name) => sinon.stub().callsFake(() => {
+            const cb = sinon.stub();
+            callbacks[name].push(cb);
+            return { callback: cb };
+          });
+          init(config);
+          setSubmoduleRegistry([mockIdSystem, otherIdSystem]);
+          const mockIdConfig = { name: 'mockId', storage: { name: 'MOCKID', type: 'cookie' } };
+          config.setConfig({ userSync: { auctionDelay: 10, userIds: [mockIdConfig] } });
+          let resolved = false;
+          return clearStack().then(() => {
+            mockIdCallback.callArg(0, { MOCKID: 'first' });
+            return clearStack();
+          }).then(() => {
+            mockIdSystem.getId = recordCallback('mockId');
+            otherIdSystem.getId = recordCallback('otherId');
+            getGlobal().refreshUserIds();
+            config.setConfig({
+              userSync: {
+                auctionDelay: 10,
+                userIds: [mockIdConfig, { name: 'otherId', storage: { name: 'OTHERID', type: 'cookie' } }]
+              }
+            });
+            getGlobal().refreshUserIds();
+            return clearStack();
+          }).then(() => {
+            // only the latest callback of each submodule ever completes
+            callbacks.mockId[callbacks.mockId.length - 1].callArg(0, { MOCKID: 'second' });
+            callbacks.otherId[callbacks.otherId.length - 1].callArg(0, { OTHERID: 'second' });
+            return clearStack();
+          }).then(() => {
+            mockIdSystem.getId = sinon.stub().callsFake(() => ({ id: { MOCKID: 'third' } }));
+            getGlobal().refreshUserIds({ submoduleNames: ['mockId'] }).then(() => { resolved = true; });
+            return clearStack();
+          }).then(() => {
+            expect(resolved).to.be.true;
+          });
+        });
+
         it('should not inherit a stuck batch that an unfiltered refresh superseded', () => {
           // mockId never calls back. An unfiltered refresh escapes it, and a filtered
           // refresh afterwards must not pick the abandoned batch back up.
@@ -1582,7 +2329,7 @@ describe('User ID', function () {
         },
         { adUnits: [getAdUnitMock()] },
         {
-          delay: delay(),
+          mkDelay: delay(), // the auction delay never times out, so only the failed init can start the auction
           getIds: () => Promise.reject(new Error())
         }
         );
@@ -2094,7 +2841,7 @@ describe('User ID', function () {
 
         return runBidsHook(auctionSpy, { adUnits }).then(() => {
           // check auction was delayed
-          startDelay.calledWith(33);
+          sinon.assert.calledWith(startDelay, 33);
           auctionSpy.calledOnce.should.equal(false);
 
           // check ids were fetched
@@ -2114,6 +2861,33 @@ describe('User ID', function () {
         });
       });
 
+      [
+        ['by default', {}, 'delay'],
+        ['with timer scheduling', { auctionDelayScheduling: 'timer' }, 'delay'],
+        ['with urgent scheduling', { auctionDelayScheduling: 'urgent' }, 'urgentDelay']
+      ].forEach(([scenario, settings, expected]) => {
+        it(`uses ${expected} for auctionDelay ${scenario}`, async function () {
+          config.setConfig({
+            userSync: {
+              ...settings,
+              auctionDelay: 33,
+              userIds: [{
+                name: 'mockId', storage: { name: 'MOCKID', type: 'cookie' }
+              }]
+            }
+          });
+          const timer = sandbox.stub(promises, 'delay').resolves();
+          const urgent = sandbox.stub(promises, 'urgentDelay').resolves();
+
+          startAuctionHook(auctionSpy, { adUnits }, { getIds: () => new Promise(() => {}) });
+          await clearStack();
+
+          sinon.assert.calledOnceWithExactly(promises[expected], 33);
+          sinon.assert.notCalled(expected === 'delay' ? urgent : timer);
+          sinon.assert.calledOnce(auctionSpy);
+        });
+      });
+
       it('delays auction if auctionDelay is set, continuing auction if ids are fetched before timing out', function () {
         config.setConfig({
           userSync: {
@@ -2127,7 +2901,7 @@ describe('User ID', function () {
 
         return runBidsHook(auctionSpy, { adUnits }).then(() => {
           // check auction was delayed
-          startDelay.calledWith(33);
+          sinon.assert.calledWith(startDelay, 33);
           auctionSpy.calledOnce.should.equal(false);
 
           // check ids were fetched
@@ -2170,11 +2944,11 @@ describe('User ID', function () {
             // check user sync is delayed after auction is ended
             mockIdCallback.calledOnce.should.equal(false);
             events.on.calledOnce.should.equal(true);
-            events.on.calledWith(EVENTS.AUCTION_END, sinon.match.func);
+            sinon.assert.calledWith(events.on, EVENTS.AUCTION_END, sinon.match.func);
 
             // once auction is ended, sync user ids after delay
             events.on.callArg(1);
-            callbackDelay.calledWith(77);
+            sinon.assert.calledWith(callbackDelay, 77);
             mockIdCallback.calledOnce.should.equal(false);
 
             return callbackDelay.resolve();
@@ -2203,11 +2977,11 @@ describe('User ID', function () {
             // sync delay after auction is ended
             mockIdCallback.calledOnce.should.equal(false);
             events.on.calledOnce.should.equal(true);
-            events.on.calledWith(EVENTS.AUCTION_END, sinon.match.func);
+            sinon.assert.calledWith(events.on, EVENTS.AUCTION_END, sinon.match.func);
 
             // once auction is ended, if no sync delay, fetch ids
             events.on.callArg(1);
-            callbackDelay.calledWith(0);
+            sinon.assert.calledWith(callbackDelay, 0);
             return callbackDelay.resolve();
           }).then(() => {
             mockIdCallback.calledOnce.should.equal(true);
@@ -2883,6 +3657,210 @@ describe('User ID', function () {
       });
     });
 
+    describe('when getId returns the stored ID', () => {
+      const NAME = 'MOCKID_UNCHANGED';
+      const SUFFIXES = ['', '_exp', '_cst', '_last'];
+      let cookieWrites, mockIdSystem;
+
+      function clear() {
+        SUFFIXES.forEach(suffix => {
+          coreStorage.setCookie(NAME + suffix, '', EXPIRED_COOKIE_DATE);
+          coreStorage.removeDataFromLocalStorage(NAME + suffix);
+        });
+      }
+
+      beforeEach(() => {
+        clear();
+        allConsent.reset();
+        const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+        cookieWrites = [];
+        Object.defineProperty(document, 'cookie', {
+          configurable: true,
+          get: () => cookie.get.call(document),
+          set: (value) => {
+            cookieWrites.push(value);
+            cookie.set.call(document, value);
+          }
+        });
+        sandbox.spy(Storage.prototype, 'setItem');
+        mockIdSystem = {
+          name: 'mockId',
+          getId: sinon.stub(),
+          extendId: sinon.stub(),
+          decode: (value) => ({ mid: value })
+        };
+        init(config);
+        attachIdSystem(mockIdSystem);
+      });
+
+      afterEach(() => {
+        delete document.cookie;
+        config.resetConfig();
+        clear();
+      });
+
+      const writesOf = (suffix) => cookieWrites.filter(write => write.startsWith(`${NAME}${suffix}=`));
+      const html5WritesOf = (suffix) => Storage.prototype.setItem.getCalls().filter(call => call.args[0] === NAME + suffix);
+
+      function storeCookies(value, cst) {
+        const expires = new Date(Date.now() + 60000).toUTCString();
+        coreStorage.setCookie(NAME, value, expires);
+        if (cst != null) coreStorage.setCookie(`${NAME}_cst`, cst, expires);
+        cookieWrites.length = 0;
+      }
+
+      function storeHtml5(value) {
+        coreStorage.setDataInLocalStorage(NAME, encodeURIComponent(value));
+        coreStorage.setDataInLocalStorage(`${NAME}_exp`, new Date(Date.now() + 60000).toUTCString());
+        Storage.prototype.setItem.resetHistory();
+      }
+
+      function run(storage) {
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'mockId', storage: { name: NAME, expires: 30, ...storage } }]
+          }
+        });
+        return getGlobal().getUserIdsAsync();
+      }
+
+      describe('with storage.serverSet', () => {
+        it('does not rewrite the cookie, but renews its consent hash and refresh time', async () => {
+          storeCookies('stored-id');
+          mockIdSystem.getId.returns({ id: 'stored-id' });
+          const ids = await run({ type: 'cookie', refreshInSeconds: 3600, serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(ids).to.eql({ mid: 'stored-id' });
+          expect(writesOf('')).to.eql([]);
+          expect(writesOf('_cst')).to.have.length(1);
+          expect(writesOf('_last')).to.have.length(1);
+          expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
+          expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        });
+
+        it('does not rewrite a stored object that serialises the same', async () => {
+          storeCookies(JSON.stringify({ id: 'stored-id', ext: { a: 1 } }));
+          mockIdSystem.getId.returns({ id: { id: 'stored-id', ext: { a: 1 } } });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.eql([]);
+          expect(writesOf('_cst')).to.have.length(1);
+        });
+
+        it('does not rewrite the cookie when consent changed and the callback returns the same ID', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
+          const ids = await run({ type: 'cookie', serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.getId);
+          expect(ids).to.eql({ mid: 'stored-id' });
+          expect(writesOf('')).to.eql([]);
+          expect(coreStorage.getCookie(`${NAME}_cst`)).to.equal(getConsentHash());
+        });
+
+        it('writes a changed ID', async () => {
+          storeCookies('stored-id');
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          const ids = await run({ type: 'cookie', serverSet: true });
+          expect(ids).to.eql({ mid: 'new-id' });
+          expect(writesOf('')).to.have.length(1);
+          expect(writesOf('')[0]).to.include('expires=');
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('writes a changed ID from the callback', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('new-id') });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('writes an ID when none is stored', async () => {
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          await run({ type: 'cookie', serverSet: true });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('replaces a stored cookie that cannot be decoded', async () => {
+          sandbox.stub(utils, 'logError');
+          document.cookie = `${NAME}=abc%xyz; path=/`;
+          cookieWrites.length = 0;
+          mockIdSystem.getId.returns({ id: 'new-id' });
+          const ids = await run({ type: 'cookie&html5', serverSet: true });
+          expect(ids).to.eql({ mid: 'new-id' });
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+          expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
+        });
+
+        it('does not rewrite the cookie when extendId returns the stored ID', async () => {
+          storeCookies('stored-id', getConsentHash());
+          mockIdSystem.extendId.returns({ id: 'stored-id' });
+          await run({ type: 'cookie', serverSet: true });
+          sinon.assert.notCalled(mockIdSystem.getId);
+          sinon.assert.calledOnce(mockIdSystem.extendId);
+          expect(writesOf('')).to.eql([]);
+          expect(coreStorage.getCookie(NAME)).to.equal('stored-id');
+        });
+
+        it('writes a changed ID that extendId returns', async () => {
+          storeCookies('stored-id', getConsentHash());
+          mockIdSystem.extendId.returns({ id: 'new-id' });
+          await run({ type: 'cookie', serverSet: true });
+          sinon.assert.calledOnce(mockIdSystem.extendId);
+          expect(writesOf('')).to.have.length(1);
+          expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        });
+
+        it('leaves html5 storage as without it', async () => {
+          storeHtml5('stored id');
+          mockIdSystem.getId.returns({ id: 'stored id' });
+          await run({ type: 'html5', serverSet: true });
+          expect(html5WritesOf('')).to.have.length(1);
+          expect(html5WritesOf('_exp')).to.have.length(1);
+          expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal(encodeURIComponent('stored id'));
+        });
+
+        it('applies only to the cookie when both storage types are used', async () => {
+          storeCookies('stored-id');
+          storeHtml5('stored-id');
+          mockIdSystem.getId.returns({ id: 'stored-id' });
+          await run({ type: 'cookie&html5', serverSet: true });
+          expect(writesOf('')).to.eql([]);
+          expect(html5WritesOf('')).to.have.length(1);
+        });
+      });
+
+      describe('without storage.serverSet', () => {
+        [undefined, false].forEach(serverSet => {
+          it(`rewrites the cookie with the same ID (serverSet: ${serverSet})`, async () => {
+            storeCookies('stored-id');
+            mockIdSystem.getId.returns({ id: 'stored-id' });
+            await run({ type: 'cookie', serverSet });
+            expect(writesOf('')).to.have.length(1);
+            expect(writesOf('')[0]).to.include('expires=');
+            expect(writesOf('_cst')).to.have.length(1);
+          });
+        });
+
+        it('rewrites the cookie when consent changed and the callback returns the same ID', async () => {
+          storeCookies('stored-id', 'other-consent');
+          mockIdSystem.getId.returns({ callback: (setId) => setId('stored-id') });
+          await run({ type: 'cookie' });
+          expect(writesOf('')).to.have.length(1);
+        });
+
+        it('rewrites the html5 value with the same ID', async () => {
+          storeHtml5('stored id');
+          mockIdSystem.getId.returns({ id: 'stored id' });
+          await run({ type: 'html5' });
+          expect(html5WritesOf('')).to.have.length(1);
+          expect(new Date(coreStorage.getDataFromLocalStorage(`${NAME}_exp`)).getTime()).to.be.greaterThan(Date.now() + 29 * 24 * 3600 * 1000);
+        });
+      });
+    });
+
     describe('requestDataDeletion', () => {
       function idMod(name, value) {
         return {
@@ -3341,6 +4319,36 @@ describe('User ID', function () {
           mockId1: 'mockId1Module'
         }));
       });
+    });
+
+    it('should log, not throw, when a module with several IDs does not declare primaryIds', () => {
+      // a distinct name: the registry keeps the first module registered under a name
+      const withoutPrimaryIds = { ...mockIdSubmodule('mockId2', 'mockId3'), name: 'noPrimaryIdsModule' };
+      delete withoutPrimaryIds.primaryIds;
+      // logError emits AUCTION_DEBUG; listening there works whichever module calls it
+      const errors = [];
+      const onDebug = (event) => { if (event.type === 'ERROR') errors.push(event.arguments.join(' ')); };
+      events.on(EVENTS.AUCTION_DEBUG, onDebug);
+      setSubmoduleRegistry([mockIdSubmodule('mockId1'), withoutPrimaryIds]);
+      config.setConfig({
+        userSync: {
+          userIds: [
+            { name: 'mockId1Module' },
+            { name: 'noPrimaryIdsModule' },
+          ]
+        }
+      });
+      return enrich()
+        .then(({ global }) => {
+          expect(global.user.ext.eids.map(eid => eid.source)).to.have.members(['mockId1.com', 'mockId2.com', 'mockId3.com']);
+          return getGlobal().refreshUserIds();
+        })
+        .then(() => {
+          const reports = errors.filter(message => message.includes("does not specify 'primaryIds'"));
+          expect(reports).to.have.length(1);
+          expect(reports[0]).to.include('noPrimaryIdsModule');
+        })
+        .finally(() => events.off(EVENTS.AUCTION_DEBUG, onDebug));
     });
 
     it('should not choke if no id is available for a module', () => {

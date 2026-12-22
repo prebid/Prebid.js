@@ -37,8 +37,7 @@ export const spec = {
     const UTC_OFFSET = new Date().getTimezoneOffset();
     const UA = navigator.userAgent;
     const USP = BIDDER_REQUEST.uspConsent || null;
-    // TODO: does the fallback make sense here?
-    const REFERER = BIDDER_REQUEST?.refererInfo?.domain || window.location.host;
+    const REFERER = BIDDER_REQUEST?.refererInfo?.domain || '';
     const BIDDER_GDPR = BIDDER_REQUEST.gdprConsent && BIDDER_REQUEST.gdprConsent.gdprApplies ? 1 : null;
     const BIDDER_GDPRS = BIDDER_REQUEST.gdprConsent && BIDDER_REQUEST.gdprConsent.consentString ? BIDDER_REQUEST.gdprConsent.consentString : null;
 

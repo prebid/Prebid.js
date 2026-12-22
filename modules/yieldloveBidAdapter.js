@@ -53,7 +53,8 @@ export const spec = {
         publisher: {
           id: anyValidBidRequest.params.rid
         },
-        page: window.location.href,
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+        page: bidderRequest?.refererInfo?.frameLocation,
         domain: anyValidBidRequest.params.rid
       },
       ext: {

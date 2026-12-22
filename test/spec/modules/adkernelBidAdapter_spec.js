@@ -5,6 +5,8 @@ import { NATIVE, BANNER, VIDEO } from 'src/mediaTypes';
 import { config } from 'src/config';
 import { parseDomain } from '../../../src/refererDetection.js';
 import { mergeDeep } from "src/utils";
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const UNIT_BANNER = {
   bidder: 'adkernel',
@@ -540,6 +542,26 @@ describe('Adkernel adapter', function () {
       expect(bidRequests).to.have.length(1);
       expect(bidRequests[0]).to.not.have.property('ext');
     });
+
+    it('should treat a bidder list without a filter as an include list, as core does', function() {
+      config.setConfig({
+        userSync: {
+          syncEnabled: true,
+          filterSettings: {
+            image: {
+              bidders: '*',
+              filter: 'include'
+            },
+            iframe: {
+              bidders: ['adkernel']
+            }
+          }
+        }
+      });
+      const [, bidRequests] = buildRequest([UNIT_BANNER]);
+      expect(bidRequests).to.have.length(1);
+      expect(bidRequests[0].ext).to.have.property('adk_usersync', 1);
+    });
   });
 
   describe('responses processing', function () {
@@ -697,17 +719,21 @@ describe('Adkernel adapter', function () {
 
   describe('onBidWon', () => {
     beforeEach(function() {
-      sinon.stub(utils, 'triggerPixel');
+      sinon.stub(pixels, 'sendPolitePixel');
     });
     afterEach(function() {
-      utils.triggerPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
     it('should trigger pixel for nurl', () => {
       const [pbRequests] = buildRequest([UNIT_VIDEO]);
       const bid = spec.interpretResponse({ body: createRtbBidResponse(BID_VIDEO_ADM) }, pbRequests[0])[0];
-      spec.onBidWon(bid);
-      expect(utils.triggerPixel.callCount).to.equal(1);
+      spec.onBidWon({ ...bid, bidder: 'adkernel' });
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['adkernel', 'headbidding'], { nurl: 'https://example.com/win' });
   });
 
   describe('DSA feature', () => {

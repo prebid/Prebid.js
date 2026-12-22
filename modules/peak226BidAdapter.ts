@@ -111,6 +111,11 @@ const converter = ortbConverter<typeof BIDDER_CODE>({
       const section = CLIENT_SECTIONS.find((candidate) => hasSection(request, candidate)) ?? 'site';
       deepSetValue(request, `${section}.publisher.id`, String(publisherId));
     }
+    // resolved id (param, else ortb2), unlike the section write above, so ext.ssp is always set
+    const resolvedPublisherId = getPublisherId(context.bidRequests[0]);
+    if (isNonEmptyId(resolvedPublisherId)) {
+      deepSetValue(request, 'ext.ssp', String(resolvedPublisherId));
+    }
     return request;
   },
   bidResponse(buildBidResponse, bid, context) {
