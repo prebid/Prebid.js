@@ -19,6 +19,7 @@ import {
 } from 'test/fixtures/fixtures.js';
 import { EVENTS, S2S } from 'src/constants.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import { config } from 'src/config.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { setSizeConfig } from 'modules/sizeMapping.js';
@@ -470,14 +471,14 @@ describe('adapterManager tests', function () {
     describe('triggerBilling', () => {
       beforeEach(() => {
         criteoSpec.onBidBillable = sinon.spy();
-        sandbox.stub(utils, 'politeTriggerPixel');
+        sandbox.stub(pixels, 'sendPolitePixel');
       });
       it('should fire impression pixels from eventtrackers', () => {
         bids[0].eventtrackers = [
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'tracker' },
         ];
         adapterManager.triggerBilling(bids[0]);
-        sinon.assert.calledWith(utils.politeTriggerPixel, 'tracker');
+        sinon.assert.calledWith(pixels.sendPolitePixel, 'tracker');
       });
 
       it('should NOT fire non-impression or non-pixel trackers', () => {
@@ -486,7 +487,7 @@ describe('adapterManager tests', function () {
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_JS, url: 'ignored' },
         ];
         adapterManager.triggerBilling(bids[0]);
-        sinon.assert.notCalled(utils.politeTriggerPixel);
+        sinon.assert.notCalled(pixels.sendPolitePixel);
       });
       describe('on client bids', () => {
         it('should call bidder\'s onBidBillable', () => {

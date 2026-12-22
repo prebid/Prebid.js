@@ -220,6 +220,7 @@ function response(buildResponse, bidResponses, ortbResponse, context) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   getUserSyncs: function (syncOptions, _, gdprConsent, uspConsent, gppConsent = {}) {

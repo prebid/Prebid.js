@@ -76,6 +76,7 @@ export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 export const spec = {
   code: BIDDER_CODE,
   gvlid: 45,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   /**

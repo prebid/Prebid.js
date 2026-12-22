@@ -7,6 +7,7 @@ import {
 } from 'modules/prebidServerBidAdapter/index.js';
 import adapterManager, { PBS_ADAPTER_NAME } from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import * as userSyncModule from 'src/userSync.js';
 import * as gzip from 'src/utils/gzip.js';
 import { deepAccess, deepClone, getWinDimensions } from 'src/utils.js';
@@ -3371,7 +3372,7 @@ describe('S2S Adapter', function () {
     });
 
     it('strips the cookie-sync body before the sync code reads it', function () {
-      const pixel = sinon.stub(utils, 'triggerPixel');
+      const pixel = sinon.stub(pixels, 'sendPixel');
       // A spy calls through, so the real guard runs and its return value can be asserted on.
       // Nothing in doAllSyncs merges the body, so the sync's own behaviour cannot show the strip -
       // asserting only that the sync fired would pass with no guard at all.
@@ -3406,14 +3407,14 @@ describe('S2S Adapter', function () {
 
   describe('response handler', function () {
     beforeEach(function () {
-      sinon.stub(utils, 'triggerPixel');
+      sinon.stub(pixels, 'sendPixel');
       sinon.stub(userSyncModule, 'insertUserSyncIframe');
       sinon.stub(utils, 'logError');
       sinon.stub(events, 'emit');
     });
 
     afterEach(function () {
-      utils.triggerPixel.restore();
+      pixels.sendPixel.restore();
       userSyncModule.insertUserSyncIframe.restore();
       utils.logError.restore();
       events.emit.restore();
@@ -3655,6 +3656,30 @@ describe('S2S Adapter', function () {
       expect(response).to.not.have.property('vastUrl');
       expect(response).to.not.have.property('videoCacheKey');
       expect(response).to.have.property('ttl', 60);
+    });
+
+    it('sets meta.seat from ext.prebid.meta.seat', function () {
+      config.setConfig({ CONFIG });
+      const response = deepClone(RESPONSE_OPENRTB);
+      response.seatbid[0].bid[0].ext.prebid.meta.seat = 'buyerSeat';
+
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(response));
+
+      sinon.assert.calledOnce(addBidResponse);
+      expect(addBidResponse.firstCall.args[1].meta.seat).to.equal('buyerSeat');
+    });
+
+    it('does not set meta.seat from seatbid.seat, which is the bidder code', function () {
+      config.setConfig({ CONFIG });
+
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_OPENRTB));
+
+      sinon.assert.calledOnce(addBidResponse);
+      const bidResponse = addBidResponse.firstCall.args[1];
+      expect(bidResponse.bidderCode).to.equal('appnexus');
+      expect(bidResponse.meta).to.not.have.property('seat');
     });
 
     it('emits the PBS_ANALYTICS event and captures seatnonbid responses', function () {
@@ -4200,15 +4225,15 @@ describe('S2S Adapter', function () {
       });
 
       Object.entries({
-        iframe: () => userSyncModule.insertUserSyncIframe,
-        image: () => utils.triggerPixel,
-      }).forEach(([type, syncer]) => {
+        iframe: [() => userSyncModule.insertUserSyncIframe, args => args[2]],
+        image: [() => pixels.sendPixel, args => args[1].timeout],
+      }).forEach(([type, [syncer, getTimeout]]) => {
         it(`passes timeout to ${type} syncs`, () => {
           cfg.syncTimeout = 123;
           csRes.bidder_status[0].usersync.type = type;
           adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
           server.requests[0].respond(200, {}, JSON.stringify(csRes));
-          expect(syncer().args[0]).to.include.members([123]);
+          expect(getTimeout(syncer().args[0])).to.equal(123);
         });
       });
 
@@ -4236,16 +4261,16 @@ describe('S2S Adapter', function () {
         });
 
         Object.entries({
-          iframe: [() => userSyncModule.insertUserSyncIframe, 4],
-          image: [() => utils.triggerPixel, 3],
-          redirect: [() => utils.triggerPixel, 3],
-        }).forEach(([type, [syncer, policyArg]]) => {
+          iframe: [() => userSyncModule.insertUserSyncIframe, args => args[4]],
+          image: [() => pixels.sendPixel, args => args[1].referrerPolicy],
+          redirect: [() => pixels.sendPixel, args => args[1].referrerPolicy],
+        }).forEach(([type, [syncer, getPolicy]]) => {
           function runSync() {
             csRes.bidder_status[0].usersync.type = type;
             adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
             server.requests[0].respond(200, {}, JSON.stringify(csRes));
             sinon.assert.calledOnce(syncer());
-            return syncer().args[0][policyArg];
+            return getPolicy(syncer().args[0]);
           }
 
           it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the synced bidder`, () => {
@@ -4293,7 +4318,7 @@ describe('S2S Adapter', function () {
     const staticUniqueIds = ['1000', '1001', '1002', '1003'];
 
     before(function () {
-      triggerPixelStub = sinon.stub(utils, 'politeTriggerPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPolitePixel');
     });
 
     beforeEach(function () {
@@ -4315,7 +4340,7 @@ describe('S2S Adapter', function () {
     });
 
     afterEach(function () {
-      utils.politeTriggerPixel.resetHistory();
+      pixels.sendPolitePixel.resetHistory();
       userSyncModule.insertUserSyncIframe.restore();
       utils.logError.restore();
       utils.getUniqueIdentifierStr.restore();
@@ -4323,7 +4348,7 @@ describe('S2S Adapter', function () {
     });
 
     after(function () {
-      utils.politeTriggerPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
 
     it('should translate wurl and burl into eventtrackers', () => {
@@ -4347,7 +4372,7 @@ describe('S2S Adapter', function () {
       ]);
     });
 
-    it('should call politeTriggerPixel if wurl is defined', function () {
+    it('should send a pixel if wurl is defined', function () {
       const clonedResponse = utils.deepClone(RESPONSE_OPENRTB);
       clonedResponse.seatbid[0].bid[0].ext.prebid.events = {
         win: 'https://wurl.org'
@@ -4357,13 +4382,13 @@ describe('S2S Adapter', function () {
       server.requests[0].respond(200, {}, JSON.stringify(clonedResponse));
 
       sinon.assert.calledOnce(addBidResponse);
-      markWinningBid(addBidResponse.getCall(0).args[1]);
+      markWinningBid({ ...addBidResponse.getCall(0).args[1], bidder: 'appnexus' });
 
-      expect(utils.politeTriggerPixel.called).to.be.true;
-      expect(utils.politeTriggerPixel.getCall(0).args[0]).to.include('https://wurl.org');
+      expect(pixels.sendPolitePixel.called).to.be.true;
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.include('https://wurl.org');
     });
 
-    it('should not call politeTriggerPixel if wurl is undefined', function () {
+    it('should not send a pixel if wurl is undefined', function () {
       const clonedResponse = utils.deepClone(RESPONSE_OPENRTB);
       clonedResponse.seatbid[0].bid[0].ext.prebid.events = {};
 
@@ -4372,7 +4397,7 @@ describe('S2S Adapter', function () {
 
       sinon.assert.calledOnce(addBidResponse);
       markWinningBid(addBidResponse.getCall(0).args[1]);
-      expect(utils.politeTriggerPixel.called).to.be.false;
+      expect(pixels.sendPolitePixel.called).to.be.false;
     });
   });
 

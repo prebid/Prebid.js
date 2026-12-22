@@ -14,6 +14,8 @@ import { config } from 'src/config.js';
 import * as storageManager from 'src/storageManager.js';
 import { transformSizesOrtb } from '../../../libraries/sizeUtils/tranformSize.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const pageDetailParams = () => activityParams(MODULE_TYPE_BIDDER, 'mediago');
 
@@ -1287,19 +1289,23 @@ describe('mediago: buildRequests endpoint routing', function() {
 
 describe('mediago: onBidWon', function() {
   let sandbox;
-  beforeEach(() => { sandbox = sinon.createSandbox(); sandbox.stub(utils, 'triggerPixel'); });
+  beforeEach(() => { sandbox = sinon.createSandbox(); sandbox.stub(pixels, 'sendPolitePixel'); });
   afterEach(() => { sandbox.restore(); });
 
   it('should call triggerPixel when nurl exists', function() {
-    spec.onBidWon({ nurl: 'https://trace.mediago.io/win?id=123' });
-    expect(utils.triggerPixel.calledOnce).to.be.true;
-    expect(utils.triggerPixel.calledWith('https://trace.mediago.io/win?id=123')).to.be.true;
+    spec.onBidWon({ bidder: 'mediago', nurl: 'https://trace.mediago.io/win?id=123' });
+    expect(pixels.sendPolitePixel.calledOnce).to.be.true;
+    expect(pixels.sendPolitePixel.calledWith('https://trace.mediago.io/win?id=123')).to.be.true;
   });
 
   it('should not call triggerPixel when nurl is empty', function() {
     spec.onBidWon({});
-    expect(utils.triggerPixel.called).to.be.false;
+    expect(pixels.sendPolitePixel.called).to.be.false;
   });
+});
+
+it('mediago: applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+  expectWinPixelsFollowBidderRules(['mediago', 'mgtechnology'], { nurl: 'https://example.com/win' });
 });
 
 describe('mediago: Native Ad Support', function() {

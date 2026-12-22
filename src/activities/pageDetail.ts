@@ -1,6 +1,7 @@
 import { isActivityAllowed } from './rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from './activities.js';
-import type { ActivityParams } from './params.js';
+import { activityParamsBuilder, type ActivityParams } from './params.js';
+import { MODULE_TYPE_PREBID } from './modules.js';
 
 export interface PageDocumentOptions {
   /** When `win`'s document cannot be read (e.g. a cross-origin top window), read this window's instead. */
@@ -96,4 +97,15 @@ export function isPageDetailDenied(...params: ActivityParams[]): boolean {
  */
 export function getReferrerPolicy(params: ActivityParams | ActivityParams[], policy?: ReferrerPolicy): ReferrerPolicy | undefined {
   return isPageDetailDenied(...(Array.isArray(params) ? params : [params])) ? PAGE_DETAIL_DENIED_REFERRER_POLICY : policy;
+}
+
+// not `activityParams`, which imports adapterManager and, through it, utils.js (circular import)
+const prebidActivityParams = activityParamsBuilder((alias) => alias);
+
+/**
+ * The referrer policy for pixels and markup sent through helpers that do not know which component is using them;
+ * `transmitPageDetail` is checked for `prebid.pixel`.
+ */
+export function getUnknownCallerReferrerPolicy(): ReferrerPolicy | undefined {
+  return getReferrerPolicy(prebidActivityParams(MODULE_TYPE_PREBID, 'pixel'));
 }

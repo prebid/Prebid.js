@@ -30,6 +30,7 @@ export interface TazBidderSpecConfig<C extends BidderCode> {
    * A single sync host serves every region.
    */
   syncUrl: string;
+  syncSid: string;
   /**
    * The endpoint returns test bids for this sid only when the request is flagged as a test.
    */
@@ -135,7 +136,7 @@ function getSid(bidRequest): string {
 }
 
 export function createTazBidderSpec<C extends BidderCode>(config: TazBidderSpecConfig<C>): BidderSpec<C> {
-  const { code, gvlid, endpoints, syncUrl, testSid } = config;
+  const { code, gvlid, endpoints, syncUrl, syncSid, testSid } = config;
 
   const converter = ortbConverter<C>({
     context: {
@@ -238,7 +239,7 @@ export function createTazBidderSpec<C extends BidderCode>(config: TazBidderSpecC
       return [];
     }
 
-    const params = new URLSearchParams({ sid: 'prebid' });
+    const params = new URLSearchParams({ sid: syncSid });
     if (gdprConsent) {
       if (typeof gdprConsent.gdprApplies === 'boolean') {
         params.set('gdpr', gdprConsent.gdprApplies ? '1' : '0');

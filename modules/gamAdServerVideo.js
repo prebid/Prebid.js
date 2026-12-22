@@ -171,6 +171,7 @@ export function buildGamVideoUrl(options) {
     }));
   }
 
+  replacePageUrlMacro(queryParams);
   return buildUrl(Object.assign({}, GAM_ENDPOINT, urlComponents, { search: queryParams }));
 }
 
@@ -189,6 +190,7 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
   }
 
   components.search.cust_params = getCustParams(bid, options, components.search.cust_params);
+  replacePageUrlMacro(components.search);
   return buildUrl(components);
 }
 
@@ -217,6 +219,28 @@ function useHomePage() {
  */
 function getPageUrl(url) {
   return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+}
+
+const PAGE_URL_MACRO = /__page-url__/g;
+
+/**
+ * When `useHomePage()` is true, replaces the IMA `__page-url__` macro, which the IMA SDK expands to the full page
+ * URL, with the site's home page in every query param (including `url` and `description_url`), whether it comes
+ * from `options.params` or from the query string of `options.url`. Explicit URLs the publisher supplies are left
+ * as given. The home page is URI-encoded once, as for the URLs Prebid derives; query params are not encoded again
+ * when the URL is built. `encodeURIComponent` leaves the macro unchanged, so its encoded form is the same string.
+ * @param {Object} search query params, modified in place
+ */
+function replacePageUrlMacro(search) {
+  if (!useHomePage()) return;
+  const homePage = encodeURIComponent(getPageUrl(location.href));
+  Object.entries(search).forEach(([param, value]) => {
+    if (typeof value === 'string') {
+      search[param] = value.replace(PAGE_URL_MACRO, homePage);
+    } else if (Array.isArray(value)) {
+      search[param] = value.map(v => typeof v === 'string' ? v.replace(PAGE_URL_MACRO, homePage) : v);
+    }
+  });
 }
 
 /**
@@ -382,7 +406,14 @@ export async function getBase64BlobContent(blobUrl) {
   // from a context where the blob resource is not accessible.
   // like IMA SDK iframe
   const blobContent = await response.text();
-  const dataUrl = `data://text/xml;base64,${btoa(blobContent)}`;
+  // btoa only accepts Latin-1, so encode as UTF-8 bytes first.
+  const utf8Bytes = new TextEncoder().encode(blobContent);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...utf8Bytes.subarray(i, i + chunkSize));
+  }
+  const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(binary)}`;
   return dataUrl;
 }
 

@@ -215,6 +215,10 @@ describe('Equativ bid adapter tests', () => {
     },
   };
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('buildRequests', () => {
     it('should build correct requests using ORTB converter', () => {
       const request = spec.buildRequests(

@@ -1022,6 +1022,10 @@ describe('IndexexchangeAdapter', function () {
     return eids;
   };
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('inherited functions', function () {
     it('should exists and is a function', function () {
       const adapter = newBidder(spec);

@@ -7,6 +7,10 @@ import { getGlobal } from '../../../src/prebidGlobal.js';
 describe('Nobid Adapter', function () {
   const adapter = newBidder(spec);
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('inherited functions', function () {
     it('exists and is a function', function () {
       expect(adapter.callBids).to.exist.and.to.be.a('function');

@@ -781,7 +781,7 @@ describe('interpretResponse', function () {
       "burl": "https://somewhere-in-the-internet.com",
       "ttl": 1000,
       "netRevenue": true,
-      "meta": { "advertiserDomains": ["definemedia.de"] }
+      "meta": { "seat": "definemedia", "advertiserDomains": ["definemedia.de"] }
     }
   ];
   it('should return null if body is missing or empty', function () {

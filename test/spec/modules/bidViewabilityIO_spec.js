@@ -1,6 +1,7 @@
 import * as bidViewabilityIO from 'modules/bidViewabilityIO.js';
 import * as events from 'src/events.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import * as sinon from 'sinon';
 import { expect } from 'chai';
 import { EVENTS } from 'src/constants.js';
@@ -117,6 +118,7 @@ describe('#bidViewabilityIO', function() {
 
     const bidWithEventTrackers = {
       adUnitCode: 'banner_id',
+      bidder: 'test',
       mediaType: 'banner',
       width: 728,
       height: 90,
@@ -125,7 +127,7 @@ describe('#bidViewabilityIO', function() {
 
     beforeEach(function() {
       sandbox = sinon.createSandbox();
-      triggerPixelSpy = sandbox.spy(utils, ['triggerPixel']);
+      triggerPixelSpy = sandbox.stub(pixels, 'sendPixel');
     });
 
     afterEach(function() {

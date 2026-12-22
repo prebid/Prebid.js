@@ -234,6 +234,7 @@ const converter = ortbConverter({
 export const spec = {
   supportedMediaTypes: [BANNER, NATIVE],
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   code: BIDDER_CODE,
   isBidRequestValid: (bidRequest) => {
     const hasPublisherAndTag = !!(bidRequest.params &&
