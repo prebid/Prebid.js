@@ -57,7 +57,12 @@ const adUnits = [
             bidder: 'yieldlab',
             params: {
                 adslotId: '5220339',
-                supplyId: '1381604'
+                supplyId: '1381604',
+                // outstream only
+                playerConfig: {
+                    audio: false,
+                    maxVolume: 0.5
+                }
             }
         }]
     },
@@ -103,6 +108,25 @@ const adUnit = {
         { bidder: 'yieldlab', params: { adslotId: '2345', supplyId: '42' } }
     ]
 };
+```
+
+# Outstream Player Settings
+
+Yieldlab renders outstream video with the Virtual Minds out.stream player. Use `params.playerConfig` to configure the player per Adslot: each key is set as the player's `ma_<key>` variable right before the player of that Adslot's bid starts, so `audio: false` sets `ma_audio` and `maxVolume: 0.5` sets `ma_maxVolume`.
+
+Only one Yieldlab outstream ad per page is supported.
+
+`width`, `height`, `vastUrl`, `vastXml` and `container` come from the bid and the ad unit, and `playerConfig` does not override them. A `playerConfig` that is not an object is ignored.
+
+```javascript
+params: {
+    adslotId: '5220339',
+    supplyId: '1381604',
+    playerConfig: {
+        audio: false,    // stay muted until the speaker button is clicked
+        maxVolume: 0.5
+    }
+}
 ```
 
 # Price Floors

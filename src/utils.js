@@ -5,6 +5,8 @@ import deepAccess from 'dlv/index.js';
 import { isArray, isFn, isPlainObject, isStr } from './utils/objects.js';
 import * as logging from './utils/logging.js';
 import * as debug from './utils/debug.js';
+import { sendPixel, sendPolitePixel, writeHtmlIntoIframe } from './utils/pixels.js';
+import { getUnknownCallerReferrerPolicy } from './activities/pageDetail.js';
 
 export { deepAccess };
 export { dset as deepSetValue } from 'dset';
@@ -19,26 +21,6 @@ export const logError = logging.logError;
 export const logMessage = logging.logMessage;
 export const prefixLog = logging.prefixLog;
 export const debugTurnedOn = debug.debugTurnedOn;
-
-// this allows stubbing of utility functions that are used internally by other utility functions
-export const internal = {
-  checkCookieSupport,
-  getWindowSelf,
-  getWindowTop,
-  canAccessWindowTop,
-  getWindowLocation,
-  insertElement,
-  isFn,
-  triggerPixel,
-  logError,
-  logWarn,
-  logMessage,
-  logInfo,
-  parseQS,
-  formatQS,
-  deepEqual,
-  runBackgroundTask,
-};
 
 const prebidInternal = {};
 /**
@@ -174,8 +156,28 @@ function isValidGPTSingleSize(singleSize) {
   return isArray(singleSize) && singleSize.length === 2 && (!isNaN(singleSize[0]) && !isNaN(singleSize[1]));
 }
 
-export function getWindowTop() {
-  return window.top;
+/**
+ * The top window of `win`'s frame tree.
+ */
+export function getWindowTop(win = window) {
+  // eslint-disable-next-line prebid/no-window-top
+  return win.top;
+}
+
+/**
+ * `win`'s parent window. Like `window.top.parent`, the parent of the top window is itself.
+ */
+export function getParentWindow(win) {
+  // eslint-disable-next-line prebid/no-window-top
+  return win === getWindowTop(win) ? win : win.parent;
+}
+
+/**
+ * The element embedding `win`, or null for the top window.
+ */
+export function getFrameElement(win) {
+  // eslint-disable-next-line prebid/no-window-top
+  return win === getWindowTop(win) ? null : win.frameElement;
 }
 
 export function getWindowSelf() {
@@ -192,7 +194,7 @@ export function getDocument() {
 
 export function canAccessWindowTop() {
   try {
-    if (internal.getWindowTop().location.href) {
+    if (getWindowTop().location.href) {
       return true;
     }
   } catch (e) {
@@ -209,7 +211,7 @@ export function getFallbackWindow(win) {
   if (win) {
     return win;
   }
-  return canAccessWindowTop() ? internal.getWindowTop() : internal.getWindowSelf();
+  return canAccessWindowTop() ? getWindowTop() : getWindowSelf();
 }
 
 export const createIframe = (() => {
@@ -365,38 +367,24 @@ export function waitForElementToLoad(element, timeout) {
  * @param {string} url URL string to request
  * @param {string} [credentials='include'] fetch credentials mode (e.g. `'include'`, `'omit'`); pass
  *   `'omit'` for a cookieless request — the image fallback (which cannot omit cookies) is then skipped.
+ * @param {boolean} [immediate=false] fire now instead of on the background task queue
+ *
+ * Prefer `qualifiedPoliteTriggerPixel` (src/pixels.ts), which applies activity rules for the component using it.
  */
-
-export function politeTriggerPixel(url, credentials = 'include', immediate = false) {
-  const triggerSync = () => {
-    if (window.fetch && window.Request) {
-      try {
-        const request = new Request(url, {
-          method: 'GET',
-          mode: 'no-cors',
-          credentials,
-          keepalive: true
-        });
-        window.fetch(request).catch(() => { if (credentials !== 'omit') triggerPixel(url); });
-        return;
-      } catch (e) {}
-    }
-    if (credentials !== 'omit') triggerPixel(url);
-  };
-
-  if (immediate) {
-    triggerSync();
-  } else {
-    runBackgroundTask(triggerSync);
-  }
+export function politeTriggerPixel(url, credentials, immediate) {
+  sendPolitePixel(url, { credentials, immediate, referrerPolicy: getUnknownCallerReferrerPolicy() });
 }
 
+/**
+ * Request `url` as an image.
+ * @param {string} url URL to request
+ * @param {function} [done] called once the image loads or fails, or after `timeout`
+ * @param {number} [timeout] maximum time in milliseconds to wait before calling `done`
+ *
+ * Prefer `qualifiedTriggerPixel` (src/pixels.ts), which applies activity rules for the component using it.
+ */
 export function triggerPixel(url, done, timeout) {
-  const img = new Image();
-  if (done && internal.isFn(done)) {
-    waitForElementToLoad(img, timeout).then(done);
-  }
-  img.src = url;
+  sendPixel(url, { done, timeout, referrerPolicy: getUnknownCallerReferrerPolicy() });
 }
 
 /**
@@ -420,19 +408,11 @@ export function runBackgroundTask(task) {
  * Inserts an empty iframe with the specified `html`, primarily used for tracking purposes
  * (though could be for other purposes)
  * @param {string} htmlCode snippet of HTML code used for tracking purposes
+ *
+ * Prefer `qualifiedInsertHtmlIntoIframe` (src/pixels.ts), which applies activity rules for the component using it.
  */
 export function insertHtmlIntoIframe(htmlCode) {
-  if (!htmlCode) {
-    return;
-  }
-  const iframe = createInvisibleIframe();
-  internal.insertElement(iframe, document, 'body');
-
-  ((doc) => {
-    doc.open();
-    doc.write(htmlCode);
-    doc.close();
-  })(iframe.contentWindow.document);
+  writeHtmlIntoIframe(htmlCode, getUnknownCallerReferrerPolicy());
 }
 
 /**
@@ -558,7 +538,7 @@ export function shuffle(array) {
 
 export function inIframe() {
   try {
-    return internal.getWindowSelf() !== internal.getWindowTop();
+    return getWindowSelf() !== getWindowTop();
   } catch (e) {
     return true;
   }
@@ -572,7 +552,7 @@ export function isSafeFrameWindow() {
     return false;
   }
 
-  const ws = internal.getWindowSelf();
+  const ws = getWindowSelf();
   return !!(ws.$sf && ws.$sf.ext);
 }
 
@@ -863,7 +843,7 @@ export function parseUrl(url, options) {
     hostname: parsed.hostname,
     port: +parsed.port,
     pathname: parsed.pathname.replace(/^(?!\/)/, '/'),
-    search: (qsAsString) ? parsed.search : internal.parseQS(parsed.search || ''),
+    search: (qsAsString) ? parsed.search : parseQS(parsed.search || ''),
     hash: (parsed.hash || '').replace(/^#/, ''),
     host: parsed.host || window.location.host
   };
@@ -874,7 +854,7 @@ export function buildUrl(obj) {
     (obj.host ||
       obj.hostname + (obj.port ? `:${obj.port}` : '')) +
     (obj.pathname || '') +
-    (obj.search ? `?${internal.formatQS(obj.search || '')}` : '') +
+    (obj.search ? `?${formatQS(obj.search || '')}` : '') +
     (obj.hash ? `#${obj.hash}` : '');
 }
 

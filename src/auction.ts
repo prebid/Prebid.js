@@ -3,6 +3,7 @@ import {
   isEmpty,
   isEmptyStr,
   isFn,
+  isStr,
   logError,
   logInfo,
   logMessage,
@@ -21,7 +22,7 @@ import { AUDIO, MediaType, VIDEO } from './mediaTypes.js';
 import { auctionManager } from './auctionManager.js';
 import { bidderSettings } from './bidderSettings.js';
 import * as events from './events.js';
-import adapterManager, { activityParams, type BidderRequest, type BidRequest } from './adapterManager.js';
+import adapterManager, { activityParams, s2sRequestSource, type BidderRequest, type BidRequest } from './adapterManager.js';
 import { EVENTS, GRANULARITY_OPTIONS, JSON_MAPPING, REJECTION_REASON, S2S, TARGETING_KEYS } from './constants.js';
 import { defer, PbPromise } from './utils/promise.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
@@ -58,6 +59,11 @@ const MAX_REQUESTS_PER_ORIGIN = 4;
 const outstandingRequests = {};
 const sourceInfo = {};
 const queuedCalls = [];
+// with `auctionOptions.yield`, adapters are called after `run()` returns; admission waits for them
+// so that their requests are counted against `maxRequestsPerOrigin`
+let dispatchesInProgress = 0;
+// kept apart from `queuedCalls` so that they are not held behind an auction waiting for another origin
+const awaitingDispatch = [];
 
 const pbjsInstance = getGlobal();
 
@@ -66,6 +72,8 @@ const pbjsInstance = getGlobal();
  */
 export function resetAuctionState() {
   queuedCalls.length = 0;
+  awaitingDispatch.length = 0;
+  dispatchesInProgress = 0;
   [outstandingRequests, sourceInfo].forEach((ob) => Object.keys(ob).forEach((k) => { delete ob[k]; }));
 }
 
@@ -140,6 +148,24 @@ export interface AuctionOptionsConfig {
    * When true, prevent bids from being rendered if TTL is reached. Default is false.
    */
   suppressExpiredRender?: boolean;
+  /**
+   * Called when a bid that is about to be rendered has expired; it may return (a promise to) another bid to render
+   * in its place, for example from a fresh auction. This is useful for slots that cannot be refreshed in the ad server,
+   * such as interstitials. If it returns nothing, an expired bid, a bid that already won or was rendered, a bid
+   * with `deferRendering`, or a bid for a different ad unit or of a different media type, the expired bid is handled as usual
+   * (see `suppressExpiredRender`).
+   *
+   * It is called at most once for each expired bid. From then on, everything the creative sends under the expired bid's
+   * ad ID (native asset requests and trackers, resize requests, render events), as well as `triggerBilling`, applies to the replacement.
+   *
+   * The returned bid should not be used anywhere else: if two expired bids are being rendered at the same time,
+   * returning the same bid for both may render it twice.
+   *
+   * Note that the ad server's targeting cannot be updated at this point, so it will still reflect the expired bid.
+   * Returning a promise delays rendering until it resolves; with `legacyRender`, which writes the creative using
+   * `document.write`, return the replacement synchronously instead.
+   */
+  replaceExpiredBid?: (expiredBid: Bid) => Bid | null | undefined | PromiseLike<Bid | null | undefined>;
 
   /**
    * If true, use legacy rendering logic.
@@ -390,7 +416,17 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         events.emit(EVENTS.AUCTION_INIT, getProperties());
 
         const callbacks = auctionCallbacks(auctionDone, this);
-        adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, callbacks.adapterDone, {
+        let dispatching = false;
+        let dispatchTimer;
+        function dispatched() {
+          if (dispatching) {
+            dispatching = false;
+            clearTimeout(dispatchTimer);
+            dispatchesInProgress--;
+            runQueuedCalls();
+          }
+        }
+        const pending = adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, callbacks.adapterDone, {
           request(source, origin) {
             increment(outstandingRequests, origin);
             increment(requests, source);
@@ -407,30 +443,62 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
           },
           done(origin) {
             outstandingRequests[origin]--;
-            if (queuedCalls[0]) {
-              if (runIfOriginHasCapacity(queuedCalls[0])) {
-                queuedCalls.shift();
-              }
-            }
-          }
+            runQueuedCalls();
+          },
+          dispatched
         }, _timeout, onTimelyResponse, ortb2Fragments);
+        if (pending) {
+          dispatching = true;
+          dispatchesInProgress++;
+          // in case the adapter calls never complete, e.g. a yield that never resumes
+          dispatchTimer = setTimeout(dispatched, _timeout);
+        }
         requestsDone.resolve();
       }
     };
 
-    if (!runIfOriginHasCapacity(call)) {
-      logWarn('queueing auction due to limited endpoint capacity');
-      queuedCalls.push(call);
+    const exempt = !config.getConfig('forceMaxRequestsPerOrigin') &&
+      bidRequests.every(bidRequest => bidRequest.alwaysHasCapacity);
+    if (exempt) {
+      call.run();
+    } else if (dispatchesInProgress > 0) {
+      awaitingDispatch.push(call);
+    } else {
+      admit(call);
     }
 
-    function runIfOriginHasCapacity(call) {
+    function admit(call) {
+      if (originsHaveCapacity(call)) {
+        call.run();
+      } else {
+        logWarn('queueing auction due to limited endpoint capacity');
+        queuedCalls.push(call);
+      }
+    }
+
+    function runQueuedCalls() {
+      // shift before running or admitting: with synchronous dispatch, `run` re-enters this function
+      for (;;) {
+        if (dispatchesInProgress > 0) {
+          return;
+        } else if (queuedCalls.length > 0 && originsHaveCapacity(queuedCalls[0])) {
+          queuedCalls.shift().run();
+        } else if (awaitingDispatch.length > 0) {
+          admit(awaitingDispatch.shift());
+        } else {
+          return;
+        }
+      }
+    }
+
+    function originsHaveCapacity(call) {
       let hasCapacity = true;
 
       const maxRequests = config.getConfig('maxRequestsPerOrigin') || MAX_REQUESTS_PER_ORIGIN;
 
       call.bidRequests.some(bidRequest => {
         let requests = 1;
-        const source = (typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC) ? 's2s'
+        const source = (typeof bidRequest.src !== 'undefined' && bidRequest.src === S2S.SRC) ? s2sRequestSource(bidRequest)
           : bidRequest.bidderCode;
 
         // if the bidder has alwaysHasCapacity flag set and forceMaxRequestsPerOrigin is false, don't check capacity
@@ -453,10 +521,6 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         // return only used for terminating this .some() iteration early if it is determined we don't have capacity
         return !hasCapacity;
       });
-
-      if (hasCapacity) {
-        call.run();
-      }
 
       return hasCapacity;
     }
@@ -942,6 +1006,16 @@ export const getDSP = () => {
 };
 
 /**
+ * This function returns a function to get the original OpenRTB seat from bid response meta
+ * @returns {function}
+ */
+export const getSeat = () => {
+  return (bid) => {
+    return isStr(bid?.meta?.seat) ? bid.meta.seat : '';
+  };
+};
+
+/**
  * This function returns a function to get the primary category id from bid response meta
  * @returns {function}
  */
@@ -997,6 +1071,10 @@ export interface DefaultTargeting {
    */
   [TARGETING_KEYS.DSP]: Bid['meta']['networkName'];
   /**
+   * Original OpenRTB seat (`seatbid.seat`).
+   */
+  [TARGETING_KEYS.SEAT]: Bid['meta']['seat'];
+  /**
    * Creative ID.
    */
   [TARGETING_KEYS.CRID]: Bid['creativeId'];
@@ -1044,6 +1122,7 @@ function defaultAdserverTargeting() {
     createKeyVal(TARGETING_KEYS.ADOMAIN, getAdvertiserDomain()),
     createKeyVal(TARGETING_KEYS.ACAT, getPrimaryCatId()),
     createKeyVal(TARGETING_KEYS.DSP, getDSP()),
+    createKeyVal(TARGETING_KEYS.SEAT, getSeat()),
     createKeyVal(TARGETING_KEYS.CRID, getCreativeId()),
   ];
 }
@@ -1130,7 +1209,7 @@ function setKeys(keyValues, bidderSettings, custBidObj, bidReq) {
 
     if (
       ((typeof bidderSettings.suppressEmptyKeys !== 'undefined' && bidderSettings.suppressEmptyKeys === true) ||
-        key === TARGETING_KEYS.DEAL || key === TARGETING_KEYS.ACAT || key === TARGETING_KEYS.DSP || key === TARGETING_KEYS.CRID) && // hb_deal & hb_acat are suppressed automatically if not set
+        key === TARGETING_KEYS.DEAL || key === TARGETING_KEYS.ACAT || key === TARGETING_KEYS.DSP || key === TARGETING_KEYS.SEAT || key === TARGETING_KEYS.CRID) && // hb_deal & hb_acat are suppressed automatically if not set
       (
         isEmptyStr(value) ||
         value === null ||

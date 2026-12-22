@@ -3,12 +3,15 @@ import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import * as utils from '../src/utils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { deepAccess, getBidIdParameter, logError } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  */
 
 const BIDDER_CODE = 'viant';
+const GVLID = 1542;
 const ENDPOINT = 'https://bidders-us.adelphic.net/d/rtb/v25/prebid/bidder';
 const ADAPTER_VERSION = '2.0.0';
 
@@ -18,7 +21,8 @@ const DEFAULT_NET_REVENUE = true;
 
 export const spec = {
   code: BIDDER_CODE,
-  aliases: ['viantortb'],
+  gvlid: GVLID,
+  aliases: [{ code: 'viantortb', gvlid: GVLID }],
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   isBidRequestValid: function (bid) {
@@ -55,12 +59,13 @@ export const spec = {
    * @param {Bid} bid The bid that won the auction
    */
   onBidWon: function (bid) {
+    const politeTriggerPixel = qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder);
     if (bid.burl) {
-      utils.triggerPixel(bid.burl);
-      utils.triggerPixel(utils.replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
+      politeTriggerPixel(bid.burl);
+      politeTriggerPixel(utils.replaceAuctionPrice(bid.burl, bid.originalCpm || bid.cpm));
     } else if (bid.nurl) {
-      utils.triggerPixel(bid.nurl);
-      utils.triggerPixel(utils.replaceAuctionPrice(bid.nurl, bid.originalCpm || bid.cpm));
+      politeTriggerPixel(bid.nurl);
+      politeTriggerPixel(utils.replaceAuctionPrice(bid.nurl, bid.originalCpm || bid.cpm));
     }
   }
 };

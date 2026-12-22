@@ -30,6 +30,7 @@ No registration for this module is required.
 | options.ABTestingConfigurationSource | Optional | String | Determines how AB group will be defined. Possible values: `"IIQServer"` – group defined by IIQ server, `"percentage"` – generated group based on abPercentage, `"group"` – define group based on value provided by partner. | `IIQServer` |
 | options.abPercentage | Optional | Number | Percentage for A/B testing group. Default value is `95` | `95` |
 | options.group | Optional | String | Define group provided by partner, possible values: `"A"`, `"B"` | `"A"` |
+| options.region  | Optional | String | Region identifier used to automatically build server endpoints. When specified, region-specific endpoints will be used. Mandatory for GDPR traffic (`gdpr`). Optional for other regions (`emea`, `apac`). | `"gdpr"` |
 | options.gamObjectReference | Optional | Object | This is a reference to the Google Ad Manager (GAM) object, which will be used to set targeting. If this parameter is not provided, the group reporting will not be configured. | `googletag` |
 | options.browserBlackList | Optional | String | This is the name of a browser that can be added to a blacklist. | `"chrome"` |
 | options.domainName | Optional | String | Specifies the domain of the page in which the IntentIQ object is currently running and serving the impression. This domain will be used later in the revenue reporting breakdown by domain. For example, cnn.com. It identifies the primary source of requests to the IntentIQ servers, even within nested web pages. | `"currentDomain.com"` |
@@ -41,13 +42,18 @@ No registration for this module is required.
 #### Example Configuration
 
 ```js
+const configObject = {
+   partner: 123456, // valid partner id
+   browserBlackList: "chrome",
+   ABTestingConfigurationSource: "IIQServer",
+   region: "gdpr", // only for GDPR traffic
+   domainName: "currentDomain.com",
+   gamObjectReference: window.googletag, // Optional parameter
+};
+
 pbjs.enableAnalytics({
-  provider: "iiqAnalytics",
-  options: {
-    partner: 1177538,
-    ABTestingConfigurationSource: "IIQServer",
-    domainName: "currentDomain.com",
-  },
+   provider: "iiqAnalytics",
+   options: configObject,
 });
 ```
 
@@ -113,3 +119,7 @@ To report the auction win, call the function as follows:
 ```js
 window.intentIqAnalyticsAdapter_[partner_id].reportExternalWin(reportData);
 ```
+
+## Full Intent IQ modules integration
+
+A full example is available here: [IntentIQ Prebid setup example](https://agent.intentiq.com/Prebid/setup.html)

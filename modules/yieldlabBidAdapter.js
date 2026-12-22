@@ -199,12 +199,17 @@ function installOutstreamRendererIfNeeded(resp, ctx) {
   if (!isOutstream(ctx.bidRequest)) {
     return;
   }
+  const playerConfig = ctx.bidRequest.params?.playerConfig;
+  if (playerConfig != null && !isPlainObject(playerConfig)) {
+    logWarn(`yieldlab: ignoring params.playerConfig of adslot ${ctx.bidRequest.params.adslotId}, it must be an object`);
+  }
+  // Only one outstream ad per page is supported.
   const renderer = Renderer.install({
     id: ctx.bidRequest.bidId,
     url: OUTSTREAMPLAYER_URL,
     loaded: false
   });
-  renderer.setRender(outstreamRender);
+  renderer.setRender(bid => outstreamRender(bid, isPlainObject(playerConfig) ? playerConfig : {}));
   resp.renderer = renderer;
 }
 
@@ -221,12 +226,22 @@ function setVideoSize(resp, ctx) {
   }
 }
 
+let lastPlayerConfigKeys = [];
+
 /**
  * Renderer entry point for outstream.
  * @param {Bid} bid
+ * @param {Object} playerConfig
  */
-function outstreamRender(bid) {
+function outstreamRender(bid, playerConfig) {
   bid.renderer.push(() => {
+    // a previous bid's playerConfig must not carry over to this one
+    lastPlayerConfigKeys.forEach(key => delete window[`ma_${key}`]);
+    lastPlayerConfigKeys = Object.keys(playerConfig);
+    // first, so the adapter's own values below win
+    Object.entries(playerConfig).forEach(([key, value]) => {
+      window[`ma_${key}`] = value;
+    });
     window.ma_width = bid.width;
     window.ma_height = bid.height;
     window.ma_vastUrl = bid.vastUrl || bid.vastXml;

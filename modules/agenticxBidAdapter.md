@@ -2,7 +2,7 @@
 
 Module Name : AgenticX Bidder Adapter
 Module Type : Bid Adapter
-Maintainer : prebid@aidigital.com
+Maintainer : prebid@theagenticx.ai
 
 # Description
 Connects to AgenticX Exchange for bids

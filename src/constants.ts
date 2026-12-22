@@ -49,6 +49,7 @@ export const EVENTS = {
   BROWSI_DATA: 'browsiData',
   BROWSER_INTERVENTION: 'browserIntervention',
   TAKEOVER_RESULT: 'takeoverResult'
+  UNAUTHORIZED_VIDEO: 'unauthorizedVideo'
 } as const;
 
 export const AD_RENDER_FAILED_REASON = {
@@ -88,6 +89,7 @@ export const TARGETING_KEYS = {
   ACAT: 'hb_acat',
   CRID: 'hb_crid',
   DSP: 'hb_dsp',
+  SEAT: 'hb_seat',
   VERSION: 'hb_ver'
 } as const;
 

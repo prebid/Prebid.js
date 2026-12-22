@@ -1,5 +1,6 @@
 import { deepAccess, getBidIdParameter, isFn, logError, isArray, parseSizesInput, isPlainObject } from '../../src/utils.js';
 import { getAdUnitSizes } from '../sizeUtils/sizeUtils.js';
+import { getFrameLocationPart } from '../urlUtils/urlUtils.js';
 
 export function getBidFloor(bid, currency = 'USD') {
   if (!isFn(bid.getFloor)) {
@@ -40,6 +41,17 @@ export function isBidRequestValid(bid, requiredParams = ['pid', 'env']) {
   return true;
 }
 
+// Not vendorData: the decoded TCF data is tens of KB per bid and the endpoint reads only these
+const CONSENT_FIELDS = ['consentString', 'gdprApplies', 'addtlConsent', 'apiVersion'];
+
+function pickConsent(gdprConsent) {
+  const out = {};
+  CONSENT_FIELDS.forEach(field => {
+    if (gdprConsent?.[field] !== undefined) out[field] = gdprConsent[field];
+  });
+  return out;
+}
+
 export function buildRequests(validBidRequests, bidderRequest, endpoint) {
   const { refererInfo = {}, gdprConsent = {}, uspConsent } = bidderRequest;
   const requests = validBidRequests.map(req => {
@@ -55,7 +67,7 @@ export function buildRequests(validBidRequests, bidderRequest, endpoint) {
       page: refererInfo.page,
       location: refererInfo.location,
       domain: refererInfo.domain,
-      whost: window.location.host,
+      whost: getFrameLocationPart(refererInfo, 'host'),
       ref: refererInfo.ref,
       isAmp: refererInfo.isAmp
     };
@@ -72,6 +84,9 @@ export function buildRequests(validBidRequests, bidderRequest, endpoint) {
     request.tz = new Date().getTimezoneOffset();
     request.ext = req.params.ext;
     request.bc = req.bidRequestsCount;
+    request.adUnitCode = req.adUnitCode;
+    request.bidderRequestsCount = req.bidderRequestsCount;
+    request.bidderWinsCount = req.bidderWinsCount;
     request.floor = getBidFloor(req);
 
     if (req.userIdAsEids && req.userIdAsEids.length !== 0) {
@@ -80,7 +95,7 @@ export function buildRequests(validBidRequests, bidderRequest, endpoint) {
       request.userEids = [];
     }
 
-    request.gdprConsent = gdprConsent;
+    request.gdprConsent = pickConsent(gdprConsent);
 
     if (uspConsent) {
       request.usPrivacy = uspConsent;
@@ -101,10 +116,7 @@ export function buildRequests(validBidRequests, bidderRequest, endpoint) {
     url: endpoint + '/bid',
     data: JSON.stringify(requests),
     withCredentials: true,
-    bidderRequest,
-    options: {
-      contentType: 'application/json',
-    }
+    bidderRequest
   };
 }
 

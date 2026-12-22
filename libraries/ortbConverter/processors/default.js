@@ -1,4 +1,4 @@
-import { generateUUID, mergeDeep } from '../../../src/utils.js';
+import { generateUUID, isStr, mergeDeep } from '../../../src/utils.js';
 import { bannerResponseProcessor, fillBannerImp } from './banner.js';
 import { fillVideoImp, fillVideoResponse } from './video.js';
 import { setResponseMediaType } from './mediaType.js';
@@ -119,6 +119,16 @@ export const DEFAULT_PROCESSORS = {
         const dealMeta = getDealMeta(bid);
         if (dealMeta) {
           bidResponse.meta.deal = dealMeta;
+        }
+      }
+    },
+    seat: {
+      // sets bidResponse.meta.seat from seatbid.seat, unless already set
+      priority: -1, // after props
+      fn(bidResponse, bid, context) {
+        const seat = context.seatbid?.seat;
+        if (isStr(seat) && seat !== '' && bidResponse.meta?.seat == null) {
+          bidResponse.meta = Object.assign(bidResponse.meta ?? {}, { seat });
         }
       }
     }
