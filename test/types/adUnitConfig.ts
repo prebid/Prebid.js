@@ -20,6 +20,9 @@ export const untypedParams: AdUnitBidderBid<'custom'> = { bidder: 'custom' };
 export const invalidOptionalParams: AdUnitBidderBid<'amx'> = { bidder: 'amx', params: { tagId: 42 } };
 // @ts-expect-error - params cannot be omitted when the bidder requires some
 export const missingParams: AdUnitBidderBid<'adapex'> = { bidder: 'adapex' };
+export const unionOptionalParams: AdUnitBidderBid<'adapex' | 'amx'> = { bidder: 'amx' };
+// @ts-expect-error - in a union, params are optional only for the bidders that do not require any
+export const unionMissingParams: AdUnitBidderBid<'adapex' | 'amx'> = { bidder: 'adapex' };
 
 export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: AdUnitDefinition[]) {
   pbjs.addAdUnits(definition);

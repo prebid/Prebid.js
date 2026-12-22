@@ -92,8 +92,12 @@ export interface BidderBidWithOptionalParams<BIDDER extends BidderCode> extends 
 }
 
 /** A bid as defined by the publisher; `params` may be omitted if the bidder does not require any. */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export type AdUnitBidderBid<BIDDER extends BidderCode> = {} extends BidderBid<BIDDER>['params'] ? BidderBidWithOptionalParams<BIDDER> : BidderBid<BIDDER>;
+export type AdUnitBidderBid<BIDDER extends BidderCode> =
+  // `extends unknown` distributes over unions, so that each bidder is checked against its own params.
+  BIDDER extends unknown
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    ? {} extends BidderBid<BIDDER>['params'] ? BidderBidWithOptionalParams<BIDDER> : BidderBid<BIDDER>
+    : never;
 
 export type AdUnitModuleBidder = 'pbsBidAdapter';
 
