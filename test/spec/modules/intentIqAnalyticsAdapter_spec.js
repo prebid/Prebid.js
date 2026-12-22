@@ -34,6 +34,7 @@ import {
   uspDataHandler,
   gdprDataHandler,
   GDPR_GVLIDS,
+  allConsent,
 } from "../../../src/consentHandler.js";
 import { getWindowTop } from '../../../src/utils.js';
 import * as refererDetection from '../../../src/refererDetection.js';
@@ -1266,6 +1267,229 @@ describe("IntentIQ tests all", function () {
     return (auctionId, timestamp) =>
       getAuctionStub.withArgs({ auctionId }).returns({ getAuctionStart: () => timestamp });
   };
+
+  describe('first-party ID without the ID module', function () {
+    const PCID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    let installedModules;
+    let consentStub;
+
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const stored = (key = FIRST_PARTY_KEY) => JSON.parse(localStorage.getItem(key));
+    const at46Requests = () => server.requests.filter(r => r.url.includes('at=46'));
+    const reportRequests = () => server.requests.filter(r => r.url.includes('/report?'));
+    const reportIiqid = () => new URL(reportRequests().at(-1).url).searchParams.get('iiqid');
+    const gdprConsent = (consentString) => ({ gdpr: { gdprApplies: true, consentString }, usp: null, gpp: null });
+
+    async function start(options = {}) {
+      enableAnalyticWithSpecialOptions(options);
+      await allConsent.promise;
+      await flush();
+    }
+
+    beforeEach(function () {
+      installedModules = getGlobal().installedModules;
+      getGlobal().installedModules = installedModules.filter(m => m !== 'intentIqIdSystem');
+      consentStub = sinon.stub(allConsent, 'getConsentData').returns({ gdpr: null, usp: null, gpp: null });
+      delete window[identityName];
+      localStorage.clear();
+    });
+
+    afterEach(function () {
+      getGlobal().installedModules = installedModules;
+      consentStub.restore();
+    });
+
+    it('creates a pcid, stores it and reports it', async function () {
+      await start();
+      const fpd = stored();
+      expect(fpd.pcid).to.match(PCID_RE);
+      expect(fpd.pcidDate).to.be.a('number');
+
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      expect(reportIiqid()).to.equal(fpd.pcid);
+      expect(getDecodedPayload(server.requests.indexOf(reportRequests().at(-1))).pcid).to.equal(fpd.pcid);
+      expect(at46Requests()).to.have.length(0);
+    });
+
+    it('reuses the stored pcid', async function () {
+      localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1700000000000 }));
+      await start();
+
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      expect(reportIiqid()).to.equal('stored-pcid');
+      expect(stored().pcid).to.equal('stored-pcid');
+    });
+
+    it('creates the pcid on the first win when consent has not resolved yet', function () {
+      enableAnalyticWithSpecialOptions({});
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      expect(reportIiqid()).to.match(PCID_RE);
+      expect(reportIiqid()).to.equal(stored().pcid);
+    });
+
+    it('uses the partner key with siloEnabled and writes no other key', async function () {
+      await start({ siloEnabled: true });
+      expect(stored(`${FIRST_PARTY_KEY}_p_${partner}`).pcid).to.match(PCID_RE);
+      expect(localStorage.getItem(FIRST_PARTY_KEY)).to.equal(null);
+      expect(localStorage.getItem(`${FIRST_PARTY_KEY}_${partner}`)).to.equal(null);
+    });
+
+    it('does nothing when the ID module is installed and configured', async function () {
+      getGlobal().installedModules = [...installedModules, 'intentIqIdSystem'];
+      getConfigStub = sinon.stub(config, 'getConfig').callThrough();
+      getConfigStub.withArgs('userSync.userIds').returns([{ name: 'intentIqId' }]);
+      consentStub.returns(gdprConsent('tcf'));
+      await start();
+
+      events.emit(EVENTS.BID_WON, getWonRequest());
+      expect(localStorage.getItem(FIRST_PARTY_KEY)).to.equal(null);
+      expect(at46Requests()).to.have.length(0);
+      expect(reportIiqid()).to.equal(null);
+    });
+
+    it('still runs when the config lists intentIqId but the module is not installed', async function () {
+      getConfigStub = sinon.stub(config, 'getConfig').callThrough();
+      getConfigStub.withArgs('userSync.userIds').returns([{ name: 'intentIqId' }]);
+      await start();
+      expect(stored().pcid).to.match(PCID_RE);
+    });
+
+    it('does nothing while the identity global exists', async function () {
+      window[identityName] = utils.deepClone(defaultIdentityObject);
+      await start();
+      expect(localStorage.getItem(FIRST_PARTY_KEY)).to.equal(null);
+      expect(at46Requests()).to.have.length(0);
+    });
+
+    describe('opt-out status request (at=46)', function () {
+      it('keeps a new GDPR user\'s pcid out of storage until the server answers', async function () {
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start({ region: 'gdpr' });
+
+        expect(stored().pcid).to.equal(undefined);
+        expect(stored().isOptedOut).to.equal(true);
+
+        const [request] = at46Requests();
+        expect(request).to.exist;
+        expect(request.method).to.equal('GET');
+        expect(request.withCredentials).to.equal(true);
+        expect(request.url).to.contain('https://api-gdpr.intentiq.com/profiles_engine/ProfilesEngineServlet?at=46&mi=10&dpi=' + partner + '&pt=17&dpn=1');
+        const params = new URL(request.url).searchParams;
+        expect(params.get('iiqpcid')).to.match(PCID_RE);
+        expect(params.get('gdpr_consent')).to.equal('tcf-1');
+        expect(params.get('gdpr')).to.equal('1');
+        expect(params.get('jsver')).to.equal(String(VERSION));
+        expect(params.get('source')).to.equal(PREBID);
+
+        events.emit(EVENTS.BID_WON, getWonRequest());
+        expect(reportIiqid()).to.equal(params.get('iiqpcid'));
+
+        request.respond(200, {}, JSON.stringify({ isOptedOut: false }));
+        const fpd = stored();
+        expect(fpd.pcid).to.equal(params.get('iiqpcid'));
+        expect(fpd.isOptedOut).to.equal(false);
+        expect(fpd.sCal).to.be.a('number');
+        expect(fpd.gdprString).to.equal('tcf-1');
+      });
+
+      it('never stores the pcid of an opted-out user, and still reports it', async function () {
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start();
+        const [request] = at46Requests();
+        const pcid = new URL(request.url).searchParams.get('iiqpcid');
+
+        request.respond(200, {}, JSON.stringify({ isOptedOut: true }));
+        expect(stored().pcid).to.equal(undefined);
+        expect(stored().isOptedOut).to.equal(true);
+        expect(stored().sCal).to.be.a('number');
+
+        events.emit(EVENTS.BID_WON, getWonRequest());
+        expect(reportIiqid()).to.equal(pcid);
+      });
+
+      it('removes a stored pcid when the user opts out', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1, isOptedOut: false, sCal: 1, gdprString: 'old' }));
+        consentStub.returns(gdprConsent('new'));
+        await start();
+
+        at46Requests()[0].respond(200, {}, JSON.stringify({ isOptedOut: true }));
+        expect(stored().pcid).to.equal(undefined);
+        expect(stored().isOptedOut).to.equal(true);
+      });
+
+      it('makes a new pcid on the next page view of an opted-out user without asking again', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ isOptedOut: true, sCal: 1, gdprString: 'tcf-1' }));
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start();
+
+        expect(at46Requests()).to.have.length(0);
+        expect(stored().pcid).to.equal(undefined);
+        events.emit(EVENTS.BID_WON, getWonRequest());
+        expect(reportIiqid()).to.match(PCID_RE);
+      });
+
+      it('asks again when the consent string changes', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1, isOptedOut: false, sCal: 1, gdprString: 'old' }));
+        consentStub.returns(gdprConsent('new'));
+        await start();
+
+        expect(at46Requests()).to.have.length(1);
+        expect(stored().gdprString).to.equal('new');
+        expect(stored().pcid).to.equal('stored-pcid');
+      });
+
+      it('asks when the GPP string changes without GDPR', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1 }));
+        consentStub.returns({ gdpr: null, usp: null, gpp: { gppString: 'gpp-1' } });
+        await start();
+
+        expect(at46Requests()).to.have.length(1);
+        expect(new URL(at46Requests()[0].url).searchParams.get('gpp')).to.equal('gpp-1');
+        expect(stored().gppString).to.equal('gpp-1');
+        expect(stored().pcid).to.equal('stored-pcid');
+      });
+
+      it('does not ask when the consent strings are unchanged and already answered', async function () {
+        localStorage.setItem(FIRST_PARTY_KEY, JSON.stringify({ pcid: 'stored-pcid', pcidDate: 1, isOptedOut: false, sCal: 1, gdprString: 'tcf-1' }));
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start();
+        expect(at46Requests()).to.have.length(0);
+      });
+
+      it('retries on the next page view after a failed request', async function () {
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start();
+        at46Requests()[0].respond(500, {}, '');
+
+        expect(stored().pcid).to.equal(undefined);
+        expect(stored().sCal).to.equal(undefined);
+        expect(logErrorStub.calledWith('IIQ ANALYTICS -> AT46 request failed')).to.equal(true);
+
+        server.reset();
+        await start();
+        expect(at46Requests()).to.have.length(1);
+      });
+
+      it('ignores an answer without isOptedOut', async function () {
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start();
+        at46Requests()[0].respond(200, {}, 'not json');
+        expect(stored().pcid).to.equal(undefined);
+        expect(stored().sCal).to.equal(undefined);
+      });
+
+      it('ignores an answer that arrives after the adapter was restarted', async function () {
+        consentStub.returns(gdprConsent('tcf-1'));
+        await start();
+        const [request] = at46Requests();
+
+        iiqAnalyticsAnalyticsAdapter.disableAnalytics();
+        localStorage.clear();
+        request.respond(200, {}, JSON.stringify({ isOptedOut: false }));
+        expect(localStorage.getItem(FIRST_PARTY_KEY)).to.equal(null);
+      });
+    });
+  });
 
   describe('ast (auction start time)', function () {
     const setAuctionStart = stubAuctionStartTimes();
