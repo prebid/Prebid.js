@@ -549,6 +549,23 @@ describe('bidderFactory', () => {
         expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
       });
 
+      [undefined, null].forEach(result => {
+        it(`should complete the bidder quietly when buildRequests returns ${result}`, function () {
+          const bidder = newBidder(spec);
+          spec.isBidRequestValid.returns(true);
+          spec.buildRequests.returns(result);
+          sandbox.stub(utils, 'logError');
+          const eventEmitterSpy = sandbox.spy(events, 'emit');
+
+          bidder.callBids(MOCK_BIDS_REQUEST, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+
+          expect(ajaxStub.called).to.be.false;
+          sinon.assert.calledOnce(doneStub);
+          sinon.assert.notCalled(utils.logError);
+          expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
+        });
+      });
+
       it('should make multiple calls if the spec returns them', function () {
         const bidder = newBidder(spec);
         const url = 'test.url.com';

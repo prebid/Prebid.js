@@ -474,11 +474,13 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   onCompletion = metrics.startTiming('total').stopBefore(onCompletion);
   const tidGuard = guardTids(bidderRequest);
   let requests = metrics.measureTime('buildRequests', () => spec.buildRequests(bids.map(tidGuard.bidRequest), tidGuard.bidderRequest(bidderRequest))) as AdapterRequest[];
-  if (!Array.isArray(requests)) {
+  if (requests == null) {
+    requests = [];
+  } else if (!Array.isArray(requests)) {
     requests = [requests];
   }
 
-  if (!requests || requests.length === 0) {
+  if (requests.length === 0) {
     onCompletion();
     return;
   }
