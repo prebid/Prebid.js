@@ -29,7 +29,7 @@ import { hook } from './hook.js';
 import {
   type AdUnit,
   type AdUnitBid,
-  type AdUnitBidderBid, type AdUnitModuleBid,
+  type AdUnitModuleBid, type BidderBid,
   getAuctionsCounter,
   getBidderRequestsCounter,
   getBidderWinsCounter,
@@ -231,11 +231,11 @@ export interface BaseBidRequest extends ContextIdentifiers, Pick<AdUnit, typeof 
   }
 }
 
-export interface StoredBidRequest extends BaseBidRequest, Omit<{ [K in keyof AdUnitBidderBid<BidderCode>]?: undefined | null }, keyof BaseBidRequest> {
+export interface StoredBidRequest extends BaseBidRequest, Omit<{ [K in keyof BidderBid<BidderCode>]?: undefined | null }, keyof BaseBidRequest> {
   bidder: null;
   src: typeof S2S.SRC;
 }
-type BidderBidRequest<BIDDER extends BidderCode> = BaseBidRequest & AdUnitBidderBid<BIDDER>;
+type BidderBidRequest<BIDDER extends BidderCode> = BaseBidRequest & BidderBid<BIDDER>;
 
 export type BidRequest<BIDDER extends (BidderCode | null)> = BIDDER extends null ? StoredBidRequest : BidderBidRequest<NonNullable<BIDDER>>;
 
