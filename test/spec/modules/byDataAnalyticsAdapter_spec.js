@@ -259,7 +259,7 @@ describe('byData Analytics Adapter ', () => {
   });
 
   // crypto.subtle needs a secure context, which BrowserStack's http://bs-local.com page is not
-  const describeSecure = window.isSecureContext ? describe : () => {};
+  const describeSecure = window.isSecureContext ? describe : (_title, _fn) => {};
   describeSecure('visitor data page id', function () {
     function decodePayload(token) {
       const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
