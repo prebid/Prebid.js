@@ -240,6 +240,12 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
     // submodules need to be able to modify the request object, but we need
     // to protect the FPD portion of it. Use a proxy that passes through everything
     // except 'ortb2Fragments'.
+    // replacing 'ortb2Fragments' is the same as assigning `global` and `bidder` individually
+    const assignFragments = (value) => {
+      ['global', 'bidder'].forEach(key => {
+        if (value != null && Object.prototype.hasOwnProperty.call(value, key)) fpdGuard[key] = value[key];
+      });
+    };
     const request = new Proxy(reqBidsConfigObj, {
       get(target, prop, receiver) {
         if (prop === fpdKey) return fpdGuard;
@@ -247,10 +253,7 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
       },
       set(target, prop, value, receiver) {
         if (prop === fpdKey) {
-          // the same as assigning `global` and `bidder` individually
-          ['global', 'bidder'].forEach(key => {
-            if (value != null && Object.prototype.hasOwnProperty.call(value, key)) fpdGuard[key] = value[key];
-          });
+          assignFragments(value);
           return true;
         }
         return Reflect.set(target, prop, value, receiver);
@@ -258,6 +261,25 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
       deleteProperty(target, prop) {
         if (prop === fpdKey) return true;
         return Reflect.deleteProperty(target, prop);
+      },
+      getOwnPropertyDescriptor(target, prop) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+        // 'ortb2Fragments' is a plain, configurable data property of the request, so the
+        // proxy may report the guard as its value, as `get` does
+        if (prop === fpdKey && descriptor != null && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          return { ...descriptor, value: fpdGuard };
+        }
+        return descriptor;
+      },
+      defineProperty(target, prop, descriptor) {
+        if (prop === fpdKey) {
+          // a data descriptor is treated as an assignment. Accessors, and making the property
+          // non-configurable, are refused: either would put something other than the guard in its place
+          if ('get' in descriptor || 'set' in descriptor || descriptor.configurable === false) return false;
+          if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) assignFragments(descriptor.value);
+          return true;
+        }
+        return Reflect.defineProperty(target, prop, descriptor);
       }
     });
     try {
