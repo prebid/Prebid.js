@@ -1890,7 +1890,7 @@ describe('auctionmanager.js', function () {
     });
 
     describe('when auction timeout is 20', function () {
-      let eventsEmitSpy, auctionDone, bidsBackCallback;
+      let eventsEmitSpy, auctionDone, bidsBackCallback, spec1, spec2;
 
       function respondToRequest(discriminator) {
         const request = typeof discriminator === 'function' ? server.requests.find(discriminator) : server.requests[discriminator];
@@ -1920,9 +1920,9 @@ describe('auctionmanager.js', function () {
 
         eventsEmitSpy = sinon.spy(events, 'emit');
         bids = [mockBid(), mockBid({ bidderCode: BIDDER_CODE1 })];
-        const spec1 = mockBidder(BIDDER_CODE, [bids[0]]);
+        spec1 = mockBidder(BIDDER_CODE, [bids[0]]);
         registerBidder(spec1);
-        const spec2 = mockBidder(BIDDER_CODE1, [bids[1]]);
+        spec2 = mockBidder(BIDDER_CODE1, [bids[1]]);
         registerBidder(spec2);
         bidsBackCallback = sinon.stub().callsFake(() => { auctionDone(); });
         auction = auctionModule.newAuction({ adUnits, adUnitCodes, callback: bidsBackCallback, cbTimeout: 20 });
@@ -2036,6 +2036,20 @@ describe('auctionmanager.js', function () {
         });
         respondToRequest(0);
         return pm;
+      });
+
+      [null, []].forEach(result => {
+        it(`should NOT time out a bidder whose buildRequests returned ${JSON.stringify(result)}`, () => {
+          spec1.buildRequests.returns(result);
+          spec1.onTimeout = sinon.stub();
+          spec2.onTimeout = sinon.stub();
+          return runAuction().then(() => {
+            const timedOutBids = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).firstCall.args[1];
+            expect(timedOutBids.map(bid => bid.bidder)).to.eql([BIDDER_CODE1]);
+            sinon.assert.notCalled(spec1.onTimeout);
+            sinon.assert.calledOnce(spec2.onTimeout);
+          });
+        });
       });
 
       it('should NOT emit BID_TIMEOUT for bidders that replied through S2S', () => {

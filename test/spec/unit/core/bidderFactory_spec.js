@@ -551,8 +551,8 @@ describe('bidderFactory', () => {
         expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
       });
 
-      [undefined, null].forEach(result => {
-        it(`should complete the bidder quietly when buildRequests returns ${result}`, function () {
+      [undefined, null, []].forEach(result => {
+        it(`should complete the bidder quietly, in time, when buildRequests returns ${JSON.stringify(result)}`, function () {
           const bidder = newBidder(spec);
           spec.isBidRequestValid.returns(true);
           spec.buildRequests.returns(result);
@@ -563,6 +563,7 @@ describe('bidderFactory', () => {
 
           expect(ajaxStub.called).to.be.false;
           sinon.assert.calledOnce(doneStub);
+          sinon.assert.calledOnceWithExactly(onTimelyResponseStub, CODE);
           sinon.assert.notCalled(utils.logError);
           expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
         });

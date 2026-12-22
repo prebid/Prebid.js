@@ -347,9 +347,13 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         bidRequestMap[bid.bidId] = bid;
       });
 
+      let requestCount = 0;
       try {
         processBidderRequests(spec, validBidRequests as any, bidderRequest, ajax, configEnabledCallback, {
-          onRequest: requestObject => events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject),
+          onRequest: requestObject => {
+            requestCount++;
+            events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject);
+          },
           onResponse: (resp) => {
             onTimelyResponse(spec.code);
             responses.push(resp);
@@ -389,7 +393,13 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
               addBidResponse.reject(null, bidResponse, REJECTION_REASON.INVALID_REQUEST_ID);
             }
           },
-          onCompletion: afterAllResponses,
+          onCompletion: () => {
+            // a bidder that built no requests has nothing outstanding, so it did not time out
+            if (requestCount === 0) {
+              onTimelyResponse(spec.code);
+            }
+            afterAllResponses();
+          },
         });
       } catch (e) {
         // a synchronous throw (e.g. from buildRequests) ends this bidder's part of the auction, as an error rather than a timeout
