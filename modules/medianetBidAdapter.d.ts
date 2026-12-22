@@ -6,7 +6,9 @@ export interface MedianetBidParams {
   cid: string;
   /** Placement ID issued by Media.net. */
   crid: string;
-  bidfloor?: number;
+  bidfloor?: number | string;
+  /** @deprecated use `bidfloor` */
+  bidFloor?: number | string;
   /** OpenRTB video params; merged with `mediaTypes.video`. */
   video?: Partial<NonNullable<ORTBImp['video']>>;
 }
