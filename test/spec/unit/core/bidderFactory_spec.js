@@ -1647,15 +1647,6 @@ describe('bidderFactory', () => {
         });
       });
 
-      [
-        ['non-numeric', { wratio: 'abc', hratio: 2 }],
-        ['zero', { wratio: 0, hratio: 2 }],
-      ].forEach(([t, ratio]) => {
-        it(`should reject a ${t} ratio`, () => {
-          expect(checkValid(mkResponse(ratio))).to.be.false;
-        });
-      });
-
       describe('using w/hratio', () => {
         beforeEach(() => {
           req.ortb2Imp = {
@@ -1666,6 +1657,23 @@ describe('bidderFactory', () => {
         });
         it('should accept wratio/hratio', () => {
           expect(checkValid(mkResponse({ wratio: 1, hratio: 2 }))).to.be.true;
+        });
+
+        [
+          ['negative', -300],
+          ['non-numeric', 'abc'],
+        ].forEach(([t, width]) => {
+          it(`should accept a bid with a ${t} size on its ratio, with a 0x0 size`, () => {
+            const bid = mkResponse({ width, height: 250, wratio: 6, hratio: 5 });
+            expect(checkValid(bid)).to.be.true;
+            expect(bid).to.include({ width: 0, height: 0, wratio: 6, hratio: 5 });
+          });
+        });
+
+        it('should keep a valid size on a bid that also has a ratio', () => {
+          const bid = mkResponse({ width: 300, height: 250, wratio: 6, hratio: 5 });
+          expect(checkValid(bid)).to.be.true;
+          expect(bid).to.include({ width: 300, height: 250, wratio: 6, hratio: 5 });
         });
       });
     });
