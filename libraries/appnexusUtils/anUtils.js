@@ -97,13 +97,6 @@ export function isErrorResponse(body, bidderRequest) {
 }
 
 /**
- * Whether the bid's `member` param is set (a non-zero number).
- */
-export function hasMemberId(bid) {
-  return !!parseInt(bid.params.member, 10);
-}
-
-/**
  * The first ad in a /ut response tag that has an RTB bid, if any.
  */
 export function getRtbBid(tag) {
