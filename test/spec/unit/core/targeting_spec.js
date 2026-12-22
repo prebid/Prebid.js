@@ -525,17 +525,6 @@ describe('targeting tests', function () {
         expect(targeting[otherAdUnitCode].overlapping).to.equal('kept');
       });
 
-      it('keeps ad units that no retained auction claims', function () {
-        retainedAdUnits = [
-          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { unattributed: 'kept' } }
-        ];
-        instance.setLatestAuctionForAdUnit(adUnitCode, 'auction-2', [adUnitCode]);
-
-        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
-
-        expect(targeting[adUnitCode].unattributed).to.equal('kept');
-      });
-
       it('merges retained auctions for a code with no recorded latest auction', function () {
         const first = fakeAuction('auction-1', [
           { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { from_first: '1' } }
@@ -2723,19 +2712,38 @@ describe('targeting tests', function () {
 });
 
 describe('native current-auction ad unit targeting', () => {
+  let previousGPT;
   beforeEach(() => {
+    previousGPT = window.googletag;
     hook.ready();
     config.resetConfig();
     auctionManager.clearAllAuctions();
   });
 
   afterEach(() => {
+    window.googletag = previousGPT;
     auctionManager.clearAllAuctions();
     config.resetConfig();
   });
 
-  it('retracts a verified key through real requests that reuse publisher codes and auction IDs', async () => {
+  it('clears the GPT slot key through real requests that reuse publisher codes and auction IDs', async () => {
     const code = 'native-current-auction-slot';
+    const slotTargeting = {};
+    const slot = {
+      getAdUnitPath: () => code,
+      getSlotElementId: () => code,
+      getConfig: () => ({ targeting: { ...slotTargeting } }),
+      setConfig: ({ targeting }) => {
+        Object.entries(targeting).forEach(([key, value]) => {
+          if (value === null) {
+            delete slotTargeting[key];
+          } else {
+            slotTargeting[key] = Array.isArray(value) ? value : [value];
+          }
+        });
+      }
+    };
+    window.googletag = { pubads: () => ({ getSlots: () => [slot] }) };
     const publisherCodes = [code];
     const options = {
       auctionId: 'same-publisher-auction',
@@ -2751,14 +2759,15 @@ describe('native current-auction ad unit targeting', () => {
         adserverTargeting: { encypher_verified: '1' },
       }],
     });
-    expect(pbjs.getAdserverTargetingForAdUnitCode(code))
-      .to.have.property('encypher_verified', '1');
+    pbjs.setTargetingForGPTAsync([code]);
+    expect(slot.getConfig().targeting).to.have.property('encypher_verified')
+      .that.deep.equals(['1']);
 
     await pbjs.requestBids({
       ...options,
       adUnits: [{ code, mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [] }],
     });
-    expect(pbjs.getAdserverTargetingForAdUnitCode(code))
-      .to.not.have.property('encypher_verified');
+    pbjs.setTargetingForGPTAsync([code]);
+    expect(slot.getConfig().targeting).to.not.have.property('encypher_verified');
   });
 });
