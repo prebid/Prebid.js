@@ -337,8 +337,8 @@ function addMetaData(url: string, data: unknown): string {
 }
 
 function getSourceMetaData(configParams: any): number | string | undefined {
-  const external = isNumber(configParams.sourceMetaDataExternal) ? configParams.sourceMetaDataExternal : undefined;
-  return external || (isStr(configParams.sourceMetaData) ? translateMetadata(configParams.sourceMetaData) : '');
+  const external = isNumber(configParams.sourceMetaDataExternal) && !isNaN(configParams.sourceMetaDataExternal) ? configParams.sourceMetaDataExternal : undefined;
+  return external ?? (isStr(configParams.sourceMetaData) ? translateMetadata(configParams.sourceMetaData) : '');
 }
 
 export function initializeGlobalIIQ(partnerId: number): boolean {

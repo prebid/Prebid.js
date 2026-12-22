@@ -390,13 +390,13 @@ describe('IntentIQ tests', function () {
     const callBackSpy = sinon.spy();
     const mockGamObject = mockGAM();
     const expectedGamParameterName = `iiq_group_${partner}`;
-    defaultConfigParams.params.abPercentage = 0; // "B" provided percentage by user
 
     const setTargetingSpy = sinon.spy(mockGamObject, 'setConfig');
 
-    defaultConfigParams.params.gamObjectReference = mockGamObject;
+    // abPercentage 0: "B" provided percentage by user
+    const cfg = { ...defaultConfigParams, params: { ...defaultConfigParams.params, abPercentage: 0, gamObjectReference: mockGamObject } };
 
-    const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+    const submoduleCallback = intentIqIdSubmodule.getId(cfg).callback;
     submoduleCallback(callBackSpy);
     await waitForClientHints();
     const request = server.requests[0];
@@ -423,10 +423,9 @@ describe('IntentIQ tests', function () {
   it('should set GAM targeting to B when server tc=41', async () => {
     window.localStorage.clear();
     const mockGam = mockGAM();
-    defaultConfigParams.params.gamObjectReference = mockGam;
-    defaultConfigParams.params.abPercentage = 100;
+    const cfg = { ...defaultConfigParams, params: { ...defaultConfigParams.params, gamObjectReference: mockGam, abPercentage: 100 } };
 
-    const cb = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+    const cb = intentIqIdSubmodule.getId(cfg).callback;
     cb(() => {});
     await waitForClientHints();
 
@@ -448,10 +447,9 @@ describe('IntentIQ tests', function () {
     localStorage.setItem(storageKey, JSON.stringify({ terminationCause: 41 }));
 
     const mockGam = mockGAM();
-    defaultConfigParams.params.gamObjectReference = mockGam;
-    defaultConfigParams.params.abPercentage = 100;
+    const cfg = { ...defaultConfigParams, params: { ...defaultConfigParams.params, gamObjectReference: mockGam, abPercentage: 100 } };
 
-    const cb = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+    const cb = intentIqIdSubmodule.getId(cfg).callback;
     cb(() => {});
     await waitForClientHints();
 
@@ -466,10 +464,9 @@ describe('IntentIQ tests', function () {
     const mockGamObject = mockGAM();
     const customParamName = 'custom_gam_param';
 
-    defaultConfigParams.params.gamObjectReference = mockGamObject;
-    defaultConfigParams.params.gamParameterName = customParamName;
+    const cfg = { ...defaultConfigParams, params: { ...defaultConfigParams.params, gamObjectReference: mockGamObject, gamParameterName: customParamName } };
 
-    const submoduleCallback = intentIqIdSubmodule.getId(defaultConfigParams).callback;
+    const submoduleCallback = intentIqIdSubmodule.getId(cfg).callback;
     submoduleCallback(callBackSpy);
     mockGamObject.cmd.forEach(cb => cb());
     const targetingKeys = getGamTargetingKeys(mockGamObject);
@@ -2676,6 +2673,46 @@ describe('IntentIQ tests', function () {
 
     expect(request.url).to.include('?at=20');
     expect(request.url).to.include('&fbp=123');
+  });
+
+  it('should send sourceMetaDataExternal=0 as fbp=0 in AT=39', async function () {
+    const configParams = { params: { partner, sourceMetaDataExternal: 0 } };
+    intentIqIdSubmodule.getId(configParams).callback(sinon.spy());
+    await waitForClientHints();
+    const request = server.requests[0];
+
+    expect(request.url).to.include('?at=39');
+    expect(request.url).to.match(/&fbp=0(&|$)/);
+  });
+
+  it('should send sourceMetaDataExternal=0 as fbp=0 in AT=20', async function () {
+    const configParams = { params: { partner, sourceMetaDataExternal: 0, browserBlackList: detectBrowser() } };
+    intentIqIdSubmodule.getId(configParams);
+    await waitForClientHints();
+    const request = syncPixels()[0];
+
+    expect(request.url).to.include('?at=20');
+    expect(request.url).to.match(/&fbp=0(&|$)/);
+  });
+
+  it('should send sourceMetaDataExternal=0 instead of sourceMetaData in AT=39', async function () {
+    const configParams = { params: { ...allConfigParams.params, sourceMetaDataExternal: 0 } };
+    intentIqIdSubmodule.getId(configParams).callback(sinon.spy());
+    await waitForClientHints();
+    const request = server.requests[0];
+
+    expect(request.url).to.match(/&fbp=0(&|$)/);
+    expect(request.url).to.not.include(`fbp=${translateMetadata(sourceMetaData)}`);
+  });
+
+  it('should send sourceMetaData in AT=39 if sourceMetaDataExternal is NaN', async function () {
+    const configParams = { params: { ...allConfigParams.params, sourceMetaDataExternal: NaN } };
+    intentIqIdSubmodule.getId(configParams).callback(sinon.spy());
+    await waitForClientHints();
+    const request = server.requests[0];
+
+    expect(request.url).to.include('?at=39');
+    expect(request.url).to.match(new RegExp(`&fbp=${translateMetadata(sourceMetaData)}(&|$)`));
   });
 
   it('should store first party data under the silo key when siloEnabled is true', async function () {
