@@ -521,8 +521,10 @@ describe('bidderFactory', () => {
         ['test.url.com?a=1', 'test.url.com?a=1&arg=2'],
         ['test.url.com?', 'test.url.com?arg=2'],
         ['test.url.com?a=1&', 'test.url.com?a=1&arg=2'],
+        ['https://x/a#f', 'https://x/a?arg=2#f'],
+        ['https://x/a?b=1#f', 'https://x/a?b=1&arg=2#f'],
       ].forEach(([url, expected]) => {
-        it(`should append GET params to a url with a query string (${url})`, function () {
+        it(`should append GET params to the query string of ${url}`, function () {
           const bidder = newBidder(spec);
           spec.isBidRequestValid.returns(true);
           spec.buildRequests.returns({ method: 'GET', url, data: { arg: 2 } });

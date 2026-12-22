@@ -577,7 +577,7 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
     switch (request.method) {
       case 'GET':
         doAjax(
-          `${request.url}${formatGetParameters(request.url, request.data)}`,
+          formatGetUrl(request.url, request.data),
           undefined,
           getOptions({
             method: 'GET',
@@ -630,13 +630,16 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
         requestDone();
     }
 
-    function formatGetParameters(url: string, data) {
-      if (data) {
-        const separator = !url.includes('?') ? '?' : /[?&]$/.test(url) ? '' : '&';
-        return `${separator}${typeof data === 'object' ? parseQueryStringParameters(data) : data}`;
+    function formatGetUrl(url: string, data) {
+      if (!data) {
+        return url;
       }
-
-      return '';
+      // params go into the query string, before any #fragment
+      const hashIndex = url.indexOf('#');
+      const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+      const fragment = hashIndex === -1 ? '' : url.slice(hashIndex);
+      const separator = !base.includes('?') ? '?' : /[?&]$/.test(base) ? '' : '&';
+      return `${base}${separator}${typeof data === 'object' ? parseQueryStringParameters(data) : data}${fragment}`;
     }
   });
 }, 'processBidderRequests');
