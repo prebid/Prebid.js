@@ -31,6 +31,23 @@ export const runAuction = async () => {
   });
 };
 
+// Token generation can still be preparing the request when a fixed response timer fires.
+export async function respondWhenRequested(url, timeout = 1000) {
+  const start = Date.now();
+  while (!server.requests.some(req => req.url === url)) {
+    if (Date.now() - start >= timeout) throw new Error(`No request for ${url} within ${timeout}ms`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  server.respond();
+  // Let fetch and the token handler process the mocked response.
+  await new Promise(resolve => setTimeout(resolve, 0));
+}
+
+export async function runAuctionWithResponse(url) {
+  const [bid] = await Promise.all([runAuction(), respondWhenRequested(url)]);
+  return bid;
+}
+
 export const apiHelpers = {
   makeTokenResponse: (token, shouldRefresh = false, expired = false, refreshExpired = false) => ({
     advertising_token: token,

@@ -104,7 +104,7 @@ export const USERSYNC_DEFAULT_CONFIG: UserSyncConfig = {
   syncsPerBidder: 5,
   syncDelay: 3000,
   auctionDelay: 500,
-  auctionDelayScheduling: 'timer',
+  auctionDelayScheduling: 'urgent',
   usePoliteSync: false
 };
 

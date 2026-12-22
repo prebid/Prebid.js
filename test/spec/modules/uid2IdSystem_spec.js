@@ -7,7 +7,7 @@ import { requestBids } from '../../../src/prebid.js';
 import 'modules/consentManagementTcf.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { configureTimerInterceptors } from 'test/mocks/timers.js';
-import { cookieHelpers, runAuction, apiHelpers, setGdprApplies } from './uid2IdSystem_helpers.js';
+import { apiHelpers, cookieHelpers, respondWhenRequested, runAuction, runAuctionWithResponse, setGdprApplies } from './uid2IdSystem_helpers.js';
 import { hook } from 'src/hook.js';
 import { uninstall as uninstallTcfControl } from 'modules/tcfControl.js';
 import { server } from 'test/mocks/xhr';
@@ -147,17 +147,6 @@ describe(`UID2 module`, function () {
   const configureUid2ApiSuccessResponse = (apiUrl, responseToken) => configureUid2Response(apiUrl, 200, makeSuccessResponseBody(responseToken));
   const configureUid2ApiFailResponse = (apiUrl) => configureUid2Response(apiUrl, 500, 'Error');
   const configureUid2CstgResponse = (httpStatus, response) => server.respondWith('POST', cstgApiUrl, (xhr) => xhr.respond(httpStatus, headers, response));
-  // A fixed 1ms timeout can fire before WebKit has queued the fetch. Respond when the request exists.
-  const respondWhenRequested = async (url, timeout = 1000) => {
-    const start = Date.now();
-    while (!server.requests.some(req => req.url === url)) {
-      if (Date.now() - start >= timeout) throw new Error(`No UID2 API request for ${url} within ${timeout}ms`);
-      await new Promise(resolve => setTimeout(resolve, 5));
-    }
-    server.respond();
-    // Let fetch and the UID2 promise handler process the mocked response.
-    await new Promise(resolve => setTimeout(resolve, 0));
-  };
   const waitForStoredToken = async (expected, timeout = 1000) => {
     const start = Date.now();
     while (JSON.parse(getFromAppropriateStorage() || 'null')?.latestToken?.advertising_token !== expected) {
@@ -320,19 +309,16 @@ describe(`UID2 module`, function () {
       describe(`When an expired token which can be refreshed is provided`, function() {
         describe('When the refresh is available in time', function() {
           testApiSuccessAndFailure(async function(apiSucceeds) {
-            scenario.setConfig(apiHelpers.makeTokenResponse(initialToken, true, true));
-            apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
-            const bid = await runAuction();
+            scenario.setConfig(apiHelpers.makeTokenResponse(initialToken, true, true), { auctionDelay: 100 });
+            const bid = await runAuctionWithResponse(refreshApiUrl);
 
             if (apiSucceeds) expectToken(bid, refreshedToken);
             else expectNoIdentity(bid);
           }, refreshApiUrl, 'it should be used in the auction', 'the auction should have no uid2');
 
           testApiSuccessAndFailure(async function(apiSucceeds) {
-            scenario.setConfig(apiHelpers.makeTokenResponse(initialToken, true, true));
-            apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
-
-            await runAuction();
+            scenario.setConfig(apiHelpers.makeTokenResponse(initialToken, true, true), { auctionDelay: 100 });
+            await runAuctionWithResponse(refreshApiUrl);
             if (apiSucceeds) {
               await waitForStoredToken(refreshedToken);
               expectModuleStorageToContain(initialToken, refreshedToken);
@@ -518,19 +504,15 @@ describe(`UID2 module`, function () {
               testApiSuccessAndFailure(async function(apiSucceeds) {
                 // Give the async CSTG crypto/fetch chain room to queue a request on Safari.
                 scenario.setConfig({ auctionDelay: 100 });
-                const response = respondWhenRequested(cstgApiUrl);
-                const bid = await runAuction();
-                await response;
+                const bid = await runAuctionWithResponse(cstgApiUrl);
 
                 if (apiSucceeds) expectToken(bid, clientSideGeneratedToken);
                 else expectNoIdentity(bid);
               }, cstgApiUrl, 'it should be used in the auction', 'the auction should have no uid2', false, clientSideGeneratedToken);
 
               testApiSuccessAndFailure(async function(apiSucceeds) {
-                scenario.setConfig();
-                apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
-
-                await runAuction();
+                scenario.setConfig({ auctionDelay: 100 });
+                await runAuctionWithResponse(cstgApiUrl);
                 if (apiSucceeds) {
                   await waitForStoredToken(clientSideGeneratedToken);
                   expectModuleStorageToContain(undefined, clientSideGeneratedToken, scenario.identity);
@@ -571,10 +553,8 @@ describe(`UID2 module`, function () {
         testSandbox.stub(utils, 'logError');
         const response = JSON.stringify({ status: 'invalid_http_origin', message: 'origin is not allowed' });
         configureUid2CstgResponse(403, response);
-        config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com', auctionDelay: 100 }));
-        const responseHandled = respondWhenRequested(cstgApiUrl);
-        const bid = await runAuction();
-        await responseHandled;
+        config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }, { auctionDelay: 100 }));
+        const bid = await runAuctionWithResponse(cstgApiUrl);
 
         expectNoIdentity(bid);
         sinon.assert.calledWithMatch(utils.logError, sinon.match.any, /Forbidden: origin is not allowed/);
@@ -583,10 +563,8 @@ describe(`UID2 module`, function () {
       it('Should receive an optout response when the user has opted out.', async function() {
         const uid2Token = apiHelpers.makeTokenResponse(initialToken, true, true);
         configureUid2CstgResponse(200, makeOptoutResponseBody(optoutToken));
-        config.setConfig(makePrebidConfig({ uid2Token, ...cstgConfigParams, email: 'optout@test.com' }));
-        apiHelpers.respondAfterDelay(1, server);
-
-        const bid = await runAuction();
+        config.setConfig(makePrebidConfig({ uid2Token, ...cstgConfigParams, email: 'optout@test.com' }, { auctionDelay: 100 }));
+        const bid = await runAuctionWithResponse(cstgApiUrl);
         expectOptout(bid);
       });
       describe(`when the response doesn't arrive before the auction timer`, function() {
@@ -627,10 +605,8 @@ describe(`UID2 module`, function () {
               const refreshedIdentity = apiHelpers.makeTokenResponse(refreshedToken, true, true);
               const moduleCookie = { originalIdentity: makeOriginalIdentity('test@test.com'), latestToken: refreshedIdentity };
               coreStorage.setCookie(moduleCookieName, JSON.stringify(moduleCookie), cookieHelpers.getFutureCookieExpiry());
-              config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }));
-              apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
-
-              const bid = await runAuction();
+              config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }, { auctionDelay: 100 }));
+              const bid = await runAuctionWithResponse(refreshApiUrl);
 
               if (apiSucceeds) expectToken(bid, refreshedToken);
               else expectNoIdentity(bid);
@@ -642,10 +618,8 @@ describe(`UID2 module`, function () {
               const refreshedIdentity = apiHelpers.makeTokenResponse(refreshedToken, true, true, true);
               const moduleCookie = { originalIdentity: makeOriginalIdentity('test@test.com'), latestToken: refreshedIdentity };
               coreStorage.setCookie(moduleCookieName, JSON.stringify(moduleCookie), cookieHelpers.getFutureCookieExpiry());
-              config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }));
-              apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
-
-              const bid = await runAuction();
+              config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: 'test@test.com' }, { auctionDelay: 100 }));
+              const bid = await runAuctionWithResponse(cstgApiUrl);
 
               if (apiSucceeds) expectToken(bid, clientSideGeneratedToken);
               else expectNoIdentity(bid);
@@ -712,10 +686,8 @@ describe(`UID2 module`, function () {
       testCases.forEach((testCase) => {
         describe('it should normalize the email and generate token on normalized email', async () => {
           testApiSuccessAndFailure(async function(apiSucceeds) {
-            config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: testCase.originalEmail }));
-            apiHelpers.respondAfterDelay(auctionDelayMs / 10, server);
-
-            await runAuction();
+            config.setConfig(makePrebidConfig({ ...cstgConfigParams, email: testCase.originalEmail }, { auctionDelay: 100 }));
+            await runAuctionWithResponse(cstgApiUrl);
             if (apiSucceeds) {
               await waitForStoredToken(clientSideGeneratedToken);
               expectModuleStorageToContain(undefined, clientSideGeneratedToken, { email: testCase.normalizedEmail });
