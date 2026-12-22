@@ -9,6 +9,13 @@ export interface MedianetBidParams {
   bidfloor?: number | string;
   /** @deprecated use `bidfloor` */
   bidFloor?: number | string;
+  /** Overrides the detected page details; for testing only. */
+  site?: {
+    page?: string;
+    domain?: string;
+    ref?: string;
+    isTop?: boolean;
+  };
   /** OpenRTB video params; merged with `mediaTypes.video`. */
   video?: Partial<NonNullable<ORTBImp['video']>>;
 }
