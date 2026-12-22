@@ -1923,6 +1923,7 @@ describe('jwplayerRtdProvider', function() {
     describe('with Prebid Server', function () {
       beforeEach(() => {
         config.setConfig({
+          auctionOptions: { yield: false },
           s2sConfig: {
             accountId: '1',
             enabled: true,

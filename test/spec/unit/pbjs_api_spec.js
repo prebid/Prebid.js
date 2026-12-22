@@ -19,6 +19,7 @@ import { registerBidder } from 'src/adapters/bidderFactory.js';
 import * as pbjsModule from 'src/prebid.js';
 import pbjs, { resetQueSetup } from 'src/prebid.js';
 import { hook } from '../../../src/hook.js';
+import { defer } from '../../../src/utils/promise.js';
 import { reset as resetDebugging } from '../../../src/debugging.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { createBid } from '../../../src/bidfactory.js';
@@ -3313,9 +3314,10 @@ describe('Unit: Prebid Module', function () {
         });
       };
 
-      let auctionsStarted;
+      let auctionsStarted, auctionOptions;
 
       beforeEach(function() {
+        auctionOptions = configObj.getConfig('auctionOptions');
         spyCallBids = sinon.spy(adapterManager, 'callBids');
         auctionManagerStub = sinon.stub(auctionManager, 'createAuction');
         auctionsStarted = Promise.all(
@@ -3331,9 +3333,10 @@ describe('Unit: Prebid Module', function () {
       afterEach(function() {
         auctionManager.createAuction.restore();
         adapterManager.callBids.restore();
+        configObj.setConfig({ auctionOptions });
       });
 
-      it('should not queue bid requests when a previous bid request is in process', async function () {
+      it('dispatches both auctions immediately when yielding is disabled', async function () {
         var requestObj1 = {
           bidsBackHandler: function bidsBackHandlerCallback() {
           },
@@ -3349,13 +3352,12 @@ describe('Unit: Prebid Module', function () {
         };
 
         assert.equal(auctionManager.getBidsReceived().length, 8, '_bidsReceived contains 8 bids');
-        pbjs.setConfig({ targetingControls: { allBidsCustomTargeting: true } });
+        pbjs.setConfig({ auctionOptions: { yield: false }, targetingControls: { allBidsCustomTargeting: true } });
         pbjs.requestBids(requestObj1);
         pbjs.requestBids(requestObj2);
         await auctionsStarted;
 
-        assert.ok(spyCallBids.calledTwice, 'When two requests for bids are made both should be' +
-          ' callBids immediately');
+        sinon.assert.calledTwice(spyCallBids);
 
         const result = targeting.getAllTargeting(['/19968336/header-bid-tag-0', '/19968336/header-bid-tag1']); // pbjs.getAdserverTargeting();
         const expected = {
@@ -3408,7 +3410,7 @@ describe('Unit: Prebid Module', function () {
       let bidRequestedHandler;
       let beforeRequestBidsHandler;
       const bidsBackHandler = function bidsBackHandler() {};
-      let auctionStarted;
+      let bidRequested;
 
       let bidsBackSpy;
       let bidRequestedSpy;
@@ -3418,13 +3420,12 @@ describe('Unit: Prebid Module', function () {
         resetAuction();
         bidsBackSpy = sinon.spy(bidsBackHandler);
         googletag.pubads().setSlots(createSlotArrayScenario2());
-        auctionStarted = new Promise((resolve) => sandbox.stub(adapterManager, 'callBids').callsFake(function() {
-          resolve();
-          return adapterManager.callBids.wrappedMethod.apply(this, arguments);
-        }));
+        bidRequested = defer();
+        pbjs.onEvent('bidRequested', bidRequested.resolve);
       });
 
       afterEach(function () {
+        pbjs.offEvent('bidRequested', bidRequested.resolve);
         bidsBackSpy.resetHistory();
 
         if (bidRequestedSpy) {
@@ -3492,7 +3493,7 @@ describe('Unit: Prebid Module', function () {
           bidsBackHandler: bidsBackSpy
         });
 
-        await auctionStarted;
+        await bidRequested.promise;
 
         sinon.assert.calledOnce(beforeRequestBidsSpy);
         sinon.assert.calledOnce(bidRequestedSpy);
@@ -3580,7 +3581,7 @@ describe('Unit: Prebid Module', function () {
           }],
           bidsBackHandler: bidsBackSpy
         });
-        await auctionStarted;
+        await bidRequested.promise;
 
         sinon.assert.calledOnce(beforeRequestBidsSpy);
         sinon.assert.calledOnce(bidRequestedSpy);
@@ -3628,7 +3629,7 @@ describe('Unit: Prebid Module', function () {
           }],
           bidsBackHandler: bidsBackSpy
         });
-        await auctionStarted;
+        await bidRequested.promise;
 
         sinon.assert.calledOnce(beforeRequestBidsSpy);
         sinon.assert.calledOnce(bidRequestedSpy);

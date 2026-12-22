@@ -108,6 +108,7 @@ describe('pageDetail with the Video Module', () => {
     );
     pbVideo.init();
     config.setConfig({
+      auctionOptions: { yield: false },
       s2sConfig: {
         accountId: '1',
         enabled: true,

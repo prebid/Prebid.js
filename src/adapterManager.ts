@@ -848,7 +848,7 @@ const adapterManager = {
   callBids(adUnits, bidRequests, addBidResponse, doneCb, requestCallbacks, requestBidsTimeout, onTimelyResponse, ortb2Fragments = {}) {
     if (!bidRequests.length) {
       logWarn('callBids executed with no bidRequests.  Were they filtered by labels or sizing?');
-      return;
+      return false;
     }
 
     const [clientBidderRequests, allServerBidderRequests] = bidRequests.reduce((partitions, bidRequest) => {
@@ -973,10 +973,17 @@ const adapterManager = {
       }
     });
 
+    let pending = true;
     yieldAll(
-      () => browserSupportsYield() && config.getConfig('auctionOptions.yield'),
-      s2sAdapterCalls.concat(clientAdapterCalls)
+      () => browserSupportsYield() && config.getConfig('auctionOptions.yield') !== false,
+      s2sAdapterCalls.concat(clientAdapterCalls),
+      () => {
+        pending = false;
+        requestCallbacks?.dispatched?.();
+      }
     );
+    // when true, `requestCallbacks.dispatched` is called once every adapter has been called
+    return pending;
   },
   videoAdapters: [],
   registerBidAdapter(bidAdapter, bidderCode, { supportedMediaTypes = [] } = {}) {
