@@ -9,7 +9,6 @@ import {
   getAppIdObj,
   getRtbBid,
   handleOutstreamRendererEvents,
-  hasMemberId,
   isErrorResponse,
   NATIVE_MAPPING,
   parseMediaType
@@ -153,19 +152,6 @@ describe('appnexusUtils/anUtils', () => {
     it('logs the error of an error response', () => {
       expect(isErrorResponse({ error: 'bad' }, { bidderCode: 'appnexus' })).to.equal(true);
       sinon.assert.calledWith(logError, 'in response for appnexus adapter: bad');
-    });
-  });
-
-  describe('hasMemberId', () => {
-    it('is true for a non-zero member', () => {
-      expect(hasMemberId({ params: { member: '958' } })).to.equal(true);
-      expect(hasMemberId({ params: { member: 958 } })).to.equal(true);
-    });
-
-    it('is false without a usable member', () => {
-      expect(hasMemberId({ params: {} })).to.equal(false);
-      expect(hasMemberId({ params: { member: '0' } })).to.equal(false);
-      expect(hasMemberId({ params: { member: 'abc' } })).to.equal(false);
     });
   });
 
