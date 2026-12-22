@@ -952,14 +952,15 @@ describe('consentManagement', function () {
             listenerId: 123
           };
 
-          // Create a spy that will be applied when tcfCmpEventManager is created
-          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
-
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData, true);
           });
 
           await setConsentConfig(goodConfig);
+          expect(await runHook()).to.be.true;
+
+          // manager is initialized during CMP lookup; spy after initialization
+          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
           expect(await runHook()).to.be.true;
 
           sinon.assert.calledOnce(setCmpListenerIdSpy);
@@ -977,14 +978,15 @@ describe('consentManagement', function () {
             listenerId: null
           };
 
-          // Create a spy that will be applied when tcfCmpEventManager is created
-          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
-
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData, true);
           });
 
           await setConsentConfig(goodConfig);
+          expect(await runHook()).to.be.true;
+
+          // manager is initialized during CMP lookup; spy after initialization
+          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
           expect(await runHook()).to.be.true;
 
           sinon.assert.notCalled(setCmpListenerIdSpy);
