@@ -58,6 +58,11 @@ const MAX_REQUESTS_PER_ORIGIN = 4;
 const outstandingRequests = {};
 const sourceInfo = {};
 const queuedCalls = [];
+// with `auctionOptions.yield`, adapters are called after `run()` returns; admission waits for them
+// so that their requests are counted against `maxRequestsPerOrigin`
+let dispatchesInProgress = 0;
+// kept apart from `queuedCalls` so that they are not held behind an auction waiting for another origin
+const awaitingDispatch = [];
 
 const pbjsInstance = getGlobal();
 
@@ -66,6 +71,8 @@ const pbjsInstance = getGlobal();
  */
 export function resetAuctionState() {
   queuedCalls.length = 0;
+  awaitingDispatch.length = 0;
+  dispatchesInProgress = 0;
   [outstandingRequests, sourceInfo].forEach((ob) => Object.keys(ob).forEach((k) => { delete ob[k]; }));
 }
 
@@ -408,7 +415,17 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         events.emit(EVENTS.AUCTION_INIT, getProperties());
 
         const callbacks = auctionCallbacks(auctionDone, this);
-        adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, callbacks.adapterDone, {
+        let dispatching = false;
+        let dispatchTimer;
+        function dispatched() {
+          if (dispatching) {
+            dispatching = false;
+            clearTimeout(dispatchTimer);
+            dispatchesInProgress--;
+            runQueuedCalls();
+          }
+        }
+        const pending = adapterManager.callBids(_adUnits, bidRequests, callbacks.addBidResponse, callbacks.adapterDone, {
           request(source, origin) {
             increment(outstandingRequests, origin);
             increment(requests, source);
@@ -425,23 +442,55 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
           },
           done(origin) {
             outstandingRequests[origin]--;
-            if (queuedCalls[0]) {
-              if (runIfOriginHasCapacity(queuedCalls[0])) {
-                queuedCalls.shift();
-              }
-            }
-          }
+            runQueuedCalls();
+          },
+          dispatched
         }, _timeout, onTimelyResponse, ortb2Fragments);
+        if (pending) {
+          dispatching = true;
+          dispatchesInProgress++;
+          // in case the adapter calls never complete, e.g. a yield that never resumes
+          dispatchTimer = setTimeout(dispatched, _timeout);
+        }
         requestsDone.resolve();
       }
     };
 
-    if (!runIfOriginHasCapacity(call)) {
-      logWarn('queueing auction due to limited endpoint capacity');
-      queuedCalls.push(call);
+    const exempt = !config.getConfig('forceMaxRequestsPerOrigin') &&
+      bidRequests.every(bidRequest => bidRequest.alwaysHasCapacity);
+    if (exempt) {
+      call.run();
+    } else if (dispatchesInProgress > 0) {
+      awaitingDispatch.push(call);
+    } else {
+      admit(call);
     }
 
-    function runIfOriginHasCapacity(call) {
+    function admit(call) {
+      if (originsHaveCapacity(call)) {
+        call.run();
+      } else {
+        logWarn('queueing auction due to limited endpoint capacity');
+        queuedCalls.push(call);
+      }
+    }
+
+    function runQueuedCalls() {
+      // shift before running or admitting: with synchronous dispatch, `run` re-enters this function
+      for (;;) {
+        if (dispatchesInProgress > 0) {
+          return;
+        } else if (queuedCalls.length > 0 && originsHaveCapacity(queuedCalls[0])) {
+          queuedCalls.shift().run();
+        } else if (awaitingDispatch.length > 0) {
+          admit(awaitingDispatch.shift());
+        } else {
+          return;
+        }
+      }
+    }
+
+    function originsHaveCapacity(call) {
       let hasCapacity = true;
 
       const maxRequests = config.getConfig('maxRequestsPerOrigin') || MAX_REQUESTS_PER_ORIGIN;
@@ -471,10 +520,6 @@ export function newAuction({ adUnits, adUnitCodes, callback, cbTimeout, labels, 
         // return only used for terminating this .some() iteration early if it is determined we don't have capacity
         return !hasCapacity;
       });
-
-      if (hasCapacity) {
-        call.run();
-      }
 
       return hasCapacity;
     }

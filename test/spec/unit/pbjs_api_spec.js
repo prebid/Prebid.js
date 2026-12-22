@@ -19,13 +19,13 @@ import { registerBidder } from 'src/adapters/bidderFactory.js';
 import * as pbjsModule from 'src/prebid.js';
 import pbjs, { resetQueSetup } from 'src/prebid.js';
 import { hook } from '../../../src/hook.js';
+import { defer } from '../../../src/utils/promise.js';
 import { reset as resetDebugging } from '../../../src/debugging.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { createBid } from '../../../src/bidfactory.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
-import { defer } from '../../../src/utils/promise.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
 import { getBidToRender } from '../../../src/adRendering.js';
 import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
@@ -3314,9 +3314,10 @@ describe('Unit: Prebid Module', function () {
         });
       };
 
-      let auctionsStarted;
+      let auctionsStarted, auctionOptions;
 
       beforeEach(function() {
+        auctionOptions = configObj.getConfig('auctionOptions');
         spyCallBids = sinon.spy(adapterManager, 'callBids');
         auctionManagerStub = sinon.stub(auctionManager, 'createAuction');
         auctionsStarted = Promise.all(
@@ -3332,9 +3333,10 @@ describe('Unit: Prebid Module', function () {
       afterEach(function() {
         auctionManager.createAuction.restore();
         adapterManager.callBids.restore();
+        configObj.setConfig({ auctionOptions });
       });
 
-      it('should not queue bid requests when a previous bid request is in process', async function () {
+      it('dispatches both auctions immediately when yielding is disabled', async function () {
         var requestObj1 = {
           bidsBackHandler: function bidsBackHandlerCallback() {
           },
@@ -3350,13 +3352,12 @@ describe('Unit: Prebid Module', function () {
         };
 
         assert.equal(auctionManager.getBidsReceived().length, 8, '_bidsReceived contains 8 bids');
-        pbjs.setConfig({ targetingControls: { allBidsCustomTargeting: true } });
+        pbjs.setConfig({ auctionOptions: { yield: false }, targetingControls: { allBidsCustomTargeting: true } });
         pbjs.requestBids(requestObj1);
         pbjs.requestBids(requestObj2);
         await auctionsStarted;
 
-        assert.ok(spyCallBids.calledTwice, 'When two requests for bids are made both should be' +
-          ' callBids immediately');
+        sinon.assert.calledTwice(spyCallBids);
 
         const result = targeting.getAllTargeting(['/19968336/header-bid-tag-0', '/19968336/header-bid-tag1']); // pbjs.getAdserverTargeting();
         const expected = {
