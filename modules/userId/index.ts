@@ -456,6 +456,7 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
     }
     names.forEach(add);
     const batch = {
+      isSuperseded,
       settle(name: string) {
         if (work.has(name)) settleWork(work.get(name));
       },
@@ -569,7 +570,9 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
         .then(checkRefs(() => {
           const cbModules = initSubmodules(
             initModules,
-            allModules.filter((sm) => submoduleNames == null || submoduleNames.includes(sm.submodule.name)),
+            // a later refresh fetches the superseded ones itself
+            allModules.filter((sm) => (submoduleNames == null || submoduleNames.includes(sm.submodule.name)) &&
+              !refreshBatch.isSuperseded(sm.submodule.name)),
             true,
             forceNewModuleRefresh
           ).filter((sm) => {
@@ -1121,10 +1124,10 @@ export type SubmoduleContainer<P extends UserIdProvider> = {
  * update submodules by validating against existing configs and storage types
  * @return the pending invocations of removed submodules, for the caller to close (see cancelInvocation)
  */
-function updateSubmodules(options = {}): InvocationHandle[] {
+function updateSubmodules(options: { retainConfig?: boolean } = {}): InvocationHandle[] {
   updateEIDConfig(submoduleRegistry);
   const configs = getValidSubmoduleConfigs(configRegistry);
-  if (!configs.length) {
+  if (!configs.length && options.retainConfig !== false) {
     return [];
   }
 

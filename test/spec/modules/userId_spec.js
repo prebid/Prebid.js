@@ -1112,6 +1112,57 @@ describe('User ID', function () {
         sinon.assert.calledOnce(next);
         expect(ortb2Fragments.global.user?.ext?.eids?.map(eid => eid.source)).to.deep.equal(['replacementIdSource']);
       });
+
+      it('drops every ID when the config lists no modules', async function () {
+        init(config);
+        setSubmoduleRegistry([createMockIdSubmodule('removedId', { id: { removedId: 'removed' } }, undefined, createMockEid('removedId'))]);
+        config.setConfig({ userSync: { auctionDelay: 10, userIds: [{ name: 'removedId' }] } });
+        expect(await getGlobal().getUserIdsAsync()).to.deep.equal({ removedId: 'removed' });
+
+        config.setConfig({ userSync: { retainConfig: false, auctionDelay: 10, userIds: [] } });
+        expect(getGlobal().getUserIds()).to.deep.equal({});
+        expect(getGlobal().getUserIdsAsEids()).to.deep.equal([]);
+      });
+
+      it('settles a pending getUserIdsAsync when the config lists no modules', async function () {
+        const removedSubmodule = pendingSubmodule('removedId');
+        init(config);
+        setSubmoduleRegistry([removedSubmodule]);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'removedId', storage: { name: 'removedId', type: 'html5' } }]
+          }
+        });
+        await removedSubmodule.started;
+        const pending = getGlobal().getUserIdsAsync();
+
+        config.setConfig({ userSync: { retainConfig: false, auctionDelay: 10, userIds: [] } });
+        const result = await Promise.race([
+          pending,
+          new Promise((resolve, reject) => setTimeout(() => reject(new Error('getUserIdsAsync did not settle')), 1000))
+        ]);
+        expect(result).to.deep.equal({});
+        removedSubmodule.complete({ removedId: 'late' });
+        expect(coreStorage.getDataFromLocalStorage('removedId')).to.not.exist;
+      });
+
+      it('calls getId once for a module added back while a refresh of all modules is pending', async function () {
+        const readdedSubmodule = createMockIdSubmodule('readdedId', { id: { readdedId: 'readded' } });
+        sinon.spy(readdedSubmodule, 'getId');
+        init(config);
+        setSubmoduleRegistry([readdedSubmodule]);
+        config.setConfig({ userSync: { auctionDelay: 10, userIds: [{ name: 'readdedId' }] } });
+        await getGlobal().getUserIdsAsync();
+
+        config.setConfig({ userSync: { retainConfig: false, auctionDelay: 10, userIds: [] } });
+        readdedSubmodule.getId.resetHistory();
+        const refreshed = getGlobal().refreshUserIds();
+        config.setConfig({ userSync: { auctionDelay: 10, userIds: [{ name: 'readdedId' }] } });
+        await refreshed;
+        expect(await getGlobal().getUserIdsAsync()).to.deep.equal({ readdedId: 'readded' });
+        sinon.assert.calledOnce(readdedSubmodule.getId);
+      });
     });
 
     it('pbjs.getUserIds(Async) should prioritize user ids according to config available to core', () => {
