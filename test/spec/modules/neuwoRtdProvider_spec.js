@@ -1,4022 +1,2088 @@
 import * as neuwo from "modules/neuwoRtdProvider";
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from "src/activities/activities.js";
+import { registerActivityControl } from "src/activities/rules.js";
+import { auctionManager } from "src/auctionManager.js";
+import { config as prebidConfig } from "src/config.js";
 import * as refererDetection from "src/refererDetection.js";
+import { targeting } from "src/targeting.js";
+import * as utils from "src/utils.js";
 import { server } from "test/mocks/xhr.js";
 
-const NEUWO_API_URL = "https://edge.neuwo.ai/api/aitopics/edge/v1/iab";
-const NEUWO_API_TOKEN = "token";
-const IAB_CONTENT_TAXONOMY_VERSION = "2.2";
+const NEUWO_API_URL = "https://ctx.neuwo.ai/api/aitopics/edge/v2/iab";
+const NEUWO_API_TOKEN = "token-a";
+const PAGE_URL = "https://www.example.com/article";
 
-// API config
-const config = () => ({
-  params: {
-    neuwoApiUrl: NEUWO_API_URL,
-    neuwoApiToken: NEUWO_API_TOKEN,
-    iabContentTaxonomyVersion: IAB_CONTENT_TAXONOMY_VERSION,
-  },
-});
+const ANSWER_HEADERS = {
+  "Content-Type": "application/json",
+  "Cache-Control": "no-store",
+  "Access-Control-Allow-Origin": "*",
+};
 
-/**
- * API Response Mock
- * Returns new format with segtax-based structure
- * Field names: id, name, relevance (lowercase)
- * Structure: { "6": { "1": [...], "2": [...] }, "4": { "3": [...] } }
- */
-function getNeuwoApiResponse() {
+const NEUWO_PAGE_SNIPPET = `(function (u, t) {
+  var w = window, h = w.history;
+  if (w.neuwoRtd) return;
+  function ask() {
+    var p = w.location.href;
+    try { p = w.top.location.href; } catch (e) {}
+    p = p.split("#")[0];
+    if (w.neuwoRtd && w.neuwoRtd.url === p) return;
+    var o = { url: p, version: "4.0.2", endpoint: u, token: t, data: null };
+    try {
+      var s = w.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(3000) } : {};
+      var q = u + (u.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(t) + "&url=" + encodeURIComponent(p);
+      o.data = fetch(q, s)
+        .then(function (r) {
+          return r.json().then(function (b) { return !r.ok && b ? { group: b.group } : b; });
+        })
+        .catch(function () { return null; });
+    } catch (e) {}
+    w.neuwoRtd = o;
+  }
+  ask();
+  ["pushState", "replaceState"].forEach(function (m) {
+    var f = h && h[m];
+    if (typeof f === "function") h[m] = function () {
+      var r = f.apply(this, arguments);
+      try { ask(); } catch (e) {}
+      return r;
+    };
+  });
+  if (w.addEventListener) w.addEventListener("popstate", ask);
+})("https://ctx.neuwo.ai/api/aitopics/edge/v2/iab", "<TOKEN>");`;
+
+const NEXT_URL = "https://www.example.com/next-article";
+
+const OTHER_API_URL = "https://api.example.com/api/aitopics/edge/v2/iab";
+
+const UNPARSEABLE_API_URL = "https://[";
+
+function config(extraParams = {}) {
   return {
-    7: {
-      1: [
-        {
-          id: "80DV8O",
-        },
-        {
-          id: "52",
-        },
-        {
-          id: "432",
-        },
-      ],
-      2: [
-        {
-          id: "90",
-        },
-      ],
-      3: [
-        {
-          id: "106",
-        },
-      ],
-    },
-    1: {
-      1: [
-        {
-          id: "IAB12",
-        },
-      ],
-    },
-    6: {
-      1: [
-        {
-          id: "52",
-        },
-      ],
-      2: [
-        {
-          id: "90",
-        },
-        {
-          id: "434",
-        },
-      ],
-      3: [
-        {
-          id: "106",
-        },
-      ],
-    },
-    4: {
-      3: [
-        {
-          id: "49",
-        },
-        {
-          id: "780",
-        },
-      ],
-      4: [
-        {
-          id: "431",
-        },
-        {
-          id: "196",
-        },
-        {
-          id: "197",
-        },
-      ],
-      5: [
-        {
-          id: "98",
-        },
-      ],
+    params: {
+      neuwoApiUrl: NEUWO_API_URL,
+      neuwoApiToken: NEUWO_API_TOKEN,
+      ...extraParams,
     },
   };
 }
 
-// ============================================================================
-// V1 API Constants and Mocks
-// ============================================================================
+function pageConfig(path, extraParams = {}) {
+  return config({ websiteToAnalyseUrl: "https://www.example.com/" + path, ...extraParams });
+}
 
-const NEUWO_API_URL_V1 = "https://api.url.neuwo.ai/edge/GetAiTopics";
-const IAB_CONTENT_TAXONOMY_VERSION_V1 = "3.0";
+function apiUrlFor(page) {
+  return NEUWO_API_URL + "?token=" + NEUWO_API_TOKEN + "&url=" + encodeURIComponent(page);
+}
 
-// Legacy V1 API config (for backward compatibility tests)
-const configV1 = () => ({
-  params: {
-    neuwoApiUrl: NEUWO_API_URL_V1,
-    neuwoApiToken: NEUWO_API_TOKEN,
-    iabContentTaxonomyVersion: IAB_CONTENT_TAXONOMY_VERSION_V1,
-  },
-});
-
-/**
- * V1 API Response Mock
- * Returns legacy format with marketing_categories structure
- * Field names: ID, label, relevance (capital letters)
- */
-function getNeuwoApiResponseV1() {
+function enrichedOrtb2() {
   return {
-    brand_safety: {
-      BS_score: "1.0",
-      BS_indication: "yes",
-    },
-    marketing_categories: {
-      iab_tier_1: [
-        {
-          ID: "274",
-          label: "Home & Garden",
-          relevance: "0.47",
-        },
-      ],
-      iab_tier_2: [
-        {
-          ID: "216",
-          label: "Cooking",
-          relevance: "0.41",
-        },
-      ],
-      iab_tier_3: [],
-      iab_audience_tier_3: [
-        {
-          ID: "49",
-          label: "Demographic | Gender | Female |",
-          relevance: "0.9923",
-        },
-      ],
-      iab_audience_tier_4: [
-        {
-          ID: "127",
-          label: "Demographic | Household Data | 1 Child |",
-          relevance: "0.9673",
-        },
-      ],
-      iab_audience_tier_5: [
-        {
-          ID: "98",
-          label: "Demographic | Household Data | Parents with Children |",
-          relevance: "0.9066",
-        },
-      ],
-    },
-    smart_tags: [
-      {
-        ID: "123",
-        name: "animals-group",
+    site: {
+      cat: ["IAB12"],
+      sectioncat: ["IAB12"],
+      pagecat: ["IAB12"],
+      content: {
+        cat: ["IAB12"],
+        data: [{ name: "www.neuwo.ai", segment: [{ id: "52" }], ext: { segtax: 6 } }],
       },
-    ],
+    },
+    user: {
+      data: [{ name: "www.neuwo.ai", segment: [{ id: "49" }], ext: { segtax: 4 } }],
+    },
   };
 }
 
-/**
- * Object generator, like above, written using alternative techniques
- * @returns object with predefined (expected) bidsConfig fields
- */
+function okBody(group = "enriched", ortb2 = group === "enriched" ? enrichedOrtb2() : {}) {
+  return {
+    group,
+    ortb2,
+    debug: {
+      url: PAGE_URL,
+      settings_version: 3,
+      settings: {
+        content_taxonomy: "2.2",
+        ortb25_fields: true,
+        enrichment_share: { enabled: true, ratio: 0.9 },
+      },
+    },
+  };
+}
+
+function notReadyBody(group = "enriched") {
+  return { detail: "No data yet available", group };
+}
+
+function respond(request, status, body) {
+  request.respond(status, ANSWER_HEADERS, typeof body === "string" ? body : JSON.stringify(body));
+}
+
+function respondOk(request, body = okBody()) {
+  respond(request, 200, body);
+}
+
+function respondNotReady(request, group) {
+  respond(request, 404, notReadyBody(group));
+}
+
 function bidsConfiglike() {
-  return Object.assign(
-    {},
-    {
-      ortb2Fragments: { global: {} },
-    }
+  return { ortb2Fragments: { global: {} } };
+}
+
+function auction(conf, bidsConfig = bidsConfiglike()) {
+  const callback = sinon.spy();
+  let active = true;
+  neuwo.getBidRequestData(bidsConfig, callback, conf, "consent data", 500, () => active);
+  return {
+    bidsConfig,
+    callback,
+    release: () => {
+      active = false;
+    },
+  };
+}
+
+function denyPageDetailToNeuwo() {
+  return registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, "test", (params) =>
+    params.component === "rtd.NeuwoRTDModule" ? { allow: false } : undefined
   );
+}
+
+function homePageOf(url) {
+  return new URL(url).origin + "/";
+}
+
+function groupOf(bidsConfig) {
+  return neuwo.getTargetingData(["div-1"], {}, {}, { auctionId: bidsConfig.auctionId })["div-1"]?.neuwo_rtd_group;
+}
+
+function apiCallCount(logInfoStub) {
+  return logInfoStub.getCalls().filter((call) => call.args[2] === "Calling Neuwo API Endpoint:").length;
+}
+
+function snippetResponse(status, body) {
+  return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: ANSWER_HEADERS });
+}
+
+function snippetWindow(href, extra = {}) {
+  const stub = {
+    location: { href },
+    fetch: sinon.stub().resolves(snippetResponse(200, okBody())),
+    AbortSignal: { timeout: sinon.stub().returns(new AbortController().signal) },
+  };
+  stub.top = stub;
+  return Object.assign(stub, extra);
+}
+
+function historyWindow(href, extra = {}) {
+  const listeners = [];
+  const win = snippetWindow(href, {
+    addEventListener: sinon.spy((type, listener) => listeners.push({ type, listener })),
+    ...extra,
+  });
+  const location = win.location;
+  const navigate = (state, title, url) => {
+    location.href = url;
+    return "original result";
+  };
+  win.history = { pushState: sinon.spy(navigate), replaceState: sinon.spy(navigate) };
+  win.goBack = (url) => {
+    location.href = url;
+    listeners.filter(({ type }) => type === "popstate").forEach(({ listener }) => listener({}));
+  };
+  return win;
+}
+
+function runPageSnippet(win, endpoint = NEUWO_API_URL, token = NEUWO_API_TOKEN) {
+  const snippet = NEUWO_PAGE_SNIPPET.replace("<TOKEN>", token).replace(`"${NEUWO_API_URL}"`, JSON.stringify(endpoint));
+  // eslint-disable-next-line no-new-func
+  new Function("window", "fetch", "AbortSignal", snippet)(win, win.fetch, win.AbortSignal);
+}
+
+function snippetFields(url = PAGE_URL) {
+  return { url, version: "4.0.2", endpoint: NEUWO_API_URL, token: NEUWO_API_TOKEN };
+}
+
+function pageSnippet(href, response) {
+  const win = snippetWindow(href, { fetch: sinon.stub().resolves(response) });
+  runPageSnippet(win);
+  return win.neuwoRtd;
+}
+
+const flushPromises = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function snippetAnswered() {
+  await Promise.resolve(window.neuwoRtd.data).catch(() => null);
+  await flushPromises();
+}
+
+async function unhandledRejectionsDuring(run) {
+  const listener = sinon.spy();
+  window.addEventListener("unhandledrejection", listener);
+  try {
+    await run();
+    await flushPromises();
+  } finally {
+    window.removeEventListener("unhandledrejection", listener);
+  }
+  return listener.getCalls().map((call) => call.args[0].reason);
 }
 
 describe("neuwoRtdModule", function () {
   beforeEach(function () {
-    // Clear the global cache before each test to ensure test isolation
     neuwo.clearCache();
+  });
+
+  describe("submodule", function () {
+    it("should expose the real-time data hooks under its name", function () {
+      expect(neuwo.neuwoRtdModule.name).to.equal("NeuwoRTDModule");
+      expect(neuwo.neuwoRtdModule.init).to.be.a("function");
+      expect(neuwo.neuwoRtdModule.getBidRequestData).to.equal(neuwo.getBidRequestData);
+      expect(neuwo.neuwoRtdModule.getTargetingData).to.equal(neuwo.getTargetingData);
+    });
   });
 
   describe("init", function () {
     it("should return true when all required parameters are provided", function () {
-      expect(
-        neuwo.neuwoRtdModule.init(config()),
-        "should successfully initialize with a valid configuration"
-      ).to.be.true;
+      expect(neuwo.neuwoRtdModule.init(config())).to.be.true;
     });
 
     it("should return false when no configuration is provided", function () {
-      expect(neuwo.neuwoRtdModule.init(), "should fail initialization if config is missing").to.be
-        .false;
+      expect(neuwo.neuwoRtdModule.init()).to.be.false;
     });
 
     it("should return false when the neuwoApiUrl parameter is missing", function () {
-      const incompleteConfig = {
-        params: {
-          neuwoApiToken: NEUWO_API_TOKEN,
-        },
-      };
-      expect(
-        neuwo.neuwoRtdModule.init(incompleteConfig),
-        "should fail initialization if neuwoApiUrl is not set"
-      ).to.be.false;
+      expect(neuwo.neuwoRtdModule.init({ params: { neuwoApiToken: NEUWO_API_TOKEN } })).to.be.false;
+      expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
     });
 
     it("should return false when the neuwoApiToken parameter is missing", function () {
-      const incompleteConfig = {
-        params: {
-          neuwoApiUrl: NEUWO_API_URL,
-        },
-      };
-      expect(
-        neuwo.neuwoRtdModule.init(incompleteConfig),
-        "should fail initialization if neuwoApiToken is not set"
-      ).to.be.false;
-    });
-  });
-
-  describe("buildIabData", function () {
-    it("should correctly build the data object for content tiers", function () {
-      // format with tier keys "1", "2", "3"
-      const tierData = {
-        "1": [{ id: "274", name: "Home & Garden", relevance: "0.47" }],
-        "2": [{ id: "216", name: "Cooking", relevance: "0.41" }],
-        "3": [],
-      };
-      const segtax = 0;
-      const result = neuwo.buildIabData(tierData, segtax);
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        segment: [
-          { id: "274" },
-          { id: "216" },
-        ],
-        ext: {
-          segtax,
-        },
-      };
-      expect(result, "should aggregate segments from all specified content tiers").to.deep.equal(
-        expected
-      );
+      expect(neuwo.neuwoRtdModule.init({ params: { neuwoApiUrl: NEUWO_API_URL } })).to.be.false;
+      expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
     });
 
-    it("should correctly build the data object for audience tiers", function () {
-      // format with tier keys "3", "4", "5" for audience
-      const tierData = {
-        "3": [{ id: "49", name: "Demographic | Gender | Female |", relevance: "0.9923" }],
-        "4": [{ id: "127", name: "Demographic | Household Data | 1 Child |", relevance: "0.9673" }],
-        "5": [{ id: "98", name: "Demographic | Household Data | Parents with Children |", relevance: "0.9066" }],
-      };
-      const segtax = 0;
-      const result = neuwo.buildIabData(tierData, segtax);
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        segment: [
-          { id: "49" },
-          { id: "127" },
-          { id: "98" },
-        ],
-        ext: {
-          segtax,
-        },
-      };
-      expect(result, "should aggregate segments from all specified audience tiers").to.deep.equal(
-        expected
-      );
-    });
+    describe("configuration warnings", function () {
+      let logWarnStub;
 
-    it("should return an empty segment array when tierData is null or undefined", function () {
-      const segtax = 4;
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        segment: [],
-        ext: {
-          segtax,
-        },
-      };
-      expect(
-        neuwo.buildIabData(null, segtax),
-        "should handle null tierData gracefully"
-      ).to.deep.equal(expected);
-      expect(
-        neuwo.buildIabData(undefined, segtax),
-        "should handle undefined tierData gracefully"
-      ).to.deep.equal(expected);
-    });
-
-    it("should return an empty segment array when tierData is empty", function () {
-      const tierData = {};
-      const segtax = 4;
-      const result = neuwo.buildIabData(tierData, segtax);
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        segment: [],
-        ext: {
-          segtax,
-        },
-      };
-      expect(result, "should handle an empty tierData object").to.deep.equal(expected);
-    });
-
-    it("should gracefully handle if a tier key contains a non-array value", function () {
-      const tierData = {
-        "1": { id: "274", name: "Home & Garden" }, // Not an array
-        "2": [{ id: "216", name: "Cooking", relevance: "0.41" }],
-      };
-
-      const segtax = 4;
-      const result = neuwo.buildIabData(tierData, segtax);
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        // The segment should only contain data from the valid tier "2"
-        segment: [
-          {
-            id: "216",
-          },
-        ],
-        ext: {
-          segtax,
-        },
-      };
-
-      expect(result, "should skip non-array tier values and process valid ones").to.deep.equal(
-        expected
-      );
-    });
-
-    it("should ignore malformed objects within a tier array", function () {
-      // Tier "1" with various malformed objects
-      const tierData = {
-        "1": [
-          { id: "274", name: "Valid Object" },
-          { name: "Another Label" }, // Missing 'id' property
-          null, // A null value
-          "just-a-string", // A string primitive
-          {}, // An empty object
-        ],
-        "2": [{ id: "216", name: "Cooking", relevance: "0.41" }],
-      };
-
-      const segtax = 4;
-      const result = neuwo.buildIabData(tierData, segtax);
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        // The segment should contain the one valid object from tier "1" and the data from tier "2"
-        segment: [
-          {
-            id: "274",
-          },
-          {
-            id: "216",
-          },
-        ],
-        ext: {
-          segtax,
-        },
-      };
-
-      expect(result, "should filter out malformed entries within a tier array").to.deep.equal(
-        expected
-      );
-    });
-
-    it("should return an empty segment array if the entire tierData is not a valid object", function () {
-      const segtax = 4;
-      const expected = {
-        name: neuwo.DATA_PROVIDER,
-        segment: [],
-        ext: { segtax },
-      };
-      // Test with a string
-      const resultString = neuwo.buildIabData("incorrect format", segtax);
-      expect(resultString, "should handle non-object tierData input").to.deep.equal(
-        expected
-      );
-    });
-  });
-
-  describe("buildFilterQueryParams", function () {
-    it("should return empty array when no filters provided", function () {
-      const result = neuwo.buildFilterQueryParams(null, 6);
-      expect(result, "should return empty array for null filters").to.deep.equal([]);
-    });
-
-    it("should return empty array when filters parameter is undefined", function () {
-      const result = neuwo.buildFilterQueryParams(undefined, 6);
-      expect(result, "should return empty array for undefined filters").to.deep.equal([]);
-    });
-
-    it("should return empty array when filters is empty object", function () {
-      const result = neuwo.buildFilterQueryParams({}, 6);
-      expect(result, "should return empty array for empty filters").to.deep.equal([]);
-    });
-
-    it("should convert ContentTier1 filter correctly", function () {
-      const filters = {
-        ContentTier1: { limit: 3, threshold: 0.5 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_6_1_limit=3");
-      expect(result).to.include("filter_6_1_threshold=0.5");
-      expect(result).to.have.lengthOf(2);
-    });
-
-    it("should convert ContentTier2 filter correctly", function () {
-      const filters = {
-        ContentTier2: { limit: 5, threshold: 0.6 }
-      };
-      const contentSegtax = 7;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_7_2_limit=5");
-      expect(result).to.include("filter_7_2_threshold=0.6");
-      expect(result).to.have.lengthOf(2);
-    });
-
-    it("should convert ContentTier3 filter correctly", function () {
-      const filters = {
-        ContentTier3: { limit: 4, threshold: 0.8 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_6_3_limit=4");
-      expect(result).to.include("filter_6_3_threshold=0.8");
-      expect(result).to.have.lengthOf(2);
-    });
-
-    it("should convert AudienceTier3 filter correctly", function () {
-      const filters = {
-        AudienceTier3: { limit: 2, threshold: 0.9 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_4_3_limit=2");
-      expect(result).to.include("filter_4_3_threshold=0.9");
-      expect(result).to.have.lengthOf(2);
-    });
-
-    it("should convert AudienceTier4 filter correctly", function () {
-      const filters = {
-        AudienceTier4: { limit: 10, threshold: 0.85 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_4_4_limit=10");
-      expect(result).to.include("filter_4_4_threshold=0.85");
-      expect(result).to.have.lengthOf(2);
-    });
-
-    it("should convert AudienceTier5 filter correctly", function () {
-      const filters = {
-        AudienceTier5: { limit: 7, threshold: 0.95 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_4_5_limit=7");
-      expect(result).to.include("filter_4_5_threshold=0.95");
-      expect(result).to.have.lengthOf(2);
-    });
-
-    it("should handle multiple content tiers with same segtax", function () {
-      const filters = {
-        ContentTier1: { limit: 3 },
-        ContentTier2: { limit: 5 },
-        ContentTier3: { threshold: 0.7 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_6_1_limit=3");
-      expect(result).to.include("filter_6_2_limit=5");
-      expect(result).to.include("filter_6_3_threshold=0.7");
-      expect(result).to.have.lengthOf(3);
-    });
-
-    it("should handle multiple audience tiers", function () {
-      const filters = {
-        AudienceTier3: { limit: 2 },
-        AudienceTier4: { limit: 4 },
-        AudienceTier5: { threshold: 0.85 }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_4_3_limit=2");
-      expect(result).to.include("filter_4_4_limit=4");
-      expect(result).to.include("filter_4_5_threshold=0.85");
-      expect(result).to.have.lengthOf(3);
-    });
-
-    it("should handle both content and audience tiers together", function () {
-      const filters = {
-        ContentTier1: { limit: 3, threshold: 0.5 },
-        ContentTier2: { limit: 5 },
-        AudienceTier3: { limit: 2, threshold: 0.9 },
-        AudienceTier4: { threshold: 0.8 }
-      };
-      const contentSegtax = 6;
-      const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
-
-      expect(result).to.include("filter_6_1_limit=3");
-      expect(result).to.include("filter_6_1_threshold=0.5");
-      expect(result).to.include("filter_6_2_limit=5");
-      expect(result).to.include("filter_4_3_limit=2");
-      expect(result).to.include("filter_4_3_threshold=0.9");
-      expect(result).to.include("filter_4_4_threshold=0.8");
-      expect(result).to.have.lengthOf(6);
-    });
-
-    it("should use different content segtax values correctly", function () {
-      const filters = {
-        ContentTier1: { limit: 3 }
-      };
-
-      // Test with segtax 6 (IAB 2.2)
-      const result6 = neuwo.buildFilterQueryParams(filters, 6, false);
-      expect(result6).to.include("filter_6_1_limit=3");
-      expect(result6).to.not.include("filter_7_1_limit=3");
-
-      // Test with segtax 7 (IAB 3.0)
-      const result7 = neuwo.buildFilterQueryParams(filters, 7, false);
-      expect(result7).to.include("filter_7_1_limit=3");
-      expect(result7).to.not.include("filter_6_1_limit=3");
-    });
-
-    it("should ignore unknown tier names", function () {
-      const filters = {
-        ContentTier1: { limit: 3 },
-        UnknownTier: { limit: 10 },
-        InvalidTier99: { threshold: 0.5 }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_6_1_limit=3");
-      expect(result).to.have.lengthOf(1);
-    });
-
-    it("should handle filters with only limit property", function () {
-      const filters = {
-        ContentTier1: { limit: 5 }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_6_1_limit=5");
-      expect(result).to.not.include.match(/filter_6_1_threshold/);
-      expect(result).to.have.lengthOf(1);
-    });
-
-    it("should handle filters with only threshold property", function () {
-      const filters = {
-        AudienceTier3: { threshold: 0.75 }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_4_3_threshold=0.75");
-      expect(result).to.not.include.match(/filter_4_3_limit/);
-      expect(result).to.have.lengthOf(1);
-    });
-
-    it("should handle filters with additional custom properties", function () {
-      const filters = {
-        ContentTier1: { limit: 3, threshold: 0.5, customProp: "value" }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_6_1_limit=3");
-      expect(result).to.include("filter_6_1_threshold=0.5");
-      expect(result).to.include("filter_6_1_customProp=value");
-      expect(result).to.have.lengthOf(3);
-    });
-
-    it("should handle empty filter objects for tiers", function () {
-      const filters = {
-        ContentTier1: {},
-        AudienceTier3: {}
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.have.lengthOf(0);
-    });
-
-    it("should not include null limit value", function () {
-      const filters = {
-        ContentTier1: { limit: null, threshold: 0.5 }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_6_1_threshold=0.5");
-      expect(result).to.have.lengthOf(1);
-    });
-
-    it("should not include undefined limit value", function () {
-      const filters = {
-        ContentTier1: { limit: undefined, threshold: 0.5 }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_6_1_threshold=0.5");
-      expect(result).to.have.lengthOf(1);
-    });
-
-    it("should not include null threshold value", function () {
-      const filters = {
-        AudienceTier3: { limit: 5, threshold: null }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_4_3_limit=5");
-      expect(result).to.have.lengthOf(1);
-    });
-
-    it("should not include undefined threshold value", function () {
-      const filters = {
-        AudienceTier3: { limit: 5, threshold: undefined }
-      };
-      const result = neuwo.buildFilterQueryParams(filters, 6, false);
-
-      expect(result).to.include("filter_4_3_limit=5");
-      expect(result).to.have.lengthOf(1);
-    });
-
-    // OpenRTB 2.5 Feature Tests
-    describe("with enableOrtb25Fields enabled (default)", function () {
-      it("should add IAB 1.0 filter params when ContentTier1 filter is provided", function () {
-        const filters = {
-          ContentTier1: { limit: 3, threshold: 0.5 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax);
-
-        expect(result).to.include("filter_6_1_limit=3");
-        expect(result).to.include("filter_6_1_threshold=0.5");
-        expect(result).to.include("filter_1_1_limit=3");
-        expect(result).to.include("filter_1_1_threshold=0.5");
-        expect(result).to.have.lengthOf(4);
+      beforeEach(function () {
+        logWarnStub = sinon.stub(utils, "logWarn");
       });
 
-      it("should add IAB 1.0 filter params when ContentTier2 filter is provided", function () {
-        const filters = {
-          ContentTier2: { limit: 5, threshold: 0.6 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax);
-
-        expect(result).to.include("filter_6_2_limit=5");
-        expect(result).to.include("filter_6_2_threshold=0.6");
-        expect(result).to.include("filter_1_2_limit=5");
-        expect(result).to.include("filter_1_2_threshold=0.6");
-        expect(result).to.have.lengthOf(4);
+      afterEach(function () {
+        logWarnStub.restore();
       });
 
-      it("should add IAB 1.0 filter params for both ContentTier1 and ContentTier2", function () {
-        const filters = {
-          ContentTier1: { limit: 3 },
-          ContentTier2: { limit: 5 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax);
+      function initWithUrl(neuwoApiUrl) {
+        return neuwo.neuwoRtdModule.init(config({ neuwoApiUrl, websiteToAnalyseUrl: PAGE_URL }));
+      }
 
-        expect(result).to.include("filter_6_1_limit=3");
-        expect(result).to.include("filter_6_2_limit=5");
-        expect(result).to.include("filter_1_1_limit=3");
-        expect(result).to.include("filter_1_2_limit=5");
-        expect(result).to.have.lengthOf(4);
+      function expectEndpointWarning() {
+        expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+        expect(logWarnStub.firstCall.args[0]).to.equal("NeuwoRTDModule");
+        expect(logWarnStub.firstCall.args[2]).to.match(/problem with the Neuwo API URL.*\/edge\/v2\/iab/);
+      }
+
+      it("should not warn for an /edge/v2/iab URL", function () {
+        expect(initWithUrl("https://api.example.com/api/aitopics/edge/v2/iab")).to.be.true;
+        expect(logWarnStub.called, "should not warn").to.be.false;
       });
 
-      it("should NOT add ContentTier3 filter to IAB 1.0 (only tiers 1-2 exist)", function () {
-        const filters = {
-          ContentTier1: { limit: 3 },
-          ContentTier2: { limit: 5 },
-          ContentTier3: { threshold: 0.7 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax);
-
-        expect(result).to.include("filter_6_1_limit=3");
-        expect(result).to.include("filter_6_2_limit=5");
-        expect(result).to.include("filter_6_3_threshold=0.7");
-        expect(result).to.include("filter_1_1_limit=3");
-        expect(result).to.include("filter_1_2_limit=5");
-        expect(result).to.not.include.match(/filter_1_3/);
-        expect(result).to.have.lengthOf(5);
+      it("should not warn for an /edge/v2/iab URL with a trailing slash", function () {
+        expect(initWithUrl("https://api.example.com/api/aitopics/edge/v2/iab/")).to.be.true;
+        expect(logWarnStub.called, "should not warn").to.be.false;
       });
 
-      it("should NOT add audience tier filters to IAB 1.0", function () {
-        const filters = {
-          AudienceTier3: { limit: 2 },
-          AudienceTier4: { limit: 4 }
-        };
-        const result = neuwo.buildFilterQueryParams(filters, 6);
-
-        expect(result).to.include("filter_4_3_limit=2");
-        expect(result).to.include("filter_4_4_limit=4");
-        expect(result).to.not.include.match(/filter_1/);
-        expect(result).to.have.lengthOf(2);
+      it("should not warn for an /edge/v2/iab URL with query parameters", function () {
+        expect(initWithUrl("https://api.example.com/api/aitopics/edge/v2/iab?environment=production")).to.be.true;
+        expect(logWarnStub.called, "should not warn").to.be.false;
       });
 
-      it("should add IAB 1.0 filter params alongside audience filters", function () {
-        const filters = {
-          ContentTier1: { limit: 3 },
-          AudienceTier3: { limit: 2 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax);
-
-        expect(result).to.include("filter_6_1_limit=3");
-        expect(result).to.include("filter_1_1_limit=3");
-        expect(result).to.include("filter_4_3_limit=2");
-        expect(result).to.have.lengthOf(3);
+      it("should warn but still initialise when the URL has another path", function () {
+        expect(initWithUrl("https://proxy.example.com/neuwo")).to.be.true;
+        expectEndpointWarning();
       });
 
-      it("should not add segtax 1 params when no content filters are provided", function () {
-        const filters = {
-          AudienceTier3: { limit: 2 }
-        };
-        const result = neuwo.buildFilterQueryParams(filters, 6);
-
-        expect(result).to.include("filter_4_3_limit=2");
-        expect(result).to.not.include.match(/filter_1/);
-        expect(result).to.have.lengthOf(1);
+      it("should warn when /edge/v2/iab appears only in the query string", function () {
+        expect(initWithUrl("https://proxy.example.com/api?redirect=/edge/v2/iab")).to.be.true;
+        expectEndpointWarning();
       });
 
-      it("should not add segtax 1 params when filters is empty", function () {
-        const result = neuwo.buildFilterQueryParams({}, 6);
-
-        expect(result).to.deep.equal([]);
+      it("should warn but still initialise when the URL is not absolute", function () {
+        expect(initWithUrl("/api/aitopics/edge/v2/iab")).to.be.true;
+        expectEndpointWarning();
       });
 
-      it("should not add segtax 1 params when filters is null", function () {
-        const result = neuwo.buildFilterQueryParams(null, 6);
+      it("should not warn about its optional params or about params it does not read", function () {
+        const params = { websiteToAnalyseUrl: PAGE_URL, enableCache: false, unknownParam: true };
 
-        expect(result).to.deep.equal([]);
-      });
+        expect(neuwo.neuwoRtdModule.init(config(params))).to.be.true;
 
-      it("should work with different content segtax values", function () {
-        const filters = {
-          ContentTier1: { limit: 3 }
-        };
-
-        // Test with segtax 7 (IAB 3.0)
-        const result7 = neuwo.buildFilterQueryParams(filters, 7);
-        expect(result7).to.include("filter_7_1_limit=3");
-        expect(result7).to.include("filter_1_1_limit=3");
-        expect(result7).to.have.lengthOf(2);
-      });
-
-      it("should not produce duplicate query params when contentSegtax is 1", function () {
-        const filters = {
-          ContentTier1: { limit: 5, threshold: 0.8 },
-          ContentTier2: { limit: 3 }
-        };
-
-        const result = neuwo.buildFilterQueryParams(filters, 1);
-
-        // Count occurrences of each param to verify no duplicates
-        const countOccurrences = (arr, val) => arr.filter(p => p === val).length;
-        expect(countOccurrences(result, "filter_1_1_limit=5"), "filter_1_1_limit should appear once").to.equal(1);
-        expect(countOccurrences(result, "filter_1_1_threshold=0.8"), "filter_1_1_threshold should appear once").to.equal(1);
-        expect(countOccurrences(result, "filter_1_2_limit=3"), "filter_1_2_limit should appear once").to.equal(1);
-        expect(result, "should have exactly 3 params total").to.have.lengthOf(3);
+        expect(logWarnStub.called, "should not warn").to.be.false;
+        expect(server.requests[0].url, "unknown params should not reach the request").to.equal(apiUrlFor(PAGE_URL));
       });
     });
 
-    describe("with enableOrtb25Fields disabled", function () {
-      it("should not add IAB 1.0 filter params when disabled", function () {
-        const filters = {
-          ContentTier1: { limit: 3, threshold: 0.5 },
-          ContentTier2: { limit: 5 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
+    describe("early request", function () {
+      it("should start the request for the page in init", function () {
+        const conf = pageConfig("early");
 
-        expect(result).to.include("filter_6_1_limit=3");
-        expect(result).to.include("filter_6_1_threshold=0.5");
-        expect(result).to.include("filter_6_2_limit=5");
-        expect(result).to.not.include.match(/filter_1/);
-        expect(result).to.have.lengthOf(3);
+        expect(neuwo.neuwoRtdModule.init(conf)).to.be.true;
+
+        expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+        expect(server.requests[0].url).to.equal(neuwo.buildNeuwoApiUrl(conf.params));
       });
 
-      it("should work correctly with all tier types when disabled", function () {
-        const filters = {
-          ContentTier1: { limit: 3 },
-          ContentTier2: { limit: 5 },
-          ContentTier3: { threshold: 0.7 },
-          AudienceTier3: { limit: 2 }
-        };
-        const contentSegtax = 6;
-        const result = neuwo.buildFilterQueryParams(filters, contentSegtax, false);
+      it("should serve the first auction from the request started in init", async function () {
+        const conf = pageConfig("early");
+        neuwo.neuwoRtdModule.init(conf);
 
-        expect(result).to.include("filter_6_1_limit=3");
-        expect(result).to.include("filter_6_2_limit=5");
-        expect(result).to.include("filter_6_3_threshold=0.7");
-        expect(result).to.include("filter_4_3_limit=2");
-        expect(result).to.not.include.match(/filter_1/);
-        expect(result).to.have.lengthOf(4);
+        const { bidsConfig, callback } = auction(conf);
+        expect(server.requests.length, "the auction should not call again").to.equal(1);
+        respondOk(server.requests[0]);
+        await flushPromises();
+
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+      });
+
+      it("should serve concurrent auctions from the request started in init", async function () {
+        const conf = pageConfig("early");
+        neuwo.neuwoRtdModule.init(conf);
+
+        const first = auction(conf);
+        const second = auction(conf);
+        expect(server.requests.length, "both auctions should share the call").to.equal(1);
+        respondOk(server.requests[0]);
+        await flushPromises();
+
+        expect(first.bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        expect(second.bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      });
+
+      it("should make no request in init when there is no URL to analyse", function () {
+        const detectRefererStub = sinon.stub(refererDetection, "detectReferer").returns(() => ({ page: "" }));
+
+        try {
+          expect(neuwo.neuwoRtdModule.init(config())).to.be.true;
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        } finally {
+          detectRefererStub.restore();
+        }
+      });
+
+      it("should leave Prebid's shared referer cache alone in init", function () {
+        const getRefererInfoSpy = sinon.spy(refererDetection, "getRefererInfo");
+
+        try {
+          neuwo.neuwoRtdModule.init(config());
+
+          expect(server.requests.length, "init should still call the Neuwo API").to.equal(1);
+          expect(getRefererInfoSpy.called, "a later pageUrl must still reach the rest of Prebid").to.be.false;
+        } finally {
+          getRefererInfoSpy.restore();
+        }
+      });
+
+      it("should send only the site's home page from init when transmitPageDetail is denied to the module", function () {
+        const detectRefererStub = sinon
+          .stub(refererDetection, "detectReferer")
+          .returns(() => ({ page: "https://www.example.com/news/story?id=7" }));
+        const allowPageDetail = denyPageDetailToNeuwo();
+
+        try {
+          neuwo.neuwoRtdModule.init(config());
+
+          expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+          expect(server.requests[0].url).to.equal(apiUrlFor("https://www.example.com/"));
+        } finally {
+          allowPageDetail();
+          detectRefererStub.restore();
+        }
+      });
+
+      it("should request again in the auction when the request from init fails", async function () {
+        const conf = pageConfig("early");
+        neuwo.neuwoRtdModule.init(conf);
+        respond(server.requests[0], 500, "error");
+        await flushPromises();
+
+        auction(conf);
+
+        expect(server.requests.length, "the auction should request again").to.equal(2);
+      });
+
+      it("should request a new URL after init", function () {
+        const detectRefererStub = sinon
+          .stub(refererDetection, "detectReferer")
+          .returns(() => ({ page: "https://www.example.com/a" }));
+        const getRefererInfoStub = sinon
+          .stub(refererDetection, "getRefererInfo")
+          .returns({ page: "https://www.example.com/b" });
+
+        try {
+          const conf = config();
+          neuwo.neuwoRtdModule.init(conf);
+          auction(conf);
+
+          expect(server.requests.length, "the new URL should get its own request").to.equal(2);
+          expect(server.requests[0].url).to.equal(apiUrlFor("https://www.example.com/a"));
+          expect(server.requests[1].url).to.equal(apiUrlFor("https://www.example.com/b"));
+        } finally {
+          detectRefererStub.restore();
+          getRefererInfoStub.restore();
+        }
+      });
+
+      it("should share a pending request from init but not keep its answer when enableCache is false", async function () {
+        const conf = pageConfig("early", { enableCache: false });
+        neuwo.neuwoRtdModule.init(conf);
+
+        const { bidsConfig } = auction(conf);
+        expect(server.requests.length, "the first auction should share the pending request").to.equal(1);
+        respondOk(server.requests[0]);
+        await flushPromises();
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+
+        auction(conf);
+        expect(server.requests.length, "the next auction should request again").to.equal(2);
+      });
+
+      it("should serve only the first auction from init when enableCache is false", async function () {
+        const conf = pageConfig("early", { enableCache: false });
+        neuwo.neuwoRtdModule.init(conf);
+        respondOk(server.requests[0]);
+        await flushPromises();
+
+        const { bidsConfig } = auction(conf);
+        await flushPromises();
+        expect(server.requests.length, "the first auction should use the request from init").to.equal(1);
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+
+        auction(conf);
+        expect(server.requests.length, "the second auction should request again").to.equal(2);
+      });
+
+      it("should not request again when init runs again for the same page", function () {
+        const conf = pageConfig("early");
+
+        neuwo.neuwoRtdModule.init(conf);
+        neuwo.neuwoRtdModule.init(conf);
+
+        expect(server.requests.length, "the second init should share the request").to.equal(1);
+      });
+
+      it("should leave no rejected request behind when the request from init throws", async function () {
+        const logWarnStub = sinon.stub(utils, "logWarn");
+        const logInfoStub = sinon.stub(utils, "logInfo");
+
+        try {
+          const conf = config({ neuwoApiUrl: UNPARSEABLE_API_URL, websiteToAnalyseUrl: PAGE_URL });
+          const unhandled = await unhandledRejectionsDuring(() => neuwo.neuwoRtdModule.init(conf));
+          expect(unhandled, "should leave no unhandled rejection").to.deep.equal([]);
+
+          const { bidsConfig, callback } = auction(conf);
+          await flushPromises();
+
+          expect(apiCallCount(logInfoStub), "the auction should request again").to.equal(2);
+          expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+          expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        } finally {
+          logWarnStub.restore();
+          logInfoStub.restore();
+        }
       });
     });
   });
 
-  describe("extractCategoryIds", function () {
-    it("should extract IDs from single tier", function () {
-      const tierData = {
-        "1": [
-          { id: "IAB12" },
-          { id: "IAB12-3" }
-        ]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should extract all IDs from tier 1").to.deep.equal(["IAB12", "IAB12-3"]);
+  describe("buildNeuwoApiUrl", function () {
+    it("should return null when there is no URL to analyse", function () {
+      const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo").returns({ page: "" });
+
+      try {
+        expect(neuwo.buildNeuwoApiUrl(config().params)).to.be.null;
+      } finally {
+        getRefererInfoStub.restore();
+      }
     });
 
-    it("should extract IDs from multiple tiers", function () {
-      const tierData = {
-        "1": [
-          { id: "IAB12" },
-          { id: "IAB12-3" }
-        ],
-        "2": [
-          { id: "IAB12-5" }
-        ]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should extract all IDs from all tiers").to.deep.equal(["IAB12", "IAB12-3", "IAB12-5"]);
+    it("should read the page from Prebid's referer info, as the module may see it, by default", function () {
+      const page = refererDetection.getUnredactedRefererInfo().page;
+      expect(page, "the test page should have more than its home page").to.not.equal(homePageOf(page));
+      const allowPageDetail = denyPageDetailToNeuwo();
+
+      try {
+        expect(neuwo.buildNeuwoApiUrl(config().params)).to.equal(apiUrlFor(homePageOf(page)));
+      } finally {
+        allowPageDetail();
+      }
     });
 
-    it("should handle empty tier arrays", function () {
-      const tierData = {
-        "1": [],
-        "2": [
-          { id: "IAB12" }
-        ]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should only extract from non-empty tiers").to.deep.equal(["IAB12"]);
+    it("should build the exact URL for a page with a query, without its fragment", function () {
+      const page = "https://www.example.com/news/story?id=7&utm_source=x#comments";
+
+      expect(neuwo.buildNeuwoApiUrl(config().params, () => ({ page }))).to.equal(
+        NEUWO_API_URL +
+          "?token=token-a&url=https%3A%2F%2Fwww.example.com%2Fnews%2Fstory%3Fid%3D7%26utm_source%3Dx"
+      );
     });
 
-    it("should skip items without id property", function () {
-      const tierData = {
-        "1": [
-          { id: "IAB12" },
-          { name: "No ID" },
-          { id: "IAB12-3" }
-        ]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should skip items without id").to.deep.equal(["IAB12", "IAB12-3"]);
+    it("should analyse websiteToAnalyseUrl instead of the page", function () {
+      const params = config({ websiteToAnalyseUrl: "https://www.example.com/chosen?a=1" }).params;
+
+      expect(neuwo.buildNeuwoApiUrl(params, () => ({ page: "https://www.example.com/ignored" }))).to.equal(
+        NEUWO_API_URL + "?token=token-a&url=https%3A%2F%2Fwww.example.com%2Fchosen%3Fa%3D1"
+      );
     });
 
-    it("should return empty array for null tierData", function () {
-      const result = neuwo.extractCategoryIds(null);
-      expect(result, "should return empty array for null").to.deep.equal([]);
+    it("should join with & when the endpoint already has a query", function () {
+      const params = config({ neuwoApiUrl: NEUWO_API_URL + "?environment=production" }).params;
+
+      expect(neuwo.buildNeuwoApiUrl(params, () => ({ page: "https://www.example.com/a" }))).to.equal(
+        NEUWO_API_URL + "?environment=production&token=token-a&url=https%3A%2F%2Fwww.example.com%2Fa"
+      );
     });
 
-    it("should return empty array for undefined tierData", function () {
-      const result = neuwo.extractCategoryIds(undefined);
-      expect(result, "should return empty array for undefined").to.deep.equal([]);
+    it("should encode the token", function () {
+      const params = config({ neuwoApiToken: "token a/b+c" }).params;
+
+      expect(neuwo.buildNeuwoApiUrl(params, () => ({ page: "https://www.example.com/a" }))).to.equal(
+        NEUWO_API_URL + "?token=token%20a%2Fb%2Bc&url=https%3A%2F%2Fwww.example.com%2Fa"
+      );
     });
 
-    it("should return empty array for empty object", function () {
-      const result = neuwo.extractCategoryIds({});
-      expect(result, "should return empty array for empty object").to.deep.equal([]);
-    });
+    it("should add debug=1 when Prebid debug is on", function () {
+      const getConfigStub = sinon.stub(prebidConfig, "getConfig").callThrough();
+      getConfigStub.withArgs("debug").returns(true);
 
-    it("should handle non-array tier values", function () {
-      const tierData = {
-        "1": { id: "IAB12" }, // Not an array
-        "2": [
-          { id: "IAB13" }
-        ]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should skip non-array values").to.deep.equal(["IAB13"]);
-    });
-
-    it("should handle null items in tier arrays", function () {
-      const tierData = {
-        "1": [
-          { id: "IAB12" },
-          null,
-          { id: "IAB12-3" }
-        ]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should skip null items").to.deep.equal(["IAB12", "IAB12-3"]);
-    });
-
-    it("should handle non-object tierData", function () {
-      expect(neuwo.extractCategoryIds("string"), "should handle string").to.deep.equal([]);
-      expect(neuwo.extractCategoryIds(123), "should handle number").to.deep.equal([]);
-      expect(neuwo.extractCategoryIds([]), "should handle array").to.deep.equal([]);
-    });
-
-    it("should extract from all tier numbers", function () {
-      const tierData = {
-        "1": [{ id: "IAB1" }],
-        "2": [{ id: "IAB2" }],
-        "3": [{ id: "IAB3" }],
-        "4": [{ id: "IAB4" }],
-        "5": [{ id: "IAB5" }]
-      };
-      const result = neuwo.extractCategoryIds(tierData);
-      expect(result, "should extract from all tiers").to.deep.equal(["IAB1", "IAB2", "IAB3", "IAB4", "IAB5"]);
+      try {
+        expect(neuwo.buildNeuwoApiUrl(config().params, () => ({ page: "https://www.example.com/a" }))).to.equal(
+          NEUWO_API_URL + "?token=token-a&url=https%3A%2F%2Fwww.example.com%2Fa&debug=1"
+        );
+      } finally {
+        getConfigStub.restore();
+      }
     });
   });
 
-  describe("injectOrtbData", function () {
-    it("should correctly mutate the request bids config object with new data", function () {
-      const reqBidsConfigObj = { ortb2Fragments: { global: {} } };
-      neuwo.injectOrtbData(reqBidsConfigObj, "c.d.e.f", { g: "h" });
-      expect(
-        reqBidsConfigObj.ortb2Fragments.global.c.d.e.f.g,
-        "should deeply merge the new data into the target object"
-      ).to.equal("h");
+  describe("toAnswer", function () {
+    it("should make a 200 body with an ortb2 object final", function () {
+      expect(neuwo.toAnswer({ group: "enriched", ortb2: {} })).to.deep.equal({
+        group: "enriched",
+        ortb2: {},
+        final: true,
+      });
+    });
+
+    it("should keep the ortb2 and drop the other fields of a 200 body", function () {
+      expect(neuwo.toAnswer(okBody())).to.deep.equal({ group: "enriched", ortb2: enrichedOrtb2(), final: true });
+      expect(neuwo.toAnswer(okBody("baseline"))).to.deep.equal({ group: "baseline", ortb2: {}, final: true });
+    });
+
+    it("should make a 404 body valid but not final", function () {
+      expect(neuwo.toAnswer({ detail: "No data yet available", group: "baseline" })).to.deep.equal({
+        group: "baseline",
+        ortb2: undefined,
+        final: false,
+      });
+    });
+
+    it("should keep only the group of an error body, even with an ortb2 object", function () {
+      expect(neuwo.toAnswer(okBody(), false)).to.deep.equal({
+        group: "enriched",
+        ortb2: undefined,
+        final: false,
+      });
+    });
+
+    it("should not make an answer final when its ortb2 is not a plain object", function () {
+      [[], null, "x"].forEach((ortb2) => {
+        expect(neuwo.toAnswer({ group: "enriched", ortb2 }), JSON.stringify(ortb2)).to.deep.equal({
+          group: "enriched",
+          ortb2: undefined,
+          final: false,
+        });
+      });
+    });
+
+    it("should return null for anything without a valid group", function () {
+      [{ group: "x" }, { ortb2: {} }, { group: "ENRICHED", ortb2: {} }, null, undefined, "enriched", ["enriched"]].forEach(
+        (body) => {
+          expect(neuwo.toAnswer(body), JSON.stringify(body)).to.be.null;
+        }
+      );
     });
   });
 
-  describe("injectIabCategories", function () {
-    it("should not inject data when responseParsed is null or undefined", function () {
-      const bidsConfig1 = bidsConfiglike();
-      const bidsConfig2 = bidsConfiglike();
-      const bidsConfigCopy = JSON.parse(JSON.stringify(bidsConfig1));
-
-      neuwo.injectIabCategories(null, bidsConfig1, "2.2");
-      neuwo.injectIabCategories(undefined, bidsConfig2, "2.2");
-
-      expect(
-        bidsConfig1.ortb2Fragments.global,
-        "should not modify ortb2Fragments when response is null"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
-      expect(
-        bidsConfig2.ortb2Fragments.global,
-        "should not modify ortb2Fragments when response is undefined"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
+  describe("samePage", function () {
+    it("should match the same host and path whatever the scheme, query and fragment", function () {
+      expect(neuwo.samePage("https://www.example.com/a?x=1#top", "http://www.example.com/a?y=2")).to.be.true;
     });
 
-    it("should not inject data when responseParsed is not an object", function () {
-      const bidsConfig1 = bidsConfiglike();
-      const bidsConfig2 = bidsConfiglike();
-      const bidsConfig3 = bidsConfiglike();
-      const bidsConfigCopy = JSON.parse(JSON.stringify(bidsConfig1));
-
-      neuwo.injectIabCategories("invalid string", bidsConfig1, "2.2");
-      neuwo.injectIabCategories(123, bidsConfig2, "2.2");
-      neuwo.injectIabCategories([1, 2, 3], bidsConfig3, "2.2");
-
-      expect(
-        bidsConfig1.ortb2Fragments.global,
-        "should not modify ortb2Fragments when response is a string"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
-      expect(
-        bidsConfig2.ortb2Fragments.global,
-        "should not modify ortb2Fragments when response is a number"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
-      expect(
-        bidsConfig3.ortb2Fragments.global,
-        "should not modify ortb2Fragments when response is an array"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
+    it("should not match another host", function () {
+      expect(neuwo.samePage("https://www.example.com/a", "https://news.example.com/a")).to.be.false;
     });
 
-    it("should handle empty object response", function () {
-      const bidsConfig = bidsConfiglike();
-      const bidsConfigCopy = JSON.parse(JSON.stringify(bidsConfig));
-
-      neuwo.injectIabCategories({}, bidsConfig, "2.2");
-
-      expect(
-        bidsConfig.ortb2Fragments.global,
-        "should not inject data when response object is empty"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
+    it("should not match another path", function () {
+      expect(neuwo.samePage("https://www.example.com/a", "https://www.example.com/b")).to.be.false;
     });
 
-    it("should inject content data when valid content segments exist", function () {
-      const response = {
-        "6": {
-          "1": [{ id: "52", name: "Food & Drink" }],
-          "2": [{ id: "90", name: "Cooking" }]
-        }
-      };
+    it("should not match when either value is not an absolute URL", function () {
+      expect(neuwo.samePage("/a", "https://www.example.com/a")).to.be.false;
+      expect(neuwo.samePage("https://www.example.com/a", undefined)).to.be.false;
+    });
+  });
+
+  describe("mergeOrtb2", function () {
+    let logWarnStub;
+
+    beforeEach(function () {
+      logWarnStub = sinon.stub(utils, "logWarn");
+    });
+
+    afterEach(function () {
+      logWarnStub.restore();
+    });
+
+    it("should write the six allowed paths", function () {
       const bidsConfig = bidsConfiglike();
 
-      neuwo.injectIabCategories(response, bidsConfig, "2.2");
+      neuwo.mergeOrtb2(bidsConfig, enrichedOrtb2());
 
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-      expect(contentData, "should have content data").to.exist;
-      expect(contentData.ext.segtax, "should have correct segtax").to.equal(6);
-      expect(contentData.segment, "should have segments").to.have.lengthOf(2);
-      expect(contentData.segment[0].id, "first segment should match").to.equal("52");
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      expect(logWarnStub.called, "should not warn").to.be.false;
     });
 
-    it("should inject audience data when valid audience segments exist", function () {
-      const response = {
-        "4": {
-          "3": [{ id: "49", name: "Female" }],
-          "4": [{ id: "431", name: "Age 25-34" }]
-        }
-      };
+    it("should keep the publisher's existing values", function () {
+      const publisherContentData = { name: "publisher.example", segment: [{ id: "1" }] };
+      const publisherUserData = { name: "publisher.example", segment: [{ id: "2" }] };
       const bidsConfig = bidsConfiglike();
-
-      neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-      const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-      expect(userData, "should have user data").to.exist;
-      expect(userData.ext.segtax, "should have correct segtax").to.equal(4);
-      expect(userData.segment, "should have segments").to.have.lengthOf(2);
-      expect(userData.segment[0].id, "first segment should match").to.equal("49");
-    });
-
-    it("should inject both content and audience data when both exist", function () {
-      const response = {
-        "6": {
-          "1": [{ id: "52", name: "Food & Drink" }]
+      bidsConfig.ortb2Fragments.global = {
+        site: {
+          name: "Publisher",
+          cat: ["IAB1", "IAB12"],
+          content: { title: "Story", data: [publisherContentData] },
         },
-        "4": {
-          "3": [{ id: "49", name: "Female" }]
-        }
+        user: { data: [publisherUserData] },
       };
+      const ortb2 = enrichedOrtb2();
+
+      neuwo.mergeOrtb2(bidsConfig, ortb2);
+
+      const global = bidsConfig.ortb2Fragments.global;
+      expect(global.site.name).to.equal("Publisher");
+      expect(global.site.content.title).to.equal("Story");
+      expect(global.site.cat, "should not add a duplicate").to.deep.equal(["IAB1", "IAB12"]);
+      expect(global.site.sectioncat).to.deep.equal(["IAB12"]);
+      expect(global.site.content.data).to.deep.equal([publisherContentData, ortb2.site.content.data[0]]);
+      expect(global.user.data).to.deep.equal([publisherUserData, ortb2.user.data[0]]);
+    });
+
+    it("should not share objects with the answer, which may be kept for later auctions", function () {
       const bidsConfig = bidsConfiglike();
+      const ortb2 = enrichedOrtb2();
 
-      neuwo.injectIabCategories(response, bidsConfig, "2.2");
+      neuwo.mergeOrtb2(bidsConfig, ortb2);
+      bidsConfig.ortb2Fragments.global.user.data[0].segment.push({ id: "changed" });
+      bidsConfig.ortb2Fragments.global.site.content.data[0].ext.segtax = 0;
 
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-      const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-
-      expect(contentData, "should have content data").to.exist;
-      expect(userData, "should have user data").to.exist;
-      expect(contentData.ext.segtax, "content should have segtax 6").to.equal(6);
-      expect(userData.ext.segtax, "audience should have segtax 4").to.equal(4);
+      expect(ortb2).to.deep.equal(enrichedOrtb2());
     });
 
-    it("should not inject empty audience data when only content segments exist", function () {
-      const response = {
-        "6": {
-          "1": [{ id: "52", name: "Food & Drink" }]
-        },
-        "4": {}
-      };
+    it("should ignore site.ext and user.eids with one warning", function () {
       const bidsConfig = bidsConfiglike();
+      const ortb2 = enrichedOrtb2();
+      ortb2.site.ext = { data: { x: 1 } };
+      ortb2.user.eids = [{ source: "example.com", uids: [{ id: "u" }] }];
 
-      neuwo.injectIabCategories(response, bidsConfig, "2.2");
+      neuwo.mergeOrtb2(bidsConfig, ortb2);
 
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-      const userData = bidsConfig.ortb2Fragments.global?.user?.data;
-      expect(contentData, "should have content data").to.exist;
-      expect(userData, "should not inject empty audience data").to.be.undefined;
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+      expect(logWarnStub.firstCall.args[3]).to.deep.equal(["site.ext", "user.eids"]);
     });
 
-    it("should not inject empty content data when only audience segments exist", function () {
-      const response = {
-        "6": {},
-        "4": {
-          "3": [{ id: "49", name: "Female" }]
-        }
-      };
+    it("should ignore every other field and a parent that is not an object", function () {
       const bidsConfig = bidsConfiglike();
+      const data = [{ name: "www.neuwo.ai", segment: [{ id: "49" }], ext: { segtax: 4 } }];
 
-      neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-      const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-      expect(contentData, "should not inject empty content data").to.be.undefined;
-      expect(userData, "should have audience data").to.exist;
-    });
-
-    it("should handle different IAB Content Taxonomy versions", function () {
-      const response = {
-        "7": {
-          "1": [{ id: "80DV8O", name: "Automotive" }]
-        }
-      };
-      const bidsConfig = bidsConfiglike();
-
-      neuwo.injectIabCategories(response, bidsConfig, "3.0");
-
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-      expect(contentData, "should have content data").to.exist;
-      expect(contentData.ext.segtax, "should use segtax 7 for IAB 3.0").to.equal(7);
-    });
-
-    it("should not inject data when segtax has no segments", function () {
-      const response1 = { "6": {} };
-      const response2 = { "4": {} };
-      const response3 = { "6": { "1": [] }, "4": { "3": [] } };
-      const bidsConfig1 = bidsConfiglike();
-      const bidsConfig2 = bidsConfiglike();
-      const bidsConfig3 = bidsConfiglike();
-
-      neuwo.injectIabCategories(response1, bidsConfig1, "2.2");
-      neuwo.injectIabCategories(response2, bidsConfig2, "2.2");
-      neuwo.injectIabCategories(response3, bidsConfig3, "2.2");
-
-      expect(bidsConfig1.ortb2Fragments.global?.site?.content?.data, "should not inject empty content data").to.be.undefined;
-      expect(bidsConfig2.ortb2Fragments.global?.user?.data, "should not inject empty audience data").to.be.undefined;
-      expect(bidsConfig3.ortb2Fragments.global?.site?.content?.data, "should not inject content data with empty segments").to.be.undefined;
-      expect(bidsConfig3.ortb2Fragments.global?.user?.data, "should not inject audience data with empty segments").to.be.undefined;
-    });
-
-    it("should use default taxonomy version when invalid version provided", function () {
-      const response = {
-        "6": {
-          "1": [{ id: "52", name: "Food & Drink" }]
-        }
-      };
-      const bidsConfig = bidsConfiglike();
-
-      neuwo.injectIabCategories(response, bidsConfig, "invalid-version");
-
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-      expect(contentData, "should have content data").to.exist;
-      expect(contentData.ext.segtax, "should default to segtax 6 (IAB 2.2)").to.equal(6);
-    });
-
-    // OpenRTB 2.5 Category Fields Tests
-    describe("OpenRTB 2.5 category fields", function () {
-      describe("with enableOrtb25Fields enabled (default)", function () {
-        it("should inject category fields when IAB 1.0 data exists", function () {
-          const response = {
-            "1": {
-              "1": [{ id: "IAB12" }],
-              "2": [{ id: "IAB12-3" }, { id: "IAB12-5" }]
-            },
-            "6": {
-              "1": [{ id: "52" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          const siteSectioncat = bidsConfig.ortb2Fragments.global?.site?.sectioncat;
-          const sitePagecat = bidsConfig.ortb2Fragments.global?.site?.pagecat;
-          const contentCat = bidsConfig.ortb2Fragments.global?.site?.content?.cat;
-
-          expect(siteCat, "should have site.cat").to.deep.equal(["IAB12", "IAB12-3", "IAB12-5"]);
-          expect(siteSectioncat, "should have site.sectioncat").to.deep.equal(["IAB12", "IAB12-3", "IAB12-5"]);
-          expect(sitePagecat, "should have site.pagecat").to.deep.equal(["IAB12", "IAB12-3", "IAB12-5"]);
-          expect(contentCat, "should have site.content.cat").to.deep.equal(["IAB12", "IAB12-3", "IAB12-5"]);
-        });
-
-        it("should inject category fields with single IAB 1.0 segment", function () {
-          const response = {
-            "1": {
-              "1": [{ id: "IAB12" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          expect(siteCat, "should have single category").to.deep.equal(["IAB12"]);
-        });
-
-        it("should not inject category fields when IAB 1.0 data is missing", function () {
-          const response = {
-            "6": {
-              "1": [{ id: "52" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          const siteSectioncat = bidsConfig.ortb2Fragments.global?.site?.sectioncat;
-
-          expect(siteCat, "should not have site.cat").to.be.undefined;
-          expect(siteSectioncat, "should not have site.sectioncat").to.be.undefined;
-        });
-
-        it("should not inject category fields when IAB 1.0 data is empty", function () {
-          const response = {
-            "1": {},
-            "6": {
-              "1": [{ id: "52" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          expect(siteCat, "should not have site.cat with empty IAB 1.0").to.be.undefined;
-        });
-
-        it("should not inject category fields when IAB 1.0 tiers are empty arrays", function () {
-          const response = {
-            "1": {
-              "1": [],
-              "2": []
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          expect(siteCat, "should not have site.cat with empty tier arrays").to.be.undefined;
-        });
-
-        it("should handle IAB 1.0 data with malformed items", function () {
-          const response = {
-            "1": {
-              "1": [
-                { id: "IAB12" },
-                { name: "No ID" },
-                null,
-                { id: "IAB12-3" }
-              ]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          expect(siteCat, "should skip malformed items").to.deep.equal(["IAB12", "IAB12-3"]);
-        });
-
-        it("should inject both content data and category fields", function () {
-          const response = {
-            "1": {
-              "1": [{ id: "IAB12" }]
-            },
-            "6": {
-              "1": [{ id: "52", name: "Food & Drink" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-
-          expect(contentData, "should have content data").to.exist;
-          expect(contentData.ext.segtax, "should have segtax 6").to.equal(6);
-          expect(siteCat, "should have category fields").to.deep.equal(["IAB12"]);
-        });
-
-        it("should merge category fields with existing data", function () {
-          const response = {
-            "1": {
-              "1": [{ id: "IAB12" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-          // Pre-populate with existing category data
-          bidsConfig.ortb2Fragments.global = {
-            site: {
-              cat: ["EXISTING1"]
-            }
-          };
-
-          neuwo.injectIabCategories(response, bidsConfig, "2.2");
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          // mergeDeep should deduplicate and merge arrays
-          expect(siteCat, "should merge with existing data").to.include("IAB12");
-          expect(siteCat, "should preserve existing data").to.include("EXISTING1");
-        });
+      neuwo.mergeOrtb2(bidsConfig, {
+        device: { ua: "x" },
+        site: "https://www.example.com/a",
+        user: { data, keywords: "k" },
       });
 
-      describe("with enableOrtb25Fields disabled", function () {
-        it("should not inject category fields when disabled", function () {
-          const response = {
-            "1": {
-              "1": [{ id: "IAB12" }],
-              "2": [{ id: "IAB12-3" }]
-            },
-            "6": {
-              "1": [{ id: "52" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({ user: { data } });
+      expect(logWarnStub.firstCall.args[3]).to.deep.equal(["device", "site", "user.keywords"]);
+    });
 
-          neuwo.injectIabCategories(response, bidsConfig, "2.2", false);
+    it("should ignore fields beside the allowed ones under site.content", function () {
+      const bidsConfig = bidsConfiglike();
 
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          const siteSectioncat = bidsConfig.ortb2Fragments.global?.site?.sectioncat;
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
+      neuwo.mergeOrtb2(bidsConfig, { site: { page: "p", content: { cat: ["IAB12"], title: "t" } } });
 
-          expect(siteCat, "should not have site.cat").to.be.undefined;
-          expect(siteSectioncat, "should not have site.sectioncat").to.be.undefined;
-          expect(contentData, "should still have content data (segtax 6)").to.exist;
-        });
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({ site: { content: { cat: ["IAB12"] } } });
+      expect(logWarnStub.firstCall.args[3]).to.deep.equal(["site.page", "site.content.title"]);
+    });
 
-        it("should inject content data but not category fields when disabled", function () {
-          const response = {
-            "1": {
-              "1": [{ id: "IAB12" }]
-            },
-            "6": {
-              "1": [{ id: "52", name: "Food & Drink" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
+    it("should keep the publisher's user.data and warn when the answer's user.data is null", function () {
+      const bidsConfig = bidsConfiglike();
+      const publisherUserData = { name: "publisher.example", segment: [{ id: "2" }] };
+      bidsConfig.ortb2Fragments.global = { user: { data: [publisherUserData] } };
 
-          neuwo.injectIabCategories(response, bidsConfig, "2.2", false);
+      neuwo.mergeOrtb2(bidsConfig, { user: { data: null } });
 
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({ user: { data: [publisherUserData] } });
+      expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+      expect(logWarnStub.firstCall.args[3]).to.deep.equal(["user.data"]);
+    });
 
-          expect(contentData, "should have content data").to.exist;
-          expect(contentData.ext.segtax).to.equal(6);
-          expect(siteCat, "should not have category fields").to.be.undefined;
-        });
+    [
+      { name: "a scalar site.cat", ortb2: { site: { cat: "IAB12" } }, path: "site.cat" },
+      { name: "a number in site.pagecat", ortb2: { site: { pagecat: ["IAB12", 7] } }, path: "site.pagecat" },
+      { name: "a string in user.data", ortb2: { user: { data: ["x"] } }, path: "user.data" },
+      { name: "a false site.content.cat", ortb2: { site: { content: { cat: false } } }, path: "site.content.cat" },
+    ].forEach(({ name, ortb2, path }) => {
+      it(`should not write ${name} and should warn`, function () {
+        const bidsConfig = bidsConfiglike();
+        bidsConfig.ortb2Fragments.global = { site: { cat: ["IAB1"] } };
+
+        neuwo.mergeOrtb2(bidsConfig, ortb2);
+
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal({ site: { cat: ["IAB1"] } });
+        expect(logWarnStub.firstCall.args[3]).to.deep.equal([path]);
       });
+    });
+
+    it("should write nothing and not warn for an empty ortb2", function () {
+      const bidsConfig = bidsConfiglike();
+
+      neuwo.mergeOrtb2(bidsConfig, {});
+
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({});
+      expect(logWarnStub.called, "should not warn").to.be.false;
+    });
+
+    it("should write nothing and not warn for empty arrays", function () {
+      const bidsConfig = bidsConfiglike();
+
+      neuwo.mergeOrtb2(bidsConfig, {
+        site: { cat: [], sectioncat: [], pagecat: [], content: { cat: [], data: [] } },
+        user: { data: [] },
+      });
+
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({});
+      expect(logWarnStub.called, "should not warn").to.be.false;
     });
   });
 
   describe("getBidRequestData", function () {
-    it("should call callback and not make API request when no URL is available", function () {
-      const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo").returns({ page: "" });
-      const bidsConfig = bidsConfiglike();
-      const conf = config();
-      let callbackCalled = false;
+    it("should merge the ortb2 of an enriched answer and call back once", async function () {
+      const { bidsConfig, callback } = auction(pageConfig("enriched"));
+      expect(server.requests[0].url).to.equal(apiUrlFor("https://www.example.com/enriched"));
+      expect(callback.called, "should wait for the answer").to.be.false;
 
-      neuwo.getBidRequestData(bidsConfig, () => { callbackCalled = true; }, conf, "consent data");
+      respondOk(server.requests[0]);
+      await flushPromises();
 
-      expect(callbackCalled, "callback should be called for empty URL").to.be.true;
-      expect(server.requests.length, "should not make API request for empty URL").to.equal(0);
-      const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-      expect(contentData, "should not inject any data").to.be.undefined;
-
-      getRefererInfoStub.restore();
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
     });
 
-    it("should call callback when response processing throws an error", function (done) {
-      const bidsConfig = { ortb2Fragments: null };
-      const conf = config();
-      conf.params.websiteToAnalyseUrl = "https://publisher.works/processing-error";
+    it("should analyse the current page when websiteToAnalyseUrl is not set", function () {
+      const { callback } = auction(config());
 
-      neuwo.getBidRequestData(bidsConfig, () => {
-        const contentData = bidsConfig.ortb2Fragments?.global?.site?.content?.data;
-        expect(contentData, "should not inject data after processing error").to.be.undefined;
-        done();
-      }, conf, "consent data");
-
-      const request = server.requests[0];
-      request.respond(
-        200,
-        { "Content-Type": "application/json; encoding=UTF-8" },
-        JSON.stringify(getNeuwoApiResponse())
-      );
+      expect(server.requests.length, "should call the Neuwo API").to.equal(1);
+      expect(server.requests[0].url).to.equal(apiUrlFor(refererDetection.getUnredactedRefererInfo().page));
+      expect(callback.called, "should wait for the answer").to.be.false;
     });
 
-    describe("when using IAB Content Taxonomy 2.2 (API default)", function () {
-      it("should correctly structure the bids object after a successful API response", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig = bidsConfiglike();
-        const conf = config();
-        // control xhr api request target for testing
-        conf.params.websiteToAnalyseUrl =
-          "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
+    it("should analyse only the site's home page when transmitPageDetail is denied to the module", function () {
+      const page = refererDetection.getUnredactedRefererInfo().page;
+      expect(page, "the test page should have more than its home page").to.not.equal(homePageOf(page));
+      const allowPageDetail = denyPageDetailToNeuwo();
 
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-        const request = server.requests[0];
+      try {
+        auction(config());
 
-        expect(request.url, "The request URL should be a string").to.be.a("string");
-        expect(request.url, "The request URL should include the public API token").to.include(
-          conf.params.neuwoApiToken
-        );
-        expect(request.url, "The request URL should include the encoded website URL").to.include(
-          encodeURIComponent(conf.params.websiteToAnalyseUrl)
-        );
-        expect(request.url, "The request URL should include the product identifier").to.include(
-          "_neuwo_prod=PrebidModule"
-        );
-        expect(request.url, "API should include iabVersions parameter for segtax 6").to.include(
-          "iabVersions=6"
-        );
-        expect(request.url, "API should include iabVersions parameter for segtax 4").to.include(
-          "iabVersions=4"
-        );
-        expect(request.method, "API should use GET method").to.equal("GET");
+        expect(server.requests[0].url).to.equal(apiUrlFor(homePageOf(page)));
+      } finally {
+        allowPageDetail();
+      }
+    });
 
-        request.respond(
+    it("should drop __proto__ keys from the answer before merging it", async function () {
+      const logWarnStub = sinon.stub(utils, "logWarn");
+
+      try {
+        const { bidsConfig } = auction(pageConfig("proto"));
+        respond(
+          server.requests[0],
           200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
+          '{"group":"enriched","ortb2":{"user":{"data":[{"name":"www.neuwo.ai","segment":[{"id":"49"}],"__proto__":{"polluted":true}}]}}}'
         );
+        await flushPromises();
 
-        const contentData = bidsConfig.ortb2Fragments.global.site.content.data[0];
-        expect(contentData.name, "The data provider name should be correctly set").to.equal(
-          neuwo.DATA_PROVIDER
-        );
-        expect(
-          contentData.ext.segtax,
-          "The segtax value should correspond to IAB Content Taxonomy 2.2"
-        ).to.equal(6);
-        expect(
-          contentData.segment[0].id,
-          "The first segment ID should match the API response"
-        ).to.equal(apiResponse["6"]["1"][0].id);
-        expect(
-          contentData.segment[1].id,
-          "The second segment ID should match the API response"
-        ).to.equal(apiResponse["6"]["2"][0].id);
+        const merged = bidsConfig.ortb2Fragments.global.user.data[0];
+        expect(Object.keys(merged)).to.deep.equal(["name", "segment"]);
+        expect(merged.polluted, "the prototype should be untouched").to.be.undefined;
+      } finally {
+        logWarnStub.restore();
+      }
+    });
+
+    it("should merge nothing for a baseline answer and call back once", async function () {
+      const { bidsConfig, callback } = auction(pageConfig("baseline"));
+
+      respondOk(server.requests[0], okBody("baseline", enrichedOrtb2()));
+      await flushPromises();
+
+      expect(bidsConfig.ortb2Fragments.global, "should merge nothing").to.deep.equal({});
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+    });
+
+    ["enriched", "baseline"].forEach((group) => {
+      it(`should write nothing for a 404 ${group} answer and request again on the next call`, async function () {
+        const conf = pageConfig("not-ready-" + group);
+        const { bidsConfig, callback } = auction(conf);
+
+        respondNotReady(server.requests[0], group);
+        await flushPromises();
+
+        expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        auction(conf);
+        expect(server.requests.length, "the next call should request again").to.equal(2);
       });
     });
 
-    describe("when using IAB Content Taxonomy 1.0", function () {
-      it("should correctly structure the bids object after a successful API response", function () {
-        const apiResponse = {
-          1: { 1: [{ id: "IAB1" }], 2: [{ id: "IAB1-1" }], 3: [{ id: "IAB1-1-1" }] },
-          4: { 3: [{ id: "49" }, { id: "780" }], 4: [{ id: "431" }], 5: [{ id: "98" }] },
-        };
-        const bidsConfig = bidsConfiglike();
-        const conf = config();
-        conf.params.iabContentTaxonomyVersion = "1.0";
-        conf.params.websiteToAnalyseUrl =
-          "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
+    it("should never request a baseline 200 again", async function () {
+      const conf = pageConfig("baseline-final");
+      auction(conf);
+      respondOk(server.requests[0], okBody("baseline"));
+      await flushPromises();
 
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-        const request = server.requests[0];
+      const { bidsConfig, callback } = auction(conf);
+      await flushPromises();
 
-        expect(request.url, "The request URL should be a string").to.be.a("string");
-        expect(request.url, "The request URL should include the public API token").to.include(
-          conf.params.neuwoApiToken
-        );
-        expect(request.url, "The request URL should include the encoded website URL").to.include(
-          encodeURIComponent(conf.params.websiteToAnalyseUrl)
-        );
-        expect(request.url, "The request URL should include the product identifier").to.include(
-          "_neuwo_prod=PrebidModule"
-        );
-        expect(request.url, "API should include iabVersions parameter for segtax 1").to.include(
-          "iabVersions=1"
-        );
-        expect(request.url, "API should include iabVersions parameter for segtax 4").to.include(
-          "iabVersions=4"
-        );
-        expect(request.method, "API should use GET method").to.equal("GET");
+      expect(server.requests.length, "two calls should make one request").to.equal(1);
+      expect(bidsConfig.ortb2Fragments.global, "should merge nothing").to.deep.equal({});
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+    });
 
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
+    it("should serve an enriched 200 again without a request", async function () {
+      const conf = pageConfig("enriched-final");
+      auction(conf);
+      respondOk(server.requests[0]);
+      await flushPromises();
 
-        const contentData = bidsConfig.ortb2Fragments.global.site.content.data[0];
-        expect(contentData.name, "The data provider name should be correctly set").to.equal(
-          neuwo.DATA_PROVIDER
-        );
-        expect(
-          contentData.ext.segtax,
-          "The segtax value should correspond to IAB Content Taxonomy 1.0"
-        ).to.equal(1);
-        expect(
-          contentData.segment[0].id,
-          "The first segment ID should match the API response"
-        ).to.equal(apiResponse["1"]["1"][0].id);
-        expect(
-          contentData.segment[1].id,
-          "The second segment ID should match the API response"
-        ).to.equal(apiResponse["1"]["2"][0].id);
+      const { bidsConfig } = auction(conf);
+      await flushPromises();
+
+      expect(server.requests.length, "two calls should make one request").to.equal(1);
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+    });
+
+    it("should request on every call when enableCache is false", async function () {
+      const conf = pageConfig("no-cache", { enableCache: false });
+
+      for (let i = 0; i < 3; i++) {
+        const { bidsConfig } = auction(conf);
+        expect(server.requests.length, "call " + (i + 1) + " should request").to.equal(i + 1);
+        respondOk(server.requests[i]);
+        await flushPromises();
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      }
+    });
+
+    it("should make a request per overlapping auction when enableCache is false", async function () {
+      const conf = pageConfig("no-cache-overlap", { enableCache: false });
+
+      const first = auction(conf);
+      const second = auction(conf);
+      expect(server.requests.length, "each auction should request").to.equal(2);
+
+      respondOk(server.requests[0]);
+      respondOk(server.requests[1]);
+      await flushPromises();
+
+      [first, second].forEach(({ bidsConfig, callback }) => {
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        expect(callback.calledOnce, "should continue each auction once").to.be.true;
       });
     });
 
-    describe("when using IAB Content Taxonomy 3.0", function () {
-      it("should correctly structure the bids object after a successful API response", function () {
-        const apiResponse = {
-          7: { 1: [{ id: "80DV8O" }], 2: [{ id: "90" }], 3: [{ id: "106" }] },
-          4: { 3: [{ id: "49" }, { id: "780" }], 4: [{ id: "431" }], 5: [{ id: "98" }] },
-        };
-        const bidsConfig = bidsConfiglike();
-        const conf = config();
-        conf.params.iabContentTaxonomyVersion = "3.0";
-        conf.params.websiteToAnalyseUrl =
-          "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
+    it("should share a pending request between concurrent auctions", async function () {
+      const conf = pageConfig("concurrent");
+      const auctions = [auction(conf), auction(conf), auction(conf)];
+      expect(server.requests.length, "should make one request").to.equal(1);
 
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-        const request = server.requests[0];
+      respondOk(server.requests[0]);
+      await flushPromises();
 
-        expect(request.url, "The request URL should be a string").to.be.a("string");
-        expect(request.url, "The request URL should include the public API token").to.include(
-          conf.params.neuwoApiToken
-        );
-        expect(request.url, "The request URL should include the encoded website URL").to.include(
-          encodeURIComponent(conf.params.websiteToAnalyseUrl)
-        );
-        expect(request.url, "The request URL should include the product identifier").to.include(
-          "_neuwo_prod=PrebidModule"
-        );
-        expect(request.url, "API should include iabVersions parameter for segtax 7").to.include(
-          "iabVersions=7"
-        );
-        expect(request.url, "API should include iabVersions parameter for segtax 4").to.include(
-          "iabVersions=4"
-        );
-        expect(request.method, "API should use GET method").to.equal("GET");
-
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        const contentData = bidsConfig.ortb2Fragments.global.site.content.data[0];
-        expect(contentData.name, "The data provider name should be correctly set").to.equal(
-          neuwo.DATA_PROVIDER
-        );
-        expect(
-          contentData.ext.segtax,
-          "The segtax value should correspond to IAB Content Taxonomy 3.0"
-        ).to.equal(7);
-        expect(
-          contentData.segment[0].id,
-          "The first segment ID should match the API response"
-        ).to.equal(apiResponse["7"]["1"][0].id);
-        expect(
-          contentData.segment[1].id,
-          "The second segment ID should match the API response"
-        ).to.equal(apiResponse["7"]["2"][0].id);
+      auctions.forEach(({ bidsConfig, callback }) => {
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        expect(callback.calledOnce, "should continue each auction once").to.be.true;
       });
     });
 
-    describe("when using IAB Audience Taxonomy 1.1", function () {
-      it("should correctly structure the bids object after a successful API response", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig = bidsConfiglike();
-        const conf = config();
-        // control xhr api request target for testing
-        conf.params.websiteToAnalyseUrl =
-          "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
+    it("should resolve a network error to no answer and request again on the next call", async function () {
+      const conf = pageConfig("network-error");
+      const { bidsConfig, callback } = auction(conf);
 
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-        const request = server.requests[0];
+      server.requests[0].error();
+      await flushPromises();
 
-        expect(request.url, "The request URL should be a string").to.be.a("string");
-        expect(request.url, "The request URL should include the public API token").to.include(
-          conf.params.neuwoApiToken
-        );
-        expect(request.url, "The request URL should include the encoded website URL").to.include(
-          encodeURIComponent(conf.params.websiteToAnalyseUrl)
-        );
-        expect(request.method, "API should use GET method").to.equal("GET");
+      expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+      auction(conf);
+      expect(server.requests.length, "the next call should request again").to.equal(2);
+    });
 
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-        const userData = bidsConfig.ortb2Fragments.global.user.data[0];
-        expect(userData.name, "The data provider name should be correctly set").to.equal(
-          neuwo.DATA_PROVIDER
-        );
-        expect(
-          userData.ext.segtax,
-          "The segtax value should correspond to IAB Audience Taxonomy 1.1"
-        ).to.equal(4);
-        expect(
-          userData.segment[0].id,
-          "The first segment ID should match the API response (tier 3, first item)"
-        ).to.equal(apiResponse["4"]["3"][0].id);
-        expect(
-          userData.segment[1].id,
-          "The second segment ID should match the API response (tier 3, second item)"
-        ).to.equal(apiResponse["4"]["3"][1].id);
+    it("should treat a timeout as no answer and request again on the next call", async function () {
+      const conf = pageConfig("timeout");
+      const clock = sinon.useFakeTimers();
+      server.autoTimeout = true;
+      let timedOut;
+
+      try {
+        timedOut = auction(conf);
+        clock.tick(3000);
+      } finally {
+        clock.restore();
+        server.autoTimeout = false;
+      }
+      await flushPromises();
+
+      expect(server.requests[0].fetch.request.signal.aborted, "the request should time out").to.be.true;
+      expect(timedOut.bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+      expect(timedOut.callback.calledOnce, "should continue the auction once").to.be.true;
+      auction(conf);
+      expect(server.requests.length, "the next call should request again").to.equal(2);
+    });
+
+    it("should treat a request that throws as no answer and request again on the next call", async function () {
+      const logInfoStub = sinon.stub(utils, "logInfo");
+
+      try {
+        const conf = config({ neuwoApiUrl: UNPARSEABLE_API_URL, websiteToAnalyseUrl: PAGE_URL });
+        const { bidsConfig, callback } = auction(conf);
+        await flushPromises();
+
+        expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        auction(conf);
+        expect(apiCallCount(logInfoStub), "the next call should request again").to.equal(2);
+      } finally {
+        logInfoStub.restore();
+      }
+    });
+
+    [
+      { name: "fails", answer: (request) => request.error() },
+      { name: "answers 404", answer: (request) => respondNotReady(request, "enriched") },
+    ].forEach(({ name, answer }) => {
+      it(`should call back every auction waiting on a request that ${name} and request again`, async function () {
+        const conf = pageConfig("shared-no-answer");
+        const auctions = [auction(conf), auction(conf)];
+        expect(server.requests.length, "both auctions should share the request").to.equal(1);
+
+        answer(server.requests[0]);
+        await flushPromises();
+
+        auctions.forEach(({ bidsConfig, callback }) => {
+          expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+          expect(callback.calledOnce, "should continue each auction once").to.be.true;
+        });
+        auction(conf);
+        expect(server.requests.length, "the next call should request again").to.equal(2);
       });
     });
 
-    it("should not change the bids object structure after an unsuccessful API response", function () {
-      const bidsConfig = bidsConfiglike();
-      const bidsConfigCopy = bidsConfiglike();
-      const conf = config();
+    [
+      { name: "a server error", status: 500, body: "Internal Server Error" },
+      { name: "a body that is not JSON", status: 200, body: "{ not json" },
+      { name: "a body without a valid group", status: 200, body: { group: "x", ortb2: enrichedOrtb2() } },
+    ].forEach(({ name, status, body }) => {
+      it(`should treat ${name} as no answer and request again on the next call`, async function () {
+        const conf = pageConfig("no-answer");
+        const { bidsConfig, callback } = auction(conf);
 
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
-      request.respond(
-        404,
-        { "Content-Type": "application/json; encoding=UTF-8" },
-        JSON.stringify({ detail: "test error" })
-      );
-      expect(
-        bidsConfig,
-        "The bids config object should remain unmodified after a failed API call"
-      ).to.deep.equal(bidsConfigCopy);
-    });
+        respond(server.requests[0], status, body);
+        await flushPromises();
 
-    // OpenRTB 2.5 Feature Tests
-    describe("OpenRTB 2.5 category fields", function () {
-      describe("with enableOrtb25Fields enabled (default)", function () {
-        it("should include iabVersions=1 parameter in API request", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          expect(request.url, "should include iabVersions=1").to.include("iabVersions=1");
-          expect(request.url, "should include iabVersions=6").to.include("iabVersions=6");
-          expect(request.url, "should include iabVersions=4").to.include("iabVersions=4");
-        });
-
-        it("should not duplicate iabVersions=1 when iabContentTaxonomyVersion is 1.0", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-          conf.params.iabContentTaxonomyVersion = "1.0";
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          const matches = request.url.match(/iabVersions=1(?!\d)/g) || [];
-          expect(matches.length, "iabVersions=1 should appear exactly once").to.equal(1);
-          expect(request.url, "should still include iabVersions=4").to.include("iabVersions=4");
-        });
-
-        it("should inject category fields when API returns IAB 1.0 data", function () {
-          const apiResponse = {
-            "1": {
-              "1": [{ id: "IAB12" }],
-              "2": [{ id: "IAB12-3" }]
-            },
-            "6": {
-              "1": [{ id: "52" }]
-            },
-            "4": {
-              "3": [{ id: "49" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-
-          expect(siteCat, "should have site.cat").to.deep.equal(["IAB12", "IAB12-3"]);
-          expect(contentData, "should have content data").to.exist;
-        });
-
-        it("should send IAB 1.0 filter configuration in URL parameters", function () {
-          const apiResponse = {
-            "1": {
-              "1": [{ id: "IAB12" }],
-              "2": [{ id: "IAB12-3" }]
-            },
-            "6": {
-              "1": [{ id: "52" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-          conf.params.iabTaxonomyFilters = {
-            ContentTier1: { limit: 2 }
-          };
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-
-          const request = server.requests[0];
-          expect(request.url, "should have filter for segtax 1 tier 1").to.include("filter_1_1_limit=2");
-          expect(request.url, "should have filter for segtax 6 tier 1").to.include("filter_6_1_limit=2");
-
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          expect(siteCat, "should inject category fields").to.deep.equal(["IAB12", "IAB12-3"]);
-        });
-      });
-
-      describe("with enableOrtb25Fields disabled", function () {
-        it("should not include iabVersions=1 parameter in API request", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-          conf.params.enableOrtb25Fields = false;
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          expect(request.url, "should not include iabVersions=1").to.not.include("iabVersions=1");
-          expect(request.url, "should still include iabVersions=6").to.include("iabVersions=6");
-        });
-
-        it("should not inject category fields even if API returns IAB 1.0 data", function () {
-          const apiResponse = {
-            "1": {
-              "1": [{ id: "IAB12" }]
-            },
-            "6": {
-              "1": [{ id: "52" }]
-            }
-          };
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-          conf.params.enableOrtb25Fields = false;
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-
-          const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-
-          expect(siteCat, "should not have site.cat").to.be.undefined;
-          expect(contentData, "should still have content data").to.exist;
-        });
-
-        it("should not send IAB 1.0 filters in URL parameters", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-          conf.params.enableOrtb25Fields = false;
-          conf.params.iabTaxonomyFilters = {
-            ContentTier1: { limit: 3 },
-            ContentTier2: { limit: 5 }
-          };
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          expect(request.url, "should not have segtax 1 filters").to.not.match(/filter_1_/);
-          expect(request.url, "should have segtax 6 filters").to.include("filter_6_1_limit=3");
-          expect(request.url, "should have segtax 6 tier 2 filters").to.include("filter_6_2_limit=5");
-        });
-      });
-    });
-  });
-
-  describe("cleanUrl", function () {
-    describe("when no stripping options are provided", function () {
-      it("should return the URL unchanged", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux";
-        const result = neuwo.cleanUrl(url, {});
-        expect(result, "should return the original URL with all query params intact").to.equal(url);
-      });
-
-      it("should return the URL unchanged when options object is empty", function () {
-        const url = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url);
-        expect(result, "should handle missing options parameter").to.equal(url);
+        expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        auction(conf);
+        expect(server.requests.length, "the next call should request again").to.equal(2);
       });
     });
 
-    describe("with query parameters edge cases", function () {
-      it("should strip all query parameters from the URL for `stripAllQueryParams` (edge cases)", function () {
-        const stripAll = (url) => neuwo.cleanUrl(url, { stripAllQueryParams: true });
-        const expected = "https://example.com/page";
-        const expectedWithFragment = "https://example.com/page#anchor";
-
-        // Basic formats
-        expect(stripAll("https://example.com/page?key=value"), "should remove basic key=value params").to.equal(expected);
-        expect(stripAll("https://example.com/page?key="), "should remove params with empty value").to.equal(expected);
-        expect(stripAll("https://example.com/page?key"), "should remove params without equals sign").to.equal(expected);
-        expect(stripAll("https://example.com/page?=value"), "should remove params with empty key").to.equal(expected);
-
-        // Multiple parameters
-        expect(stripAll("https://example.com/page?key1=value1&key2=value2"), "should remove multiple different params").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value1&key=value2"), "should remove multiple params with same key").to.equal(expected);
-
-        // Special characters and encoding
-        expect(stripAll("https://example.com/page?key=value%20with%20spaces"), "should remove URL encoded spaces").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value+with+plus"), "should remove plus as space").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value%3D%26%3F"), "should remove encoded special chars").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=%"), "should remove incomplete encoding").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value%2"), "should remove malformed encoding").to.equal(expected);
-
-        // Delimiters and syntax edge cases
-        expect(stripAll("https://example.com/page?&key=value"), "should remove params with leading ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value&"), "should remove params with trailing ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value&&key2=value2"), "should remove params with double ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value?key2=value2"), "should remove params with question mark delimiter").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value;key2=value2"), "should remove params with semicolon delimiter").to.equal(expected);
-
-        // Empty and missing cases
-        expect(stripAll("https://example.com/page?"), "should remove question mark alone").to.equal(expected);
-        expect(stripAll("https://example.com/page??"), "should remove double question mark").to.equal(expected);
-        expect(stripAll("https://example.com/page"), "should handle URL without query string").to.equal(expected);
-
-        // Unicode and special values
-        expect(stripAll("https://example.com/page?key=值"), "should remove unicode characters").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=null"), "should remove string 'null'").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=undefined"), "should remove string 'undefined'").to.equal(expected);
-
-        // Fragment positioning (fragments are preserved by default)
-        expect(stripAll("https://example.com/page?key=value#anchor"), "should remove query params and preserve fragment").to.equal(expectedWithFragment);
-        expect(stripAll("https://example.com/page#anchor?key=value"), "should preserve fragment before params").to.equal("https://example.com/page#anchor?key=value");
-      });
-
-      it("should strip all query parameters from the URL for `stripQueryParamsForDomains` (edge cases)", function () {
-        const stripAll = (url) => neuwo.cleanUrl(url, { stripQueryParamsForDomains: ["example.com"] });
-        const expected = "https://example.com/page";
-        const expectedWithFragment = "https://example.com/page#anchor";
-
-        // Basic formats
-        expect(stripAll("https://example.com/page?key=value"), "should remove basic key=value params").to.equal(expected);
-        expect(stripAll("https://example.com/page?key="), "should remove params with empty value").to.equal(expected);
-        expect(stripAll("https://example.com/page?key"), "should remove params without equals sign").to.equal(expected);
-        expect(stripAll("https://example.com/page?=value"), "should remove params with empty key").to.equal(expected);
-
-        // Multiple parameters
-        expect(stripAll("https://example.com/page?key1=value1&key2=value2"), "should remove multiple different params").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value1&key=value2"), "should remove multiple params with same key").to.equal(expected);
-
-        // Special characters and encoding
-        expect(stripAll("https://example.com/page?key=value%20with%20spaces"), "should remove URL encoded spaces").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value+with+plus"), "should remove plus as space").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value%3D%26%3F"), "should remove encoded special chars").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=%"), "should remove incomplete encoding").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value%2"), "should remove malformed encoding").to.equal(expected);
-
-        // Delimiters and syntax edge cases
-        expect(stripAll("https://example.com/page?&key=value"), "should remove params with leading ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value&"), "should remove params with trailing ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value&&key2=value2"), "should remove params with double ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value?key2=value2"), "should remove params with question mark delimiter").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value;key2=value2"), "should remove params with semicolon delimiter").to.equal(expected);
-
-        // Empty and missing cases
-        expect(stripAll("https://example.com/page?"), "should remove question mark alone").to.equal(expected);
-        expect(stripAll("https://example.com/page??"), "should remove double question mark").to.equal(expected);
-        expect(stripAll("https://example.com/page"), "should handle URL without query string").to.equal(expected);
-
-        // Unicode and special values
-        expect(stripAll("https://example.com/page?key=值"), "should remove unicode characters").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=null"), "should remove string 'null'").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=undefined"), "should remove string 'undefined'").to.equal(expected);
-
-        // Fragment positioning (fragments are preserved by default)
-        expect(stripAll("https://example.com/page?key=value#anchor"), "should remove query params and preserve fragment").to.equal(expectedWithFragment);
-        expect(stripAll("https://example.com/page#anchor?key=value"), "should preserve fragment before params").to.equal("https://example.com/page#anchor?key=value");
-      });
-
-      it("should strip all query parameters from the URL for `stripQueryParams` (edge cases)", function () {
-        const stripAll = (url) => neuwo.cleanUrl(url, { stripQueryParams: ["key", "key1", "key2", "", "?"] });
-        const expected = "https://example.com/page";
-        const expectedWithFragment = "https://example.com/page#anchor";
-
-        // Basic formats
-        expect(stripAll("https://example.com/page?key=value"), "should remove basic key=value params").to.equal(expected);
-        expect(stripAll("https://example.com/page?key="), "should remove params with empty value").to.equal(expected);
-        expect(stripAll("https://example.com/page?key"), "should remove params without equals sign").to.equal(expected);
-        expect(stripAll("https://example.com/page?=value"), "should remove params with empty key").to.equal(expected);
-
-        // Multiple parameters
-        expect(stripAll("https://example.com/page?key1=value1&key2=value2"), "should remove multiple different params").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value1&key=value2"), "should remove multiple params with same key").to.equal(expected);
-
-        // Special characters and encoding
-        expect(stripAll("https://example.com/page?key=value%20with%20spaces"), "should remove URL encoded spaces").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value+with+plus"), "should remove plus as space").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value%3D%26%3F"), "should remove encoded special chars").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=%"), "should remove incomplete encoding").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value%2"), "should remove malformed encoding").to.equal(expected);
-
-        // Delimiters and syntax edge cases
-        expect(stripAll("https://example.com/page?&key=value"), "should remove params with leading ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value&"), "should remove params with trailing ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value&&key2=value2"), "should remove params with double ampersand").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value?key2=value2"), "should remove params with question mark delimiter").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=value;key2=value2"), "should remove params with semicolon delimiter").to.equal(expected);
-
-        // Empty and missing cases
-        expect(stripAll("https://example.com/page?"), "should remove question mark alone").to.equal(expected);
-        expect(stripAll("https://example.com/page"), "should handle URL without query string").to.equal(expected);
-
-        // Unicode and special values
-        expect(stripAll("https://example.com/page?key=值"), "should remove unicode characters").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=null"), "should remove string 'null'").to.equal(expected);
-        expect(stripAll("https://example.com/page?key=undefined"), "should remove string 'undefined'").to.equal(expected);
-
-        // Fragment positioning (fragments are preserved by default)
-        expect(stripAll("https://example.com/page?key=value#anchor"), "should remove query params and preserve fragment").to.equal(expectedWithFragment);
-        expect(stripAll("https://example.com/page#anchor?key=value"), "should preserve fragment before params").to.equal("https://example.com/page#anchor?key=value");
-      });
-    });
-
-    describe("when stripAllQueryParams is true", function () {
-      it("should strip all query parameters from the URL", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux&test=123";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, { stripAllQueryParams: true });
-        expect(result, "should remove all query parameters").to.equal(expected);
-      });
-
-      it("should return the URL unchanged if there are no query parameters", function () {
-        const url = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, { stripAllQueryParams: true });
-        expect(result, "should handle URLs without query params").to.equal(url);
-      });
-
-      it("should preserve the hash fragment when stripping query params without stripFragments", function () {
-        const url = "https://example.com/page?foo=bar#section";
-        const expected = "https://example.com/page#section";
-        const result = neuwo.cleanUrl(url, { stripAllQueryParams: true });
-        expect(result, "should preserve hash fragments by default").to.equal(expected);
-      });
-
-      it("should strip hash fragment when stripFragments is enabled", function () {
-        const url = "https://example.com/page?foo=bar#section";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, { stripAllQueryParams: true, stripFragments: true });
-        expect(result, "should strip both query params and fragments").to.equal(expected);
-      });
-
-      it("should strip query params but preserve path and protocol", function () {
-        const url = "https://subdomain.example.com:8080/path/to/page?param=value";
-        const expected = "https://subdomain.example.com:8080/path/to/page";
-        const result = neuwo.cleanUrl(url, { stripAllQueryParams: true });
-        expect(result, "should preserve protocol, domain, port, and path").to.equal(expected);
-      });
-    });
-
-    describe("when stripQueryParamsForDomains is provided", function () {
-      it("should strip all query params for exact domain match", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"]
-        });
-        expect(result, "should strip params for exact domain match").to.equal(expected);
-      });
-
-      it("should strip all query params for subdomain match", function () {
-        const url = "https://sub.example.com/page?foo=bar";
-        const expected = "https://sub.example.com/page";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"]
-        });
-        expect(result, "should strip params for subdomains").to.equal(expected);
-      });
-
-      it("should not strip query params if domain does not match", function () {
-        const url = "https://other.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"]
-        });
-        expect(result, "should preserve params for non-matching domains").to.equal(url);
-      });
-
-      it("should not strip query params if subdomain is provided for domain", function () {
-        const url = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["sub.example.com"]
-        });
-        expect(result, "should preserve params for domain when subdomain is provided").to.equal(url);
-      });
-
-      it("should handle multiple domains in the list", function () {
-        const url1 = "https://example.com/page?foo=bar";
-        const url2 = "https://test.com/page?foo=bar";
-        const url3 = "https://other.com/page?foo=bar";
-        const domains = ["example.com", "test.com"];
-
-        const result1 = neuwo.cleanUrl(url1, { stripQueryParamsForDomains: domains });
-        const result2 = neuwo.cleanUrl(url2, { stripQueryParamsForDomains: domains });
-        const result3 = neuwo.cleanUrl(url3, { stripQueryParamsForDomains: domains });
-
-        expect(result1, "should strip params for first domain").to.equal("https://example.com/page");
-        expect(result2, "should strip params for second domain").to.equal("https://test.com/page");
-        expect(result3, "should preserve params for non-listed domain").to.equal(url3);
-      });
-
-      it("should handle deep subdomains correctly", function () {
-        const url = "https://deep.sub.example.com/page?foo=bar";
-        const expected = "https://deep.sub.example.com/page";
-        const result1 = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"]
-        });
-        const result2 = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["sub.example.com"]
-        });
-        expect(result1, "should strip params for deep subdomains with domain matching").to.equal(expected);
-        expect(result2, "should strip params for deep subdomains with subdomain matching").to.equal(expected);
-      });
-
-      it("should not match partial domain names", function () {
-        const url = "https://notexample.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"]
-        });
-        expect(result, "should not match partial domain strings").to.equal(url);
-      });
-
-      it("should handle empty domain list", function () {
-        const url = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, { stripQueryParamsForDomains: [] });
-        expect(result, "should not strip params with empty domain list").to.equal(url);
-      });
-    });
-
-    describe("when stripQueryParams is provided", function () {
-      it("should strip only specified query parameters", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux&keep=this";
-        const expected = "https://example.com/page?keep=this";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParams: ["foo", "baz"]
-        });
-        expect(result, "should remove only specified params").to.equal(expected);
-      });
-
-      it("should handle single parameter stripping", function () {
-        const url = "https://example.com/page?remove=this&keep=that";
-        const expected = "https://example.com/page?keep=that";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParams: ["remove"]
-        });
-        expect(result, "should remove single specified param").to.equal(expected);
-      });
-
-      it("should return URL without query string if all params are stripped", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParams: ["foo", "baz"]
-        });
-        expect(result, "should remove query string when all params stripped").to.equal(expected);
-      });
-
-      it("should handle case where specified params do not exist", function () {
-        const url = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParams: ["nonexistent", "alsonothere"]
-        });
-        expect(result, "should handle non-existent params gracefully").to.equal(url);
-      });
-
-      it("should handle empty param list", function () {
-        const url = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, { stripQueryParams: [] });
-        expect(result, "should not strip params with empty list").to.equal(url);
-      });
-
-      it("should preserve param order for remaining params", function () {
-        const url = "https://example.com/page?a=1&b=2&c=3&d=4";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParams: ["b", "d"]
-        });
-        expect(result, "should preserve order of remaining params").to.include("a=1");
-        expect(result, "should preserve order of remaining params").to.include("c=3");
-        expect(result, "should not include stripped param b").to.not.include("b=2");
-        expect(result, "should not include stripped param d").to.not.include("d=4");
-      });
-    });
-
-    describe("error handling", function () {
-      it("should return null or undefined input unchanged", function () {
-        expect(neuwo.cleanUrl(null, {}), "should handle null input").to.equal(null);
-        expect(neuwo.cleanUrl(undefined, {}), "should handle undefined input").to.equal(undefined);
-        expect(neuwo.cleanUrl("", {}), "should handle empty string").to.equal("");
-      });
-
-      it("should return invalid URL unchanged and log error", function () {
-        const invalidUrl = "not-a-valid-url";
-        const result = neuwo.cleanUrl(invalidUrl, { stripAllQueryParams: true });
-        expect(result, "should return invalid URL unchanged").to.equal(invalidUrl);
-      });
-
-      it("should handle malformed URLs gracefully", function () {
-        const malformedUrl = "http://";
-        const result = neuwo.cleanUrl(malformedUrl, { stripAllQueryParams: true });
-        expect(result, "should return malformed URL unchanged").to.equal(malformedUrl);
-      });
-    });
-
-    describe("when stripFragments is enabled", function () {
-      it("should strip URL fragments from URLs without query params", function () {
-        const url = "https://example.com/page#section";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, { stripFragments: true });
-        expect(result, "should remove hash fragment").to.equal(expected);
-      });
-
-      it("should strip URL fragments from URLs with query params", function () {
-        const url = "https://example.com/page?foo=bar#section";
-        const expected = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, { stripFragments: true });
-        expect(result, "should remove hash fragment and preserve query params").to.equal(expected);
-      });
-
-      it("should strip fragments when combined with stripAllQueryParams", function () {
-        const url = "https://example.com/page?foo=bar#section";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, { stripAllQueryParams: true, stripFragments: true });
-        expect(result, "should remove both query params and fragment").to.equal(expected);
-      });
-
-      it("should strip fragments when combined with stripQueryParamsForDomains", function () {
-        const url = "https://example.com/page?foo=bar#section";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"],
-          stripFragments: true
-        });
-        expect(result, "should remove both query params and fragment for matching domain").to.equal(expected);
-      });
-
-      it("should strip fragments when combined with stripQueryParams", function () {
-        const url = "https://example.com/page?foo=bar&keep=this#section";
-        const expected = "https://example.com/page?keep=this";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParams: ["foo"],
-          stripFragments: true
-        });
-        expect(result, "should remove specified query params and fragment").to.equal(expected);
-      });
-
-      it("should handle URLs without fragments gracefully", function () {
-        const url = "https://example.com/page?foo=bar";
-        const expected = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, { stripFragments: true });
-        expect(result, "should handle URLs without fragments").to.equal(expected);
-      });
-
-      it("should handle empty fragments", function () {
-        const url = "https://example.com/page#";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, { stripFragments: true });
-        expect(result, "should remove empty fragment").to.equal(expected);
-      });
-
-      it("should handle complex fragments with special characters", function () {
-        const url = "https://example.com/page?foo=bar#section-1/subsection?query";
-        const expected = "https://example.com/page?foo=bar";
-        const result = neuwo.cleanUrl(url, { stripFragments: true });
-        expect(result, "should remove complex fragments").to.equal(expected);
-      });
-    });
-
-    describe("option priority", function () {
-      it("should apply stripAllQueryParams first when multiple options are set", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, {
-          stripAllQueryParams: true,
-          stripQueryParams: ["foo"]
-        });
-        expect(result, "stripAllQueryParams should take precedence").to.equal(expected);
-      });
-
-      it("should apply stripQueryParamsForDomains before stripQueryParams", function () {
-        const url = "https://example.com/page?foo=bar&baz=qux";
-        const expected = "https://example.com/page";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"],
-          stripQueryParams: ["foo"]
-        });
-        expect(result, "domain-specific stripping should take precedence").to.equal(expected);
-      });
-
-      it("should not strip for non-matching domain even with stripQueryParams set", function () {
-        const url = "https://other.com/page?foo=bar&baz=qux";
-        const expected = "https://other.com/page?baz=qux";
-        const result = neuwo.cleanUrl(url, {
-          stripQueryParamsForDomains: ["example.com"],
-          stripQueryParams: ["foo"]
-        });
-        expect(result, "should fall through to stripQueryParams for non-matching domain").to.equal(expected);
-      });
-    });
-  });
-
-  // Integration Tests
-  describe("injectIabCategories edge cases and merging", function () {
-    it("should not inject data if response contains no segments", function () {
-      const apiResponse = { "6": {}, "4": {} }; // Empty response (no segments)
-      const bidsConfig = bidsConfiglike();
-      const bidsConfigCopy = bidsConfiglike();
-      const conf = config();
-
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
-      request.respond(
-        200,
-        { "Content-Type": "application/json; encoding=UTF-8" },
-        JSON.stringify(apiResponse)
-      );
-
-      // After a successful response with no segments, the global ortb2 fragments should remain empty
-      // as the data injection logic only injects when segments exist
-      expect(
-        bidsConfig.ortb2Fragments.global,
-        "The global ORTB fragments should remain empty"
-      ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
-    });
-
-    it("should append content and user data to existing ORTB fragments", function () {
-      const apiResponse = getNeuwoApiResponse();
-      const bidsConfig = bidsConfiglike();
-      // Simulate existing first-party data from another source/module
-      const existingContentData = { name: "other_content_provider", segment: [{ id: "1" }] };
-      const existingUserData = { name: "other_user_provider", segment: [{ id: "2" }] };
-
-      bidsConfig.ortb2Fragments.global = {
-        site: {
-          content: {
-            data: [existingContentData],
-          },
-        },
-        user: {
-          data: [existingUserData],
-        },
-      };
-      const conf = config();
-
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
-      request.respond(
-        200,
-        { "Content-Type": "application/json; encoding=UTF-8" },
-        JSON.stringify(apiResponse)
-      );
-
-      const siteData = bidsConfig.ortb2Fragments.global.site.content.data;
-      const userData = bidsConfig.ortb2Fragments.global.user.data;
-
-      // Check that the existing data is still there (index 0)
-      expect(siteData[0], "Existing site.content.data should be preserved").to.deep.equal(
-        existingContentData
-      );
-      expect(userData[0], "Existing user.data should be preserved").to.deep.equal(existingUserData);
-
-      // Check that the new Neuwo data is appended (index 1)
-      expect(siteData.length, "site.content.data array should have 2 entries").to.equal(2);
-      expect(userData.length, "user.data array should have 2 entries").to.equal(2);
-      expect(siteData[1].name, "The appended content data should be from Neuwo").to.equal(
-        neuwo.DATA_PROVIDER
-      );
-      expect(userData[1].name, "The appended user data should be from Neuwo").to.equal(
-        neuwo.DATA_PROVIDER
-      );
-    });
-
-    it("should correctly construct API URL when neuwoApiUrl already contains query parameters", function () {
-      const apiResponse = getNeuwoApiResponse();
-      const bidsConfig = bidsConfiglike();
-      const conf = config();
-      // Set API URL that already has query parameters
-      conf.params.neuwoApiUrl = "https://edge.neuwo.ai/api/aitopics/edge/v1/iab?environment=production";
-      conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=5";
-
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
-
-      // Should use & as joiner instead of ?
-      expect(request.url, "URL should contain environment param from base URL").to.include("environment=production");
-      expect(request.url, "URL should contain token param joined with &").to.include("&token=");
-      expect(request.url, "URL should contain url param").to.include("&url=");
-      expect(request.url, "URL should contain product identifier").to.include("&_neuwo_prod=PrebidModule");
-      expect(request.url, "URL should include iabVersions parameter").to.include("iabVersions=");
-      // Should not have ?? in the URL
-      expect(request.url, "URL should not contain double question marks").to.not.include("??");
-
-      request.respond(
-        200,
-        { "Content-Type": "application/json; encoding=UTF-8" },
-        JSON.stringify(apiResponse)
-      );
-
-      const contentData = bidsConfig.ortb2Fragments.global.site.content.data[0];
-      expect(contentData.name, "Should successfully process response").to.equal(neuwo.DATA_PROVIDER);
-    });
-
-    it("should treat a legacy URL with /v1/iab in query params as a legacy endpoint", function () {
-      const bidsConfig = bidsConfiglike();
-      const conf = config();
-      // Proxy URL where /v1/iab appears in query params, not the path
-      conf.params.neuwoApiUrl = "https://proxy.example.com/api?redirect=/v1/iab";
-      conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php";
-
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
-
-      // Legacy endpoints should NOT include iabVersions params
-      expect(request.url, "should not include iabVersions for legacy endpoint").to.not.include("iabVersions=");
-      // Should still include token and url params
-      expect(request.url, "should include token param").to.include("token=");
-      expect(request.url, "should include url param").to.include("url=");
-    });
-
-    it("should detect /v1/iab endpoint from a malformed URL using fallback parsing", function () {
-      const bidsConfig = bidsConfiglike();
-      const conf = config();
-      // Malformed URL that causes new URL() to throw, but has /v1/iab in path
-      conf.params.neuwoApiUrl = "/v1/iab";
-      conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php";
-
-      neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-      const request = server.requests[0];
-
-      // Fallback parser should detect /v1/iab in path portion and treat as IAB endpoint
-      expect(request.url, "should include iabVersions for IAB endpoint").to.include("iabVersions=");
-    });
-  });
-
-  describe("getBidRequestData with caching", function () {
-    describe("when enableCache is true (default)", function () {
-      it("should cache the API response and reuse it on subsequent calls", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=1";
-
-        // First call should make an API request
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        const request1 = server.requests[0];
-        request1.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call should use cached response (no new API request)
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Second call should not make a new API request").to.equal(1);
-
-        // Both configs should have identical data (second served from cache)
-        const contentData1 = bidsConfig1.ortb2Fragments.global.site.content.data[0];
-        const contentData2 = bidsConfig2.ortb2Fragments.global.site.content.data[0];
-        expect(contentData1, "First config should have Neuwo data").to.exist;
-        expect(contentData2, "Second config should have Neuwo data from cache").to.exist;
-        expect(contentData1.name, "First config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-        expect(contentData2.name, "Second config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-        expect(contentData1.segment, "Cached data should have same segments as original").to.deep.equal(contentData2.segment);
-      });
-
-      it("should cache when enableCache is explicitly set to true", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=2";
-        conf.params.enableCache = true;
-
-        // First call
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        const request1 = server.requests[0];
-        request1.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call should use cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Second call should use cached response").to.equal(1);
-      });
-
-      it("should handle concurrent requests by sharing a pending request promise", function (done) {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const bidsConfig3 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=concurrent";
-        conf.params.enableCache = true;
-
-        let callbackCount = 0;
-        const callback = () => {
-          callbackCount++;
-          if (callbackCount === 3) {
-            // All callbacks have been called, now verify the data
-            try {
-              const contentData1 = bidsConfig1.ortb2Fragments.global.site.content.data[0];
-              const contentData2 = bidsConfig2.ortb2Fragments.global.site.content.data[0];
-              const contentData3 = bidsConfig3.ortb2Fragments.global.site.content.data[0];
-
-              expect(contentData1, "First config should have Neuwo data").to.exist;
-              expect(contentData2, "Second config should have Neuwo data from pending request").to.exist;
-              expect(contentData3, "Third config should have Neuwo data from pending request").to.exist;
-              expect(contentData1.name, "First config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-              expect(contentData2.name, "Second config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-              expect(contentData3.name, "Third config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-              done();
-            } catch (e) {
-              done(e);
-            }
-          }
-        };
-
-        // Make three concurrent calls before responding to the first request
-        neuwo.getBidRequestData(bidsConfig1, callback, conf, "consent data");
-        neuwo.getBidRequestData(bidsConfig2, callback, conf, "consent data");
-        neuwo.getBidRequestData(bidsConfig3, callback, conf, "consent data");
-
-        // Only one API request should be made
-        expect(server.requests.length, "Only one API request should be made for concurrent calls").to.equal(1);
-
-        const request = server.requests[0];
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-      });
-
-      it("should transition through all three cache states: pending request, then cached response", function (done) {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const bidsConfig3 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=three-stage";
-        conf.params.enableCache = true;
-
-        let callback1and2Count = 0;
-
-        const callback1and2 = () => {
-          callback1and2Count++;
-          if (callback1and2Count === 2) {
-            // Both first and second callbacks have been called
-            // Stage 3: Third request should use cached response (not pending request)
-            neuwo.getBidRequestData(bidsConfig3, () => {
-              try {
-                expect(server.requests.length, "Third call should use cache and not make a new API request").to.equal(1);
-
-                // All three configs should have the same data
-                const contentData1 = bidsConfig1.ortb2Fragments.global.site.content.data[0];
-                const contentData2 = bidsConfig2.ortb2Fragments.global.site.content.data[0];
-                const contentData3 = bidsConfig3.ortb2Fragments.global.site.content.data[0];
-
-                expect(contentData1, "First config should have Neuwo data").to.exist;
-                expect(contentData2, "Second config should have Neuwo data from pending request").to.exist;
-                expect(contentData3, "Third config should have Neuwo data from cache").to.exist;
-                expect(contentData1.name, "First config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-                expect(contentData2.name, "Second config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-                expect(contentData3.name, "Third config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-                done();
-              } catch (e) {
-                done(e);
-              }
-            }, conf, "consent data");
-          }
-        };
-
-        // Stage 1: First request initiates API call (creates pending request)
-        neuwo.getBidRequestData(bidsConfig1, callback1and2, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        // Stage 2: Second request should attach to pending request before response
-        neuwo.getBidRequestData(bidsConfig2, callback1and2, conf, "consent data");
-        expect(server.requests.length, "Second call should not make a new API request").to.equal(1);
-
-        // Respond to the API request, which populates the cache
-        const request = server.requests[0];
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-      });
-
-      it("should not share cache between requests with different parameters", function (done) {
-        const apiResponse1 = getNeuwoApiResponse();
-        const apiResponse2 = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = config();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/page-a";
-        conf1.params.enableCache = true;
-        const conf2 = config();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/page-b";
-        conf2.params.enableCache = true;
-
-        let callbackCount = 0;
-        const callback = () => {
-          callbackCount++;
-          if (callbackCount === 2) {
-            try {
-              // Both should have made separate API requests
-              expect(server.requests.length, "Should make two separate API requests for different URLs").to.equal(2);
-              expect(server.requests[0].url).to.contain("page-a");
-              expect(server.requests[1].url).to.contain("page-b");
-              done();
-            } catch (e) {
-              done(e);
-            }
-          }
-        };
-
-        // Two concurrent calls with different URLs
-        neuwo.getBidRequestData(bidsConfig1, callback, conf1, "consent data");
-        neuwo.getBidRequestData(bidsConfig2, callback, conf2, "consent data");
-
-        expect(server.requests.length, "Should make two separate API requests").to.equal(2);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse1)
-        );
-        server.requests[1].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse2)
-        );
-      });
-
-      it("should use cache for same URL but make new request after config change", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const bidsConfig3 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/page-a";
-        conf.params.enableCache = true;
-
-        // First call
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length).to.equal(1);
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call with same URL - should use cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Same URL should use cache").to.equal(1);
-
-        // Third call with different URL (simulating config change) - should make new request
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/page-b";
-        neuwo.getBidRequestData(bidsConfig3, () => {}, conf, "consent data");
-        expect(server.requests.length, "Different URL should make new request").to.equal(2);
-        expect(server.requests[1].url).to.contain("page-b");
-      });
-
-      it("should not share cache when iabContentTaxonomyVersion changes", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const bidsConfig3 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf.params.enableCache = true;
-        conf.params.iabContentTaxonomyVersion = "2.2";
-
-        // First call with taxonomy 2.2
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length).to.equal(1);
-        expect(server.requests[0].url).to.contain("iabVersions=6"); // segtax 6 = taxonomy 2.2
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call with same taxonomy - should use cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Same taxonomy version should use cache").to.equal(1);
-
-        // Third call with different taxonomy version - should make new request
-        conf.params.iabContentTaxonomyVersion = "3.0";
-        neuwo.getBidRequestData(bidsConfig3, () => {}, conf, "consent data");
-        expect(server.requests.length, "Different taxonomy version should make new request").to.equal(2);
-        expect(server.requests[1].url).to.contain("iabVersions=7"); // segtax 7 = taxonomy 3.0
-      });
-
-      it("should evict the oldest cache entry when MAX_CACHE_ENTRIES is exceeded", async function () {
-        const apiResponse = getNeuwoApiResponse();
-        const conf = config();
-        conf.params.enableCache = true;
-
-        // Fill cache with 10 entries (MAX_CACHE_ENTRIES)
-        for (let i = 0; i < 10; i++) {
-          const bidsConfig = bidsConfiglike();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/page-" + i;
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          server.requests[i].respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
+    [
+      { name: "a network error", answer: (request) => request.error() },
+      { name: "a server error", answer: (request) => respond(request, 500, "Internal Server Error") },
+      { name: "a body without a valid group", answer: (request) => respondOk(request, { group: "x" }) },
+    ].forEach(({ name, answer }) => {
+      it(`should log ${name} as a warning, not as an error`, async function () {
+        const logErrorStub = sinon.stub(utils, "logError");
+        const logWarnStub = sinon.stub(utils, "logWarn");
+
+        try {
+          auction(pageConfig("warn-" + name.replace(/ /g, "-")));
+          answer(server.requests[0]);
+          await flushPromises();
+
+          expect(logErrorStub.called, "should not log an error").to.be.false;
+          expect(
+            logWarnStub.getCalls().some((call) => call.args.includes("No valid answer from the Neuwo API:")),
+            "should warn"
+          ).to.be.true;
+        } finally {
+          logErrorStub.restore();
+          logWarnStub.restore();
         }
-        // Flush microtasks so pendingRequests are cleaned up via .finally() handlers
-        await Promise.resolve();
-
-        expect(server.requests.length, "Should have made 10 API requests").to.equal(10);
-
-        // Verify page-0 is cached
-        const bidsConfigCached = bidsConfiglike();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/page-0";
-        neuwo.getBidRequestData(bidsConfigCached, () => {}, conf, "consent data");
-        expect(server.requests.length, "page-0 should be served from cache").to.equal(10);
-
-        // Add 11th entry to trigger eviction of the oldest (page-0)
-        const bidsConfig11 = bidsConfiglike();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/page-10";
-        neuwo.getBidRequestData(bidsConfig11, () => {}, conf, "consent data");
-        expect(server.requests.length, "page-10 should trigger new request").to.equal(11);
-        server.requests[10].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-        await Promise.resolve();
-
-        // page-0 should have been evicted and require a new request
-        const bidsConfigEvicted = bidsConfiglike();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/page-0";
-        neuwo.getBidRequestData(bidsConfigEvicted, () => {}, conf, "consent data");
-        expect(server.requests.length, "page-0 should be evicted and trigger new request").to.equal(12);
-
-        // page-1 should still be cached
-        const bidsConfigStillCached = bidsConfiglike();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/page-1";
-        neuwo.getBidRequestData(bidsConfigStillCached, () => {}, conf, "consent data");
-        expect(server.requests.length, "page-1 should still be in cache").to.equal(12);
       });
     });
 
-    describe("when enableCache is false", function () {
-      it("should not cache the API response and make a new request each time", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=3";
-        conf.params.enableCache = false;
+    it("should use only the group of an error answer that carries ortb2, and request again on the next call", async function () {
+      const conf = pageConfig("error-with-ortb2");
+      const { bidsConfig, callback } = auction(conf);
 
-        // First call should make an API request
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
+      respond(server.requests[0], 500, okBody());
+      await flushPromises();
 
-        const request1 = server.requests[0];
-        request1.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call should make a new API request (not use cache)
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Second call should make a new API request").to.equal(2);
-
-        const request2 = server.requests[1];
-        request2.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Both configs should have the same data structure
-        const contentData1 = bidsConfig1.ortb2Fragments.global.site.content.data[0];
-        const contentData2 = bidsConfig2.ortb2Fragments.global.site.content.data[0];
-        expect(contentData1, "First config should have Neuwo data").to.exist;
-        expect(contentData2, "Second config should have Neuwo data from new request").to.exist;
-        expect(contentData1.name, "First config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-        expect(contentData2.name, "Second config should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-      });
-
-      it("should bypass existing cache when enableCache is false", function () {
-        const apiResponse = getNeuwoApiResponse();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const bidsConfig3 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=4";
-
-        // First call with caching enabled (default)
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        const request1 = server.requests[0];
-        request1.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call with caching enabled should use cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Second call should use cache").to.equal(1);
-
-        // Third call with caching disabled should bypass cache
-        conf.params.enableCache = false;
-        neuwo.getBidRequestData(bidsConfig3, () => {}, conf, "consent data");
-        expect(server.requests.length, "Third call should bypass cache and make new request").to.equal(2);
-
-        const request2 = server.requests[1];
-        request2.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-      });
-
-      it("should clear pending request after error response and retry on next call", function (done) {
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=error-test";
-        conf.params.enableCache = true;
-
-        // First call - will get 404 error
-        neuwo.getBidRequestData(bidsConfig1, () => {
-          // After error, data should not be injected
-          const contentData = bidsConfig1.ortb2Fragments.global?.site?.content?.data;
-          expect(contentData, "No data should be injected after error").to.be.undefined;
-
-          // Second call - should retry API (pending should be cleared)
-          neuwo.getBidRequestData(bidsConfig2, () => {
-            try {
-              expect(server.requests.length, "Second call should retry after error").to.equal(2);
-              const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-              expect(contentData2, "Second call should have Neuwo data after retry").to.exist;
-              expect(contentData2.name, "Second call should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-              done();
-            } catch (e) {
-              done(e);
-            }
-          }, conf, "consent data");
-
-          // Respond with success to second request
-          const request2 = server.requests[1];
-          request2.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(getNeuwoApiResponse())
-          );
-        }, conf, "consent data");
-
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        // Respond with error to first request
-        const request1 = server.requests[0];
-        request1.respond(
-          404,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify({ error: "Not found" })
-        );
-      });
-
-      it("should handle concurrent requests when API returns error", function (done) {
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const bidsConfig3 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=concurrent-error";
-        conf.params.enableCache = true;
-
-        let callbackCount = 0;
-        const callback = () => {
-          callbackCount++;
-          if (callbackCount === 3) {
-            try {
-              // None of the configs should have data after error
-              const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data;
-              const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data;
-              const contentData3 = bidsConfig3.ortb2Fragments.global?.site?.content?.data;
-
-              expect(contentData1, "First config should not have data after error").to.be.undefined;
-              expect(contentData2, "Second config should not have data after error").to.be.undefined;
-              expect(contentData3, "Third config should not have data after error").to.be.undefined;
-              done();
-            } catch (e) {
-              done(e);
-            }
-          }
-        };
-
-        // Make three concurrent calls
-        neuwo.getBidRequestData(bidsConfig1, callback, conf, "consent data");
-        neuwo.getBidRequestData(bidsConfig2, callback, conf, "consent data");
-        neuwo.getBidRequestData(bidsConfig3, callback, conf, "consent data");
-
-        expect(server.requests.length, "Only one API request should be made").to.equal(1);
-
-        // Respond with error
-        const request = server.requests[0];
-        request.respond(
-          500,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify({ error: "Internal server error" })
-        );
-      });
-
-      it("should handle JSON parsing error in success callback", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=parse-error";
-        conf.params.enableCache = true;
-
-        neuwo.getBidRequestData(bidsConfig, () => {
-          // Callback should still be called
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-          expect(contentData, "No data should be injected after parsing error").to.be.undefined;
-          done();
-        }, conf, "consent data");
-
-        expect(server.requests.length, "Should make an API request").to.equal(1);
-
-        // Respond with invalid JSON
-        const request = server.requests[0];
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          "{ invalid json content }"
-        );
-      });
-
-      it("should not cache response after JSON parsing error and allow retry", function (done) {
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=parse-error-retry";
-        conf.params.enableCache = true;
-
-        neuwo.getBidRequestData(bidsConfig1, () => {
-          // First call with parsing error
-          const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data;
-          expect(contentData1, "No data after parsing error").to.be.undefined;
-
-          // Second call should retry (not use cached error)
-          neuwo.getBidRequestData(bidsConfig2, () => {
-            try {
-              expect(server.requests.length, "Should retry after parsing error").to.equal(2);
-              const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-              expect(contentData2, "Second call should have valid data").to.exist;
-              expect(contentData2.name, "Should have correct provider").to.equal(neuwo.DATA_PROVIDER);
-              done();
-            } catch (e) {
-              done(e);
-            }
-          }, conf, "consent data");
-
-          // Second request gets valid response
-          const request2 = server.requests[1];
-          request2.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(getNeuwoApiResponse())
-          );
-        }, conf, "consent data");
-
-        // First request gets invalid JSON
-        const request1 = server.requests[0];
-        request1.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          "{ this is not valid JSON }"
-        );
-      });
-
-      it("should handle response with empty segments", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = config();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=no-categories";
-
-        neuwo.getBidRequestData(bidsConfig, () => {
-          // Callback should still be called even with empty response
-          const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-          expect(contentData, "No data should be injected without segments").to.be.undefined;
-          done();
-        }, conf, "consent data");
-
-        const request = server.requests[0];
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify({ "6": {}, "4": {} }) // Empty segments
-        );
-      });
+      expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+      expect(groupOf(bidsConfig)).to.equal("enriched");
+      auction(conf);
+      expect(server.requests.length, "the next call should request again").to.equal(2);
     });
 
-    describe("with URL query param stripping", function () {
-      describe("when stripAllQueryParams is enabled", function () {
-        it("should strip all query parameters from the analyzed URL", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?utm_source=test&utm_campaign=example&id=5";
-          conf.params.stripAllQueryParams = true;
+    it("should merge the answer when RTD passes no isAuctionActive", async function () {
+      const bidsConfig = bidsConfiglike();
+      const callback = sinon.spy();
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      neuwo.getBidRequestData(bidsConfig, callback, pageConfig("no-is-auction-active"), "consent data", 500);
+      respondOk(server.requests[0]);
+      await flushPromises();
 
-          expect(request.url, "The request URL should not contain encoded query params").to.include(
-            encodeURIComponent("https://publisher.works/article.php")
-          );
-          expect(request.url, "The request URL should not contain utm_source").to.not.include(
-            encodeURIComponent("utm_source")
-          );
-        });
-      });
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+    });
 
-      describe("when stripQueryParamsForDomains is enabled", function () {
-        it("should strip query params only for matching domains", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?foo=bar&id=5";
-          conf.params.stripQueryParamsForDomains = ["publisher.works"];
+    it("should call back once and log the error when merging throws", async function () {
+      const logErrorStub = sinon.stub(utils, "logError");
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      try {
+        const { callback } = auction(pageConfig("merge-throws"), { ortb2Fragments: null });
+        respondOk(server.requests[0]);
+        await flushPromises();
 
-          expect(request.url, "The request URL should contain the URL without query params").to.include(
-            encodeURIComponent("https://publisher.works/article.php")
-          );
-          expect(request.url, "The request URL should not contain the id param").to.not.include(
-            encodeURIComponent("id=5")
-          );
-        });
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        expect(
+          logErrorStub.getCalls().some((call) => call.args.includes("Error processing the Neuwo API answer:")),
+          "should log the processing error"
+        ).to.be.true;
+      } finally {
+        logErrorStub.restore();
+      }
+    });
 
-        it("should not strip query params for non-matching domains", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://other-domain.com/page?foo=bar&id=5";
-          conf.params.stripQueryParamsForDomains = ["publisher.works"];
+    it("should call back without a request when there is no URL to analyse", function () {
+      const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo").returns({ page: "" });
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      try {
+        const { bidsConfig, callback } = auction(config());
 
-          expect(request.url, "The request URL should contain the full URL with query params").to.include(
-            encodeURIComponent("https://other-domain.com/page?foo=bar&id=5")
-          );
-        });
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal({});
+      } finally {
+        getRefererInfoStub.restore();
+      }
+    });
 
-        it("should handle subdomain matching correctly", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://sub.publisher.works/page?tracking=123";
-          conf.params.stripQueryParamsForDomains = ["publisher.works"];
+    it("should request each page URL separately", function () {
+      auction(pageConfig("page-a"));
+      auction(pageConfig("page-b"));
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      expect(server.requests.length).to.equal(2);
+      expect(server.requests[0].url).to.equal(apiUrlFor("https://www.example.com/page-a"));
+      expect(server.requests[1].url).to.equal(apiUrlFor("https://www.example.com/page-b"));
+    });
 
-          expect(request.url, "The request URL should strip params for subdomain").to.include(
-            encodeURIComponent("https://sub.publisher.works/page")
-          );
-          expect(request.url, "The request URL should not contain tracking param").to.not.include(
-            encodeURIComponent("tracking=123")
-          );
-        });
-      });
+    it("should request again after clearCache()", async function () {
+      const conf = pageConfig("clear-cache");
+      auction(conf);
+      respondOk(server.requests[0]);
+      await flushPromises();
 
-      describe("when stripQueryParams is enabled", function () {
-        it("should strip only specified query parameters", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?utm_source=test&utm_campaign=example&id=5";
-          conf.params.stripQueryParams = ["utm_source", "utm_campaign"];
+      neuwo.clearCache();
+      auction(conf);
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      expect(server.requests.length).to.equal(2);
+    });
 
-          expect(request.url, "The request URL should contain the id param").to.include(
-            encodeURIComponent("id=5")
-          );
-          expect(request.url, "The request URL should not contain utm_source").to.not.include(
-            encodeURIComponent("utm_source")
-          );
-          expect(request.url, "The request URL should not contain utm_campaign").to.not.include(
-            encodeURIComponent("utm_campaign")
-          );
-        });
+    it("should evict the oldest kept answer when more than ten are kept", async function () {
+      for (let i = 0; i < 10; i++) {
+        auction(pageConfig("page-" + i));
+        respondOk(server.requests[i]);
+      }
+      await flushPromises();
+      expect(server.requests.length).to.equal(10);
 
-        it("should handle stripping params that result in no query string", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?utm_source=test";
-          conf.params.stripQueryParams = ["utm_source"];
+      auction(pageConfig("page-0"));
+      expect(server.requests.length, "page-0 should still be kept").to.equal(10);
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      auction(pageConfig("page-10"));
+      expect(server.requests.length, "page-10 should be requested").to.equal(11);
+      respondOk(server.requests[10]);
+      await flushPromises();
 
-          expect(request.url, "The request URL should not contain a query string").to.include(
-            encodeURIComponent("https://publisher.works/article.php")
-          );
-          expect(request.url, "The request URL should not contain utm_source").to.not.include(
-            encodeURIComponent("utm_source")
-          );
-        });
+      auction(pageConfig("page-0"));
+      expect(server.requests.length, "page-0 should have been evicted").to.equal(12);
 
-        it("should leave URL unchanged if specified params do not exist", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          const originalUrl = "https://publisher.works/article.php?id=5";
-          conf.params.websiteToAnalyseUrl = originalUrl;
-          conf.params.stripQueryParams = ["utm_source", "nonexistent"];
+      auction(pageConfig("page-2"));
+      expect(server.requests.length, "requesting page-0 again evicted page-1, so page-2 is still kept").to.equal(12);
+    });
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+    it("should leave the newer request in place when an evicted request for the same URL ends", async function () {
+      for (let i = 0; i <= 10; i++) {
+        auction(pageConfig("pending-" + i));
+      }
+      auction(pageConfig("pending-0"));
+      expect(server.requests.length, "the evicted pending-0 should be requested again").to.equal(12);
 
-          expect(request.url, "The request URL should contain the original URL").to.include(
-            encodeURIComponent(originalUrl)
-          );
-        });
-      });
+      respondNotReady(server.requests[0], "enriched");
+      await flushPromises();
+      auction(pageConfig("pending-0"));
 
-      describe("when no stripping options are provided", function () {
-        it("should send the URL with all query parameters intact", function () {
-          const bidsConfig = bidsConfiglike();
-          const conf = config();
-          const originalUrl = "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
-          conf.params.websiteToAnalyseUrl = originalUrl;
+      expect(server.requests.length, "should still share the newer request").to.equal(12);
+    });
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+    it("should ask for the debug fields and log them when Prebid debug is on", async function () {
+      const getConfigStub = sinon.stub(prebidConfig, "getConfig").callThrough();
+      getConfigStub.withArgs("debug").returns(true);
+      const logInfoStub = sinon.stub(utils, "logInfo");
 
-          expect(request.url, "The request URL should contain the full original URL").to.include(
-            encodeURIComponent(originalUrl)
-          );
-        });
-      });
+      try {
+        auction(config({ websiteToAnalyseUrl: PAGE_URL }));
+        expect(server.requests[0].url).to.equal(apiUrlFor(PAGE_URL) + "&debug=1");
+
+        const body = okBody();
+        body.debug.segments = { 6: { 1: [{ id: "52", name: "Sports", relevance: "0.9" }] } };
+        respondOk(server.requests[0], body);
+        await flushPromises();
+
+        expect(
+          logInfoStub.calledWithMatch("NeuwoRTDModule", sinon.match.any, sinon.match.any, { debug: body.debug }),
+          "should log the debug fields"
+        ).to.be.true;
+      } finally {
+        getConfigStub.restore();
+        logInfoStub.restore();
+      }
     });
   });
 
-  // V1 API Format Tests
-  // These tests use the legacy V1 API response format with marketing_categories structure.
-  // V1 API uses GET requests and returns: { marketing_categories: { iab_tier_1: [], iab_tier_2: [], etc. } }
-  // Field names in V1: ID, label, relevance (capital letters)
-  describe("V1 API", function () {
-    describe("getBidRequestData", function () {
-      describe("when using IAB Content Taxonomy 3.0", function () {
-        it("should correctly structure the bids object after a successful API response", function () {
-          const apiResponse = getNeuwoApiResponseV1();
-          const bidsConfig = bidsConfiglike();
-          const conf = configV1();
-          // control xhr api request target for testing
-          conf.params.websiteToAnalyseUrl =
-            "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
+  describe("getTargetingData", function () {
+    it("should set none without an auction or before its answer", function () {
+      expect(neuwo.getTargetingData(["div-1"]), "no auction").to.deep.equal({ "div-1": { neuwo_rtd_group: "none" } });
 
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
+      const { bidsConfig } = auction(pageConfig("pending"));
 
-          expect(request.url, "The request URL should be a string").to.be.a("string");
-          expect(request.url, "The request URL should include the public API token").to.include(
-            conf.params.neuwoApiToken
-          );
-          expect(request.url, "The request URL should include the encoded website URL").to.include(
-            encodeURIComponent(conf.params.websiteToAnalyseUrl)
-          );
-          expect(request.url, "The request URL should include the product identifier").to.include(
-            "_neuwo_prod=PrebidModule"
-          );
-          expect(request.url, "V1 API should NOT include iabVersions parameter").to.not.include(
-            "iabVersions"
-          );
+      expect(groupOf(bidsConfig), "a pending request is no answer").to.equal("none");
+    });
 
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
+    it("should give each auction its own id, keep the one it already has, and label each by its id", async function () {
+      const { bidsConfig } = auction(pageConfig("targeting"));
+      const { bidsConfig: other } = auction(pageConfig("targeting"));
+      const { bidsConfig: ownId } = auction(pageConfig("targeting"), { auctionId: "auction-1", ortb2Fragments: { global: {} } });
+      respondOk(server.requests[0]);
+      await flushPromises();
 
-          const contentData = bidsConfig.ortb2Fragments.global.site.content.data[0];
-          expect(contentData.name, "The data provider name should be correctly set").to.equal(
-            neuwo.DATA_PROVIDER
-          );
-          expect(
-            contentData.ext.segtax,
-            "The segtax value should correspond to IAB Content Taxonomy 3.0"
-          ).to.equal(7);
-          expect(
-            contentData.segment[0].id,
-            "The first segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_tier_1[0].ID);
-          expect(
-            contentData.segment[1].id,
-            "The second segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_tier_2[0].ID);
-        });
+      expect(bidsConfig.auctionId).to.be.a("string").and.not.be.empty;
+      expect(other.auctionId, "should generate a new id per auction").to.not.equal(bidsConfig.auctionId);
+      expect(ownId.auctionId).to.equal("auction-1");
+      [bidsConfig, other, ownId].forEach((labelled) => expect(groupOf(labelled)).to.equal("enriched"));
+    });
+
+    it("should set the group of the answer that served the auction for every ad unit code", async function () {
+      const { bidsConfig } = auction(pageConfig("targeting"));
+      respondOk(server.requests[0]);
+      await flushPromises();
+
+      expect(neuwo.getTargetingData(["div-1", "div-2"], {}, {}, { auctionId: bidsConfig.auctionId })).to.deep.equal({
+        "div-1": { neuwo_rtd_group: "enriched" },
+        "div-2": { neuwo_rtd_group: "enriched" },
       });
-
-      describe("when using IAB Audience Taxonomy 1.1", function () {
-        it("should correctly structure the bids object after a successful API response", function () {
-          const apiResponse = getNeuwoApiResponseV1();
-          const bidsConfig = bidsConfiglike();
-          const conf = configV1();
-          // control xhr api request target for testing
-          conf.params.websiteToAnalyseUrl =
-            "https://publisher.works/article.php?get=horrible_url_for_testing&id=5";
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-
-          expect(request.url, "The request URL should be a string").to.be.a("string");
-          expect(request.url, "The request URL should include the public API token").to.include(
-            conf.params.neuwoApiToken
-          );
-          expect(request.url, "The request URL should include the encoded website URL").to.include(
-            encodeURIComponent(conf.params.websiteToAnalyseUrl)
-          );
-
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-          const userData = bidsConfig.ortb2Fragments.global.user.data[0];
-          expect(userData.name, "The data provider name should be correctly set").to.equal(
-            neuwo.DATA_PROVIDER
-          );
-          expect(
-            userData.ext.segtax,
-            "The segtax value should correspond to IAB Audience Taxonomy 1.1"
-          ).to.equal(4);
-          expect(
-            userData.segment[0].id,
-            "The first segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_audience_tier_3[0].ID);
-          expect(
-            userData.segment[1].id,
-            "The second segment ID should match the API response (transformed from V1)"
-          ).to.equal(apiResponse.marketing_categories.iab_audience_tier_4[0].ID);
-        });
-      });
-
-      describe("edge cases", function () {
-        it("should not inject data if 'marketing_categories' is missing from the successful API response", function () {
-          const apiResponse = { brand_safety: { BS_score: "1.0" } }; // Missing marketing_categories
-          const bidsConfig = bidsConfiglike();
-          const bidsConfigCopy = bidsConfiglike();
-          const conf = configV1();
-
-          neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-          const request = server.requests[0];
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify(apiResponse)
-          );
-
-          // After a successful response with missing data, the global ortb2 fragments should remain empty
-          // as the data injection logic checks for marketing_categories in V1 format
-          expect(
-            bidsConfig.ortb2Fragments.global,
-            "The global ORTB fragments should remain empty"
-          ).to.deep.equal(bidsConfigCopy.ortb2Fragments.global);
-        });
-
-        it("should handle response with missing marketing_categories", function (done) {
-          const bidsConfig = bidsConfiglike();
-          const conf = configV1();
-          conf.params.websiteToAnalyseUrl = "https://publisher.works/article.php?id=no-categories";
-
-          neuwo.getBidRequestData(bidsConfig, () => {
-            // Callback should still be called even without marketing_categories
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-            expect(contentData, "No data should be injected without marketing_categories").to.be.undefined;
-            done();
-          }, conf, "consent data");
-
-          const request = server.requests[0];
-          request.respond(
-            200,
-            { "Content-Type": "application/json; encoding=UTF-8" },
-            JSON.stringify({ brand_safety: { BS_score: "1.0" } }) // Missing marketing_categories
-          );
-        });
+      expect(neuwo.getTargetingData([], {}, {}, { auctionId: bidsConfig.auctionId }), "no codes give no targeting").to.deep.equal({});
+      expect(neuwo.getTargetingData(["div-1"], {}, {}, { auctionId: "other" }), "another auction").to.deep.equal({
+        "div-1": { neuwo_rtd_group: "none" },
       });
     });
 
-    describe("with iabTaxonomyFilters (client-side filtering)", function () {
-      it("should work without filtering when no iabTaxonomyFilters provided", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
+    it("should set baseline from a baseline 200", async function () {
+      const { bidsConfig } = auction(pageConfig("targeting"));
+      respondOk(server.requests[0], okBody("baseline"));
+      await flushPromises();
 
-        neuwo.getBidRequestData(
-          bidsConfig,
-          () => {
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-            const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
+      expect(groupOf(bidsConfig)).to.equal("baseline");
+    });
 
-            expect(contentData, "should have content data").to.exist;
-            expect(contentData.segment, "should have unfiltered content segments").to.have.lengthOf(2);
-            expect(userData, "should have user data").to.exist;
-            expect(userData.segment, "should have unfiltered audience segments").to.have.lengthOf(3);
-            done();
-          },
-          conf,
-          "consent data"
-        );
+    it("should set the group of a 404 answer, which writes no categories", async function () {
+      const { bidsConfig } = auction(pageConfig("targeting"));
+      respondNotReady(server.requests[0], "baseline");
+      await flushPromises();
 
-        const request = server.requests[0];
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
+      expect(groupOf(bidsConfig)).to.equal("baseline");
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal({});
+    });
+
+    it("should label each auction with the answer that served it", async function () {
+      const conf = pageConfig("targeting");
+      const { bidsConfig: first } = auction(conf);
+      respondNotReady(server.requests[0], "baseline");
+      await flushPromises();
+
+      const { bidsConfig: second } = auction(conf);
+      respondOk(server.requests[1]);
+      await flushPromises();
+
+      expect(groupOf(first)).to.equal("baseline");
+      expect(groupOf(second)).to.equal("enriched");
+    });
+
+    it("should set none for an auction whose request failed", async function () {
+      const conf = pageConfig("targeting");
+      const { bidsConfig: first } = auction(conf);
+      respondNotReady(server.requests[0], "baseline");
+      await flushPromises();
+
+      const { bidsConfig: second, callback } = auction(conf);
+      server.requests[1].error();
+      await flushPromises();
+
+      expect(groupOf(second)).to.equal("none");
+      expect(callback.calledOnce, "should continue the auction once").to.be.true;
+      expect(groupOf(first), "the earlier auction keeps its group").to.equal("baseline");
+    });
+
+    [
+      { name: "an enriched 200", answer: (request) => respondOk(request) },
+      { name: "a baseline 404", answer: (request) => respondNotReady(request, "baseline") },
+    ].forEach(({ name, answer }) => {
+      it(`should label none and not enrich an auction that RTD released before ${name} arrived`, async function () {
+        const logWarnStub = sinon.stub(utils, "logWarn");
+        try {
+          const { bidsConfig, callback, release } = auction(pageConfig("late"));
+          release();
+          answer(server.requests[0]);
+          await flushPromises();
+
+          expect(groupOf(bidsConfig)).to.equal("none");
+          expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+          expect(callback.calledOnce, "should still call back once").to.be.true;
+          expect(logWarnStub.calledWithMatch("NeuwoRTDModule", sinon.match.any, sinon.match(/after the auction started/)), "should warn").to.be.true;
+        } finally {
+          logWarnStub.restore();
+        }
+      });
+    });
+
+    it("should keep a late answer for the next auction on the page", async function () {
+      const conf = pageConfig("late");
+      auction(conf).release();
+      respondOk(server.requests[0]);
+      await flushPromises();
+
+      const { bidsConfig } = auction(conf);
+      await flushPromises();
+
+      expect(server.requests.length, "should not ask again").to.equal(1);
+      expect(groupOf(bidsConfig)).to.equal("enriched");
+      expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+    });
+
+    it("should use the page of each auction", async function () {
+      const { bidsConfig: pageA } = auction(pageConfig("page-a"));
+      respondOk(server.requests[0]);
+      const { bidsConfig: pageB } = auction(pageConfig("page-b"));
+      respondOk(server.requests[1], okBody("baseline"));
+      await flushPromises();
+
+      const { bidsConfig: pageAAgain } = auction(pageConfig("page-a"));
+      await flushPromises();
+
+      expect(server.requests.length, "page-a should be served from the kept answer").to.equal(2);
+      expect(groupOf(pageA)).to.equal("enriched");
+      expect(groupOf(pageB)).to.equal("baseline");
+      expect(groupOf(pageAAgain)).to.equal("enriched");
+    });
+
+    it("should label an auction served by the request started in init", async function () {
+      const conf = pageConfig("early");
+      neuwo.neuwoRtdModule.init(conf);
+      respondOk(server.requests[0], okBody("baseline"));
+      await flushPromises();
+
+      const { bidsConfig } = auction(conf);
+      await flushPromises();
+
+      expect(server.requests.length, "should not ask again").to.equal(1);
+      expect(groupOf(bidsConfig)).to.equal("baseline");
+    });
+
+    it("should keep the groups of the latest 50 auctions", async function () {
+      const conf = pageConfig("many");
+      const { bidsConfig: first } = auction(conf);
+      respondOk(server.requests[0]);
+      await flushPromises();
+      const later = [];
+      for (let i = 0; i < 50; i++) {
+        later.push(auction(conf).bidsConfig);
+      }
+      await flushPromises();
+
+      expect(groupOf(first), "the oldest auction is dropped").to.equal("none");
+      expect(groupOf(later[0])).to.equal("enriched");
+      expect(groupOf(later[49])).to.equal("enriched");
+    });
+
+    it("should replace an earlier auction's group with none in the ad server targeting when a later auction has no answer", async function () {
+      const conf = pageConfig("refresh", { enableCache: false });
+      const { bidsConfig: first } = auction(conf);
+      respondOk(server.requests[0]);
+      await flushPromises();
+      const { bidsConfig: second } = auction(conf);
+      server.requests[1].error();
+      await flushPromises();
+      const adUnitsOf = (bidsConfig) => {
+        const adUnit = { code: "div-1" };
+        adUnit.adserverTargeting = neuwo.getTargetingData(["div-1"], {}, {}, { auctionId: bidsConfig.auctionId })["div-1"];
+        return adUnit;
+      };
+      const adUnits = [adUnitsOf(first), adUnitsOf(second)];
+      const sandbox = sinon.createSandbox();
+      try {
+        sandbox.stub(auctionManager, "getAdUnits").returns(adUnits);
+        sandbox.stub(auctionManager, "getAdUnitCodes").returns(["div-1"]);
+        sandbox.stub(auctionManager, "getBidsReceived").returns([]);
+
+        expect(adUnits[0].adserverTargeting.neuwo_rtd_group, "the first auction was enriched").to.equal("enriched");
+        expect(targeting.getAllTargeting(["div-1"])["div-1"].neuwo_rtd_group).to.equal("none");
+      } finally {
+        sandbox.restore();
+      }
+    });
+
+    it("should never put the group where bidders can see it", async function () {
+      const bidsConfig = {
+        adUnits: [{ code: "div-1", ortb2Imp: {} }],
+        ortb2Fragments: { global: {}, bidder: {} },
+      };
+      auction(pageConfig("targeting"), bidsConfig);
+      respondOk(server.requests[0]);
+      await flushPromises();
+
+      expect(bidsConfig.ortb2Fragments.global, "should still enrich").to.deep.equal(enrichedOrtb2());
+      expect(JSON.stringify(bidsConfig), "should not contain the group key").to.not.include("neuwo_rtd_group");
+    });
+  });
+
+  describe("page snippet", function () {
+    afterEach(function () {
+      delete window.neuwoRtd;
+    });
+
+    describe("the snippet", function () {
+      it("should store the page, the version, the endpoint, the token and a data promise in window.neuwoRtd", function () {
+        const win = snippetWindow(PAGE_URL);
+
+        runPageSnippet(win);
+
+        expect(Object.keys(win.neuwoRtd)).to.deep.equal(["url", "version", "endpoint", "token", "data"]);
+        expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+        expect(win.neuwoRtd.version).to.equal("4.0.2");
+        expect(win.neuwoRtd.endpoint).to.equal(NEUWO_API_URL);
+        expect(win.neuwoRtd.token).to.equal(NEUWO_API_TOKEN);
+        expect(win.neuwoRtd.data).to.be.an.instanceof(Promise);
       });
 
-      it("should apply client-side filtering when iabTaxonomyFilters are provided", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.iabTaxonomyFilters = {
-          ContentTier1: { limit: 1, threshold: 0.4 },
-          AudienceTier3: { limit: 1, threshold: 0.9 }
-        };
+      it("should join with & when the endpoint already has a query", function () {
+        const win = snippetWindow(PAGE_URL);
 
-        neuwo.getBidRequestData(
-          bidsConfig,
-          () => {
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data?.[0];
-            const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
+        runPageSnippet(win, NEUWO_API_URL + "?environment=production");
 
-            expect(contentData, "should have content data").to.exist;
-            expect(contentData.segment, "should have filtered content segments").to.have.lengthOf(2);
-
-            // Check that tier 1 was limited to 1
-            const tier1Items = contentData.segment.filter(s => s.id === "274");
-            expect(tier1Items, "should have only 1 tier 1 item").to.have.lengthOf(1);
-
-            expect(userData, "should have user data").to.exist;
-            // Audience tier 3 should be filtered to 1, but tiers 4 and 5 should remain
-            expect(userData.segment, "should have filtered audience segments").to.have.lengthOf(3);
-
-            done();
-          },
-          conf,
-          "consent data"
+        expect(win.fetch.firstCall.args[0]).to.equal(
+          NEUWO_API_URL + "?environment=production&token=token-a&url=" + encodeURIComponent(PAGE_URL)
         );
-
-        const request = server.requests[0];
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
       });
 
-      it("should apply strict client-side filtering that removes all low-relevance items", function (done) {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.iabTaxonomyFilters = {
-          ContentTier1: { threshold: 0.9 }, // Only keep items with 90%+ relevance
-          ContentTier2: { threshold: 0.9 },
-          AudienceTier4: { threshold: 0.99 },
-          AudienceTier5: { threshold: 0.99 }
-        };
+      it("should ask the endpoint about the page with the token and a 3-second timeout", function () {
+        const win = snippetWindow(PAGE_URL);
 
-        neuwo.getBidRequestData(
-          bidsConfig,
-          () => {
-            // Tier 1 has 0.47, Tier 2 has 0.41 - both below 0.9 threshold
-            // All content segments are filtered out, so content data should not be injected
-            const contentData = bidsConfig.ortb2Fragments.global?.site?.content?.data;
-            expect(contentData, "should not inject content data when all segments filtered out").to.be.undefined;
+        runPageSnippet(win);
 
-            const userData = bidsConfig.ortb2Fragments.global?.user?.data?.[0];
-            expect(userData, "should have user data").to.exist;
-            // Tier 3 has 0.9923 (passes), Tier 4 has 0.9673 (fails), Tier 5 has 0.9066 (fails)
-            expect(userData.segment, "should have only 1 audience segment").to.have.lengthOf(1);
-
-            done();
-          },
-          conf,
-          "consent data"
+        expect(win.AbortSignal.timeout.calledOnceWithExactly(3000), "should time out after 3 seconds").to.be.true;
+        expect(win.fetch.calledOnce, "should fetch once").to.be.true;
+        expect(win.fetch.firstCall.args[0]).to.equal(
+          NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
         );
-
-        const request = server.requests[0];
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
+        expect(win.fetch.firstCall.args[1].signal).to.equal(win.AbortSignal.timeout.firstCall.returnValue);
       });
 
-      it("should handle client-side filtering with cached response", function (done) {
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = configV1();
-        conf.params.iabTaxonomyFilters = {
-          ContentTier1: { limit: 1 }
-        };
+      it("should resolve data to the parsed body of a 200", async function () {
+        const body = okBody("baseline");
+        const win = snippetWindow(PAGE_URL, { fetch: sinon.stub().resolves(snippetResponse(200, body)) });
 
-        // First request
-        neuwo.getBidRequestData(
-          bidsConfig1,
-          () => {
-          // Second request (should use cache)
-            neuwo.getBidRequestData(
-              bidsConfig2,
-              () => {
-                const contentData = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-                expect(contentData, "should have content data from cache").to.exist;
-                expect(contentData.segment, "should apply filtering to cached response").to.have.lengthOf(2);
-                done();
-              },
-              conf,
-              "consent data"
+        runPageSnippet(win);
+
+        expect(await win.neuwoRtd.data).to.deep.equal(body);
+      });
+
+      [
+        { name: "a 404", status: 404, body: notReadyBody("baseline") },
+        { name: "a server error that carries ortb2", status: 500, body: okBody("baseline") },
+      ].forEach(({ name, status, body }) => {
+        it(`should resolve data to only the group of ${name}`, async function () {
+          const win = snippetWindow(PAGE_URL, { fetch: sinon.stub().resolves(snippetResponse(status, body)) });
+
+          runPageSnippet(win);
+
+          expect(await win.neuwoRtd.data).to.deep.equal({ group: "baseline" });
+        });
+      });
+
+      [
+        { name: "the fetch rejects", fetch: () => sinon.stub().rejects(new TypeError("Failed to fetch")) },
+        { name: "the body is not JSON", fetch: () => sinon.stub().resolves(snippetResponse(200, "{ not json")) },
+      ].forEach(({ name, fetch }) => {
+        it(`should resolve data to null when ${name}`, async function () {
+          const win = snippetWindow(PAGE_URL, { fetch: fetch() });
+
+          runPageSnippet(win);
+
+          expect(await win.neuwoRtd.data).to.be.null;
+        });
+      });
+
+      it("should resolve data to null after the timeout", async function () {
+        const timer = new AbortController();
+        const win = snippetWindow(PAGE_URL, {
+          AbortSignal: { timeout: sinon.stub().returns(timer.signal) },
+          fetch: (url, options) =>
+            new Promise((resolve, reject) => {
+              options.signal.addEventListener("abort", () => reject(options.signal.reason));
+            }),
+        });
+
+        runPageSnippet(win);
+        timer.abort(new DOMException("signal timed out", "TimeoutError"));
+
+        expect(await win.neuwoRtd.data).to.be.null;
+      });
+
+      it("should send and store the page without its fragment, keeping its query", function () {
+        const win = snippetWindow(PAGE_URL + "?id=7#comments");
+
+        runPageSnippet(win);
+
+        expect(win.neuwoRtd.url).to.equal(PAGE_URL + "?id=7");
+        expect(win.fetch.firstCall.args[0]).to.equal(
+          NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL + "?id=7")
+        );
+      });
+
+      it("should use the top window's address when it can read it", function () {
+        const win = snippetWindow("https://www.example.com/frame", { top: { location: { href: PAGE_URL } } });
+
+        runPageSnippet(win);
+
+        expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+        expect(win.fetch.firstCall.args[0]).to.equal(NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL));
+      });
+
+      it("should use its own address when it cannot read the top window's", function () {
+        const frameUrl = "https://www.example.com/frame";
+        const crossOriginTop = {
+          get location() {
+            throw new DOMException("Blocked a frame from accessing a cross-origin frame", "SecurityError");
+          },
+        };
+        const win = snippetWindow(frameUrl, { top: crossOriginTop });
+
+        runPageSnippet(win);
+
+        expect(win.neuwoRtd.url).to.equal(frameUrl);
+        expect(win.fetch.firstCall.args[0]).to.equal(NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(frameUrl));
+      });
+
+      it("should do nothing when window.neuwoRtd already exists", function () {
+        const existing = { url: PAGE_URL, version: "4.0.2", data: null };
+        const win = historyWindow(PAGE_URL);
+        win.neuwoRtd = existing;
+        const { pushState, replaceState } = win.history;
+
+        runPageSnippet(win);
+
+        expect(win.neuwoRtd).to.equal(existing);
+        expect(win.fetch.called, "should not fetch").to.be.false;
+        expect(win.history.pushState, "should not watch pushState").to.equal(pushState);
+        expect(win.history.replaceState, "should not watch replaceState").to.equal(replaceState);
+        expect(win.addEventListener.called, "should not watch popstate").to.be.false;
+      });
+
+      it("should not throw and store null data when fetch is missing", function () {
+        const win = snippetWindow(PAGE_URL, { fetch: undefined });
+
+        expect(() => runPageSnippet(win)).to.not.throw();
+
+        expect(win.neuwoRtd).to.deep.equal({ ...snippetFields(), data: null });
+      });
+
+      describe("address changes", function () {
+        ["pushState", "replaceState"].forEach((method) => {
+          it(`should ask about the new address right after history.${method}`, async function () {
+            const win = historyWindow(PAGE_URL, {
+              fetch: sinon.stub().callsFake(() => Promise.resolve(snippetResponse(200, okBody("baseline")))),
+            });
+            const original = win.history[method];
+            runPageSnippet(win);
+            const first = win.neuwoRtd;
+
+            const result = win.history[method]({ page: 2 }, "", NEXT_URL + "#top");
+
+            expect(original.calledOnceWithExactly({ page: 2 }, "", NEXT_URL + "#top"), "should call the original").to.be.true;
+            expect(original.firstCall.thisValue).to.equal(win.history);
+            expect(result, "should return the original's result").to.equal("original result");
+            expect(win.fetch.calledTwice, "should ask again").to.be.true;
+            expect(win.fetch.secondCall.args[0]).to.equal(
+              NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(NEXT_URL)
             );
-          },
-          conf,
-          "consent data"
-        );
+            expect(win.neuwoRtd).to.not.equal(first);
+            expect(win.neuwoRtd.url).to.equal(NEXT_URL);
+            expect(win.neuwoRtd.version).to.equal("4.0.2");
+            expect(await win.neuwoRtd.data).to.deep.equal(okBody("baseline"));
+          });
+        });
 
-        const request = server.requests[0];
-        expect(server.requests, "should only make one API request").to.have.lengthOf(1);
-        request.respond(200, {}, JSON.stringify(getNeuwoApiResponseV1()));
+        it("should ask about the new address on popstate", function () {
+          const win = historyWindow(NEXT_URL);
+          runPageSnippet(win);
+
+          win.goBack(PAGE_URL);
+
+          expect(win.fetch.calledTwice, "should ask again").to.be.true;
+          expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+          expect(win.fetch.secondCall.args[0]).to.equal(
+            NEUWO_API_URL + "?token=token-a&url=" + encodeURIComponent(PAGE_URL)
+          );
+        });
+
+        it("should not ask again when the address stays the same apart from its fragment", function () {
+          const win = historyWindow(PAGE_URL + "?id=7");
+          runPageSnippet(win);
+          const first = win.neuwoRtd;
+
+          win.history.replaceState({}, "", PAGE_URL + "?id=7");
+          win.history.pushState({}, "", PAGE_URL + "?id=7#comments");
+          win.goBack(PAGE_URL + "?id=7");
+
+          expect(win.fetch.calledOnce, "should not ask again").to.be.true;
+          expect(win.neuwoRtd).to.equal(first);
+        });
+
+        it("should ask again when only the query changes", function () {
+          const win = historyWindow(PAGE_URL + "?utm_source=x");
+          runPageSnippet(win);
+
+          win.history.replaceState({}, "", PAGE_URL);
+
+          expect(win.fetch.calledTwice, "should ask again").to.be.true;
+          expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+        });
+
+        it("should store null data for the new address when fetch throws", function () {
+          const win = historyWindow(PAGE_URL);
+          runPageSnippet(win);
+          win.fetch.throws(new TypeError("fetch blocked"));
+
+          expect(() => win.history.pushState({}, "", NEXT_URL)).to.not.throw();
+
+          expect(win.neuwoRtd).to.deep.equal({ ...snippetFields(NEXT_URL), data: null });
+        });
+
+        it("should keep history working when reading the address throws", function () {
+          const win = historyWindow(PAGE_URL);
+          runPageSnippet(win);
+          Object.defineProperty(win, "location", {
+            get() {
+              throw new Error("location blocked");
+            },
+          });
+
+          expect(win.history.pushState({}, "", NEXT_URL)).to.equal("original result");
+        });
+
+        it("should not throw without history or event listeners", function () {
+          const win = snippetWindow(PAGE_URL, { history: undefined, addEventListener: undefined });
+
+          expect(() => runPageSnippet(win)).to.not.throw();
+
+          expect(win.neuwoRtd.url).to.equal(PAGE_URL);
+        });
+      });
+
+      it("should fetch without a timeout when AbortSignal.timeout is missing", function () {
+        [undefined, {}].forEach((abortSignal) => {
+          const win = snippetWindow(PAGE_URL, { AbortSignal: abortSignal });
+
+          runPageSnippet(win);
+
+          expect(win.fetch.firstCall.args[1], JSON.stringify(abortSignal)).to.deep.equal({});
+        });
       });
     });
 
-    describe("OpenRTB 2.5 category fields (V1 API compatibility)", function () {
-      it("should not include iabVersions parameter with legacy API", function () {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.enableOrtb25Fields = true;
+    describe("adoption by the module", function () {
+      let logWarnStub;
 
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-
-        const request = server.requests[0];
-        expect(request.url, "should not include iabVersions parameter").to.not.include("iabVersions");
+      beforeEach(function () {
+        logWarnStub = sinon.stub(utils, "logWarn");
       });
 
-      it("should not inject category fields with legacy API", function () {
-        const bidsConfig = bidsConfiglike();
-        const conf = configV1();
-        conf.params.enableOrtb25Fields = true;
-
-        neuwo.getBidRequestData(bidsConfig, () => {}, conf, "consent data");
-        const request = server.requests[0];
-        request.respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(getNeuwoApiResponseV1())
-        );
-
-        const siteCat = bidsConfig.ortb2Fragments.global?.site?.cat;
-        expect(siteCat, "should not have site.cat with legacy API").to.be.undefined;
-      });
-    });
-
-    describe("filterIabTaxonomyTier", function () {
-      it("should return original array when no filter is provided", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, {});
-        expect(result, "should return all items when no filter is provided").to.have.lengthOf(3);
+      afterEach(function () {
+        logWarnStub.restore();
       });
 
-      it("should return original array when filter is empty", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies);
-        expect(result, "should return all items when no filter parameter").to.have.lengthOf(2);
-      });
-
-      it("should filter by threshold only", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "4", label: "Category 4", relevance: "0.1" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.4 });
-        expect(result, "should filter out items below threshold").to.have.lengthOf(2);
-        expect(result[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result[1].ID, "should keep second highest relevance item").to.equal("2");
-      });
-
-      it("should limit by count only", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "4", label: "Category 4", relevance: "0.1" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 2 });
-        expect(result, "should limit to specified count").to.have.lengthOf(2);
-        expect(result[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result[1].ID, "should keep second highest relevance item").to.equal("2");
-      });
-
-      it("should return empty array when limit is 0", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 0 });
-        expect(result, "limit 0 should suppress the tier entirely").to.be.an("array").that.is.empty;
-      });
-
-      it("should apply both threshold and limit", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.9" },
-          { ID: "2", label: "Category 2", relevance: "0.7" },
-          { ID: "3", label: "Category 3", relevance: "0.6" },
-          { ID: "4", label: "Category 4", relevance: "0.5" },
-          { ID: "5", label: "Category 5", relevance: "0.2" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.5, limit: 2 });
-        expect(result, "should apply both threshold and limit").to.have.lengthOf(2);
-        expect(result[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result[1].ID, "should keep second highest relevance item").to.equal("2");
-      });
-
-      it("should preserve original order when filter is empty", function () {
-        const taxonomies = [
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, {});
-        expect(result[0].ID, "first item should keep original position").to.equal("3");
-        expect(result[1].ID, "second item should keep original position").to.equal("1");
-        expect(result[2].ID, "third item should keep original position").to.equal("2");
-      });
-
-      it("should sort by relevance descending only when limit is set", function () {
-        const taxonomies = [
-          { ID: "3", label: "Category 3", relevance: "0.3" },
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 2 });
-        expect(result).to.have.lengthOf(2);
-        expect(result[0].ID, "first item should have highest relevance").to.equal("1");
-        expect(result[1].ID, "second item should have second highest relevance").to.equal("2");
-      });
-
-      it("should not sort when only threshold is set", function () {
-        const taxonomies = [
-          { ID: "3", label: "Category 3", relevance: "0.6" },
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.2" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.5 });
-        expect(result).to.have.lengthOf(2);
-        expect(result[0].ID, "should preserve original order after threshold filter").to.equal("3");
-        expect(result[1].ID, "should preserve original order after threshold filter").to.equal("1");
-      });
-
-      it("should handle empty array", function () {
-        const result = neuwo.filterIabTaxonomyTier([], { threshold: 0.5, limit: 2 });
-        expect(result, "should return empty array for empty input").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle null input", function () {
-        const result = neuwo.filterIabTaxonomyTier(null, { threshold: 0.5 });
-        expect(result, "should return empty array for null input").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle undefined input", function () {
-        const result = neuwo.filterIabTaxonomyTier(undefined, { threshold: 0.5 });
-        expect(result, "should return empty array for undefined input").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle items with missing relevance", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2" },
-          { ID: "3", label: "Category 3", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { threshold: 0.3 });
-        expect(result, "should handle missing relevance").to.have.lengthOf(2);
-      });
-
-      it("should not mutate original array", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2", relevance: "0.5" },
-          { ID: "3", label: "Category 3", relevance: "0.3" }
-        ];
-        const original = [...taxonomies];
-        neuwo.filterIabTaxonomyTier(taxonomies, { limit: 1 });
-        expect(taxonomies, "should not mutate original array").to.deep.equal(original);
-      });
-
-      it("should sort items with undefined/null relevance to the end", function () {
-        const taxonomies = [
-          { ID: "1", label: "Category 1", relevance: "0.8" },
-          { ID: "2", label: "Category 2" }, // missing relevance
-          { ID: "3", label: "Category 3", relevance: null },
-          { ID: "4", label: "Category 4", relevance: undefined },
-          { ID: "5", label: "Category 5", relevance: "0.5" }
-        ];
-        const result = neuwo.filterIabTaxonomyTier(taxonomies, { limit: 5 });
-        expect(result, "should return all items").to.have.lengthOf(5);
-        expect(result[0].ID, "should have highest relevance first").to.equal("1");
-        expect(result[1].ID, "should have second highest relevance").to.equal("5");
-        // Items with missing/null/undefined relevance should be sorted to the end
-        const lastThreeIds = [result[2].ID, result[3].ID, result[4].ID].sort();
-        expect(lastThreeIds, "items with no relevance should be at the end").to.deep.equal(["2", "3", "4"]);
-      });
-    });
-
-    describe("filterIabTaxonomies", function () {
-      function getTestMarketingCategories() {
-        return {
-          iab_tier_1: [
-            { ID: "1", label: "Cat 1", relevance: "0.9" },
-            { ID: "2", label: "Cat 2", relevance: "0.7" },
-            { ID: "3", label: "Cat 3", relevance: "0.5" }
-          ],
-          iab_tier_2: [
-            { ID: "4", label: "Cat 4", relevance: "0.8" },
-            { ID: "5", label: "Cat 5", relevance: "0.6" }
-          ],
-          iab_audience_tier_3: [
-            { ID: "6", label: "Aud 1", relevance: "0.95" },
-            { ID: "7", label: "Aud 2", relevance: "0.85" },
-            { ID: "8", label: "Aud 3", relevance: "0.75" }
-          ]
-        };
+      function snippetConfig(extraParams = {}) {
+        return config({ websiteToAnalyseUrl: PAGE_URL, ...extraParams });
       }
 
-      it("should return original data when no filters provided", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const result = neuwo.filterIabTaxonomies(marketingCategories, {});
-        expect(result.iab_tier_1, "should return all tier 1 items").to.have.lengthOf(3);
-        expect(result.iab_tier_2, "should return all tier 2 items").to.have.lengthOf(2);
-        expect(result.iab_audience_tier_3, "should return all audience tier 3 items").to.have.lengthOf(3);
+      it("should adopt the snippet's answer for the first auction without its own request", async function () {
+        window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody()));
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        const { bidsConfig, callback } = auction(conf);
+        await snippetAnswered();
+
+        expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        expect(groupOf(bidsConfig)).to.equal("enriched");
+        expect(logWarnStub.called, "should not warn for the same page").to.be.false;
       });
 
-      it("should return original data when filters parameter is undefined", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const result = neuwo.filterIabTaxonomies(marketingCategories);
-        expect(result.iab_tier_1, "should return all tier 1 items").to.have.lengthOf(3);
+      it("should keep the snippet's final answer for later auctions", async function () {
+        window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        await snippetAnswered();
+        auction(conf);
+        const { bidsConfig } = auction(conf);
+        await flushPromises();
+
+        expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global, "should merge nothing").to.deep.equal({});
+        expect(groupOf(bidsConfig)).to.equal("baseline");
       });
 
-      it("should filter ContentTier1 correctly", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const filters = {
-          ContentTier1: { limit: 1, threshold: 0.8 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "should filter tier 1").to.have.lengthOf(1);
-        expect(result.iab_tier_1[0].ID, "should keep highest relevance item").to.equal("1");
-        expect(result.iab_tier_2, "should not filter tier 2").to.have.lengthOf(2);
+      it("should adopt the snippet without a warning when only the query or the fragment differs", async function () {
+        window.neuwoRtd = pageSnippet(PAGE_URL + "?utm_source=x#top", snippetResponse(200, okBody()));
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        const { bidsConfig } = auction(conf);
+        await snippetAnswered();
+
+        expect(logWarnStub.called, "should not warn").to.be.false;
+        expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
       });
 
-      it("should filter multiple tiers independently", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const filters = {
-          ContentTier1: { limit: 2, threshold: 0.6 },
-          ContentTier2: { limit: 1, threshold: 0.7 },
-          AudienceTier3: { limit: 2, threshold: 0.8 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "should filter tier 1 to 2 items").to.have.lengthOf(2);
-        expect(result.iab_tier_2, "should filter tier 2 to 1 item").to.have.lengthOf(1);
-        expect(result.iab_tier_2[0].ID, "tier 2 should keep highest item").to.equal("4");
-        expect(result.iab_audience_tier_3, "should filter audience tier 3 to 2 items").to.have.lengthOf(2);
-      });
-
-      it("should handle tier with no matching config", function () {
-        const marketingCategories = getTestMarketingCategories();
-        const filters = {
-          ContentTier1: { limit: 1 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "should filter configured tier").to.have.lengthOf(1);
-        expect(result.iab_tier_2, "should keep all items in non-configured tier").to.have.lengthOf(2);
-      });
-
-      it("should preserve non-array tier data", function () {
-        const marketingCategories = {
-          iab_tier_1: [{ ID: "1", label: "Cat 1", relevance: "0.9" }],
-          some_other_field: "string value",
-          another_field: 123
-        };
-        const filters = {
-          ContentTier1: { limit: 1 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.some_other_field, "should preserve string field").to.equal("string value");
-        expect(result.another_field, "should preserve number field").to.equal(123);
-      });
-
-      it("should handle null marketingCategories", function () {
-        const result = neuwo.filterIabTaxonomies(null, { ContentTier1: { limit: 1 } });
-        expect(result, "should return null for null input").to.be.null;
-      });
-
-      it("should handle undefined marketingCategories", function () {
-        const result = neuwo.filterIabTaxonomies(undefined, { ContentTier1: { limit: 1 } });
-        expect(result, "should return undefined for undefined input").to.be.undefined;
-      });
-
-      it("should handle all tier configurations", function () {
-        const marketingCategories = {
-          iab_tier_1: [
-            { ID: "1", label: "C1", relevance: "0.9" },
-            { ID: "2", label: "C2", relevance: "0.5" }
-          ],
-          iab_tier_2: [
-            { ID: "3", label: "C3", relevance: "0.8" },
-            { ID: "4", label: "C4", relevance: "0.4" }
-          ],
-          iab_tier_3: [
-            { ID: "5", label: "C5", relevance: "0.7" },
-            { ID: "6", label: "C6", relevance: "0.3" }
-          ],
-          iab_audience_tier_3: [
-            { ID: "7", label: "A1", relevance: "0.95" },
-            { ID: "8", label: "A2", relevance: "0.45" }
-          ],
-          iab_audience_tier_4: [
-            { ID: "9", label: "A3", relevance: "0.85" },
-            { ID: "10", label: "A4", relevance: "0.35" }
-          ],
-          iab_audience_tier_5: [
-            { ID: "11", label: "A5", relevance: "0.75" },
-            { ID: "12", label: "A6", relevance: "0.25" }
-          ]
-        };
-        const filters = {
-          ContentTier1: { limit: 1, threshold: 0.8 },
-          ContentTier2: { limit: 1, threshold: 0.7 },
-          ContentTier3: { limit: 1, threshold: 0.6 },
-          AudienceTier3: { limit: 1, threshold: 0.9 },
-          AudienceTier4: { limit: 1, threshold: 0.8 },
-          AudienceTier5: { limit: 1, threshold: 0.7 }
-        };
-        const result = neuwo.filterIabTaxonomies(marketingCategories, filters);
-        expect(result.iab_tier_1, "ContentTier1 filtered").to.have.lengthOf(1);
-        expect(result.iab_tier_2, "ContentTier2 filtered").to.have.lengthOf(1);
-        expect(result.iab_tier_3, "ContentTier3 filtered").to.have.lengthOf(1);
-        expect(result.iab_audience_tier_3, "AudienceTier3 filtered").to.have.lengthOf(1);
-        expect(result.iab_audience_tier_4, "AudienceTier4 filtered").to.have.lengthOf(1);
-        expect(result.iab_audience_tier_5, "AudienceTier5 filtered").to.have.lengthOf(1);
-      });
-    });
-
-    describe("transformSegmentsV1ToV2", function () {
-      it("should transform V1 segment format to V2 format", function () {
-        const v1Segments = [
-          { ID: "274", label: "Home & Garden", relevance: "0.47" },
-          { ID: "216", label: "Cooking", relevance: "0.41" }
-        ];
-        const result = neuwo.transformSegmentsV1ToV2(v1Segments);
-
-        expect(result, "should return array with same length").to.have.lengthOf(2);
-        expect(result[0], "first segment should have id property").to.have.property("id", "274");
-        expect(result[0], "first segment should have name property").to.have.property("name", "Home & Garden");
-        expect(result[0], "first segment should have relevance property").to.have.property("relevance", "0.47");
-        expect(result[1], "second segment should have id property").to.have.property("id", "216");
-        expect(result[1], "second segment should have name property").to.have.property("name", "Cooking");
-        expect(result[1], "second segment should have relevance property").to.have.property("relevance", "0.41");
-      });
-
-      it("should handle empty array", function () {
-        const result = neuwo.transformSegmentsV1ToV2([]);
-        expect(result, "should return empty array").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle null input", function () {
-        const result = neuwo.transformSegmentsV1ToV2(null);
-        expect(result, "should return empty array for null").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle undefined input", function () {
-        const result = neuwo.transformSegmentsV1ToV2(undefined);
-        expect(result, "should return empty array for undefined").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle non-array input", function () {
-        const result = neuwo.transformSegmentsV1ToV2("not an array");
-        expect(result, "should return empty array for non-array").to.be.an("array").that.is.empty;
-      });
-
-      it("should handle segments with missing properties", function () {
-        const v1Segments = [
-          { ID: "274", label: "Home & Garden" }, // missing relevance
-          { ID: "216", relevance: "0.41" }, // missing label
-          { label: "Test", relevance: "0.5" } // missing ID
-        ];
-        const result = neuwo.transformSegmentsV1ToV2(v1Segments);
-
-        expect(result, "should return array with same length").to.have.lengthOf(3);
-        expect(result[0].id, "should handle missing relevance").to.equal("274");
-        expect(result[0].relevance, "should set undefined for missing relevance").to.be.undefined;
-        expect(result[1].name, "should set undefined for missing label").to.be.undefined;
-        expect(result[2].id, "should set undefined for missing ID").to.be.undefined;
-      });
-
-      it("should preserve all properties from V1 format", function () {
-        const v1Segments = [
-          { ID: "49", label: "Female", relevance: "0.9923" }
-        ];
-        const result = neuwo.transformSegmentsV1ToV2(v1Segments);
-
-        expect(result[0], "should only have id, name, and relevance properties").to.have.all.keys("id", "name", "relevance");
-      });
-    });
-
-    describe("transformV1ResponseToV2", function () {
-      it("should transform complete V1 response to V2 format", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }],
-            iab_tier_2: [{ ID: "216", label: "Cooking", relevance: "0.41" }],
-            iab_tier_3: [{ ID: "388", label: "Recipes", relevance: "0.35" }],
-            iab_audience_tier_3: [{ ID: "49", label: "Female", relevance: "0.9923" }],
-            iab_audience_tier_4: [{ ID: "431", label: "Age 25-34", relevance: "0.9673" }],
-            iab_audience_tier_5: [{ ID: "98", label: "Interest: Cooking", relevance: "0.9066" }]
-          }
-        };
-        const contentSegtax = 7; // IAB Content Taxonomy 3.0
-        const result = neuwo.transformV1ResponseToV2(v1Response, contentSegtax);
-
-        expect(result, "should have content segtax key").to.have.property("7");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["7"], "content segtax should have all tiers").to.have.all.keys("1", "2", "3");
-        expect(result["4"], "audience segtax should have all tiers").to.have.all.keys("3", "4", "5");
-        expect(result["7"]["1"][0], "content tier 1 should be transformed").to.deep.equal({
-          id: "274",
-          name: "Home & Garden",
-          relevance: "0.47"
-        });
-        expect(result["4"]["3"][0], "audience tier 3 should be transformed").to.deep.equal({
-          id: "49",
-          name: "Female",
-          relevance: "0.9923"
-        });
-      });
-
-      it("should handle different content segtax values", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }]
-          }
-        };
-
-        // Test with segtax 6 (IAB 2.2)
-        const result6 = neuwo.transformV1ResponseToV2(v1Response, 6);
-        expect(result6, "should use segtax 6 for content").to.have.property("6");
-        expect(result6["6"], "should have tier 1").to.have.property("1");
-
-        // Test with segtax 1 (IAB 1.0)
-        const result1 = neuwo.transformV1ResponseToV2(v1Response, 1);
-        expect(result1, "should use segtax 1 for content").to.have.property("1");
-        expect(result1["1"], "should have tier 1").to.have.property("1");
-      });
-
-      it("should handle missing marketing_categories", function () {
-        const v1Response = {};
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result, "should have content segtax key").to.have.property("6");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["6"], "content segtax should be empty object").to.deep.equal({});
-        expect(result["4"], "audience segtax should be empty object").to.deep.equal({});
-      });
-
-      it("should handle null v1Response", function () {
-        const result = neuwo.transformV1ResponseToV2(null, 6);
-
-        expect(result, "should have content segtax key").to.have.property("6");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["6"], "content segtax should be empty object").to.deep.equal({});
-        expect(result["4"], "audience segtax should be empty object").to.deep.equal({});
-      });
-
-      it("should handle undefined v1Response", function () {
-        const result = neuwo.transformV1ResponseToV2(undefined, 6);
-
-        expect(result, "should have content segtax key").to.have.property("6");
-        expect(result, "should have audience segtax key").to.have.property("4");
-        expect(result["6"], "content segtax should be empty object").to.deep.equal({});
-        expect(result["4"], "audience segtax should be empty object").to.deep.equal({});
-      });
-
-      it("should handle partial V1 response with only content tiers", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }],
-            iab_tier_2: [{ ID: "216", label: "Cooking", relevance: "0.41" }]
-            // No tier 3, no audience tiers
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result["6"], "should have only tier 1 and 2").to.have.all.keys("1", "2");
-        expect(result["6"], "should not have tier 3").to.not.have.property("3");
-        expect(result["4"], "audience segtax should be empty").to.deep.equal({});
-      });
-
-      it("should handle partial V1 response with only audience tiers", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_audience_tier_3: [{ ID: "49", label: "Female", relevance: "0.9923" }],
-            iab_audience_tier_4: [{ ID: "431", label: "Age 25-34", relevance: "0.9673" }]
-            // No content tiers
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result["6"], "content segtax should be empty").to.deep.equal({});
-        expect(result["4"], "should have tier 3 and 4").to.have.all.keys("3", "4");
-        expect(result["4"], "should not have tier 5").to.not.have.property("5");
-      });
-
-      it("should handle empty arrays in V1 response", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [],
-            iab_tier_2: [],
-            iab_audience_tier_3: []
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(result["6"]["1"], "content tier 1 should be empty array").to.be.an("array").that.is.empty;
-        expect(result["6"]["2"], "content tier 2 should be empty array").to.be.an("array").that.is.empty;
-        expect(result["4"]["3"], "audience tier 3 should be empty array").to.be.an("array").that.is.empty;
-      });
-
-      it("should convert segtax to string keys", function () {
-        const v1Response = {
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }]
-          }
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
-
-        expect(Object.keys(result), "segtax keys should be strings").to.include.members(["6", "4"]);
-        expect(typeof Object.keys(result)[0], "key type should be string").to.equal("string");
-      });
-
-      it("should preserve brand_safety and other non-marketing_categories fields", function () {
-        const v1Response = {
-          brand_safety: { BS_score: "1.0" },
-          marketing_categories: {
-            iab_tier_1: [{ ID: "274", label: "Home & Garden", relevance: "0.47" }]
+      [
+        { name: "used another endpoint", run: (win) => runPageSnippet(win, OTHER_API_URL), shown: OTHER_API_URL },
+        { name: "used another token", run: (win) => runPageSnippet(win, NEUWO_API_URL, "token-b"), shown: NEUWO_API_URL },
+        {
+          name: "has no endpoint or token",
+          run: (win) => {
+            win.neuwoRtd = { url: PAGE_URL, version: "4.0.2", data: Promise.resolve(okBody("baseline")) };
           },
-          custom_field: "value"
-        };
-        const result = neuwo.transformV1ResponseToV2(v1Response, 6);
+          shown: undefined,
+        },
+      ].forEach(({ name, run, shown }) => {
+        it(`should warn once and make its own request when the snippet ${name}`, async function () {
+          const win = snippetWindow(PAGE_URL, { fetch: sinon.stub().resolves(snippetResponse(200, okBody("baseline"))) });
+          run(win);
+          window.neuwoRtd = win.neuwoRtd;
+          const conf = snippetConfig();
 
-        expect(result, "should not have brand_safety").to.not.have.property("brand_safety");
-        expect(result, "should not have custom_field").to.not.have.property("custom_field");
-        expect(result, "should only have segtax keys").to.have.all.keys("6", "4");
-      });
-    });
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          auction(conf);
+          await snippetAnswered();
 
-    describe("getBidRequestData with caching (legacy cache key isolation)", function () {
-      beforeEach(function () {
-        neuwo.clearCache();
-      });
-
-      it("should not share cache between different iabContentTaxonomyVersion values", function () {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = configV1();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf1.params.enableCache = true;
-        conf1.params.iabContentTaxonomyVersion = "3.0";
-
-        const conf2 = configV1();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf2.params.enableCache = true;
-        conf2.params.iabContentTaxonomyVersion = "2.2";
-
-        // First call with taxonomy 3.0
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf1, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Verify first call has content under segtax 7 (taxonomy 3.0)
-        const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data?.[0];
-        expect(contentData1, "First call should have content data").to.exist;
-        expect(contentData1.ext.segtax, "First call should use segtax 7").to.equal(7);
-
-        // Second call with taxonomy 2.2 - should NOT use cache from taxonomy 3.0
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf2, "consent data");
-        expect(server.requests.length, "Second call should make a new API request for different taxonomy").to.equal(2);
-
-        server.requests[1].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Verify second call has content under segtax 6 (taxonomy 2.2)
-        const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-        expect(contentData2, "Second call should have content data").to.exist;
-        expect(contentData2.ext.segtax, "Second call should use segtax 6").to.equal(6);
+          expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+          expect(logWarnStub.firstCall.args.join(" ")).to.match(/endpoint or token is missing or differs/);
+          expect(logWarnStub.firstCall.args.slice(3)).to.deep.equal([shown, "instead of", NEUWO_API_URL]);
+          expect(logWarnStub.firstCall.args.join(" "), "should not log the token").to.not.match(/token-[ab]/);
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          respondOk(server.requests[0]);
+          await flushPromises();
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(groupOf(bidsConfig)).to.equal("enriched");
+        });
       });
 
-      it("should not share cache between different iabTaxonomyFilters values", function () {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = configV1();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf1.params.enableCache = true;
-        conf1.params.iabTaxonomyFilters = { ContentTier1: { limit: 1 } };
+      it("should not warn about the 3-second limit once the snippet has answered", async function () {
+        const clock = sinon.useFakeTimers();
 
-        const conf2 = configV1();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf2.params.enableCache = true;
-        // No filters
+        try {
+          window.neuwoRtd = { ...snippetFields(), data: Promise.resolve(okBody()) };
+          neuwo.neuwoRtdModule.init(snippetConfig());
+          await clock.tickAsync(3000);
+        } finally {
+          clock.restore();
+        }
 
-        // First call with filters
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf1, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
-
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call without filters - should NOT reuse filtered cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf2, "consent data");
-        expect(server.requests.length, "Second call should make a new API request for different filters").to.equal(2);
+        expect(logWarnStub.called, "should not warn").to.be.false;
       });
 
-      it("should share cache when legacy config is identical", function () {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf = configV1();
-        conf.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf.params.enableCache = true;
+      it("should log snippet data that rejects as a warning, not as an error", async function () {
+        const logErrorStub = sinon.stub(utils, "logError");
 
-        // First call
-        neuwo.getBidRequestData(bidsConfig1, () => {}, conf, "consent data");
-        expect(server.requests.length, "First call should make an API request").to.equal(1);
+        try {
+          window.neuwoRtd = { ...snippetFields(), data: Promise.reject(new Error("replaced by the page")) };
+          neuwo.neuwoRtdModule.init(snippetConfig());
+          await snippetAnswered();
 
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-
-        // Second call with same config - should use cache
-        neuwo.getBidRequestData(bidsConfig2, () => {}, conf, "consent data");
-        expect(server.requests.length, "Second call should use cache for identical config").to.equal(1);
-
-        const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data?.[0];
-        const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-        expect(contentData1, "First call should have content data").to.exist;
-        expect(contentData2, "Second call should have content data from cache").to.exist;
-        expect(contentData1.segment, "Cached data should match original").to.deep.equal(contentData2.segment);
+          expect(logErrorStub.called, "should not log an error").to.be.false;
+          expect(
+            logWarnStub.getCalls().some((call) => call.args.includes("No answer from the Neuwo page snippet:")),
+            "should warn"
+          ).to.be.true;
+        } finally {
+          logErrorStub.restore();
+        }
       });
 
-      it("should not share pending requests between different taxonomy versions", function (done) {
-        const apiResponse = getNeuwoApiResponseV1();
-        const bidsConfig1 = bidsConfiglike();
-        const bidsConfig2 = bidsConfiglike();
-        const conf1 = configV1();
-        conf1.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf1.params.enableCache = true;
-        conf1.params.iabContentTaxonomyVersion = "3.0";
+      it("should stop waiting for a snippet that does not answer within 3 seconds and request at the next auction", async function () {
+        const clock = sinon.useFakeTimers();
+        let first;
 
-        const conf2 = configV1();
-        conf2.params.websiteToAnalyseUrl = "https://publisher.works/same-page";
-        conf2.params.enableCache = true;
-        conf2.params.iabContentTaxonomyVersion = "2.2";
+        try {
+          window.neuwoRtd = { ...snippetFields(), data: new Promise(() => {}) };
+          const conf = snippetConfig();
+          neuwo.neuwoRtdModule.init(conf);
+          first = auction(conf);
+          await clock.tickAsync(2999);
+          expect(first.callback.called, "should still wait before 3 seconds").to.be.false;
+          await clock.tickAsync(1);
+        } finally {
+          clock.restore();
+        }
+        await flushPromises();
 
-        let callbackCount = 0;
-        const callback = () => {
-          callbackCount++;
-          if (callbackCount === 2) {
-            try {
-              // Both should have made separate API requests
-              expect(server.requests.length, "Should make two API requests for different taxonomies").to.equal(2);
+        expect(first.callback.calledOnce, "should continue the auction once").to.be.true;
+        expect(first.bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+        expect(
+          logWarnStub.getCalls().some((call) => /within 3000 ms/.test(call.args.join(" "))),
+          "should warn about the snippet"
+        ).to.be.true;
+        expect(server.requests.length, "should not call the Neuwo API yet").to.equal(0);
+        const { bidsConfig } = auction(snippetConfig());
+        expect(server.requests.length, "the next auction should request").to.equal(1);
+        respondOk(server.requests[0]);
+        await flushPromises();
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      });
 
-              const contentData1 = bidsConfig1.ortb2Fragments.global?.site?.content?.data?.[0];
-              const contentData2 = bidsConfig2.ortb2Fragments.global?.site?.content?.data?.[0];
-              expect(contentData1, "First call should have content data").to.exist;
-              expect(contentData2, "Second call should have content data").to.exist;
-              expect(contentData1.ext.segtax, "First call should use segtax 7").to.equal(7);
-              expect(contentData2.ext.segtax, "Second call should use segtax 6").to.equal(6);
-              done();
-            } catch (e) {
-              done(e);
-            }
+      [
+        { name: "host", url: "https://news.example.com/article" },
+        { name: "path", url: "https://www.example.com/other" },
+      ].forEach(({ name, url }) => {
+        it(`should warn once when the snippet's ${name} differs, and make its own request`, async function () {
+          window.neuwoRtd = pageSnippet(url, snippetResponse(200, okBody("baseline")));
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          auction(conf);
+          await snippetAnswered();
+
+          expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+          expect(logWarnStub.firstCall.args[0]).to.equal("NeuwoRTDModule");
+          expect(logWarnStub.firstCall.args[2]).to.match(/page snippet/);
+          expect(logWarnStub.firstCall.args.slice(3)).to.include.members([url, PAGE_URL]);
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          expect(server.requests[0].url).to.equal(apiUrlFor(PAGE_URL));
+          respondOk(server.requests[0]);
+          await flushPromises();
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(groupOf(bidsConfig)).to.equal("enriched");
+        });
+      });
+
+      describe("at later auctions", function () {
+        let topStub;
+
+        function withTop(top) {
+          topStub = sinon.stub(utils, "getWindowTop").returns(top);
+        }
+
+        afterEach(function () {
+          topStub?.restore();
+          topStub = undefined;
+        });
+
+        it("should adopt the snippet for the address the page moved to, without its own request", async function () {
+          const detectRefererStub = sinon.stub(refererDetection, "detectReferer").returns(() => ({ page: PAGE_URL }));
+          const getRefererInfoStub = sinon.stub(refererDetection, "getRefererInfo").returns({ page: NEXT_URL });
+          try {
+            window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+            neuwo.neuwoRtdModule.init(config());
+            await snippetAnswered();
+
+            window.neuwoRtd = pageSnippet(NEXT_URL, snippetResponse(200, okBody()));
+            const { bidsConfig, callback } = auction(config());
+            await snippetAnswered();
+
+            expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+            expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+            expect(groupOf(bidsConfig)).to.equal("enriched");
+            expect(callback.calledOnce, "should continue the auction once").to.be.true;
+            expect(logWarnStub.called, "should not warn").to.be.false;
+          } finally {
+            detectRefererStub.restore();
+            getRefererInfoStub.restore();
           }
-        };
+        });
 
-        // Two concurrent calls with different taxonomy versions
-        neuwo.getBidRequestData(bidsConfig1, callback, conf1, "consent data");
-        neuwo.getBidRequestData(bidsConfig2, callback, conf2, "consent data");
+        it("should read the top page's snippet when the frame has none", async function () {
+          const top = { neuwoRtd: pageSnippet(PAGE_URL, snippetResponse(200, okBody())) };
+          withTop(top);
+          const conf = snippetConfig();
 
-        // Should be two separate requests, not shared pending promise
-        expect(server.requests.length, "Should make two separate API requests").to.equal(2);
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          await top.neuwoRtd.data;
+          await flushPromises();
 
-        server.requests[0].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
-        server.requests[1].respond(
-          200,
-          { "Content-Type": "application/json; encoding=UTF-8" },
-          JSON.stringify(apiResponse)
-        );
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(groupOf(bidsConfig)).to.equal("enriched");
+          expect(top.neuwoRtd.url, "should leave the top page's snippet unchanged").to.equal(PAGE_URL);
+        });
+
+        it("should read the top page's snippet at an auction after the page moved", async function () {
+          const top = { neuwoRtd: pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline"))) };
+          withTop(top);
+          window.neuwoRtd = top.neuwoRtd;
+          neuwo.neuwoRtdModule.init(snippetConfig());
+          await snippetAnswered();
+
+          top.neuwoRtd = pageSnippet(NEXT_URL, snippetResponse(200, okBody()));
+          const { bidsConfig } = auction(config({ websiteToAnalyseUrl: NEXT_URL }));
+          await top.neuwoRtd.data;
+          await flushPromises();
+
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+          expect(logWarnStub.called, "should not warn about the frame's adopted snippet").to.be.false;
+        });
+
+        it("should prefer the frame's own snippet when both analysed the page", async function () {
+          window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+          withTop({ neuwoRtd: pageSnippet(PAGE_URL, snippetResponse(200, okBody())) });
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          const { bidsConfig } = auction(conf);
+          await snippetAnswered();
+
+          expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+          expect(groupOf(bidsConfig)).to.equal("baseline");
+        });
+
+        it("should warn once and make its own request when the top page's snippet analysed another page", async function () {
+          withTop({ neuwoRtd: pageSnippet(NEXT_URL, snippetResponse(200, okBody())) });
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+          auction(conf);
+          auction(conf);
+
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          expect(logWarnStub.calledOnce, "should warn once").to.be.true;
+          expect(logWarnStub.firstCall.args.slice(3)).to.include.members([NEXT_URL, PAGE_URL]);
+        });
+
+        it("should make its own request when it cannot read the top page", function () {
+          withTop({
+            get neuwoRtd() {
+              throw new DOMException("Blocked a frame from accessing a cross-origin frame", "SecurityError");
+            },
+          });
+          const conf = snippetConfig();
+
+          expect(neuwo.neuwoRtdModule.init(conf), "init should succeed").to.be.true;
+          auction(conf);
+
+          expect(server.requests.length, "should make its own request").to.equal(1);
+          expect(logWarnStub.called, "should not warn").to.be.false;
+        });
+
+        it("should keep using the stored answer rather than a new snippet for the same page", async function () {
+          window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody("baseline")));
+          const conf = snippetConfig();
+          neuwo.neuwoRtdModule.init(conf);
+          await snippetAnswered();
+
+          window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody()));
+          const { bidsConfig } = auction(conf);
+          await snippetAnswered();
+
+          expect(groupOf(bidsConfig), "should keep the final answer's group").to.equal("baseline");
+        });
+      });
+
+      it("should set the group of a snippet 404 for the auctions it answered, without categories", async function () {
+        window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(404, notReadyBody("baseline")));
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        const { bidsConfig, callback } = auction(conf);
+        await snippetAnswered();
+
+        expect(server.requests.length, "the auction should wait for the snippet").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
+        expect(callback.calledOnce, "should continue the auction once").to.be.true;
+        expect(groupOf(bidsConfig)).to.equal("baseline");
+      });
+
+      [
+        {
+          name: "a 404",
+          data: () => pageSnippet(PAGE_URL, snippetResponse(404, notReadyBody("enriched"))).data,
+        },
+        { name: "null data", data: () => Promise.resolve(null) },
+        { name: "data that rejects", data: () => Promise.reject(new Error("replaced by the page")) },
+        { name: "an answer without a valid group", data: () => Promise.resolve({ ortb2: enrichedOrtb2() }) },
+      ].forEach(({ name, data }) => {
+        it(`should request again at the next auction after ${name} from the snippet`, async function () {
+          const conf = snippetConfig();
+
+          const unhandled = await unhandledRejectionsDuring(async () => {
+            window.neuwoRtd = { ...snippetFields(), data: data() };
+            neuwo.neuwoRtdModule.init(conf);
+            expect(server.requests.length, "init should wait for the snippet").to.equal(0);
+            await snippetAnswered();
+          });
+          expect(unhandled, "should leave no unhandled rejection").to.deep.equal([]);
+
+          const { bidsConfig } = auction(conf);
+          expect(server.requests.length, "the auction should request again").to.equal(1);
+          respondOk(server.requests[0]);
+          await flushPromises();
+
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        });
+      });
+
+      [
+        { name: "a snippet without a version", snippet: { group: "enriched" }, found: /no version/ },
+        { name: "another version", snippet: { version: "5.0.0", url: PAGE_URL }, found: /5\.0\.0/ },
+        { name: "a non-string version", snippet: { version: 4, url: PAGE_URL }, found: /4/ },
+      ].forEach(({ name, snippet, found }) => {
+        it(`should warn once, not adopt it and make its own request for ${name}`, async function () {
+          window.neuwoRtd = { ...snippet, data: Promise.resolve({ ortb2: enrichedOrtb2() }) };
+          const conf = snippetConfig();
+
+          neuwo.neuwoRtdModule.init(conf);
+
+          expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+          expect(logWarnStub.callCount, "should warn once").to.equal(1);
+          expect(logWarnStub.firstCall.args.join(" ")).to.match(/Unsupported Neuwo page snippet version/).and.to.match(found);
+          expect(logWarnStub.firstCall.args.join(" ")).to.match(/4\.x snippet/);
+          const { bidsConfig } = auction(conf);
+          expect(server.requests.length, "the auction should wait for init's request").to.equal(1);
+          respondOk(server.requests[0]);
+          await flushPromises();
+          expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+        });
+      });
+
+      it("should adopt another 4.x snippet version without its own request", async function () {
+        window.neuwoRtd = { ...pageSnippet(PAGE_URL, snippetResponse(200, okBody())), version: "4.1.0" };
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        await snippetAnswered();
+        const { bidsConfig } = auction(conf);
+        await flushPromises();
+
+        expect(server.requests.length, "should not call the Neuwo API").to.equal(0);
+        expect(logWarnStub.called, "should not warn").to.be.false;
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      });
+
+      it("should adopt a 4.x snippet whose data is null as no answer and ask again at the first auction", async function () {
+        window.neuwoRtd = { ...snippetFields(), data: null };
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        await snippetAnswered();
+        expect(server.requests.length, "init should not call the Neuwo API").to.equal(0);
+        expect(logWarnStub.called, "should not warn").to.be.false;
+
+        const { bidsConfig } = auction(conf);
+        expect(server.requests.length, "the auction should ask").to.equal(1);
+        respondOk(server.requests[0]);
+        await flushPromises();
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+      });
+
+      it("should serve only the first auction from the snippet's answer when enableCache is false", async function () {
+        window.neuwoRtd = pageSnippet(PAGE_URL, snippetResponse(200, okBody()));
+        const conf = snippetConfig({ enableCache: false });
+
+        neuwo.neuwoRtdModule.init(conf);
+        await snippetAnswered();
+        const { bidsConfig } = auction(conf);
+        await flushPromises();
+        expect(server.requests.length, "the first auction should use the snippet's answer").to.equal(0);
+        expect(bidsConfig.ortb2Fragments.global).to.deep.equal(enrichedOrtb2());
+
+        auction(conf);
+        expect(server.requests.length, "the second auction should request again").to.equal(1);
+      });
+
+      [null, undefined, "x", true, ["data"], { url: PAGE_URL, version: "4.0.2" }].forEach((value) => {
+        it(`should make its own request in init when window.neuwoRtd is ${JSON.stringify(value)}`, function () {
+          window.neuwoRtd = value;
+
+          expect(neuwo.neuwoRtdModule.init(snippetConfig()), "init should succeed").to.be.true;
+
+          expect(server.requests.length, "init should call the Neuwo API").to.equal(1);
+          expect(logWarnStub.called, "should not warn").to.be.false;
+        });
+      });
+
+      it("should leave window.neuwoRtd unchanged", async function () {
+        const snippet = pageSnippet(PAGE_URL, snippetResponse(200, okBody()));
+        const data = snippet.data;
+        window.neuwoRtd = snippet;
+        const conf = snippetConfig();
+
+        neuwo.neuwoRtdModule.init(conf);
+        auction(conf);
+        await snippetAnswered();
+
+        expect(window.neuwoRtd).to.equal(snippet);
+        expect(Object.keys(snippet)).to.deep.equal(["url", "version", "endpoint", "token", "data"]);
+        expect(snippet.url).to.equal(PAGE_URL);
+        expect(snippet.version).to.equal("4.0.2");
+        expect(snippet.data).to.equal(data);
       });
     });
   });
