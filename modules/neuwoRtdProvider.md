@@ -65,7 +65,7 @@ The module sends the page URL without its fragment, and the Neuwo server applies
 
 **When the module calls the Neuwo API**
 
-The module starts the Neuwo API call as soon as Prebid.js processes `setConfig({ realTimeData })`, so the answer is usually ready when the first auction starts. The call therefore leaves the browser before the consent management platform answers. It carries only the page URL and your token. To keep the call until after consent, call `setConfig({ realTimeData })` after consent is resolved or just before the first auction.
+The module starts the Neuwo API call as soon as Prebid.js processes `setConfig({ realTimeData })`, so the answer is usually ready when the first auction starts. The call therefore leaves the browser before the consent management platform answers. It carries only the page URL and your token. To keep the call until after consent, call `setConfig({ realTimeData })` after consent is resolved.
 
 If you set `pageUrl`, set it before `realTimeData` or in the same `setConfig` call. A `pageUrl` set later changes the analysed URL after the call has started, so the early response goes unused and the first auction makes a second call.
 
