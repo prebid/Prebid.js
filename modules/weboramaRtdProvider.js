@@ -51,6 +51,7 @@
  * @typedef {Object} ModuleParams
  * @property {?setPrebidTargetingCallback|?boolean|?Object} setPrebidTargeting if true, will set the GAM targeting (default undefined)
  * @property {?sendToBiddersCallback|?boolean|?Object} sendToBidders if true, will send the contextual profile to all bidders, else expects a list of allowed bidders (default undefined)
+ * @property {?boolean} equativSiteKeywords if true, will also send the contextual and wam profiles to equativ bidders as ortb2 site.keywords (default false)
  * @property {?dataCallback} onData callback
  * @property {?WeboCtxConf} weboCtxConf site-centric contextual configuration
  * @property {?WeboUserDataConf} weboUserDataConf user-centric wam configuration
@@ -68,6 +69,7 @@
  * @property {?assetIDcallback|?string} assetID specifies the assert identifier using the form datasource:docId or via callback
  * @property {?setPrebidTargetingCallback|?boolean|?Object} setPrebidTargeting if true, will set the GAM targeting (default undefined)
  * @property {?sendToBiddersCallback|?boolean|?Object} sendToBidders if true, will send the contextual profile to all bidders, else expects a list of allowed bidders (default undefined)
+ * @property {?boolean} equativSiteKeywords if true, will also send the contextual profile to equativ bidders as ortb2 site.keywords (default false)
  * @property {?dataCallback} onData callback
  * @property {?Profile} defaultProfile to be used if the profile is not found
  * @property {?boolean} enabled if false, will ignore this configuration
@@ -79,6 +81,7 @@
  * @property {?number} accountId wam account id
  * @property {?setPrebidTargetingCallback|?boolean|?Object} setPrebidTargeting if true, will set the GAM targeting (default undefined)
  * @property {?sendToBiddersCallback|?boolean|?Object} sendToBidders if true, will send the contextual profile to all bidders, else expects a list of allowed bidders (default undefined)
+ * @property {?boolean} equativSiteKeywords if true, will also send the wam profile to equativ bidders as ortb2 site.keywords, if transmitUfpd is allowed (default false)
  * @property {?Profile} defaultProfile to be used if the profile is not found
  * @property {?dataCallback} onData callback
  * @property {?string} localStorageProfileKey can be used to customize the local storage key (default is 'webo_wam2gam_entry')
@@ -118,8 +121,10 @@ import {
 import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { MODULE_TYPE_BIDDER, MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_UFPD } from '../src/activities/activities.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import adapterManager from '../src/adapterManager.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
@@ -152,6 +157,8 @@ const WEBO_USER_DATA_SOURCE_LABEL = 'wam';
 const SFBX_LITE_DATA_SOURCE_LABEL = 'lite';
 /** @type {number} */
 const GVLID = 284;
+/** @type {string} */
+const EQUATIV_SITE_KEYWORDS_SEPARATOR = ';';
 
 const logger = prefixLog('[WeboramaRTD]');
 
@@ -205,6 +212,7 @@ class WeboramaRtdProvider {
     const globalDefaults = {
       setPrebidTargeting: true,
       sendToBidders: true,
+      equativSiteKeywords: false,
       onData: () => {
         /* do nothing */
       },
@@ -468,10 +476,11 @@ class WeboramaRtdProvider {
   #normalizeConf(moduleParams, submoduleParams) {
     submoduleParams.defaultProfile = submoduleParams.defaultProfile || {};
 
-    const { setPrebidTargeting, sendToBidders, onData } = moduleParams;
+    const { setPrebidTargeting, sendToBidders, equativSiteKeywords, onData } = moduleParams;
 
     submoduleParams.setPrebidTargeting ??= setPrebidTargeting;
     submoduleParams.sendToBidders ??= sendToBidders;
+    submoduleParams.equativSiteKeywords ??= equativSiteKeywords;
     submoduleParams.onData ??= onData;
 
     // handle setPrebidTargeting
@@ -603,7 +612,7 @@ class WeboramaRtdProvider {
             if (ph.sendToBidders(bid, adUnit.code, data, metadata)) {
               // logger.logMessage(`handling bidder '${bid.bidder}' with ${ph.metadata.source} data`);
 
-              this.#handleBid(reqBidsConfigObj, bid, data, ph.metadata);
+              this.#handleBid(reqBidsConfigObj, bid, data, ph.metadata, ph.equativSiteKeywords);
             }
           })
         )
@@ -794,6 +803,7 @@ class WeboramaRtdProvider {
    * @property {dataCallbackMetadata} metadata
    * @property {setPrebidTargetingCallback} setTargeting
    * @property {sendToBiddersCallback} sendToBidders
+   * @property {boolean} equativSiteKeywords
    * @property {dataCallback} onData
    */
 
@@ -839,6 +849,8 @@ class WeboramaRtdProvider {
       },
       setTargeting: dataConf.setPrebidTargeting,
       sendToBidders: dataConf.sendToBidders,
+      // sfbx lite data is not sent as site.keywords
+      equativSiteKeywords: dataConf.equativSiteKeywords === true && source !== SFBX_LITE_DATA_SOURCE_LABEL,
       onData: dataConf.onData,
     };
   }
@@ -853,10 +865,11 @@ class WeboramaRtdProvider {
    * @param {string} bid.bidder
    * @param {Profile} profile
    * @param {dataCallbackMetadata} metadata
+   * @param {boolean} equativSiteKeywords
    * @returns {void}
    */
 
-  #handleBid(reqBidsConfigObj, bid, profile, metadata) {
+  #handleBid(reqBidsConfigObj, bid, profile, metadata, equativSiteKeywords) {
     this.#handleBidViaORTB2(reqBidsConfigObj, bid.bidder, profile, metadata);
 
     /** @type {string} */
@@ -864,6 +877,8 @@ class WeboramaRtdProvider {
 
     if (bidder === 'appnexus') {
       this.#handleAppnexusBid(reqBidsConfigObj, bid, profile);
+    } else if (bidder === 'equativ' && equativSiteKeywords) {
+      this.#handleEquativBid(reqBidsConfigObj, bid.bidder, profile, metadata);
     }
   }
 
@@ -908,6 +923,48 @@ class WeboramaRtdProvider {
     const base = 'params.keywords';
     this.#assignProfileToObject(bid, base, profile);
     // this.#setBidderOrtb2(reqBidsConfigObj.ortb2Fragments?.bidder, bid.bidder, base, profile);
+  }
+
+  /**
+   * handle equativ bid: equativ only reads key-value targeting from ortb2 site.keywords
+   * @function
+   * @private
+   * @param {Object} reqBidsConfigObj
+   * @param {Object} reqBidsConfigObj.ortb2Fragments
+   * @param {Object} reqBidsConfigObj.ortb2Fragments.global
+   * @param {Object} reqBidsConfigObj.ortb2Fragments.bidder
+   * @param {string} bidder bidder code (may be an alias)
+   * @param {Profile} profile
+   * @param {dataCallbackMetadata} metadata
+   * @returns {void}
+   */
+
+  #handleEquativBid(reqBidsConfigObj, bidder, profile, metadata) {
+    // site.keywords is not covered by the transmitUfpd redaction, so check it before writing user-centric data
+    if (
+      metadata.user &&
+      !isActivityAllowed(ACTIVITY_TRANSMIT_UFPD, activityParams(MODULE_TYPE_BIDDER, bidder))
+    ) {
+      logger.logMessage(
+        `SKIP site.keywords for bidder '${bidder}': transmitUfpd is not allowed for ${metadata.source} data`
+      );
+      return;
+    }
+
+    const fragments = reqBidsConfigObj.ortb2Fragments;
+    if (!fragments) {
+      return;
+    }
+
+    // a bidder-specific site.keywords replaces the global one, so start from the page keywords if there is none yet
+    const keywords =
+      fragments.bidder?.[bidder]?.site?.keywords ?? fragments.global?.site?.keywords;
+
+    deepSetValue(
+      fragments,
+      `bidder.${bidder}.site.keywords`,
+      mergeSiteKeywords(keywords, profile, EQUATIV_SITE_KEYWORDS_SEPARATOR)
+    );
   }
 
   /**
@@ -1038,6 +1095,36 @@ export function isValidProfile(profile) {
   return Object.values(profile).every(
     (field) => isArray(field) && field.every(isStrOrNumber)
   );
+}
+
+/**
+ * merge a profile into site keywords as key=value pairs
+ * existing pairs of the profile keys are replaced, every other keyword is kept
+ * @param {*} keywords current keywords
+ * @param {Profile} profile
+ * @param {string} separator
+ * @returns {string}
+ */
+function mergeSiteKeywords(keywords, profile, separator) {
+  const keys = Object.keys(profile);
+
+  const kept = (isStr(keywords) ? keywords.split(separator) : []).filter(
+    (keyword) => keyword && !keys.includes(keyword.split('=')[0].trim())
+  );
+
+  const pairs = [];
+  Object.entries(profile).forEach(([key, values]) => {
+    values.forEach((value) => {
+      const pair = `${key}=${value}`;
+      if (pair.includes(separator)) {
+        logger.logWarn(`SKIP site keyword '${pair}': it contains the separator '${separator}'`);
+        return;
+      }
+      pairs.push(pair);
+    });
+  });
+
+  return kept.concat(pairs).join(separator);
 }
 
 /**
