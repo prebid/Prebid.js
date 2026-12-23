@@ -754,27 +754,29 @@ describe('Gamoshi ORTB conversion', function () {
     expect(bid.mediaType).to.equal('banner');
   });
 
-  it('converts an outstream video bid with a renderer and video metadata', function () {
-    const request = buildRequest(makeBidRequest({ video: { context: 'outstream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }));
-    const [bid] = interpret(request, {
-      mtype: 2,
-      adm: '<VAST></VAST>',
-      ext: { media_type: 'VIDEO', vast_url: 'https://example.com/vast.xml', renderer_url: 'https://example.com/renderer.js', video: { duration: 30 } }
+  if (FEATURES.VIDEO) {
+    it('converts an outstream video bid with a renderer and video metadata', function () {
+      const request = buildRequest(makeBidRequest({ video: { context: 'outstream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }));
+      const [bid] = interpret(request, {
+        mtype: 2,
+        adm: '<VAST></VAST>',
+        ext: { media_type: 'VIDEO', vast_url: 'https://example.com/vast.xml', renderer_url: 'https://example.com/renderer.js', video: { duration: 30 } }
+      });
+      expect(bid.mediaType).to.equal('video');
+      expect(bid.vastXml).to.equal('<VAST></VAST>');
+      expect(bid.vastUrl).to.equal('https://example.com/vast.xml');
+      expect(bid.meta.duration).to.equal(30);
+      expect(bid.renderer.url).to.equal('https://example.com/renderer.js');
     });
-    expect(bid.mediaType).to.equal('video');
-    expect(bid.vastXml).to.equal('<VAST></VAST>');
-    expect(bid.vastUrl).to.equal('https://example.com/vast.xml');
-    expect(bid.meta.duration).to.equal(30);
-    expect(bid.renderer.url).to.equal('https://example.com/renderer.js');
-  });
 
-  it('detects video bids from a VAST URL', function () {
-    const request = buildRequest(makeBidRequest({ video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }));
-    const [bid] = interpret(request, { mtype: 2, ext: { vast_url: 'https://example.com/vast.xml' } });
-    expect(bid.mediaType).to.equal('video');
-    expect(bid.vastUrl).to.equal('https://example.com/vast.xml');
-    expect(bid.renderer).to.equal(undefined);
-  });
+    it('detects video bids from a VAST URL', function () {
+      const request = buildRequest(makeBidRequest({ video: { context: 'instream', playerSize: [[640, 480]], mimes: ['video/mp4'] } }));
+      const [bid] = interpret(request, { mtype: 2, ext: { vast_url: 'https://example.com/vast.xml' } });
+      expect(bid.mediaType).to.equal('video');
+      expect(bid.vastUrl).to.equal('https://example.com/vast.xml');
+      expect(bid.renderer).to.equal(undefined);
+    });
+  }
 
   it('falls back to 300x250 for sizes it cannot read', function () {
     expect(helper.getWidthAndHeight('bad')).to.deep.equal({ width: 300, height: 250 });
