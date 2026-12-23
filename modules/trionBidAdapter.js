@@ -9,6 +9,7 @@ import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BID_REQUEST_BASE_URL = 'https://in-appadvertising.com/api/bidRequest';
 const USER_SYNC_URL = 'https://in-appadvertising.com/api/userSync.html';
+const USER_SYNC_ORIGIN = new URL(USER_SYNC_URL).origin;
 const BIDDER_CODE = 'trion';
 const BASE_KEY = '_trion_';
 const storage = getStorageManager({ bidderCode: BIDDER_CODE });
@@ -194,6 +195,10 @@ export function setStorageData(key, item) {
 }
 
 export function acceptPostMessage(e) {
+  // user id messages are posted by the user sync iframe loaded from USER_SYNC_URL
+  if (e.origin !== USER_SYNC_ORIGIN) {
+    return;
+  }
   var message = e.data || '';
   if (!message.indexOf || !message.split || message.indexOf(BASE_KEY + 'userId') !== 0) {
     return;
