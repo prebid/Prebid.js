@@ -16,6 +16,7 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { logError, logInfo, mergeDeep } from '../src/utils.js';
+import { setPageTargeting } from '../src/utils/gptTargeting.js';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { RTDProviderConfig, RtdProviderSpec } from './rtdModule/spec.ts';
 
@@ -102,27 +103,43 @@ export function withoutConflictingCategories(existing: any, ortb2: any): any {
   return { ...ortb2, site: { ...ortb2.site, content: rest } };
 }
 
-/** The Google Ad Manager keys this module owns. Page-level targeting persists across page changes in a single-page app, so they are always cleared before new labels are set, and cleared alone when the new page has none. */
+/** The Google Ad Manager keys this module owns. Page-level targeting persists across page changes in a single-page app. */
 export const GPT_KEYS = ['vg_cat', 'vg_safety', 'vg_intent', 'vg_seg'];
 
-function queueGpt(fn: (pubads: any) => void): void {
+/**
+ * The page the key-values belong to: the last one looked up. Lookups are not cancelled when the auction stops waiting,
+ * so a response may arrive after the visitor has moved on; only one for this page may change the key-values.
+ */
+let targetedPage: string | null = null;
+
+function queueGpt(fn: (gpt: any) => void): void {
   const w = window as any;
-  const gt = (w.googletag = w.googletag || { cmd: [] });
-  gt.cmd = gt.cmd || [];
-  gt.cmd.push(() => fn(gt.pubads()));
+  const gpt = (w.googletag = w.googletag || { cmd: [] });
+  gpt.cmd = gpt.cmd || [];
+  gpt.cmd.push(() => fn(gpt));
 }
 
-/** Removes this module's key-values, so a page with no labels yet never keeps the previous page's. */
-export function clearGptTargeting(): void {
-  queueGpt((pubads) => GPT_KEYS.forEach((k) => pubads.clearTargeting(k)));
+function clearKeys(gpt: any): void {
+  GPT_KEYS.forEach((k) => setPageTargeting(k, null, gpt)); // null removes a key
 }
 
-/** Mirrors the labels as Google Ad Manager key-values for direct-sold line items, replacing the previous page's. */
-export function setGptTargeting(targeting?: VanegraphTargeting): void {
+/** Makes `page` the owner of the key-values, removing any that belong to another page. Null: no page owns them. */
+export function startGptPage(page: string | null): void {
+  if (page !== null && page === targetedPage) return;
+  targetedPage = page;
+  queueGpt(clearKeys);
+}
+
+/**
+ * Mirrors the labels as Google Ad Manager key-values for direct-sold line items. Ignored when `page` is no longer the
+ * current one, which is checked when GPT runs the command, not when it is queued.
+ */
+export function setGptTargeting(page: string, targeting?: VanegraphTargeting): void {
   if (!targeting) return;
-  queueGpt((pubads) => {
-    GPT_KEYS.forEach((k) => pubads.clearTargeting(k));
-    Object.keys(targeting).forEach((k) => pubads.setTargeting(k, targeting[k]));
+  queueGpt((gpt) => {
+    if (page !== targetedPage) return;
+    clearKeys(gpt);
+    Object.keys(targeting).forEach((k) => setPageTargeting(k, targeting[k], gpt));
   });
 }
 
@@ -131,16 +148,18 @@ function getBidRequestData(reqBidsConfigObj: StartAuctionOptions, callback: () =
   const gpt = params.setGptTargeting !== false;
   if (consentMissing(userConsent)) {
     logInfo(`${MODULE_NAME}: GDPR applies and no consent string is available; skipping`);
-    if (gpt) clearGptTargeting();
+    if (gpt) startGptPage(null);
     callback();
     return;
   }
-  const endpoint = `${params.endpoint || DEFAULT_ENDPOINT}?key=${encodeURIComponent(params.publishableKey)}&url=${encodeURIComponent(pageUrl(params))}`;
+  const page = pageUrl(params);
+  // Before the request, not after it: the auction may go ahead, and ads refresh, before the response arrives.
+  if (gpt) startGptPage(page);
+  const endpoint = `${params.endpoint || DEFAULT_ENDPOINT}?key=${encodeURIComponent(params.publishableKey)}&url=${encodeURIComponent(page)}`;
   ajax(
     endpoint,
     {
       success(response: string, xhr: { status: number }) {
-        let labelled = false;
         try {
           if (xhr && xhr.status !== 200) {
             logInfo(`${MODULE_NAME}: page not classified yet`);
@@ -149,22 +168,16 @@ function getBidRequestData(reqBidsConfigObj: StartAuctionOptions, callback: () =
             if (data && data.status === 'ready' && data.ortb2) {
               const global = reqBidsConfigObj.ortb2Fragments.global;
               mergeDeep(global, withoutConflictingCategories(global, data.ortb2));
-              if (gpt && data.targeting) {
-                setGptTargeting(data.targeting);
-                labelled = true;
-              }
+              if (gpt) setGptTargeting(page, data.targeting);
             }
           }
         } catch (e) {
           logError(`${MODULE_NAME}: invalid response`, e);
         }
-        // Pending, not classified or invalid: the previous page's key-values must not carry over.
-        if (gpt && !labelled) clearGptTargeting();
         callback();
       },
       error(err: unknown) {
         logError(`${MODULE_NAME}: request failed`, err);
-        if (gpt) clearGptTargeting();
         callback();
       },
     },

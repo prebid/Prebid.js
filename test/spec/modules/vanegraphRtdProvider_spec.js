@@ -1,4 +1,4 @@
-import { vanegraphSubmodule, pageUrl, setGptTargeting, consentMissing, GPT_KEYS } from 'modules/vanegraphRtdProvider.js';
+import { vanegraphSubmodule, pageUrl, setGptTargeting, startGptPage, consentMissing, GPT_KEYS } from 'modules/vanegraphRtdProvider.js';
 import { server } from 'test/mocks/xhr.js';
 
 const KEY = 'pk_test123';
@@ -24,14 +24,27 @@ function readyResponse() {
   };
 }
 
-// A stand-in for googletag.pubads() that keeps page-level key-values, as GPT does across single-page-app navigations.
-function fakePubads() {
-  const kv = {};
-  return { kv, setTargeting: (k, v) => { kv[k] = v; }, clearTargeting: (k) => { delete kv[k]; } };
+// A stand-in for googletag that keeps page-level key-values, as GPT does across single-page-app navigations. In
+// setConfig, null removes a key and keys left out are unchanged.
+function fakeGpt(initial = {}) {
+  const kv = { ...initial };
+  return {
+    kv,
+    getConfig: () => ({ targeting: { ...kv } }),
+    setConfig: ({ targeting }) => Object.keys(targeting).forEach((k) => {
+      if (targeting[k] === null) delete kv[k]; else kv[k] = targeting[k];
+    })
+  };
 }
-function runGptQueue(pubads) {
-  window.googletag.pubads = () => pubads;
+function runGptQueue(gpt) {
+  Object.assign(window.googletag, { getConfig: gpt.getConfig, setConfig: gpt.setConfig });
   window.googletag.cmd.splice(0).forEach((fn) => fn());
+}
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+const ready = (safety) => JSON.stringify({ ...readyResponse(), targeting: { vg_safety: safety } });
+function lookUp(path) {
+  vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY, url: `https://news.example.pl/${path}` } });
 }
 
 function bidConfig() {
@@ -77,6 +90,8 @@ describe('vanegraphRtdProvider', function () {
     beforeEach(function () {
       savedGoogletag = window.googletag;
       window.googletag = { cmd: [] };
+      startGptPage(null); // no page owns the key-values yet
+      window.googletag.cmd.length = 0;
     });
     afterEach(function () {
       window.googletag = savedGoogletag;
@@ -99,12 +114,10 @@ describe('vanegraphRtdProvider', function () {
     });
 
     it('clears its GAM key-values when consent is missing, so earlier labels do not carry over', function () {
-      const pubads = fakePubads();
-      pubads.setTargeting('vg_safety', 'none');
-      pubads.setTargeting('pos', 'top');
+      const gpt = fakeGpt({ vg_safety: 'none', pos: 'top' });
       vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY } }, { gdpr: { gdprApplies: true } });
-      runGptQueue(pubads);
-      expect(pubads.kv).to.deep.equal({ pos: 'top' });
+      runGptQueue(gpt);
+      expect(gpt.kv).to.deep.equal({ pos: 'top' });
     });
 
     it('leaves the publisher\'s own categories in another taxonomy untouched', function () {
@@ -131,51 +144,120 @@ describe('vanegraphRtdProvider', function () {
       expect(site.content.cattax).to.equal(9);
       expect(site.content.cat).to.deep.equal(['22', '30']);
       expect(site.content.data[0].ext.segtax).to.equal(9);
-      expect(window.googletag.cmd.length).to.equal(1);
 
-      const pubads = fakePubads();
-      runGptQueue(pubads);
-      expect(pubads.kv).to.deep.equal({ vg_cat: ['22', '30'], vg_safety: 'none', vg_intent: 'commercial_investigation' });
+      const gpt = fakeGpt();
+      runGptQueue(gpt);
+      expect(gpt.kv).to.deep.equal({ vg_cat: ['22', '30'], vg_safety: 'none', vg_intent: 'commercial_investigation' });
     });
 
     it('does not leave the previous page\'s key-values when the next page is still pending (single-page apps)', function () {
-      const pubads = fakePubads();
-      pubads.setTargeting('pos', 'top'); // the publisher's own key stays
+      const gpt = fakeGpt({ pos: 'top' }); // the publisher's own key stays
       const a = readyResponse();
       a.targeting.vg_seg = ['seg_ev_pl'];
       vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY } });
       server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify(a));
-      runGptQueue(pubads);
-      expect(pubads.kv.vg_safety).to.equal('none');
-      expect(pubads.kv.vg_seg).to.deep.equal(['seg_ev_pl']);
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('none');
+      expect(gpt.kv.vg_seg).to.deep.equal(['seg_ev_pl']);
 
       const callback = sinon.spy();
       vanegraphSubmodule.getBidRequestData(bidConfig(), callback, { params: { publishableKey: KEY, url: 'https://news.example.pl/next' } });
       server.requests[1].respond(202, { 'Content-Type': 'application/json' }, JSON.stringify({ status: 'pending' }));
-      runGptQueue(pubads);
+      runGptQueue(gpt);
       expect(callback.calledOnce).to.equal(true);
-      expect(pubads.kv).to.deep.equal({ pos: 'top' });
+      expect(gpt.kv).to.deep.equal({ pos: 'top' });
     });
 
     it('drops the previous page\'s segments when the next page has none', function () {
-      const pubads = fakePubads();
+      const gpt = fakeGpt();
       const a = readyResponse();
       a.targeting.vg_seg = ['seg_ev_pl'];
       vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY } });
       server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify(a));
       vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY } });
       server.requests[1].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify(readyResponse()));
-      runGptQueue(pubads);
-      expect(pubads.kv).to.deep.equal({ vg_cat: ['22', '30'], vg_safety: 'none', vg_intent: 'commercial_investigation' });
+      runGptQueue(gpt);
+      expect(gpt.kv).to.deep.equal({ vg_cat: ['22', '30'], vg_safety: 'none', vg_intent: 'commercial_investigation' });
     });
 
-    it('clears its key-values when the request fails', function () {
-      const pubads = fakePubads();
-      pubads.setTargeting('vg_safety', 'none');
+    it('clears the previous page\'s key-values before the new page\'s response arrives', function () {
+      const gpt = fakeGpt({ pos: 'top' });
+      lookUp('a');
+      server.requests[0].respond(200, JSON_HEADERS, ready('none'));
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('none');
+
+      lookUp('b'); // no response yet: an ad refresh now must not use page A's labels
+      runGptQueue(gpt);
+      expect(gpt.kv).to.deep.equal({ pos: 'top' });
+
+      server.requests[1].respond(200, JSON_HEADERS, ready('high'));
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('high');
+    });
+
+    it('ignores a late response for a page the visitor has left', function () {
+      const gpt = fakeGpt();
+      lookUp('a');
+      lookUp('b');
+      server.requests[1].respond(200, JSON_HEADERS, ready('high'));
+      server.requests[0].respond(200, JSON_HEADERS, ready('none'));
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('high');
+    });
+
+    it('checks the page when GPT runs the command, not when the response arrives', function () {
+      const gpt = fakeGpt();
+      lookUp('a');
+      runGptQueue(gpt);
+      server.requests[0].respond(200, JSON_HEADERS, ready('none')); // current, but GPT has not run it yet
+      const queued = window.googletag.cmd.splice(0);
+      lookUp('b');
+      runGptQueue(gpt);
+      queued.forEach((fn) => fn());
+      expect(gpt.kv).to.deep.equal({});
+    });
+
+    it('does not clear the current page\'s key-values on a late error or pending response for another page', function () {
+      const gpt = fakeGpt();
+      lookUp('a');
+      lookUp('c');
+      lookUp('b');
+      server.requests[2].respond(200, JSON_HEADERS, ready('high'));
+      server.requests[0].respond(500, JSON_HEADERS, '');
+      server.requests[1].respond(202, JSON_HEADERS, JSON.stringify({ status: 'pending' }));
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('high');
+    });
+
+    it('keeps the labels while the same page is looked up again for a refresh', function () {
+      const gpt = fakeGpt();
+      lookUp('a');
+      server.requests[0].respond(200, JSON_HEADERS, ready('none'));
+      runGptQueue(gpt);
+      lookUp('a');
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('none');
+      server.requests[1].respond(500, JSON_HEADERS, '');
+      runGptQueue(gpt);
+      expect(gpt.kv.vg_safety).to.equal('none');
+    });
+
+    it('ignores a response that arrives after consent is no longer available', function () {
+      const gpt = fakeGpt();
+      lookUp('a');
+      vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY } }, { gdpr: { gdprApplies: true } });
+      server.requests[0].respond(200, JSON_HEADERS, ready('none'));
+      runGptQueue(gpt);
+      expect(gpt.kv).to.deep.equal({});
+    });
+
+    it('has no key-values from an earlier page when the request fails', function () {
+      const gpt = fakeGpt({ vg_safety: 'none' });
       vanegraphSubmodule.getBidRequestData(bidConfig(), sinon.spy(), { params: { publishableKey: KEY } });
       server.requests[0].respond(403, { 'Content-Type': 'application/json' }, '{"error":{"code":"domain_not_allowed"}}');
-      runGptQueue(pubads);
-      expect(Object.keys(pubads.kv).filter((k) => GPT_KEYS.includes(k))).to.deep.equal([]);
+      runGptQueue(gpt);
+      expect(Object.keys(gpt.kv).filter((k) => GPT_KEYS.includes(k))).to.deep.equal([]);
     });
 
     it('can leave GAM targeting alone', function () {
@@ -193,10 +275,9 @@ describe('vanegraphRtdProvider', function () {
       server.requests[0].respond(202, { 'Content-Type': 'application/json' }, JSON.stringify({ status: 'pending' }));
       expect(callback.calledOnce).to.equal(true);
       expect(reqBidsConfigObj.ortb2Fragments.global.site.content).to.equal(undefined);
-      const pubads = fakePubads();
-      pubads.setTargeting('vg_safety', 'none');
-      runGptQueue(pubads);
-      expect(pubads.kv).to.deep.equal({});
+      const gpt = fakeGpt({ vg_safety: 'none' });
+      runGptQueue(gpt);
+      expect(gpt.kv).to.deep.equal({});
     });
 
     it('never blocks the auction on errors', function () {
@@ -221,7 +302,7 @@ describe('vanegraphRtdProvider', function () {
     it('ignores empty targeting', function () {
       const saved = window.googletag;
       window.googletag = { cmd: [] };
-      setGptTargeting(undefined);
+      setGptTargeting('https://news.example.pl/article', undefined);
       expect(window.googletag.cmd.length).to.equal(0);
       window.googletag = saved;
     });
