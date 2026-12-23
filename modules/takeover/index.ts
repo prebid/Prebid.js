@@ -10,27 +10,68 @@ import { setupBeforeHookFnOnce } from '../../src/hook.js';
 import { getHighestCpmBidsFromBidPool } from '../../src/targeting.js';
 import { requestBids } from '../../src/prebid.js';
 import { auctionManager } from '../../src/auctionManager.js';
+import { BID_RESPONSE, registerOrtbProcessor } from '../../src/pbjsORTB.js';
 import { getAdUnitElement } from '../../src/utils/adUnits.js';
+import { getGptSlotForAdUnitCode } from '../../libraries/gptUtils/gptUtils.js';
 import { percentInView } from '../../libraries/percentInView/percentInView.js';
-import { logInfo, logWarn } from '../../src/utils.js';
+import { isPlainObject, logInfo, logWarn } from '../../src/utils.js';
 import { getHighestDesirability, priorityCompare } from '../../src/utils/reducers.js';
 import { DEFAULT_PRIORITY } from '../../src/utils/desirability.js';
-import type { Bid, TakeoverMode, TakeoverMeta } from '../../src/bidfactory.ts';
+import type { Bid } from '../../src/bidfactory.ts';
 import type { AuctionProperties } from '../../src/auction.ts';
 import type { BidderCode } from '../../src/types/common.d.ts';
 
 const MODULE_NAME = 'takeover';
 const MAX_STORED_AUCTIONS = 20;
+const TAKEOVER_MODES = ['all', 'max', 'viewport'] as const;
 export const TAKEOVER_TARGETING_KEY = 'hb_tko';
 export const EXCLUSIVITY_TARGETING_KEY = 'hb_excl';
+
+export type TakeoverMode = typeof TAKEOVER_MODES[number];
+
+/**
+ * Page takeover terms (from ORTB `bid.ext.prebid.deal.takeover`).
+ * Bids from the same bidder that share a `dealId` form one takeover.
+ */
+export interface TakeoverMeta {
+  /**
+   * `all`: every ad unit in the auction, or none. `max`: as many as the takeover wins, at least `minSlots`.
+   * `viewport`: every ad unit in view when bids are requested. Defaults to `max` when missing or unknown.
+   */
+  mode: TakeoverMode;
+  /**
+   * Minimum number of ad units the takeover must win in `max` and `viewport` modes.
+   */
+  minSlots?: number;
+  /**
+   * Advertisers and categories the takeover keeps out of the ad units it did not bid on.
+   */
+  exclusivity?: {
+    adomain?: string[];
+    cat?: string[];
+  };
+  /**
+   * Set on winning bids, to tie a takeover's bids together for analytics.
+   */
+  groupId?: string;
+}
+
+declare module '../../src/bidfactory' {
+  interface DealMeta {
+    /**
+     * Page takeover terms; acted on only by the takeover module.
+     */
+    takeover?: TakeoverMeta;
+  }
+}
 
 export type TakeoverConfig = {
   enabled: boolean;
   /**
    * Which bidders' takeovers are acted on: `priority` (default) only bidders trusted with priority bids
-   * (`allowPriorityBids`), `allowlist` only the bidders in `acceptFromBidders`, `deals` any bid with a deal ID.
+   * (`allowPriorityBids`), `allowlist` only the bidders in `acceptFromBidders`.
    */
-  acceptFrom?: 'priority' | 'allowlist' | 'deals';
+  acceptFrom?: 'priority' | 'allowlist';
   acceptFromBidders?: BidderCode[];
   /**
    * Takeover modes the publisher accepts. Defaults to `['max']`.
@@ -53,7 +94,7 @@ export type TakeoverConfig = {
    */
   collapseUnfilled?: boolean;
   /**
-   * Skip `requestBids` for ad units that rendered a takeover bid.
+   * Skip `requestBids` for ad units showing a takeover, until their slot is destroyed or another ad wins them.
    */
   blockRefresh?: boolean;
   /**
@@ -107,21 +148,12 @@ declare module '../../src/events' {
 }
 
 type Decision = {
-  /**
-   * When the auction started; auctions can end out of order.
-   */
-  startedAt: number;
-  /**
-   * Breaks ties between auctions that started in the same millisecond.
-   */
-  startOrder: number;
-  adUnitCodes: string[];
   winnerByAdUnit: Map<string, string>;
   /**
-   * Exclusivity the winning takeover applies to ad units it did not bid on.
+   * Bids of this auction that lose to the decision, apart from the other bids on ad units the takeover won.
    */
-  exclusivityByAdUnit: Map<string, TakeoverMeta['exclusivity']>;
   droppedAdIds: Set<string>;
+  exclusivityByAdUnit: Map<string, TakeoverMeta['exclusivity']>;
 };
 
 type TakeoverGroup = {
@@ -134,11 +166,45 @@ type TakeoverGroup = {
 };
 
 let takeoverConfig: TakeoverConfig | undefined;
-const decisions = new Map<string, Decision>();
 const inViewByAuction = new Map<string, Set<string>>();
-const startOrderByAuction = new Map<string, number>();
-let auctionsStarted = 0;
-const takenOverAdUnits = new Set<string>();
+// bid -> the auctions whose takeover decisions displaced it
+let displacedBy = new WeakMap<Bid, Set<string>>();
+const takenOverAdUnits = new Map<string, { slot?: unknown, element?: HTMLElement | null }>();
+
+function nonEmptyStrings(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return;
+  const strings = value.filter(item => typeof item === 'string' && item !== '');
+  return strings.length > 0 ? strings : undefined;
+}
+
+/**
+ * Normalizes ORTB `bid.ext.prebid.deal.takeover`; fields that are not correctly typed are dropped.
+ */
+export function getTakeoverMeta(takeover: unknown): TakeoverMeta | undefined {
+  if (!isPlainObject(takeover)) return;
+  const { mode, min_slots: minSlots, exclusivity } = takeover as Record<string, any>;
+  const meta: TakeoverMeta = { mode: TAKEOVER_MODES.includes(mode) ? mode : 'max' };
+  if (Number.isInteger(minSlots) && minSlots > 0) {
+    meta.minSlots = minSlots;
+  }
+  if (isPlainObject(exclusivity)) {
+    const adomain = nonEmptyStrings(exclusivity.adomain);
+    const cat = nonEmptyStrings(exclusivity.cat);
+    if (adomain || cat) {
+      meta.exclusivity = { ...(adomain && { adomain }), ...(cat && { cat }) };
+    }
+  }
+  return meta;
+}
+
+export function setTakeoverMeta(bidResponse, bid) {
+  // core sets meta.deal only for bids with a dealid and valid deal metadata
+  if (!bidResponse.meta?.deal) return;
+  const takeover = getTakeoverMeta(bid.ext?.prebid?.deal?.takeover);
+  if (takeover) {
+    bidResponse.meta.deal.takeover = takeover;
+  }
+}
 
 function remember<T>(store: Map<string, T>, auctionId: string, value: T) {
   store.set(auctionId, value);
@@ -156,14 +222,10 @@ function acceptedModes(): TakeoverMode[] {
 }
 
 function isAccepted(bid: Bid, bidderRequests: AuctionProperties['bidderRequests']): boolean {
-  switch (takeoverConfig.acceptFrom ?? 'priority') {
-    case 'deals':
-      return true;
-    case 'allowlist':
-      return (takeoverConfig.acceptFromBidders ?? []).includes(bid.bidderCode);
-    default:
-      return bidderRequests.find(request => request.bids?.some(bidRequest => bidRequest.bidId === bid.requestId))?.allowPriorityBids === true;
+  if (takeoverConfig.acceptFrom === 'allowlist') {
+    return (takeoverConfig.acceptFromBidders ?? []).includes(bid.bidderCode);
   }
+  return bidderRequests.find(request => request.bids?.some(bidRequest => bidRequest.bidId === bid.requestId))?.allowPriorityBids === true;
 }
 
 function groupTakeovers(auction: AuctionProperties, eligibleCodes: string[]): TakeoverGroup[] {
@@ -226,14 +288,7 @@ function exclusivityLabel(exclusivity: TakeoverMeta['exclusivity']): string | un
  * Decides which takeover, if any, wins in an auction, and which bids it displaces.
  */
 export function decideTakeovers(auction: AuctionProperties, { renderedBids = () => auctionManager.getAllWinningBids() } = {}): Decision {
-  const decision: Decision = {
-    startedAt: auction.timestamp ?? 0,
-    startOrder: startOrderByAuction.get(auction.auctionId) ?? 0,
-    adUnitCodes: auction.adUnitCodes,
-    winnerByAdUnit: new Map(),
-    exclusivityByAdUnit: new Map(),
-    droppedAdIds: new Set()
-  };
+  const decision: Decision = { winnerByAdUnit: new Map(), droppedAdIds: new Set(), exclusivityByAdUnit: new Map() };
   const excluded = new Set(takeoverConfig.excludeAdUnits ?? []);
   const eligibleCodes = auction.adUnitCodes.filter(code => !excluded.has(code));
   const groups = groupTakeovers(auction, eligibleCodes);
@@ -275,8 +330,7 @@ export function decideTakeovers(auction: AuctionProperties, { renderedBids = () 
       continue;
     }
     const matched = scope.filter(code => group.bidByAdUnit.has(code));
-    // exclusivity is only charged for, and only applied to, ad units the takeover did not bid on,
-    // including off-screen ones in viewport mode
+    // exclusivity is only charged for, and only applied to, ad units the takeover has no bid on
     const unmatched = eligibleCodes.filter(code => !group.bidByAdUnit.has(code));
     if (mode === 'all' && matched.length < scope.length && !takeoverConfig.collapseUnfilled) {
       result(group, { reason: 'notEnoughSlots' });
@@ -362,10 +416,19 @@ export function decideTakeovers(auction: AuctionProperties, { renderedBids = () 
   return decision;
 }
 
-export function onAuctionInit(auction: Pick<AuctionProperties, 'auctionId' | 'adUnits'>) {
-  if (!isEnabled()) return;
-  remember(startOrderByAuction, auction.auctionId, ++auctionsStarted);
-  recordViewport(auction);
+/**
+ * Marks the bids an auction's decision displaces, cached bids from earlier auctions included.
+ */
+export function applyDecision(auctionId: string, decision: Decision, pool: Bid[]) {
+  pool.forEach(bid => {
+    const winner = decision.winnerByAdUnit.get(bid.adUnitCode);
+    if ((bid.auctionId === auctionId && decision.droppedAdIds.has(bid.adId)) ||
+      (winner != null && winner !== bid.adId) ||
+      isExcluded(bid, decision.exclusivityByAdUnit.get(bid.adUnitCode))) {
+      if (!displacedBy.has(bid)) displacedBy.set(bid, new Set());
+      displacedBy.get(bid).add(auctionId);
+    }
+  });
 }
 
 export function recordViewport(auction: Pick<AuctionProperties, 'auctionId' | 'adUnits'>) {
@@ -381,13 +444,27 @@ export function recordViewport(auction: Pick<AuctionProperties, 'auctionId' | 'a
 
 export function onAuctionEnd(auction: AuctionProperties) {
   if (!isEnabled()) return;
-  remember(decisions, auction.auctionId, decideTakeovers(auction));
+  const decision = decideTakeovers(auction);
+  inViewByAuction.delete(auction.auctionId);
+  applyDecision(auction.auctionId, decision, [...new Set([...auction.bidsReceived, ...auctionManager.getBidsReceived()])]);
 }
 
 export function onBidWon(bid: Bid) {
   if (bid.meta?.deal?.takeover?.groupId) {
-    takenOverAdUnits.add(bid.adUnitCode);
+    takenOverAdUnits.set(bid.adUnitCode, { slot: getGptSlotForAdUnitCode(bid.adUnitCode), element: getAdUnitElement(bid) });
+  } else {
+    takenOverAdUnits.delete(bid.adUnitCode);
   }
+}
+
+function isShowingTakeover(adUnitCode: string): boolean {
+  const shown = takenOverAdUnits.get(adUnitCode);
+  if (!shown) return false;
+  const showing = shown.slot != null
+    ? getGptSlotForAdUnitCode(adUnitCode) === shown.slot
+    : shown.element?.isConnected === true;
+  if (!showing) takenOverAdUnits.delete(adUnitCode);
+  return showing;
 }
 
 /**
@@ -395,27 +472,11 @@ export function onBidWon(bid: Bid) {
  */
 export function targetBidPoolHook(fn, bidsReceived, ...args) {
   if (!isEnabled()) return fn.call(this, bidsReceived, ...args);
-  // the latest auction to start for an ad unit decides whether a takeover holds it; with bid caching,
-  // the pool can also hold bids from earlier auctions, and they must not displace the takeover
-  const inPool = new Set(bidsReceived.map(bid => bid.adId));
-  const winnerByAdUnit = new Map<string, string | undefined>();
-  const exclusivityByAdUnit = new Map<string, TakeoverMeta['exclusivity']>();
-  [...decisions.values()]
-    .sort((a, b) => (a.startedAt - b.startedAt) || (a.startOrder - b.startOrder))
-    .forEach(decision => {
-      const showing = [...decision.winnerByAdUnit.values()].some(adId => inPool.has(adId));
-      decision.adUnitCodes.forEach(code => {
-        const winner = decision.winnerByAdUnit.get(code);
-        winnerByAdUnit.set(code, winner != null && inPool.has(winner) ? winner : undefined);
-        exclusivityByAdUnit.set(code, showing ? decision.exclusivityByAdUnit.get(code) : undefined);
-      });
-    });
   const remaining = bidsReceived.filter(bid => {
-    if (decisions.get(bid.auctionId)?.droppedAdIds.has(bid.adId)) return false;
-    // exclusivity also applies to cached bids from earlier auctions
-    if (isExcluded(bid, exclusivityByAdUnit.get(bid.adUnitCode))) return false;
-    const winner = winnerByAdUnit.get(bid.adUnitCode);
-    return winner == null || winner === bid.adId;
+    const auctionIds = displacedBy.get(bid);
+    if (auctionIds == null) return true;
+    // a displacement holds only while its auction is the latest for the ad unit
+    return bid.latestTargetedAuctionId != null && !auctionIds.has(bid.latestTargetedAuctionId);
   });
   return fn.call(this, remaining, ...args);
 }
@@ -424,16 +485,17 @@ export function blockRefreshHook(fn, request) {
   if (!isEnabled() || !takeoverConfig.blockRefresh || takenOverAdUnits.size === 0 || !Array.isArray(request?.adUnitCodes)) {
     return fn.call(this, request);
   }
-  const adUnitCodes = request.adUnitCodes.filter(code => !takenOverAdUnits.has(code));
-  if (adUnitCodes.length === request.adUnitCodes.length) {
+  const blocked = request.adUnitCodes.filter(isShowingTakeover);
+  if (blocked.length === 0) {
     return fn.call(this, request);
   }
-  logInfo(`${MODULE_NAME}: not refreshing ad units showing a takeover`, request.adUnitCodes.filter(code => takenOverAdUnits.has(code)));
+  logInfo(`${MODULE_NAME}: not refreshing ad units showing a takeover`, blocked);
+  const adUnitCodes = request.adUnitCodes.filter(code => !blocked.includes(code));
   return fn.call(this, {
     ...request,
     adUnitCodes,
     // an empty adUnitCodes list means "every ad unit" to requestBids
-    adUnits: adUnitCodes.length === 0 ? [] : (request.adUnits ?? []).filter(adUnit => !takenOverAdUnits.has(adUnit.code))
+    adUnits: adUnitCodes.length === 0 ? [] : (request.adUnits ?? []).filter(adUnit => !blocked.includes(adUnit.code))
   });
 }
 
@@ -448,15 +510,14 @@ export function setConfig(newConfig: TakeoverConfig | undefined) {
 
 export function reset() {
   takeoverConfig = undefined;
-  decisions.clear();
   inViewByAuction.clear();
-  startOrderByAuction.clear();
-  auctionsStarted = 0;
+  displacedBy = new WeakMap();
   takenOverAdUnits.clear();
 }
 
 config.getConfig(MODULE_NAME, conf => setConfig(conf[MODULE_NAME]));
-events.on(EVENTS.AUCTION_INIT, onAuctionInit);
+registerOrtbProcessor({ type: BID_RESPONSE, name: 'takeover', fn: setTakeoverMeta, priority: -1 });
+events.on(EVENTS.AUCTION_INIT, recordViewport);
 events.on(EVENTS.AUCTION_END, onAuctionEnd);
 events.on(EVENTS.BID_WON, onBidWon);
 setupBeforeHookFnOnce(getHighestCpmBidsFromBidPool, targetBidPoolHook);

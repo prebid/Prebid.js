@@ -1,15 +1,17 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
 import {
+  applyDecision,
   blockRefreshHook,
   decideTakeovers,
   EXCLUSIVITY_TARGETING_KEY,
+  getTakeoverMeta,
   onAuctionEnd,
-  onAuctionInit,
   onBidWon,
   recordViewport,
   reset,
   setConfig,
+  setTakeoverMeta,
   TAKEOVER_TARGETING_KEY,
   targetBidPoolHook
 } from 'modules/takeover/index.js';
@@ -20,6 +22,9 @@ import { DEFAULT_PRIORITY } from 'src/utils/desirability.js';
 import { targeting } from 'src/targeting.js';
 import { hook } from 'src/hook.js';
 import { createBidReceived } from 'test/fixtures/fixtures.js';
+import { auctionManager } from 'src/auctionManager.js';
+import { BID_RESPONSE, DEFAULT, getProcessors } from 'src/pbjsORTB.js';
+import { DEFAULT_PROCESSORS } from 'libraries/ortbConverter/processors/default.js';
 
 describe('takeover module', () => {
   const AUCTION_ID = 'auction-1';
@@ -295,10 +300,10 @@ describe('takeover module', () => {
         expect(decision.winnerByAdUnit.size).to.equal(2);
       });
 
-      it('accepts any deal bidder with acceptFrom deals', () => {
+      it('treats an unknown acceptFrom as priority', () => {
         setConfig({ enabled: true, acceptFrom: 'deals' });
         const decision = decide(['a', 'b'].map(code => takeoverBid(code, 1, { bidderRequestId: 'untrusted' })));
-        expect(decision.winnerByAdUnit.size).to.equal(2);
+        expect(decision.winnerByAdUnit.size).to.equal(0);
       });
 
       it('ignores excluded ad units', () => {
@@ -445,57 +450,39 @@ describe('takeover module', () => {
   });
 
   describe('targetBidPoolHook', () => {
-    it('removes displaced bids', () => {
+    let getBidsReceivedStub;
+
+    beforeEach(() => {
+      getBidsReceivedStub = sinon.stub(auctionManager, 'getBidsReceived').returns([]);
+    });
+
+    afterEach(() => {
+      getBidsReceivedStub.restore();
+    });
+
+    function pool(bids, latestAuctionId = AUCTION_ID) {
+      return bids.map(b => Object.assign(b, { latestTargetedAuctionId: latestAuctionId }));
+    }
+
+    it('removes the bids a takeover displaced', () => {
       const tko = [takeoverBid('a', 1, { priority: 5 }), takeoverBid('b', 1, { priority: 5 })];
       const other = bid({ adUnitCode: 'a', cpm: 5 });
-      const unrelated = bid({ adUnitCode: 'c', cpm: 5, auctionId: 'other-auction' });
-      onAuctionEnd(auction([...tko, other]));
+      const unrelated = bid({ adUnitCode: 'c', cpm: 5 });
+      onAuctionEnd(auction([...tko, other, unrelated]));
       const next = sinon.spy();
-      targetBidPoolHook(next, [...tko, other, unrelated], 'reducer', 0);
+      targetBidPoolHook(next, pool([...tko, other, unrelated]), 'reducer', 0);
       expect(next.firstCall.args).to.eql([[...tko, unrelated], 'reducer', 0]);
     });
 
     it('removes cached bids from earlier auctions on ad units the takeover won', () => {
       const cached = bid({ adUnitCode: 'a', cpm: 50, auctionId: 'earlier-auction' });
       const cachedElsewhere = bid({ adUnitCode: 'c', cpm: 50, auctionId: 'earlier-auction' });
-      onAuctionEnd({ ...auction([cached, cachedElsewhere]), auctionId: 'earlier-auction' });
+      getBidsReceivedStub.returns([cached, cachedElsewhere]);
       const tko = [takeoverBid('a', 1, { priority: 5 }), takeoverBid('b', 1, { priority: 5 })];
       onAuctionEnd(auction(tko, ['a', 'b']));
       const next = sinon.spy();
-      targetBidPoolHook(next, [cached, cachedElsewhere, ...tko]);
+      targetBidPoolHook(next, pool([cached, cachedElsewhere, ...tko]));
       expect(next.firstCall.args[0]).to.eql([cachedElsewhere, ...tko]);
-    });
-
-    it('lets a later auction without a takeover compete with a cached takeover bid', () => {
-      const tko = [takeoverBid('a', 1, { priority: 5, auctionId: 'earlier-auction' }), takeoverBid('b', 1, { priority: 5, auctionId: 'earlier-auction' })];
-      onAuctionEnd({ ...auction(tko, ['a', 'b']), auctionId: 'earlier-auction' });
-      const fresh = bid({ adUnitCode: 'a', cpm: 5 });
-      onAuctionEnd(auction([fresh], ['a']));
-      const next = sinon.spy();
-      targetBidPoolHook(next, [...tko, fresh]);
-      expect(next.firstCall.args[0]).to.eql([...tko, fresh]);
-    });
-
-    it('lets the auction that started last decide, even when an older one ends later', () => {
-      const tko = [takeoverBid('a', 1, { priority: 5 }), takeoverBid('b', 1, { priority: 5 })];
-      onAuctionEnd({ ...auction(tko, ['a', 'b']), timestamp: 2000 });
-      const stale = bid({ adUnitCode: 'a', cpm: 50, auctionId: 'older-auction' });
-      onAuctionEnd({ ...auction([stale], ['a']), auctionId: 'older-auction', timestamp: 1000 });
-      const next = sinon.spy();
-      targetBidPoolHook(next, [stale, ...tko]);
-      expect(next.firstCall.args[0]).to.eql(tko);
-    });
-
-    it('breaks ties between auctions that started in the same millisecond by start order', () => {
-      const tko = [takeoverBid('a', 1, { priority: 5 }), takeoverBid('b', 1, { priority: 5 })];
-      const stale = bid({ adUnitCode: 'a', cpm: 50, auctionId: 'older-auction' });
-      onAuctionInit({ auctionId: 'older-auction', adUnits: [{ code: 'a' }] });
-      onAuctionInit({ auctionId: AUCTION_ID, adUnits: [{ code: 'a' }, { code: 'b' }] });
-      onAuctionEnd({ ...auction(tko, ['a', 'b']), timestamp: 1000 });
-      onAuctionEnd({ ...auction([stale], ['a']), auctionId: 'older-auction', timestamp: 1000 });
-      const next = sinon.spy();
-      targetBidPoolHook(next, [stale, ...tko]);
-      expect(next.firstCall.args[0]).to.eql(tko);
     });
 
     it('applies exclusivity to cached bids from earlier auctions', () => {
@@ -503,12 +490,41 @@ describe('takeover module', () => {
       const exclusivity = { adomain: ['opponent.com'] };
       const cachedOpponent = bid({ adUnitCode: 'c', cpm: 5, auctionId: 'earlier-auction', meta: { advertiserDomains: ['opponent.com'] } });
       const cachedAllowed = bid({ adUnitCode: 'c', cpm: 5, auctionId: 'earlier-auction', meta: { advertiserDomains: ['shoes.com'] } });
-      onAuctionEnd({ ...auction([cachedOpponent, cachedAllowed]), auctionId: 'earlier-auction', timestamp: 1000 });
+      getBidsReceivedStub.returns([cachedOpponent, cachedAllowed]);
       const tko = [takeoverBid('a', 1, { exclusivity, priority: 5 }), takeoverBid('b', 1, { exclusivity, priority: 5 })];
-      onAuctionEnd({ ...auction(tko), timestamp: 2000 });
+      onAuctionEnd(auction(tko));
       const next = sinon.spy();
-      targetBidPoolHook(next, [cachedOpponent, cachedAllowed, ...tko]);
+      targetBidPoolHook(next, pool([cachedOpponent, cachedAllowed, ...tko]));
       expect(next.firstCall.args[0]).to.eql([cachedAllowed, ...tko]);
+    });
+
+    it('lifts a displacement once a later auction starts for the ad unit', () => {
+      const tko = [takeoverBid('a', 1, { priority: 5 }), takeoverBid('b', 1, { priority: 5 })];
+      const other = bid({ adUnitCode: 'a', cpm: 5 });
+      onAuctionEnd(auction([...tko, other], ['a', 'b']));
+      const next = sinon.spy();
+      targetBidPoolHook(next, pool([...tko, other], 'later-auction'));
+      expect(next.firstCall.args[0]).to.eql([...tko, other]);
+    });
+
+    it('ignores the decision of an older auction that ends after a newer one', () => {
+      const fresh = bid({ adUnitCode: 'a', cpm: 5, auctionId: 'newer-auction' });
+      const tko = [takeoverBid('a', 1, { priority: 5 }), takeoverBid('b', 1, { priority: 5 })];
+      getBidsReceivedStub.returns([fresh]);
+      onAuctionEnd(auction(tko, ['a', 'b']));
+      const next = sinon.spy();
+      targetBidPoolHook(next, pool([fresh], 'newer-auction'));
+      expect(next.firstCall.args[0]).to.eql([fresh]);
+    });
+
+    it('keeps a newer decision when an older auction ends later', () => {
+      const newerTko = [takeoverBid('a', 1, { priority: 5, auctionId: 'newer-auction' }), takeoverBid('b', 1, { priority: 5, auctionId: 'newer-auction' })];
+      const competitor = bid({ adUnitCode: 'a', cpm: 5, auctionId: 'newer-auction' });
+      applyDecision('newer-auction', { winnerByAdUnit: new Map([['a', newerTko[0].adId], ['b', newerTko[1].adId]]), droppedAdIds: new Set(), exclusivityByAdUnit: new Map() }, [...newerTko, competitor]);
+      applyDecision(AUCTION_ID, { winnerByAdUnit: new Map([['a', 'older-takeover-bid']]), droppedAdIds: new Set(), exclusivityByAdUnit: new Map() }, [...newerTko, competitor]);
+      const next = sinon.spy();
+      targetBidPoolHook(next, pool([...newerTko, competitor], 'newer-auction'));
+      expect(next.firstCall.args[0]).to.eql(newerTko);
     });
 
     it('passes bids through when disabled', () => {
@@ -570,12 +586,25 @@ describe('takeover module', () => {
   });
 
   describe('blockRefreshHook', () => {
+    let element;
+
     function takenOver(code) {
       onBidWon({ adUnitCode: code, meta: { deal: { takeover: { mode: 'max', groupId: 'g' } } } });
     }
 
-    it('skips ad units showing a takeover', () => {
+    beforeEach(() => {
+      element = document.createElement('div');
+      element.id = 'a';
+      document.body.appendChild(element);
       setConfig({ enabled: true, blockRefresh: true });
+    });
+
+    afterEach(() => {
+      element.remove();
+      delete window.googletag;
+    });
+
+    it('skips ad units showing a takeover', () => {
       takenOver('a');
       const next = sinon.spy();
       blockRefreshHook(next, { adUnitCodes: ['a', 'b'], adUnits: [{ code: 'a' }, { code: 'b' }] });
@@ -583,14 +612,45 @@ describe('takeover module', () => {
     });
 
     it('requests no ad units when every requested one shows a takeover', () => {
-      setConfig({ enabled: true, blockRefresh: true });
       takenOver('a');
       const next = sinon.spy();
       blockRefreshHook(next, { adUnitCodes: ['a'], adUnits: [{ code: 'a' }, { code: 'b' }] });
       expect(next.firstCall.args[0]).to.eql({ adUnitCodes: [], adUnits: [] });
     });
 
+    it('stops blocking once the ad unit element leaves the page', () => {
+      takenOver('a');
+      element.remove();
+      const request = { adUnitCodes: ['a'], adUnits: [{ code: 'a' }] };
+      const next = sinon.spy();
+      blockRefreshHook(next, request);
+      expect(next.firstCall.args[0]).to.equal(request);
+    });
+
+    it('stops blocking once another ad wins the ad unit', () => {
+      takenOver('a');
+      onBidWon({ adUnitCode: 'a', meta: {} });
+      const request = { adUnitCodes: ['a'], adUnits: [{ code: 'a' }] };
+      const next = sinon.spy();
+      blockRefreshHook(next, request);
+      expect(next.firstCall.args[0]).to.equal(request);
+    });
+
+    it('stops blocking once the GPT slot that showed the takeover is destroyed', () => {
+      const slot = (id) => ({ getAdUnitPath: () => '/1/a', getSlotElementId: () => id });
+      let slots = [slot('a')];
+      window.googletag = { pubads: () => ({ getSlots: () => slots }) };
+      takenOver('a');
+      const next = sinon.spy();
+      blockRefreshHook(next, { adUnitCodes: ['a'], adUnits: [{ code: 'a' }] });
+      expect(next.firstCall.args[0].adUnitCodes).to.eql([]);
+      slots = [slot('a')];
+      blockRefreshHook(next, { adUnitCodes: ['a'], adUnits: [{ code: 'a' }] });
+      expect(next.secondCall.args[0].adUnitCodes).to.eql(['a']);
+    });
+
     it('does nothing unless blockRefresh is set', () => {
+      setConfig({ enabled: true });
       takenOver('a');
       const request = { adUnitCodes: ['a'], adUnits: [{ code: 'a' }] };
       const next = sinon.spy();
@@ -599,18 +659,8 @@ describe('takeover module', () => {
     });
 
     it('does nothing when no requested ad unit shows a takeover', () => {
-      setConfig({ enabled: true, blockRefresh: true });
       takenOver('a');
       const request = { adUnitCodes: ['b'], adUnits: [{ code: 'b' }] };
-      const next = sinon.spy();
-      blockRefreshHook(next, request);
-      expect(next.firstCall.args[0]).to.equal(request);
-    });
-
-    it('ignores bids that are not takeovers', () => {
-      setConfig({ enabled: true, blockRefresh: true });
-      onBidWon({ adUnitCode: 'a', meta: {} });
-      const request = { adUnitCodes: ['a'], adUnits: [{ code: 'a' }] };
       const next = sinon.spy();
       blockRefreshHook(next, request);
       expect(next.firstCall.args[0]).to.equal(request);
@@ -620,7 +670,7 @@ describe('takeover module', () => {
   describe('config', () => {
     it('is read from setConfig', () => {
       reset();
-      config.setConfig({ takeover: { enabled: true, acceptFrom: 'deals' } });
+      config.setConfig({ takeover: { enabled: true, acceptFrom: 'allowlist', acceptFromBidders: ['ssp'] } });
       try {
         const decision = decide(['a', 'b'].map(code => takeoverBid(code, 1, { bidderRequestId: 'untrusted' })));
         expect(decision.winnerByAdUnit.size).to.equal(2);
@@ -633,6 +683,73 @@ describe('takeover module', () => {
       setConfig('yes');
       onAuctionEnd(auction(['a', 'b'].map(code => takeoverBid(code, 1))));
       expect(results()).to.eql([]);
+    });
+  });
+
+  describe('takeover terms in bid responses', () => {
+    function takeoverFor(takeover, { dealid = 'deal-1' } = {}) {
+      const bid = { dealid, ext: { prebid: { deal: { type: 3, takeover } } } };
+      const response = {};
+      DEFAULT_PROCESSORS[BID_RESPONSE].props.fn(response, bid, { ortbResponse: {} });
+      setTakeoverMeta(response, bid);
+      return response.meta?.deal?.takeover;
+    }
+
+    it('are registered as a bid response processor', () => {
+      expect(getProcessors(DEFAULT)[BID_RESPONSE].takeover.fn).to.equal(setTakeoverMeta);
+    });
+
+    it('are read from ext.prebid.deal.takeover into meta.deal.takeover', () => {
+      expect(takeoverFor({
+        mode: 'viewport',
+        min_slots: 3,
+        exclusivity: { adomain: ['opponent.com'], cat: ['IAB11-4'] }
+      })).to.eql({
+        mode: 'viewport',
+        minSlots: 3,
+        exclusivity: { adomain: ['opponent.com'], cat: ['IAB11-4'] }
+      });
+    });
+
+    it('are ignored for bids without a deal ID', () => {
+      expect(takeoverFor({ mode: 'all' }, { dealid: null })).to.not.exist;
+    });
+
+    it('are not set when missing or not an object', () => {
+      expect(takeoverFor(undefined)).to.not.exist;
+      expect(takeoverFor('all')).to.not.exist;
+    });
+
+    ['all', 'max', 'viewport'].forEach(mode => {
+      it(`keep mode ${mode}`, () => {
+        expect(getTakeoverMeta({ mode }).mode).to.equal(mode);
+      });
+    });
+
+    [undefined, 'page', 1].forEach(mode => {
+      it(`default mode to max when it is ${mode}`, () => {
+        expect(getTakeoverMeta({ mode }).mode).to.equal('max');
+      });
+    });
+
+    it('drop fields that are not correctly typed', () => {
+      expect(getTakeoverMeta({
+        mode: 'all',
+        min_slots: 0,
+        exclusivity: { adomain: 'opponent.com', cat: [1, ''] },
+        groupId: 'from-bidder'
+      })).to.eql({ mode: 'all' });
+    });
+
+    it('keep only the valid entries of exclusivity lists', () => {
+      expect(getTakeoverMeta({ exclusivity: { adomain: ['a.com', 2, ''] } })).to.eql({
+        mode: 'max',
+        exclusivity: { adomain: ['a.com'] }
+      });
+    });
+
+    it('drop a non-integer min_slots', () => {
+      expect(getTakeoverMeta({ min_slots: 2.5 }).minSlots).to.not.exist;
     });
   });
 });
