@@ -1,3 +1,5 @@
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { expect, assert } from 'chai';
 import { spec, EVENTS } from '../../../modules/medianetBidAdapter.js';
 import { POST_ENDPOINT } from '../../../libraries/medianetUtils/constants.js';
@@ -1714,6 +1716,10 @@ describe('Media.net bid adapter', function () {
     sandbox.restore();
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     it('should accept valid bid params', function () {
       const isValid = spec.isBidRequestValid(VALID_PARAMS);
@@ -2041,6 +2047,22 @@ describe('Media.net bid adapter', function () {
   describe('onBidWon', function () {
     it('onBidWon exist as a function', () => {
       assert.typeOf(spec.onBidWon, 'function');
+    });
+    Object.entries({
+      'the bidder': { bidder: 'trustedstack' },
+      'the adapter, for bids with an alternate bidder code': { bidder: 'seat', adapterCode: 'trustedstack' }
+    }).forEach(([t, bid]) => {
+      it(`should restrict the referrer when transmitPageDetail is denied to ${t}`, () => {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'bidder.trustedstack') return { allow: false };
+        });
+        try {
+          spec.onBidWon({ ...bid, cpm: 1 });
+          assert.equal(server.requests[0].fetch.request.referrerPolicy, 'no-referrer');
+        } finally {
+          unregister();
+        }
+      });
     });
     it('should send winning bid data correctly', function () {
       const bid = {

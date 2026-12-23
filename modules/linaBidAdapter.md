@@ -61,8 +61,10 @@ SSP floor policy is authoritative: the adapter never chooses the final
 billing floor or price. A missing floor remains distinct from a configured
 zero.
 
-The adapter does not access cookies or local storage, does not register user
-syncs, and sends the auction request without browser credentials.
+The adapter requests that the browser include credentials with auction requests.
+This can allow an existing LINA SSP cookie to be sent, subject to Prebid privacy
+controls and browser cookie policies. The adapter does not directly access
+cookies or local storage and does not register user syncs.
 
 ## SSP endpoint
 
@@ -74,8 +76,9 @@ The adapter omits `X-App-Key` and other custom headers to keep cross-origin
 POSTs CORS-simple and avoid a preflight round trip within the auction budget.
 The public integration key is exposed in `ext.lina.publisherId`. The old
 `auctionId`, `publisherId`, `timeoutMs`, `ortb2`, `bids[]`, and `privacy`
-envelope is not supported. CORS must allow the publisher origin and
-`Content-Type`.
+envelope is not supported. For credentialed requests, CORS must allow the
+publisher's specific origin and `Content-Type`, and return
+`Access-Control-Allow-Credentials: true`.
 
 Responses use the standard OpenRTB shape:
 
@@ -114,8 +117,10 @@ height are optional. HTTP 204 and an empty `seatbid` are No Bid.
 
 Prebid Core and the configured consent modules place privacy signals in
 standard OpenRTB locations. The converter preserves that `ortb2` data unchanged;
-the adapter adds no separate privacy wrapper and does not add user sync,
-cookie, local-storage, or external JavaScript behavior.
+the adapter adds no separate privacy wrapper, direct cookie or local-storage
+access, user syncs, or external JavaScript behavior. Request credentials are
+subject to Prebid's `accessRequestCredentials` activity controls and browser
+cookie restrictions.
 
 ## Timeout
 

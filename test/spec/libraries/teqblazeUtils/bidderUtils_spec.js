@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { isBidRequestValid, buildRequests, interpretResponse, getUserSyncs } from '../../../../libraries/teqblazeUtils/bidderUtils.js';
+import { isBidRequestValid, buildRequests, interpretResponse, getUserSyncs, getSubdomainFromTimezone } from '../../../../libraries/teqblazeUtils/bidderUtils.js';
 import { BANNER, VIDEO, NATIVE } from '../../../../src/mediaTypes.js';
 import { getUniqueIdentifierStr } from '../../../../src/utils.js';
 
@@ -648,6 +648,38 @@ describe('TeqBlazeBidderUtils', function () {
     it('Should include configured COPPA in the sync URL', function () {
       const syncData = spec.getUserSyncs({ pixelEnabled: true }, {}, {}, undefined, undefined, true);
       expect(syncData[0].url).to.equal(`https://${DOMAIN}/image?pbjs=1&coppa=1`);
+    });
+  });
+
+  describe('getSubdomainFromTimezone', function () {
+    const subdomainMap = { Europe: 'eu' };
+
+    let dtfStub;
+
+    afterEach(function () {
+      if (dtfStub) {
+        dtfStub.restore();
+        dtfStub = null;
+      }
+    });
+
+    function stubTimezone(impl) {
+      dtfStub = sinon.stub(Intl, 'DateTimeFormat').callsFake(impl);
+    }
+
+    it('returns the mapped subdomain for a known timezone', function () {
+      stubTimezone(() => ({ resolvedOptions: () => ({ timeZone: 'Europe/London' }), format: () => '' }));
+      expect(getSubdomainFromTimezone(subdomainMap, 'default')).to.equal('eu');
+    });
+
+    it('returns the default for an unknown timezone', function () {
+      stubTimezone(() => ({ resolvedOptions: () => ({ timeZone: 'Unknown/Region' }), format: () => '' }));
+      expect(getSubdomainFromTimezone(subdomainMap, 'default')).to.equal('default');
+    });
+
+    it('returns the default when timezone resolution throws', function () {
+      stubTimezone(() => { throw new Error('no timezone'); });
+      expect(getSubdomainFromTimezone(subdomainMap, 'default')).to.equal('default');
     });
   });
 });

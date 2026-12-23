@@ -22,12 +22,14 @@ import { auctionManager } from '../../src/auctionManager.js';
 import { getRenderingData } from '../../src/adRendering.js';
 import { getCreativeDefaultRendererSource, PUC_MIN_VERSION } from '../../src/creativeRenderers.js';
 import { deepSetValue } from '../../src/utils.js';
+import * as pixels from '../../src/utils/pixels.js';
 import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from 'src/eventTrackers.js';
 const utils = require('src/utils');
 
 const bid = {
   adId: '123',
   adUnitId: 'au',
+  bidder: 'testBidder',
   native: {
     title: 'Native Creative',
     body: 'Cool description great stuff',
@@ -190,9 +192,9 @@ describe('native.js', function () {
 
   beforeEach(function () {
     sandbox = sinon.createSandbox();
-    triggerPixelStub = sandbox.stub(utils, 'triggerPixel');
-    politeTriggerPixelStub = sandbox.stub(utils, 'politeTriggerPixel');
-    insertHtmlIntoIframeStub = sandbox.stub(utils, 'insertHtmlIntoIframe');
+    triggerPixelStub = sandbox.stub(pixels, 'sendPixel');
+    politeTriggerPixelStub = sandbox.stub(pixels, 'sendPolitePixel');
+    insertHtmlIntoIframeStub = sandbox.stub(pixels, 'writeHtmlIntoIframe');
   });
 
   afterEach(function () {
@@ -212,7 +214,7 @@ describe('native.js', function () {
   it('fires click trackers', function () {
     const trackerType = fireNativeTrackers({ action: 'click' }, bid);
     expect(trackerType).to.equal('click');
-    sinon.assert.calledOnceWithExactly(politeTriggerPixelStub, bid.native.clickTrackers[0], 'include', true);
+    sinon.assert.calledOnceWithExactly(politeTriggerPixelStub, bid.native.clickTrackers[0], { credentials: 'include', immediate: true, referrerPolicy: undefined });
     sinon.assert.notCalled(triggerPixelStub);
   });
 

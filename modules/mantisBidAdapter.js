@@ -1,13 +1,15 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
-import { ajax } from '../src/ajax.js';
+import { noCredsAjax } from '../src/ajax.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
-import { getWinDimensions, getWindowTop } from '../src/utils.js';
+import { getParentWindow, getWinDimensions, getWindowTop } from '../src/utils.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'mantis';
+const DEFAULT_HOST = 'mantodea.mantisadnetwork.com';
 
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 
@@ -101,11 +103,59 @@ function storeUuid(uuid) {
 
 function onMessage(type, callback) {
   window.addEventListener('message', function (event) {
-    if (event.data.mantis && event.data.type === type) {
-      callback(event.data.data);
+    var data = event.data;
+    if (data && typeof data === 'object' && data.mantis && data.type === type) {
+      callback(data.data, event.source);
     }
   }, false);
 }
+
+function mantisHost() {
+  if (window.mantis_domain === undefined) {
+    return DEFAULT_HOST;
+  }
+  try {
+    // resolved like the request URLs buildMantisUrl prefixes with it
+    return new URL(window.mantis_domain, document.baseURI).host;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * The absolute URL of `url` when it is an https URL on the Mantis host, otherwise null.
+ */
+function mantisPixelUrl(url) {
+  if (typeof url !== 'string') {
+    return null;
+  }
+  try {
+    var parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.host === mantisHost() ? parsed.href : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function isWithinFrame(source, frame) {
+  try {
+    var frameWindow = frame.contentWindow;
+    var win = frameWindow ? source : null;
+    while (win) {
+      if (win === frameWindow) {
+        return true;
+      }
+      var parent = getParentWindow(win);
+      if (parent === win) {
+        break;
+      }
+      win = parent;
+    }
+  } catch (e) {
+  }
+  return false;
+}
+
 function isSendable(val) {
   if (val === null || val === undefined) {
     return false;
@@ -156,9 +206,9 @@ function jsonToQuery(data, chain, form) {
   return parts.join('&');
 }
 
-function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE) {
+function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE, refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode))) {
   var params = {
-    referrer: document.referrer,
+    referrer: refererInfo?.ref,
     tz: new Date().getTimezoneOffset(),
     buster: new Date().getTime(),
     secure: isSecure(),
@@ -177,8 +227,8 @@ function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE) {
     try {
       const topWindow = getWindowTop();
       params.title = getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderCode), topWindow);
-      params.referrer = topWindow.document.referrer;
-      params.url = topWindow.document.location.href;
+      // the top window's URL
+      params.url = refererInfo?.topmostLocation;
     } catch (ex) {
     }
   } else {
@@ -186,14 +236,9 @@ function buildMantisUrl(path, data, domain, bidderCode = BIDDER_CODE) {
   }
   if (isAmp()) {
     params.amp = true;
-    if (!params.url && window.context.canonicalUrl) {
-      params.url = window.context.canonicalUrl;
-    }
-    if (!params.url && window.context.location) {
-      params.url = window.context.location.href;
-    }
-    if (!params.referrer && window.context.referrer) {
-      params.referrer = window.context.referrer;
+    // the AMP context's canonical URL, then its source URL, as referer detection reads them
+    if (!params.url) {
+      params.url = refererInfo?.canonicalUrl || refererInfo?.topmostLocation;
     }
   }
   Object.keys(data).forEach(function (key) {
@@ -240,7 +285,7 @@ export const spec = {
 
     return {
       method: 'GET',
-      url: buildMantisUrl('/prebid/display', query, undefined, bidderRequest?.bidderCode) + '&foo',
+      url: buildMantisUrl('/prebid/display', query, undefined, bidderRequest?.bidderCode, bidderRequest?.refererInfo) + '&foo',
       data: ''
     };
   },
@@ -291,11 +336,11 @@ export function sfPostMessage ($sf, width, height, callback) {
   });
 };
 
-export function iframePostMessage (win, name, callback) {
+export function iframePostMessage (win, name, callback, source) {
   var frames = document.getElementsByTagName('iframe');
   for (var i = 0; i < frames.length; i++) {
     var frame = frames[i];
-    if (frame.name === name) {
+    if (frame.name === name && (source === undefined || isWithinFrame(source, frame))) {
       onVisible(win, frame, function (stop) {
         callback();
         stop();
@@ -304,12 +349,19 @@ export function iframePostMessage (win, name, callback) {
   }
 }
 
-onMessage('iframe', function (data) {
-  if (window.$sf) {
-    sfPostMessage(window.$sf, data.width, data.height, () => ajax(data.pixel));
-  } else {
-    iframePostMessage(window, data.frame, () => ajax(data.pixel));
+function onIframeMessage(data, source) {
+  const pixel = data && typeof data === 'object' ? mantisPixelUrl(data.pixel) : null;
+  if (!pixel) {
+    return;
   }
-});
+  const firePixel = () => noCredsAjax(pixel);
+  if (window.$sf) {
+    sfPostMessage(window.$sf, data.width, data.height, firePixel);
+  } else if (source) {
+    iframePostMessage(window, data.frame, firePixel, source);
+  }
+}
+
+onMessage('iframe', onIframeMessage);
 
 registerBidder(spec);

@@ -2,10 +2,11 @@ import * as utils from '../src/utils.js';
 import { isPlainObject, getWindowTop, getParentWindow } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { getDocumentTitle } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -354,9 +355,10 @@ function makeCommonBidResponse(bid, width, height) {
  */
 function makeBannerBidResponse(bid, request) {
   const bidResponse = makeCommonBidResponse(bid, bid.width, bid.height);
-  const topWindow = getWindowTop();
+  const refererInfo = request?.refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, request?.bid?.bidder || BIDDER_CODE));
   const loc = encodeURIComponentIncludeSingleQuotation(
-    topWindow === window.self ? location.href : topWindow.document.referrer
+    // this window's URL when it is the top, else the top window's referrer
+    (getWindowTop() === window.self ? refererInfo.frameLocation : refererInfo.ref) || ''
   );
   const beacon = !bid.ib
     ? ''
@@ -409,7 +411,7 @@ export const spec = {
         return false;
       }
     } else {
-      const adServerCurrency = config.getConfig('currency.adServerCurrency');
+      const adServerCurrency = getCurrencyFromBidderRequest(bidRequest);
       if (typeof adServerCurrency === 'string' && !ALLOWED_CURRENCIES.includes(adServerCurrency)) {
         utils.logError(`[${BIDDER_CODE}] adServerCurrency "${adServerCurrency}" is not supported. Supported are: ${ALLOWED_CURRENCIES.join(', ')}.`);
         return false;
@@ -437,6 +439,8 @@ export const spec = {
         url: BANNER_ENDPOINT,
         data: makeBannerRequestData(bid, geparameter, bidderRequest?.refererInfo, sua, bidderRequest?.bidderCode),
         bid: bid,
+        // the request's (redacted) refererInfo, for the impression beacon in interpretResponse
+        refererInfo: bidderRequest?.refererInfo,
       });
     });
 

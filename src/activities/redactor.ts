@@ -10,6 +10,7 @@ import {
   ACTIVITY_TRANSMIT_UFPD
 } from './activities.js';
 import { scrubIPv4, scrubIPv6 } from '../utils/ipUtils.js';
+import { ACTIVITY_PARAM_COMPONENT } from './params.js';
 
 export const ORTB_UFPD_PATHS = [
   'data',
@@ -384,6 +385,14 @@ export interface PageDetailConfig {
    * (such as the content's title, URL or id). Defaults to false.
    */
   reduce?: boolean;
+  /**
+   * Whether `pageDetail` denies the `transmitPageDetail` activity to the GAM video module (component
+   * `prebid.gamAdServerVideo`), which then uses the site's home page for the default `url` and `description_url`
+   * parameters of the GAM video tag and in place of the IMA `__page-url__` macro in any parameter.
+   * Defaults to the value of `reduce`: set to false to keep the GAM video tag
+   * unreduced when `reduce` is true, or to true to reduce only the GAM video tag.
+   */
+  gamVideo?: boolean;
 }
 
 declare module '../config' {
@@ -391,14 +400,21 @@ declare module '../config' {
     /**
      * Limit the page URL sent with bid requests to the site's home page, and remove the fields that identify or
      * describe the page and its content. Equivalent to an `allowActivities` rule that denies `transmitPageDetail`
-     * to every component (with default priority, so `allowActivities` rules can override it).
+     * to every component (with default priority, so `allowActivities` rules can override it); `gamVideo` sets the
+     * rule for the GAM video module.
      */
     pageDetail?: PageDetailConfig;
   }
 }
 
-registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'pageDetail config', () => {
-  if (config.getConfig('pageDetail')?.reduce === true) {
+const GAM_VIDEO_COMPONENT = 'prebid.gamAdServerVideo';
+
+registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'pageDetail config', (params) => {
+  const { reduce, gamVideo } = config.getConfig('pageDetail') ?? {};
+  if (params[ACTIVITY_PARAM_COMPONENT] === GAM_VIDEO_COMPONENT && typeof gamVideo === 'boolean') {
+    return gamVideo ? { allow: false, reason: 'pageDetail.gamVideo is true' } : null;
+  }
+  if (reduce === true) {
     return { allow: false, reason: 'pageDetail.reduce is true' };
   }
 });

@@ -4,6 +4,8 @@ import { server } from 'test/mocks/xhr.js';
 import { config } from 'src/config.js';
 import { getStorageManager } from 'src/storageManager.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 const utils = require('src/utils');
 const STORAGE = getStorageManager({ bidderCode: 'kargo' });
 
@@ -212,6 +214,10 @@ describe('kargo adapter tests', function() {
     getGlobal().bidderSettings = oldBidderSettings;
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('gvlid', function() {
     it('exposes the gvlid (global vendor list ID) of 972', function() {
       expect(spec.gvlid).to.exist.and.equal(972);
@@ -272,6 +278,7 @@ describe('kargo adapter tests', function() {
       undefinedCurrency = false;
       noAdServerCurrency = false;
       nonUSDAdServerCurrency = false;
+      const getConfig = config.getConfig;
       sandbox.stub(config, 'getConfig').callsFake(function (key) {
         if (key === 'currency') {
           if (undefinedCurrency) return undefined;
@@ -285,6 +292,7 @@ describe('kargo adapter tests', function() {
 
         if (key === 'debug') return true;
         if (key === 'deviceAccess') return true;
+        if (key === 'pageDetail') return getConfig.call(config, key);
         throw new Error(`Config stub incomplete, missing key "${key}"`);
       });
 
@@ -1679,6 +1687,63 @@ describe('kargo adapter tests', function() {
           id: 'test-page-id',
           timestamp: 123456789,
           url: 'https://test-url.com'
+        });
+      });
+
+      describe('transmitPageDetail', function() {
+        const pageUrl = 'https://test-url.com/some/article?q=1#top';
+
+        beforeEach(function() {
+          setLocalStorageValue('pageViewId', 'test-page-id');
+          setLocalStorageValue('pageViewTimestamp', '123456789');
+          setLocalStorageValue('pageViewUrl', pageUrl);
+        });
+
+        afterEach(function() {
+          config.resetConfig();
+        });
+
+        it('sends the stored page view URL unchanged when allowed', function() {
+          const payload = getPayloadFromTestBids(testBids);
+          expect(payload.page).to.deep.equal({
+            id: 'test-page-id',
+            timestamp: 123456789,
+            url: pageUrl
+          });
+        });
+
+        it('sends only the home page of the stored page view URL when pageDetail.reduce is set', function() {
+          config.setConfig({ pageDetail: { reduce: true } });
+          const payload = getPayloadFromTestBids(testBids);
+          expect(payload.page).to.deep.equal({
+            id: 'test-page-id',
+            timestamp: 123456789,
+            url: 'https://test-url.com/'
+          });
+        });
+
+        it('omits a stored page view URL that has no home page when denied', function() {
+          setLocalStorageValue('pageViewUrl', 'not a url');
+          config.setConfig({ pageDetail: { reduce: true } });
+          const payload = getPayloadFromTestBids(testBids);
+          expect(payload.page).to.deep.equal({
+            id: 'test-page-id',
+            timestamp: 123456789
+          });
+        });
+
+        it('applies activity rules to the bidder code of the request', function() {
+          const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+            if (componentName === 'kargoAlias') return { allow: false };
+          });
+          try {
+            const aliasRequest = spec.buildRequests(testBids, { ...bidderRequest, bidderCode: 'kargoAlias', bids: testBids });
+            expect(aliasRequest.data.page.url).to.equal('https://test-url.com/');
+            const kargoRequest = spec.buildRequests(testBids, { ...bidderRequest, bids: testBids });
+            expect(kargoRequest.data.page.url).to.equal(pageUrl);
+          } finally {
+            unreg();
+          }
         });
       });
 

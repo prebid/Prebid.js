@@ -334,6 +334,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(refreshedToken);
               expectModuleStorageToContain(initialToken, refreshedToken);
             } else {
               expectModuleStorageEmptyOrMissing();
@@ -531,6 +532,7 @@ describe(`UID2 module`, function () {
 
                 await runAuction();
                 if (apiSucceeds) {
+                  await waitForStoredToken(clientSideGeneratedToken);
                   expectModuleStorageToContain(undefined, clientSideGeneratedToken, scenario.identity);
                 } else {
                   expectModuleStorageEmptyOrMissing();
@@ -541,7 +543,7 @@ describe(`UID2 module`, function () {
         });
       });
       const expectRefreshRejection = async (responseBody) => {
-        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com' }, 'test-client', () => {}, () => {});
+        const client = new Uid2ApiClient({ baseUrl: 'https://prod.uidapi.com', moduleName: 'uid2' }, 'test-client', () => {}, () => {});
         configureUid2Response(refreshApiUrl, 200, responseBody);
         const response = respondWhenRequested(refreshApiUrl);
         // The rejection handler is attached before waiting, so the promise is never rejected without one.
@@ -712,6 +714,7 @@ describe(`UID2 module`, function () {
 
             await runAuction();
             if (apiSucceeds) {
+              await waitForStoredToken(clientSideGeneratedToken);
               expectModuleStorageToContain(undefined, clientSideGeneratedToken, { email: testCase.normalizedEmail });
             } else {
               expectModuleStorageEmptyOrMissing();
@@ -795,7 +798,7 @@ describe(`UID2 module`, function () {
       refresh_response_key: 'wR5t6HKMfJ2r4J7fEGX9Gw==',
     });
     const expiredToken = (advertisingToken) => makeToken(advertisingToken, { identityExpires: now - 1000, refreshFrom: now - 2000 });
-    const getId = (params) => Uid2GetId({ apiBaseUrl: 'https://prod.uidapi.com', clientId: 'test-client', internalStorage: storageName, storage: 'localStorage', ...params }, prebidStorage, () => {}, logWarn);
+    const getId = (params) => Uid2GetId({ apiBaseUrl: 'https://prod.uidapi.com', clientId: 'test-client', moduleName: 'uid2', internalStorage: storageName, storage: 'localStorage', ...params }, prebidStorage, () => {}, logWarn);
     const runCallback = (result) => new Promise((resolve) => result.callback(resolve));
     const respondToRefresh = (index, identity) => refreshes[index].resolve({ status: 'success', identity });
 

@@ -1,5 +1,7 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { deepClone, deepAccess, logWarn, logError, parseUrl, triggerPixel } from '../src/utils.js';
+import { deepClone, deepAccess, logWarn, logError, parseUrl } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 
 const BIDDER_CODE = 'revantage';
@@ -170,7 +172,7 @@ export const spec = {
 
   onBidWon: function(bid) {
     if (bid.burl) {
-      triggerPixel(bid.burl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.burl);
     }
   }
 };

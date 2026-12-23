@@ -5,6 +5,7 @@ import * as events from '../../src/events.js';
 import { EVENTS, JSON_MAPPING } from '../../src/constants.js';
 import adapterManager, { gcmDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from '../../src/adapterManager.js';
 import { timedAuctionHook } from '../../src/utils/perfMetrics.js';
+import { urgentDelay } from '../../src/utils/promise.js';
 import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../src/activities/modules.js';
 import { guardOrtb2Fragments } from '../../libraries/objectGuard/ortbGuard.js';
@@ -109,6 +110,7 @@ type RealTimeDataConfig<P extends string = string> = {
    * Maximum amount of time (in milliseconds) to delay auctions while waiting for RTD providers.
    */
   auctionDelay?: number;
+  auctionDelayScheduling?: 'timer' | 'urgent';
 };
 
 declare module '../../src/config' {
@@ -226,7 +228,11 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   }
 
   const timeout = shouldDelayAuction ? _moduleConfig.auctionDelay : 0;
-  waitTimeout = setTimeout(exitHook, timeout);
+  if (shouldDelayAuction && _moduleConfig.auctionDelayScheduling === 'urgent') {
+    urgentDelay(timeout).then(exitHook);
+  } else {
+    waitTimeout = setTimeout(exitHook, timeout);
+  }
   const fpdKey = 'ortb2Fragments';
 
   relevantSubModules.forEach(sm => {

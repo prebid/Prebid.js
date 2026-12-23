@@ -856,6 +856,7 @@ function getUserSyncs(syncOptions, serverResponses) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: 61,
+  alwaysHasCapacity: true,
   aliases: ALIAS_BIDDER_CODE,
   isBidRequestValid,
   buildRequests,

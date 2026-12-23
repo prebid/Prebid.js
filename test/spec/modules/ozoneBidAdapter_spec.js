@@ -2149,6 +2149,10 @@ var multiResponse1 = {
   'headers': {}
 };
 describe('ozone Adapter', function () {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('internal function test deepSet', function() {
     it('should check deepSet means "unconditionally set element to this value, optionally building the path" and Object.assign will blend the keys together, neither will deeply merge nested objects successfully.', function () {
       let xx = {};

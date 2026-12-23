@@ -88,6 +88,7 @@ export const TARGETING_KEYS = {
   ACAT: 'hb_acat',
   CRID: 'hb_crid',
   DSP: 'hb_dsp',
+  SEAT: 'hb_seat',
   VERSION: 'hb_ver'
 } as const;
 
