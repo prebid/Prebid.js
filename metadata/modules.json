@@ -2208,6 +2208,13 @@
     },
     {
       "componentType": "bidder",
+      "componentName": "railu",
+      "aliasOf": null,
+      "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
       "componentName": "realry",
       "aliasOf": null,
       "gvlid": null,
@@ -3030,6 +3037,13 @@
       "componentName": "pubsmart",
       "aliasOf": "smarthub",
       "gvlid": null,
+      "disclosureURL": null
+    },
+    {
+      "componentType": "bidder",
+      "componentName": "ppcbuzz",
+      "aliasOf": "smarthub",
+      "gvlid": 1536,
       "disclosureURL": null
     },
     {
@@ -6880,6 +6894,11 @@
       "componentType": "analytics",
       "componentName": "r2b2",
       "gvlid": 1235
+    },
+    {
+      "componentType": "analytics",
+      "componentName": "railu",
+      "gvlid": null
     },
     {
       "componentType": "analytics",
