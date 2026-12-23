@@ -2,9 +2,10 @@ import concertAnalytics from 'modules/concertAnalyticsAdapter.js';
 import { expect } from 'chai';
 import { expectEvents } from '../../helpers/analytics.js';
 import { EVENTS } from 'src/constants.js';
-import { server } from 'test/mocks/xhr.js';
 
 import sinon from 'sinon';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 const adapterManager = require('src/adapterManager').default;
 const events = require('src/events');
 
@@ -56,9 +57,35 @@ describe('ConcertAnalyticsAdapter', function() {
 
       for (let i = 0; i < eventsToReport.length; i++) {
         expect(concertAnalytics.eventsStorage.some(function(event) {
-          return event.event === eventsToReport[i]
+          return event.event === eventsToReport[i];
         })).to.equal(true);
       }
+    });
+
+    it('reads url from refererInfo.frameLocation', function() {
+      const stub = sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        frameLocation: 'https://frame.example/path?q=1',
+        topmostLocation: 'https://top.example/page',
+        page: 'https://top.example/page'
+      });
+      try {
+        fireBidEvents(events);
+        clock.tick(3000 + 1000);
+      } finally {
+        stub.restore();
+      }
+      expect(concertAnalytics.eventsStorage[concertAnalytics.eventsStorage.length - 1].url).to.equal('https://frame.example/path?q=1');
+    });
+
+    it('sends only the origin as url when transmitPageDetail is denied', function() {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        fireBidEvents(events);
+        clock.tick(3000 + 1000);
+      } finally {
+        config.resetConfig();
+      }
+      expect(concertAnalytics.eventsStorage[concertAnalytics.eventsStorage.length - 1].url).to.equal(window.location.origin + '/');
     });
 
     it('should report data in the shape expected by analytics endpoint', function() {
@@ -119,7 +146,7 @@ describe('ConcertAnalyticsAdapter', function() {
         'partnerId': 'cst'
       }
     ]
-  }
+  };
 
   const bidWon = {
     'adId': '642f13fe18ab7dc',
@@ -137,7 +164,7 @@ describe('ConcertAnalyticsAdapter', function() {
     'adUnitCode': 'desktop_leaderboard_variable',
     'sizes': [[1030, 590]],
     'size': [1030, 590]
-  }
+  };
 
   function fireBidEvents(events) {
     events.emit(EVENTS.AUCTION_INIT, { timestamp, auctionId, timeout, adUnits });

@@ -2,6 +2,8 @@ import { config } from 'src/config.js';
 import { expect } from 'chai';
 import { spec } from 'modules/dailymotionBidAdapter.js';
 import { BANNER, VIDEO } from '../../../src/mediaTypes.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 describe('dailymotionBidAdapterTests', () => {
   // Validate that isBidRequestValid only validates requests with apiKey
@@ -1640,7 +1642,7 @@ describe('dailymotionBidAdapterTests', () => {
       },
       'test': 0,
       'tmax': 4242,
-    }
+    };
 
     expect(reqData.ortb.id).to.be.not.empty;
     delete reqData.ortb.id; // ortb id is generated randomly
@@ -1931,7 +1933,7 @@ describe('dailymotionBidAdapterTests', () => {
       },
       'test': 0,
       'tmax': 31416
-    }
+    };
 
     expect(reqData.pbv).to.eql('$prebid.version$');
     expect(reqData.ortb.id).to.be.not.empty;
@@ -2174,7 +2176,7 @@ describe('dailymotionBidAdapterTests', () => {
     it('get iabcat1 and iabcat 2 from params video', () => {
       expect(request.data.video_metadata.iabcat1).to.eql(bidRequestData[0].params.video.iabcat1);
       expect(request.data.video_metadata.iabcat2).to.eql(bidRequestData[0].params.video.iabcat2);
-    })
+    });
 
     it('get iabcat1 from content.cat and iabcat2 from data.segment', () => {
       const iabCatTestsCases = [[], null, {}];
@@ -2192,8 +2194,8 @@ describe('dailymotionBidAdapterTests', () => {
 
         expect(request.data.video_metadata.iabcat1).to.eql(bidderRequestData.ortb2.site.content.cat);
         expect(request.data.video_metadata.iabcat2).to.eql(['6', '17', '20']);
-      })
-    })
+      });
+    });
 
     it('get iabcat2 from content.cat and iabcat1 from data.segment', () => {
       const iabCatTestsCases = [[], null, {}];
@@ -2213,9 +2215,9 @@ describe('dailymotionBidAdapterTests', () => {
 
           expect(request.data.video_metadata.iabcat1).to.eql(['1']);
           expect(request.data.video_metadata.iabcat2).to.eql(bidderRequestData.ortb2.site.content.cat);
-        })
-      })
-    })
+        });
+      });
+    });
 
     it('get iabcat1 and iabcat2 from data.segmnet', () => {
       const contentCatTestCases = [[], null, {}];
@@ -2235,9 +2237,82 @@ describe('dailymotionBidAdapterTests', () => {
 
           expect(request.data.video_metadata.iabcat1).to.eql(['1']);
           expect(request.data.video_metadata.iabcat2).to.eql(['6', '17', '20']);
-        })
-      })
-    })
+        });
+      });
+    });
+  });
+
+  describe('video detail params when transmitPageDetail is denied', () => {
+    const videoParams = {
+      title: 'param title',
+      description: 'param description',
+      url: 'https://publisher.com/videos/param',
+      id: 'param-id',
+      tags: 'param_tag_1,param_tag_2',
+      duration: 120,
+      lang: 'EN',
+      topics: 'topic_1',
+    };
+
+    function buildVideoMetadata(bidderCode = 'dailymotion', ortb2 = {}) {
+      const bidRequestData = [{
+        bidder: bidderCode,
+        bidId: 123456,
+        adUnitCode: 'preroll',
+        mediaTypes: { video: {} },
+        params: { apiKey: 'test_api_key', video: { ...videoParams } },
+      }];
+      const [request] = spec.buildRequests(bidRequestData, { bidderCode, ortb2 });
+      return request.data.video_metadata;
+    }
+
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    it('sends the params when allowed', () => {
+      const metadata = buildVideoMetadata();
+      ['title', 'description', 'url', 'id', 'tags'].forEach((key) => {
+        expect(metadata[key]).to.equal(videoParams[key]);
+      });
+    });
+
+    it('ignores title, description, url, id and tags params when pageDetail.reduce is set', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const metadata = buildVideoMetadata();
+      expect(metadata.title).to.equal('');
+      expect(metadata.description).to.equal('');
+      expect(metadata.url).to.equal('');
+      expect(metadata.id).to.equal('');
+      expect(metadata.tags).to.equal('');
+      // other params are unaffected
+      expect(metadata.duration).to.equal(videoParams.duration);
+      expect(metadata.lang).to.equal(videoParams.lang);
+      expect(metadata.topics).to.equal(videoParams.topics);
+    });
+
+    it('falls back to ortb2 content values when denied', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const content = { title: 'ortb title', url: 'https://publisher.com/ortb', id: 'ortb-id', keywords: 'ortb_tag' };
+      const metadata = buildVideoMetadata('dailymotion', { site: { content } });
+      expect(metadata.title).to.equal(content.title);
+      expect(metadata.url).to.equal(content.url);
+      expect(metadata.id).to.equal(content.id);
+      expect(metadata.tags).to.equal(content.keywords);
+      expect(metadata.description).to.equal('');
+    });
+
+    it('applies activity rules to the alias the request is made for', () => {
+      const unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+        if (componentName === 'dmAlias') return { allow: false };
+      });
+      try {
+        expect(buildVideoMetadata('dmAlias').title).to.equal('');
+        expect(buildVideoMetadata('dailymotion').title).to.equal(videoParams.title);
+      } finally {
+        unreg();
+      }
+    });
   });
 
   it('validates buildRequests - with null floor as object for getFloor function', () => {
@@ -2272,7 +2347,7 @@ describe('dailymotionBidAdapterTests', () => {
       ],
       'test': 0
     });
-  })
+  });
 
   it('validates buildRequests - with empty/undefined validBidRequests', () => {
     expect(spec.buildRequests([], {})).to.have.lengthOf(0);

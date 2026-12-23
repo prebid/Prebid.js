@@ -8,6 +8,7 @@ import { setRequestExtPrebid, setRequestExtPrebidChannel } from './requestExtPre
 import { setBidResponseVideoCache } from './video.js';
 import { addEventTrackers } from './eventTrackers.js';
 import { setRequestExtPrebidPageViewIds } from './pageViewIds.js';
+import { setBidResponseSafeRenderer, setRequestExtPrebidSafeRenderer } from './safeRenderer.js';
 
 export const PBS_PROCESSORS = {
   [REQUEST]: {
@@ -27,6 +28,10 @@ export const PBS_PROCESSORS = {
       // sets ext.prebid.page_view_ids
       fn: setRequestExtPrebidPageViewIds
     },
+    extPrebidSafeRenderer: {
+      // sets ext.prebid.safeRenderer support flag
+      fn: setRequestExtPrebidSafeRenderer
+    }
   },
   [IMP]: {
     params: {
@@ -44,17 +49,16 @@ export const PBS_PROCESSORS = {
       fn: extPrebidMediaType,
       priority: 99,
     },
-    videoCache: {
-      // sets response video attributes; in addition, looks at ext.prebid.cache and .targeting to set video cache key and URL
-      fn: setBidResponseVideoCache,
-      priority: -10, // after 'video'
-    },
     bidderCode: {
       // sets bidderCode from on seatbid.seat
       fn(bidResponse, bid, context) {
         bidResponse.bidderCode = context.seatbid.seat;
         bidResponse.adapterCode = bid?.ext?.prebid?.meta?.adaptercode || context.bidRequest?.bidder || bidResponse.bidderCode;
       }
+    },
+    seat: {
+      // disables the default: in PBS responses seatbid.seat is the bidder code, and meta.seat comes from ext.prebid.meta
+      fn() {}
     },
     pbsBidId: {
       // sets bidResponse.pbsBidId from ext.prebid.bidid
@@ -74,6 +78,14 @@ export const PBS_PROCESSORS = {
         }
       }
     },
+    relayPreviousAuctionInfo: {
+      // sets bidResponse.relayPreviousAuctionInfo from ext.prebid.relaypreviousauctioninfo
+      fn(bidResponse, bid) {
+        if (bid?.ext?.prebid?.relaypreviousauctioninfo === true) {
+          bidResponse.relayPreviousAuctionInfo = true;
+        }
+      }
+    },
     extPrebidMeta: {
       // sets bidResponse.meta from ext.prebid.meta
       fn(bidResponse, bid) {
@@ -84,6 +96,10 @@ export const PBS_PROCESSORS = {
       // converts "legacy" burl and ext.prebid.events.win into eventtrackers
       fn: addEventTrackers
     },
+    safeRenderer: {
+      // sets bidResponse.safeRenderer from ext.prebid.meta.rendererUrl
+      fn: setBidResponseSafeRenderer
+    }
   },
   [RESPONSE]: {
     serverSideStats: {
@@ -120,4 +136,12 @@ export const PBS_PROCESSORS = {
       }
     },
   }
+};
+
+if (FEATURES.VIDEO) {
+  PBS_PROCESSORS[BID_RESPONSE].videoCache = {
+    // sets response video attributes; in addition, looks at ext.prebid.cache and .targeting to set video cache key and URL
+    fn: setBidResponseVideoCache,
+    priority: -10, // after 'video'
+  };
 }

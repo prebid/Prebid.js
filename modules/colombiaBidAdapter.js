@@ -8,6 +8,10 @@ const ENDPOINT_URL = 'https://ade.clmbtech.com/cde/prebid.htm';
 const ENDPOINT_TIMEOUT = "https://ade.clmbtech.com/cde/bidNotify.htm";
 const HOST_NAME = document.location.protocol + '//' + window.location.host;
 
+export const dep = {
+  ajax
+};
+
 export const spec = {
   code: BIDDER_CODE,
   aliases: ['clmb'],
@@ -19,7 +23,7 @@ export const spec = {
     if (validBidRequests.length === 0) {
       return [];
     }
-    const payloadArr = []
+    const payloadArr = [];
     let ctr = 1;
     validBidRequests.forEach(bidRequest => {
       const params = bidRequest.params;
@@ -30,7 +34,7 @@ export const spec = {
       const cb = Math.floor(Math.random() * 99999999999);
       const bidId = bidRequest.bidId;
       const referrer = (bidderRequest && bidderRequest.refererInfo && bidderRequest.refererInfo.referer) ? bidderRequest.refererInfo.referer : '';
-      const mediaTypes = {}
+      const mediaTypes = {};
       const payload = {
         v: 'hb1',
         p: placementId,
@@ -43,7 +47,8 @@ export const spec = {
         t: 'i',
         d: HOST_NAME,
         fpc: params.fpc,
-        _u: window.location.href,
+        // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+        _u: bidderRequest?.refererInfo?.frameLocation || '',
         mediaTypes: Object.assign({}, mediaTypes, bidRequest.mediaTypes)
       };
       if (params.keywords) payload.keywords = params.keywords;
@@ -63,7 +68,7 @@ export const spec = {
       method: 'POST',
       url: ENDPOINT_URL,
       data: payloadArr,
-    }]
+    }];
   },
   interpretResponse: function(serverResponse, bidRequest) {
     const bidResponses = [];
@@ -124,7 +129,7 @@ export const spec = {
     payload.bidNotifyType = 1;
     payload.evt = bid.ext && bid.ext.evtData;
 
-    ajax(ENDPOINT_BIDWON, null, JSON.stringify(payload), {
+    dep.ajax(ENDPOINT_BIDWON, null, JSON.stringify(payload), {
       method: 'POST',
       withCredentials: false
     });
@@ -145,10 +150,10 @@ export const spec = {
     payload.bidNotifyType = 2;
     payload.pubAdCodeNames = pubAdCodesString;
 
-    ajax(ENDPOINT_TIMEOUT, null, JSON.stringify(payload), {
+    dep.ajax(ENDPOINT_TIMEOUT, null, JSON.stringify(payload), {
       method: 'POST',
       withCredentials: false
     });
   }
-}
+};
 registerBidder(spec);

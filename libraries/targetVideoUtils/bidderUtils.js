@@ -1,6 +1,5 @@
 import { SYNC_URL } from './constants.js';
 import { VIDEO } from '../../src/mediaTypes.js';
-import { getRefererInfo } from '../../src/refererDetection.js';
 import { createTrackPixelHtml, getBidRequest, formatQS } from '../../src/utils.js';
 
 export function getSizes(request) {
@@ -26,7 +25,7 @@ export function formatRequest({ payload, url, bidderRequest, bidId }) {
     options: {
       withCredentials: true,
     }
-  }
+  };
 
   if (bidderRequest) {
     request.bidderRequest = bidderRequest;
@@ -84,7 +83,9 @@ export function bannerBid(serverBid, rtbBid, bidderRequest, margin) {
 
   if (rtbBid.rtb.video) {
     Object.assign(bid, {
-      vastImpUrl: rtbBid.notify_url,
+      vastTrackers: {
+        impression: [rtbBid.notify_url]
+      },
       ad: getBannerHtml(rtbBid.notify_url + '&redir=' + encodeURIComponent(rtbBid.rtb.video.asset_url)),
       ttl: 3600
     });
@@ -202,12 +203,12 @@ export function getSyncResponse(syncOptions, gdprConsent, uspConsent, gppConsent
   return response;
 }
 
-export function getSiteObj() {
-  const refInfo = (getRefererInfo && getRefererInfo()) || {};
+export function getSiteObj(bidderRequest) {
+  const refInfo = bidderRequest?.refererInfo || {};
 
   return {
     page: refInfo.page,
     ref: refInfo.ref,
     domain: refInfo.domain
-  }
+  };
 }

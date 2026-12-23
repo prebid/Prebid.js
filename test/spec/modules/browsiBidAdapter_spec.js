@@ -42,7 +42,7 @@ describe('browsi Bid Adapter Test', function () {
     });
     it('should return false when video mediaType is missing', function () {
       delete bid.mediaTypes[VIDEO];
-      bid.mediaTypes[BANNER] = {}
+      bid.mediaTypes[BANNER] = {};
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
   });
@@ -51,7 +51,7 @@ describe('browsi Bid Adapter Test', function () {
     let bidRequest;
     let bidderRequest;
     beforeEach(function () {
-      window[DATA] = {}
+      window[DATA] = {};
       window[DATA][ADAPTER] = { index: 0 };
       bidRequest = [
         {
@@ -81,6 +81,7 @@ describe('browsi Bid Adapter Test', function () {
       ];
       bidderRequest = {
         'bidderRequestId': 'bidderRequestId1',
+        'timeout': 3000,
         'refererInfo': {
           'canonicalUrl': null,
           'page': 'https://browsi.com',
@@ -126,7 +127,7 @@ describe('browsi Bid Adapter Test', function () {
           schain: inputRequest.ortb2?.source?.ext?.schain,
           params: inputRequest.params
         }
-      }
+      };
       assert.deepEqual(request, requestToExpect);
     });
     it('should pass on timeout in bidderRequest', function() {
@@ -134,10 +135,10 @@ describe('browsi Bid Adapter Test', function () {
       const requests = spec.buildRequests(bidRequest, bidderRequest);
       expect(requests[0].data.timeout).to.equal(8000);
     });
-    it('should pass timeout in config', function() {
+    it('should prefer the auction timeout over the bidderTimeout config', function() {
       config.setConfig({ 'bidderTimeout': 6000 });
-      const requests = spec.buildRequests(bidRequest, bidderRequest);
-      expect(requests[0].data.timeout).to.equal(6000);
+      const requests = spec.buildRequests(bidRequest, { ...bidderRequest, timeout: 1500 });
+      expect(requests[0].data.timeout).to.equal(1500);
     });
   });
 
@@ -159,7 +160,7 @@ describe('browsi Bid Adapter Test', function () {
       cur: 'USD',
       ttl: 10000,
       someExtraParams: 8,
-    }
+    };
 
     it('should return a valid response', function () {
       const bidResponses = spec.interpretResponse(serverResponse, bidRequest);
@@ -189,7 +190,7 @@ describe('browsi Bid Adapter Test', function () {
         { url: 'syncUrl1', type: 'image' },
         { url: 'http://syncUrl2', type: 'iframe' }
       ]
-    }
+    };
     const serverResponse = [
       { body: bidResponse }
     ];

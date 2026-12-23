@@ -1,15 +1,19 @@
 import { deepSetValue, deepAccess } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { getMeta, getPageDocument, getTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'pubx';
 const BID_ENDPOINT = 'https://api.primecaster.net/adlogue/api/slot/bid';
-const USER_SYNC_URL = 'https://api.primecaster.net/primecaster_dmppv.html'
+const USER_SYNC_URL = 'https://api.primecaster.net/primecaster_dmppv.html';
 export const spec = {
   code: BIDDER_CODE,
   isBidRequestValid: function(bid) {
     if (!(bid.params.sid)) {
       return false;
-    } else { return true }
+    } else { return true; }
   },
   buildRequests: function(validBidRequests) {
     return validBidRequests.map(bidRequest => {
@@ -27,7 +31,7 @@ export const spec = {
         method: 'GET',
         url: BID_ENDPOINT,
         data: payload,
-      }
+      };
     });
   },
   interpretResponse: function(serverResponse, bidRequest) {
@@ -59,19 +63,23 @@ export const spec = {
    * @returns {Array} User sync pixels
    */
   getUserSyncs: function (syncOptions, serverResponses) {
-    const kwTag = document.getElementsByName('keywords');
-    let kwString = '';
+    // `this` is the (possibly aliased) spec that registers the syncs
+    const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE);
+    const pageDoc = getPageDocument(pageDetailParams);
+    const kwContents = pageDoc ? getMeta(pageDoc, { name: 'keywords' }) : '';
+    let kwString;
     let kwEnc = '';
-    let titleContent = !!document.title && document.title;
+    let titleContent = pageDoc ? getTitle(pageDoc) : '';
     let titleEnc = '';
-    let descContent = !!document.getElementsByName('description') && !!document.getElementsByName('description')[0] && document.getElementsByName('description')[0].content;
+    let descContent = pageDoc ? getMeta(pageDoc, { name: 'description' }) : '';
     let descEnc = '';
-    const pageUrl = location.href.replace(/\?.*$/, '');
+    const refererInfo = getRefererInfo(pageDetailParams);
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+    const pageUrl = (refererInfo.frameLocation || '').replace(/\?.*$/, '');
     const pageEnc = encodeURIComponent(pageUrl);
-    const refUrl = document.referrer.replace(/\?.*$/, '');
+    const refUrl = (refererInfo.ref || '').replace(/\?.*$/, '');
     const refEnc = encodeURIComponent(refUrl);
-    if (kwTag.length) {
-      const kwContents = kwTag[0].content;
+    if (kwContents) {
       if (kwContents.length > 20) {
         const kwArray = kwContents.substr(0, 20).split(',');
         kwArray.pop();
@@ -98,5 +106,5 @@ export const spec = {
       url: USER_SYNC_URL + '?pkw=' + kwEnc + '&pd=' + descEnc + '&pu=' + pageEnc + '&pref=' + refEnc + '&pt=' + titleEnc
     }] : [];
   }
-}
+};
 registerBidder(spec);

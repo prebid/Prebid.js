@@ -14,20 +14,20 @@ import {
 } from '../src/utils.js';
 
 import { getAd } from '../libraries/targetVideoUtils/bidderUtils.js';
+import { getTopmostLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 import { EVENTS } from '../src/constants.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
 
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { getRefererInfo } from '../src/refererDetection.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 
 const NM_VERSION = '4.5.1';
 const PBJS_VERSION = 'v$prebid.version$';
-const GVLID = 1060;
 const BIDDER_CODE = 'nextMillennium';
+const ACP_ID = 21731; // Google Additional Consent provider ID (NDS Sales Inc, nextmillennium.io); GVL ID 1060 was deleted
 const ENDPOINT = 'https://pbs.nextmillmedia.com/openrtb2/auction';
 const TEST_ENDPOINT = 'https://dev.pbsa.nextmillmedia.com/openrtb2/auction';
 const SYNC_ENDPOINT = 'https://cookies.nextmillmedia.com/sync?gdpr={{.GDPR}}&gdpr_consent={{.GDPRConsent}}&us_privacy={{.USPrivacy}}&gpp={{.GPP}}&gpp_sid={{.GPPSID}}&type={{.TYPE_PIXEL}}';
@@ -138,8 +138,8 @@ const ALLOWED_ORTB2_IMP_PARAMETERS = [
 
 export const spec = {
   code: BIDDER_CODE,
+  acpId: ACP_ID,
   supportedMediaTypes: [BANNER, VIDEO],
-  gvlid: GVLID,
 
   isBidRequestValid: function(bid) {
     return !!(
@@ -149,10 +149,10 @@ export const spec = {
   },
 
   buildRequests: function(validBidRequests, bidderRequest) {
-    const bidIds = new Map()
+    const bidIds = new Map();
     const requests = [];
     window.nmmRefreshCounts = window.nmmRefreshCounts || {};
-    const site = getSiteObj();
+    const site = getSiteObj(bidderRequest);
     const device = getDeviceObj();
     const source = getSourceObj(validBidRequests, bidderRequest);
     const tmax = deepAccess(bidderRequest, 'timeout') || DEFAULT_TMAX;
@@ -179,12 +179,12 @@ export const spec = {
 
     _each(validBidRequests, (bid, i) => {
       window.nmmRefreshCounts[bid.adUnitCode] = window.nmmRefreshCounts[bid.adUnitCode] || 0;
-      const id = getPlacementId(bid);
+      const id = getPlacementId(bid, bidderRequest);
       const { cur, mediaTypes } = getCurrency(bid);
       if (i === 0) postBody.cur = cur;
 
-      const impId = String(i + 1)
-      bidIds.set(impId, bid.bidId)
+      const impId = String(i + 1);
+      bidIds.set(impId, bid.bidId);
 
       const imp = getImp(impId, bid, id, mediaTypes);
       setOrtb2Parameters(ALLOWED_ORTB2_IMP_PARAMETERS, imp, bid?.ortb2Imp);
@@ -259,10 +259,10 @@ export const spec = {
     if (!syncOptions.iframeEnabled && !syncOptions.pixelEnabled) return [];
 
     const pixels = [];
-    const getSetPixelFunc = type => url => { pixels.push({ type, url: replaceUsersyncMacros(url, gdprConsent, uspConsent, gppConsent, type) }) };
-    const getSetPixelsFunc = type => response => { deepAccess(response, `body.ext.sync.${type}`, []).forEach(getSetPixelFunc(type)) };
+    const getSetPixelFunc = type => url => { pixels.push({ type, url: replaceUsersyncMacros(url, gdprConsent, uspConsent, gppConsent, type) }); };
+    const getSetPixelsFunc = type => response => { deepAccess(response, `body.ext.sync.${type}`, []).forEach(getSetPixelFunc(type)); };
 
-    const setPixel = (type, url) => { (getSetPixelFunc(type))(url) };
+    const setPixel = (type, url) => { (getSetPixelFunc(type))(url); };
     const setPixelImages = getSetPixelsFunc('image');
     const setPixelIframes = getSetPixelsFunc('iframe');
 
@@ -337,19 +337,19 @@ export const spec = {
 
 export function getExtNextMilImp(impId, bid) {
   if (typeof window?.nmmRefreshCounts[bid.adUnitCode] === 'number') ++window.nmmRefreshCounts[bid.adUnitCode];
-  const { adSlots, allowedAds } = bid.params
+  const { adSlots, allowedAds } = bid.params;
   const nextMilImp = {
     impId,
     nextMillennium: {
       nm_version: NM_VERSION,
       pbjs_version: PBJS_VERSION,
       refresh_count: window?.nmmRefreshCounts[bid.adUnitCode] || 0,
-      scrollTop: window.pageYOffset || getWinDimensions().document.documentElement.scrollTop,
+      scrollTop: getWinDimensions().scrollY,
     },
   };
 
   if (Array.isArray(adSlots)) nextMilImp.nextMillennium.adSlots = adSlots;
-  if (Array.isArray(allowedAds)) nextMilImp.nextMillennium.allowedAds = allowedAds
+  if (Array.isArray(allowedAds)) nextMilImp.nextMillennium.allowedAds = allowedAds;
 
   return nextMilImp;
 }
@@ -382,8 +382,8 @@ export function getImpBanner(imp, banner) {
   if (banner.bidfloorcur) imp.bidfloorcur = banner.bidfloorcur;
   if (banner.bidfloor) imp.bidfloor = banner.bidfloor;
 
-  const format = (banner.data?.sizes || []).map(s => { return { w: s[0], h: s[1] } });
-  const { w, h } = (format[0] || {})
+  const format = (banner.data?.sizes || []).map(s => { return { w: s[0], h: s[1] }; });
+  const { w, h } = (format[0] || {});
   imp.banner = {
     w,
     h,
@@ -462,7 +462,7 @@ export function setOrtb2Parameters(allowedOrtb2Parameters, body, ortb2 = {}) {
     if (value) deepSetValue(body, parameter, value);
   }
 
-  if (body.wlang) delete body.wlangb
+  if (body.wlang) delete body.wlangb;
 }
 
 export function setEids(postBody = {}, bids = []) {
@@ -520,38 +520,23 @@ function getCurrency(bid = {}) {
   return { cur, mediaTypes };
 }
 
-export function getPlacementId(bid) {
+export function getPlacementId(bid, bidderRequest) {
   const groupId = getBidIdParameter('group_id', bid.params);
   const placementId = getBidIdParameter('placement_id', bid.params);
   if (!groupId) return placementId;
 
-  const windowTop = getTopWindow(window);
   let sizes = [];
   if (bid.mediaTypes) {
     if (bid.mediaTypes.banner) sizes = [...bid.mediaTypes.banner.sizes];
     if (bid.mediaTypes.video) sizes.push(bid.mediaTypes.video.playerSize);
   };
 
-  const host = (windowTop && windowTop.location && windowTop.location.host) || '';
+  const host = getTopmostLocationPart(bidderRequest?.refererInfo, 'host') || '';
   return `g${groupId};${sizes.map(size => size.join('x')).join('|')};${host}`;
 }
 
-function getTopWindow(curWindow, nesting = 0) {
-  if (nesting > 10) {
-    return curWindow;
-  };
-
-  try {
-    if (curWindow.parent.document) {
-      return getTopWindow(curWindow.parent.window, ++nesting);
-    };
-  } catch (err) {
-    return curWindow;
-  };
-}
-
-function getSiteObj() {
-  const refInfo = (getRefererInfo && getRefererInfo()) || {};
+function getSiteObj(bidderRequest) {
+  const refInfo = bidderRequest?.refererInfo || {};
 
   let language = navigator.language;
   let content;
@@ -617,7 +602,7 @@ function getSua() {
   return {
     browsers: brands,
     mobile: Number(!!mobile),
-    platform: (platform && { brand: platform }) || undefined,
+    platform: { brand: platform },
   };
 }
 

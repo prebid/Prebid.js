@@ -1,6 +1,7 @@
 import {
   canSetCookie,
   deviceAccessRule,
+  enableStorage,
   getCoreStorageManager,
   newStorageManager,
   resetData,
@@ -34,7 +35,7 @@ describe('storage manager', function() {
 
   afterEach(function () {
     config.resetConfig();
-  })
+  });
 
   it('should allow to set cookie for core modules without checking gdpr enforcements', function () {
     const coreStorage = getCoreStorageManager();
@@ -73,6 +74,52 @@ describe('storage manager', function() {
     deviceAccessSpy.restore();
   });
 
+  describe('before storage is enabled', () => {
+    let isAllowed, mgr;
+    beforeEach(() => {
+      isAllowed = sinon.stub().returns(true);
+      mgr = newStorageManager({ moduleType: MODULE_TYPE_PREBID, moduleName: 'mockModule' }, { isAllowed });
+      sinon.stub(utils, 'logWarn');
+      enableStorage(false);
+    });
+    afterEach(() => {
+      enableStorage();
+      utils.logWarn.restore();
+    });
+
+    it('denies synchronous access without consulting activity controls', () => {
+      expect(mgr.localStorageIsEnabled()).to.be.false;
+      expect(mgr.cookiesAreEnabled()).to.be.false;
+      sinon.assert.notCalled(isAllowed);
+      sinon.assert.calledWith(utils.logWarn, sinon.match('mockModule'));
+    });
+
+    it('does not write to storage', () => {
+      mgr.setDataInLocalStorage('storageGateTest', 'value');
+      enableStorage();
+      try {
+        expect(mgr.getDataFromLocalStorage('storageGateTest')).to.equal(null);
+      } finally {
+        mgr.removeDataFromLocalStorage('storageGateTest');
+      }
+    });
+
+    it('evaluates callback access once it has been enabled', () => {
+      const done = sinon.stub();
+      mgr.localStorageIsEnabled(done);
+      enableStorage();
+      storageCallbacks.forEach(cb => cb());
+      sinon.assert.calledWith(done, true);
+      sinon.assert.called(isAllowed);
+    });
+
+    it('does not cache cookie checks made before it was enabled', () => {
+      expect(canSetCookie(undefined, mgr)).to.be.false;
+      enableStorage();
+      expect(canSetCookie(undefined, mgr)).to.be.true;
+    });
+  });
+
   describe(`accessDevice activity check`, () => {
     let isAllowed;
 
@@ -106,11 +153,11 @@ describe('storage manager', function() {
       sinon.assert.calledWith(isAllowed, ACTIVITY_ACCESS_DEVICE, sinon.match({
         [ACTIVITY_PARAM_STORAGE_WRITE]: false
       }));
-    })
+    });
 
     it('should pass write = true on writes', () => {
       const mgr = mkManager(MODULE_TYPE_PREBID, 'mockMod');
-      mgr.setDataInLocalStorage('foo', 'bar')
+      mgr.setDataInLocalStorage('foo', 'bar');
       try {
         sinon.assert.calledWith(isAllowed, ACTIVITY_ACCESS_DEVICE, sinon.match({
           [ACTIVITY_PARAM_STORAGE_WRITE]: true
@@ -118,7 +165,7 @@ describe('storage manager', function() {
       } finally {
         mgr.removeDataFromLocalStorage('foo');
       }
-    })
+    });
 
     it('should NOT pass storage key if advertiseKeys = false', () => {
       newStorageManager({
@@ -127,7 +174,7 @@ describe('storage manager', function() {
         advertiseKeys: false
       }, { isAllowed }).getCookie('foo');
       expect(isAllowed.getCall(0).args[1][ACTIVITY_PARAM_STORAGE_KEY]).to.not.exist;
-    })
+    });
 
     it('should not pass storage key when not relevant', () => {
       mkManager(MODULE_TYPE_PREBID, 'mockMod').cookiesAreEnabled();
@@ -142,8 +189,8 @@ describe('storage manager', function() {
           mgr[`setDataIn${type}Storage`]('testKey', 'val');
           expect(mgr[`getDataFrom${type}Storage`]('testKey')).to.not.exist;
         });
-      })
-    })
+      });
+    });
 
     it('should use bidder aliases when possible', () => {
       adapterManager.registerBidAdapter({ callBids: sinon.stub(), getSpec: () => ({}) }, 'mockBidder');
@@ -152,8 +199,19 @@ describe('storage manager', function() {
       config.runWithBidder('mockAlias', () => mgr.cookiesAreEnabled());
       sinon.assert.calledWith(isAllowed, ACTIVITY_ACCESS_DEVICE, sinon.match({
         [ACTIVITY_PARAM_COMPONENT_NAME]: 'mockAlias'
-      }))
-    })
+      }));
+    });
+
+    it('should use the running alias when it is an alias of another alias', () => {
+      adapterManager.registerBidAdapter({ callBids: sinon.stub(), getSpec: () => ({}) }, 'chainBase');
+      adapterManager.aliasBidAdapter('chainBase', 'chainMid');
+      adapterManager.aliasBidAdapter('chainMid', 'chainTop');
+      const mgr = mkManager(MODULE_TYPE_BIDDER, 'chainBase');
+      config.runWithBidder('chainTop', () => mgr.cookiesAreEnabled());
+      sinon.assert.calledWith(isAllowed, ACTIVITY_ACCESS_DEVICE, sinon.match({
+        [ACTIVITY_PARAM_COMPONENT_NAME]: 'chainTop'
+      }));
+    });
   });
 
   ['localStorage', 'sessionStorage'].forEach(storage => {
@@ -164,7 +222,7 @@ describe('storage manager', function() {
       let originalStorage;
       const storageMock = {
         get: () => {
-          throw Error
+          throw Error;
         }
       };
 
@@ -177,7 +235,7 @@ describe('storage manager', function() {
       afterEach(function () {
         Object.defineProperty(window, storage, { get: () => originalStorage });
         errorLogSpy.restore();
-      })
+      });
 
       it('should not throw if storage is not accessible when setting/getting/removing', function () {
         const coreStorage = newStorageManager();
@@ -193,6 +251,74 @@ describe('storage manager', function() {
   });
 
   ['localStorage', 'sessionStorage'].forEach(storage => {
+    const Storage = storage.charAt(0).toUpperCase() + storage.substring(1);
+
+    describe(`${storage} with a key-scoped activity control`, function () {
+      const ALLOWED_KEY = 'keyScopedAllowed';
+      const OTHER_KEY = 'keyScopedOther';
+      let rule, unregisterRule, mgr;
+
+      beforeEach(function () {
+        window[storage].removeItem(ALLOWED_KEY);
+        window[storage].removeItem(OTHER_KEY);
+        rule = sinon.spy((params) => {
+          if (params[ACTIVITY_PARAM_COMPONENT_NAME] === 'keyScopedMod') {
+            return { allow: params[ACTIVITY_PARAM_STORAGE_KEY] === ALLOWED_KEY };
+          }
+        });
+        unregisterRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'key-scoped test rule', rule);
+        mgr = newStorageManager({ moduleType: MODULE_TYPE_PREBID, moduleName: 'keyScopedMod' });
+      });
+
+      afterEach(function () {
+        unregisterRule();
+        window[storage].removeItem(ALLOWED_KEY);
+        window[storage].removeItem(OTHER_KEY);
+      });
+
+      it('allows set, get and remove for the allowed key', function () {
+        mgr[`setDataIn${Storage}`](ALLOWED_KEY, 'value');
+        expect(window[storage].getItem(ALLOWED_KEY)).to.equal('value');
+        expect(mgr[`getDataFrom${Storage}`](ALLOWED_KEY)).to.equal('value');
+        mgr[`removeDataFrom${Storage}`](ALLOWED_KEY);
+        expect(window[storage].getItem(ALLOWED_KEY)).to.be.null;
+      });
+
+      it('denies set, get and remove for other keys', function () {
+        mgr[`setDataIn${Storage}`](OTHER_KEY, 'value');
+        expect(window[storage].getItem(OTHER_KEY)).to.be.null;
+        window[storage].setItem(OTHER_KEY, 'existing');
+        expect(mgr[`getDataFrom${Storage}`](OTHER_KEY)).to.be.null;
+        mgr[`removeDataFrom${Storage}`](OTHER_KEY);
+        expect(window[storage].getItem(OTHER_KEY)).to.equal('existing');
+      });
+
+      it('evaluates the activity rule once per operation, with the key', function () {
+        const ops = [
+          () => mgr[`setDataIn${Storage}`](ALLOWED_KEY, 'value'),
+          () => mgr[`getDataFrom${Storage}`](ALLOWED_KEY),
+          () => mgr[`removeDataFrom${Storage}`](ALLOWED_KEY),
+        ];
+        ops.forEach(op => {
+          rule.resetHistory();
+          op();
+          sinon.assert.calledOnce(rule);
+          sinon.assert.calledWith(rule, sinon.match({ [ACTIVITY_PARAM_STORAGE_KEY]: ALLOWED_KEY }));
+        });
+      });
+
+      it('evaluates the activity rule once per operation when using callbacks', function () {
+        const done = sinon.stub();
+        mgr[`setDataIn${Storage}`](ALLOWED_KEY, 'value', done);
+        mgr[`getDataFrom${Storage}`](ALLOWED_KEY, done);
+        mgr[`removeDataFrom${Storage}`](ALLOWED_KEY, done);
+        storageCallbacks.forEach(cb => cb());
+        sinon.assert.calledThrice(rule);
+        expect(done.getCall(1).args[0]).to.equal('value');
+        expect(window[storage].getItem(ALLOWED_KEY)).to.be.null;
+      });
+    });
+
     describe(`${storage} is enabled`, function () {
       let store;
       beforeEach(function () {
@@ -202,7 +328,7 @@ describe('storage manager', function() {
 
       afterEach(function () {
         store.clear();
-      })
+      });
 
       it('should remove side-effect after checking', function () {
         const storageMgr = newStorageManager();
@@ -219,7 +345,7 @@ describe('storage manager', function() {
 
   describe('deviceAccess control', () => {
     afterEach(() => {
-      config.resetConfig()
+      config.resetConfig();
     });
 
     it('should allow by default', () => {
@@ -230,7 +356,7 @@ describe('storage manager', function() {
     it('should deny access when set', () => {
       config.setConfig({ deviceAccess: false });
       sinon.assert.match(deviceAccessRule(), { allow: false });
-    })
+    });
   });
 
   describe('allowStorage access control rule', () => {
@@ -246,7 +372,7 @@ describe('storage manager', function() {
             return undefined;
           }
         }
-      }
+      };
     }
 
     Object.entries({
@@ -313,7 +439,7 @@ describe('storage manager', function() {
                     sinon.assert.match(res, { allow: false });
                   }
                 });
-              })
+              });
             }));
           });
         });
@@ -330,12 +456,12 @@ describe('canSetCookie', () => {
       if (params.component === 'prebid.storage') {
         return { allow };
       }
-    })
+    });
   });
   afterEach(() => {
     unregisterACRule();
     canSetCookie.clear();
-  })
+  });
 
   it('should return true when allowed', () => {
     expect(canSetCookie()).to.be.true;
@@ -354,5 +480,5 @@ describe('canSetCookie', () => {
     expect(canSetCookie()).to.be.true;
     allow = false;
     expect(canSetCookie()).to.be.true;
-  })
-})
+  });
+});

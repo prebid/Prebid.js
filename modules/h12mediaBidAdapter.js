@@ -1,4 +1,5 @@
-import { inIframe, logError, logMessage, deepAccess, getWinDimensions } from '../src/utils.js';
+import { getElementStyle } from '../libraries/elementStyle/elementStyle.js';
+import { inIframe, logError, deepAccess, getWinDimensions, getFrameElement, getParentWindow, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
@@ -56,14 +57,6 @@ export const spec = {
         pubcontainerid,
       };
 
-      let windowTop;
-      try {
-        windowTop = window.top;
-      } catch (e) {
-        logMessage(e);
-        windowTop = window;
-      }
-
       return {
         method: 'POST',
         url: requestUrl,
@@ -74,11 +67,9 @@ export const spec = {
           usp: !!deepAccess(bidderRequest, 'uspConsent', false),
           usp_cs: deepAccess(bidderRequest, 'uspConsent', ''),
           topLevelUrl: deepAccess(bidderRequest, 'refererInfo.page', ''),
-          // TODO: does the fallback make sense here?
-          refererUrl: deepAccess(bidderRequest, 'refererInfo.ref', window.document.referrer),
+          refererUrl: deepAccess(bidderRequest, 'refererInfo.ref', ''),
           isiframe,
           version: '$prebid.version$',
-          ExtUserIDs: bidRequest.userId,
           visitorInfo: {
             localTime: getLocalDateFormatted(),
             dayOfWeek: new Date().getDay(),
@@ -86,8 +77,8 @@ export const spec = {
             screenHeight: screenSize[1],
             docWidth: docSize[0],
             docHeight: docSize[1],
-            scrollbarx: windowTop.scrollX,
-            scrollbary: windowTop.scrollY,
+            scrollbarx: getWinDimensions().scrollX,
+            scrollbary: getWinDimensions().scrollY,
           },
           bidrequest,
         },
@@ -144,7 +135,7 @@ export const spec = {
         .replace('{gdpr_cs}', gdprConsent.consentString)
         .replace('{usp}', uspApplies)
         .replace('{usp_cs}', uspString);
-    }
+    };
 
     serverResponses.forEach(serverResponse => {
       const userSyncUrls = serverResponse.body.usersync || [];
@@ -161,16 +152,16 @@ export const spec = {
             url: userSyncUrlProcess(sync.url),
           });
         }
-      })
+      });
     });
 
     return syncs;
   },
-}
+};
 
 function getContext(elem) {
   try {
-    return elem && window.document.body.contains(elem) ? window : (window.top.document.body.contains(elem) ? top : undefined);
+    return elem && window.document.body.contains(elem) ? window : (getWindowTop().document.body.contains(elem) ? getWindowTop() : undefined);
   } catch (e) {
     return undefined;
   }
@@ -182,7 +173,7 @@ function isDefined(val) {
 
 function getIsHidden(elem) {
   let lastElem = elem;
-  let elemHidden = false;
+  let elemHidden;
   let m;
   m = 0;
 
@@ -190,8 +181,8 @@ function getIsHidden(elem) {
     m = m + 1;
     try {
       if (
-        getContext(elem).getComputedStyle(lastElem).getPropertyValue('display') === 'none' ||
-        getContext(elem).getComputedStyle(lastElem).getPropertyValue('visibility') === 'hidden'
+        getElementStyle(lastElem, getContext(elem)).display === 'none' ||
+        getElementStyle(lastElem, getContext(elem)).visibility === 'hidden'
       ) {
         return true;
       } else {
@@ -225,7 +216,7 @@ function getDocumentDimensions() {
     const height = Math.max(body.scrollHeight, body.offsetHeight, documentElement.clientHeight, documentElement.scrollHeight, documentElement.offsetHeight);
     return [width, height];
   } catch (t) {
-    return [-1, -1]
+    return [-1, -1];
   }
 }
 
@@ -244,13 +235,13 @@ function getFramePos() {
     m = m + 1;
     try {
       if (m > 1) {
-        t = t.parent
+        t = getParentWindow(t);
       }
-      frmLeft = frmLeft + getBoundingClientRect(t.frameElement).left;
-      frmTop = frmTop + getBoundingClientRect(t.frameElement).top;
+      frmLeft = frmLeft + getBoundingClientRect(getFrameElement(t)).left;
+      frmTop = frmTop + getBoundingClientRect(getFrameElement(t)).top;
     } catch (o) { /* keep looping */
     }
-  } while ((m < 100) && (t.parent !== t.self))
+  } while ((m < 100) && (getParentWindow(t) !== t.self));
 
   return [frmLeft, frmTop];
 }

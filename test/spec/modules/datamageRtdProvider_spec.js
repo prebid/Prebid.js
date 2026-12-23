@@ -1,7 +1,8 @@
+import * as refererDetection from 'src/refererDetection.js';
+import { config as pbConfig } from 'src/config.js';
 import { expect } from 'chai';
 import sinon from 'sinon';
-import { datamageRtdSubmodule } from 'modules/datamageRtdProvider.js';
-import * as ajaxUtils from 'src/ajax.js';
+import { datamageRtdSubmodule, dep } from 'modules/datamageRtdProvider.js';
 import * as utils from 'src/utils.js';
 
 describe('datamageRtdSubmodule (DataMage RTD Provider)', function () {
@@ -64,7 +65,7 @@ describe('datamageRtdSubmodule (DataMage RTD Provider)', function () {
     };
 
     // Stub Prebid's internal ajaxBuilder
-    ajaxBuilderStub = sandbox.stub(ajaxUtils, 'ajaxBuilder');
+    ajaxBuilderStub = sandbox.stub(dep, 'ajaxBuilder');
 
     // Keep tests deterministic + allow port-strip assertion
     btoaStub = sandbox.stub(window, 'btoa').callsFake((s) => `b64(${s})`);
@@ -299,5 +300,42 @@ describe('datamageRtdSubmodule (DataMage RTD Provider)', function () {
       const callbacks = fakeAjax.firstCall.args[1];
       callbacks.success(JSON.stringify(makeProcessedResponse()));
     });
+  });
+});
+
+describe('datamageRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    pbConfig.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  function sentUrl() {
+    datamageRtdSubmodule._resetForTest();
+    const fakeAjax = sinon.stub();
+    sandbox.stub(dep, 'ajaxBuilder').returns(fakeAjax);
+    datamageRtdSubmodule.getBidRequestData({ ortb2Fragments: { global: {} } }, () => {}, { name: 'datamage', params: { api_key: 'k' } }, {});
+    const contentId = new URL(fakeAjax.firstCall.args[0]).searchParams.get('content_id');
+    fakeAjax.firstCall.args[1].error('err');
+    datamageRtdSubmodule._resetForTest();
+    return atob(contentId);
+  }
+
+  it('sends refererInfo.frameLocation', function () {
+    stubFrameLocation();
+    expect(sentUrl()).to.equal('https://frame.example/article?id=1');
+  });
+
+  it('sends only the origin when transmitPageDetail is denied', function () {
+    pbConfig.setConfig({ pageDetail: { reduce: true } });
+    const origin = new URL(window.location.origin);
+    origin.port = '';
+    expect(sentUrl()).to.equal(origin.toString());
   });
 });

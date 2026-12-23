@@ -3,9 +3,11 @@ import { getStorageManager } from '../src/storageManager.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink, getReferrer } from '../libraries/fpdUtils/pageInfo.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getDevice, getScreenSize } from '../libraries/fpdUtils/deviceInfo.js';
 import { getBidFloor } from '../libraries/currencyUtils/floor.js';
-import { transformSizes, normalAdSize } from '../libraries/sizeUtils/tranformSize.js';
+import { transformSizesOrtb, normalAdSize } from '../libraries/sizeUtils/tranformSize.js';
 import { getHLen } from '../libraries/navigatorData/navigatorData.js';
 import { cookieSync } from '../libraries/cookieSync/cookieSync.js';
 
@@ -168,8 +170,7 @@ function addImpExtParams(bidRequest = {}, bidderRequest = {}) {
  * @return {Object}
  */
 function getItems(validBidRequests, bidderRequest) {
-  let items = [];
-  items = validBidRequests.map((req, i) => {
+  return validBidRequests.map((req, i) => {
     let ret = {};
 
     const mediaTypes = getKv(req, 'mediaTypes');
@@ -182,20 +183,20 @@ function getItems(validBidRequests, bidderRequest) {
     }
     // banner
     if (mediaTypes.banner) {
-      const sizes = transformSizes(getKv(req, 'sizes'));
+      let sizes = transformSizesOrtb(getKv(req, 'sizes'));
       let matchSize;
 
       for (const size of sizes) {
         matchSize = popInAdSize.find(
-          (item) => size.width === item.w && size.height === item.h
+          (item) => size.w === item.w && size.h === item.h
         );
         if (matchSize) {
           break;
         }
       }
       if (!matchSize) {
-        const { height = 0, width = 0 } = sizes[0] || {};
-        matchSize = { h: height, w: width };
+        const { h = 0, w = 0 } = sizes[0] || {};
+        matchSize = { h, w };
       }
       ret = {
         id: id,
@@ -221,7 +222,6 @@ function getItems(validBidRequests, bidderRequest) {
     };
     return ret;
   });
-  return items;
 }
 
 export const buildUTMTagData = (url) => {
@@ -236,7 +236,7 @@ export const buildUTMTagData = (url) => {
   UTMValue = JSON.parse(storage.getCookie(UTM_KEY) || '{}');
   Object.assign(UTMValue, UTMParams);
   storage.setCookie(UTM_KEY, JSON.stringify(UTMValue), getCookieTimeToUTCString());
-}
+};
 
 /**
  * get rtb qequest params
@@ -264,9 +264,10 @@ function getParam(validBidRequests, bidderRequest) {
   const referer = utils.deepAccess(bidderRequest, 'refererInfo.ref');
   const firstPartyData = bidderRequest.ortb2;
   const tpData = utils.deepAccess(bidderRequest, 'ortb2.user.data') || undefined;
-  const title = getPageTitle();
-  const desc = getPageDescription();
-  const keywords = getPageKeywords();
+  const pageDetailParams = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  const title = getPageTitle(pageDetailParams);
+  const desc = getPageDescription(pageDetailParams);
+  const keywords = getPageKeywords(pageDetailParams);
   let ext = {};
   try {
     ext = {
@@ -288,7 +289,7 @@ function getParam(validBidRequests, bidderRequest) {
       device: {
         nbw: getConnectionDownLink(),
       }
-    }
+    };
   } catch (error) {}
   try {
     buildUTMTagData(page);

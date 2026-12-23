@@ -4,6 +4,8 @@ import { server } from 'test/mocks/xhr.js';
 import * as utils from 'src/utils.js';
 import { expectEvents } from '../../helpers/analytics.js';
 import { EVENTS } from 'src/constants.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const events = require('src/events');
 
@@ -100,7 +102,7 @@ describe('Prebid Manager Analytics Adapter', function () {
 
   describe('build utm tag data', function () {
     let getDataFromLocalStorageStub;
-    this.timeout(4000)
+    this.timeout(4000);
     beforeEach(function () {
       getDataFromLocalStorageStub = sinon.stub(storage, 'getDataFromLocalStorage');
       getDataFromLocalStorageStub.withArgs('pm_utm_source').returns('utm_source');
@@ -111,7 +113,7 @@ describe('Prebid Manager Analytics Adapter', function () {
     });
     afterEach(function () {
       getDataFromLocalStorageStub.restore();
-      prebidmanagerAnalytics.disableAnalytics()
+      prebidmanagerAnalytics.disableAnalytics();
     });
     it('should build utm data from local storage', function () {
       prebidmanagerAnalytics.enableAnalytics({
@@ -120,6 +122,8 @@ describe('Prebid Manager Analytics Adapter', function () {
           bundleId: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
         }
       });
+      events.emit(EVENTS.BID_WON, bidWonEvent);
+      prebidmanagerAnalytics.flush();
 
       const pmEvents = JSON.parse(server.requests[0].requestBody.substring(2));
 
@@ -133,7 +137,7 @@ describe('Prebid Manager Analytics Adapter', function () {
 
   describe('build page info', function () {
     afterEach(function () {
-      prebidmanagerAnalytics.disableAnalytics()
+      prebidmanagerAnalytics.disableAnalytics();
     });
     it('should build page info', function () {
       prebidmanagerAnalytics.enableAnalytics({
@@ -142,11 +146,53 @@ describe('Prebid Manager Analytics Adapter', function () {
           bundleId: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
         }
       });
+      events.emit(EVENTS.BID_WON, bidWonEvent);
+      prebidmanagerAnalytics.flush();
 
       const pmEvents = JSON.parse(server.requests[0].requestBody.substring(2));
 
       expect(pmEvents.pageInfo.domain).to.equal(window.location.hostname);
       expect(pmEvents.pageInfo.referrerDomain).to.equal(utils.parseUrl(document.referrer).hostname);
+    });
+  });
+
+  describe('page info from refererInfo', function () {
+    afterEach(function () {
+      prebidmanagerAnalytics.disableAnalytics();
+      config.resetConfig();
+    });
+    function sendPageInfo() {
+      prebidmanagerAnalytics.enableAnalytics({
+        provider: 'prebidmanager',
+        options: {
+          bundleId: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+        }
+      });
+      events.emit(EVENTS.BID_WON, bidWonEvent);
+      prebidmanagerAnalytics.flush();
+      return JSON.parse(server.requests[server.requests.length - 1].requestBody.substring(2)).pageInfo;
+    }
+    it('reads the domain from refererInfo.frameLocation and the referrer domain from refererInfo.ref', function () {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+        frameLocation: 'https://frame.example/path?q=1',
+        topmostLocation: 'https://top.example/page',
+        page: 'https://top.example/page',
+        ref: 'https://ref.example/from'
+      });
+      let pageInfo;
+      try {
+        pageInfo = sendPageInfo();
+      } finally {
+        stub.restore();
+      }
+      expect(pageInfo.domain).to.equal('frame.example');
+      expect(pageInfo.referrerDomain).to.equal('ref.example');
+    });
+    it('sends no referrer domain when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const pageInfo = sendPageInfo();
+      expect(pageInfo.domain).to.equal(window.location.hostname);
+      expect(pageInfo).to.not.have.property('referrerDomain');
     });
   });
 });

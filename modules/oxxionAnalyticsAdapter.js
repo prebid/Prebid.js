@@ -3,6 +3,8 @@ import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { deepClone } from '../src/utils.js';
 
 const analyticsType = 'endpoint';
@@ -16,12 +18,12 @@ const {
   BID_TIMEOUT,
 } = EVENTS;
 
-const saveEvents = {}
-let allEvents = {}
-let auctionEnd = {}
-let initOptions = {}
+const saveEvents = {};
+let allEvents = {};
+let auctionEnd = {};
+let initOptions = {};
 let mode = {};
-let endpoint = 'https://default'
+let endpoint = 'https://default';
 const requestsAttributes = ['adUnitCode', 'auctionId', 'bidder', 'bidderCode', 'bidId', 'cpm', 'creativeId', 'currency', 'width', 'height', 'mediaType', 'netRevenue', 'originalCpm', 'originalCurrency', 'requestId', 'size', 'source', 'status', 'timeToRespond', 'transactionId', 'ttl', 'sizes', 'mediaTypes', 'src', 'params', 'userId', 'labelAny', 'bids', 'adId', 'ova'];
 
 function getAdapterNameForAlias(aliasName) {
@@ -105,30 +107,28 @@ function enhanceMediaType(arg) {
 
 function addBidResponse(args) {
   const eventType = BID_RESPONSE;
-  const argsCleaned = cleanCreatives(args); ;
-  if (allEvents[eventType] === undefined) { allEvents[eventType] = [] }
+  const argsCleaned = cleanCreatives(args);
+  if (allEvents[eventType] === undefined) { allEvents[eventType] = []; }
   allEvents[eventType].push(argsCleaned);
 }
 
 function addBidRequested(args) {
   const eventType = BID_REQUESTED;
   const argsCleaned = filterAttributes(args, true);
-  if (saveEvents[eventType] === undefined) { saveEvents[eventType] = [] }
+  if (saveEvents[eventType] === undefined) { saveEvents[eventType] = []; }
   saveEvents[eventType].push(argsCleaned);
 }
 
 function addTimeout(args) {
   const eventType = BID_TIMEOUT;
-  if (saveEvents[eventType] === undefined) { saveEvents[eventType] = [] }
+  if (saveEvents[eventType] === undefined) { saveEvents[eventType] = []; }
   saveEvents[eventType].push(args);
   const argsCleaned = [];
-  let argsDereferenced = {};
-  const stringArgs = JSON.parse(dereferenceWithoutRenderer(args));
-  argsDereferenced = stringArgs;
-  argsDereferenced.forEach((attr) => {
-    argsCleaned.push(filterAttributes(deepClone(attr), false));
-  });
-  if (auctionEnd[eventType] === undefined) { auctionEnd[eventType] = [] }
+  JSON.parse(dereferenceWithoutRenderer(args))
+    .forEach((attr) => {
+      argsCleaned.push(filterAttributes(deepClone(attr), false));
+    });
+  if (auctionEnd[eventType] === undefined) { auctionEnd[eventType] = []; }
   auctionEnd[eventType].push(argsCleaned);
 }
 
@@ -141,7 +141,7 @@ export const dereferenceWithoutRenderer = function(args) {
     return stringified;
   }
   if (args.bidsReceived) {
-    const tmp = {}
+    const tmp = {};
     for (const key in args.bidsReceived) {
       if (args.bidsReceived[key].renderer) {
         tmp[key] = args.bidsReceived[key].renderer;
@@ -155,14 +155,14 @@ export const dereferenceWithoutRenderer = function(args) {
     return stringified;
   }
   return JSON.stringify(args);
-}
+};
 
 function addAuctionEnd(args) {
   const eventType = AUCTION_END;
-  if (saveEvents[eventType] === undefined) { saveEvents[eventType] = [] }
+  if (saveEvents[eventType] === undefined) { saveEvents[eventType] = []; }
   saveEvents[eventType].push(args);
   const argsCleaned = cleanAuctionEnd(JSON.parse(dereferenceWithoutRenderer(args)));
-  if (auctionEnd[eventType] === undefined) { auctionEnd[eventType] = [] }
+  if (auctionEnd[eventType] === undefined) { auctionEnd[eventType] = []; }
   auctionEnd[eventType].push(argsCleaned);
 }
 
@@ -194,7 +194,7 @@ function handleBidWon(args) {
     });
   }
   args['cpmIncrement'] = increment;
-  args['referer'] = encodeURIComponent(getRefererInfo().page || getRefererInfo().topmostLocation);
+  args['referer'] = encodeURIComponent(getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'oxxion')).page || getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'oxxion')).topmostLocation);
   if (typeof saveEvents.bidRequested === 'object' && saveEvents.bidRequested.length > 0 && saveEvents.bidRequested[0].gdprConsent) { args.gdpr = saveEvents.bidRequested[0].gdprConsent; }
   ajax(endpoint + '.oxxion.io/analytics/bid_won', null, JSON.stringify(args), { method: 'POST', withCredentials: true });
 }

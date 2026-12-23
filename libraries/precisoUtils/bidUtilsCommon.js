@@ -6,6 +6,7 @@ import {
   triggerPixel
 } from '../../src/utils.js';
 import { BANNER, VIDEO, NATIVE } from '../../src/mediaTypes.js';
+import { getTopmostLocationPart } from '../urlUtils/urlUtils.js';
 
 function isBidResponseValid(bid) {
   if (!bid.requestId || !bid.cpm || !bid.creativeId ||
@@ -38,7 +39,7 @@ export function getBidFloor(bid) {
     });
     return bidFloor?.floor;
   } catch (_) {
-    return 0
+    return 0;
   }
 }
 
@@ -46,17 +47,25 @@ export function isBidRequestValid(bid) {
   return Boolean(bid.bidId && bid.params && bid.params.placementId);
 }
 
+/**
+ * The `host` and `page` (path) request fields, from `refererInfo.topmostLocation`.
+ */
+export function getRequestLocation(refererInfo) {
+  return {
+    host: getTopmostLocationPart(refererInfo, 'host'),
+    page: getTopmostLocationPart(refererInfo, 'pathname')
+  };
+}
+
 export const buildBidRequests = (adurl) => (validBidRequests = [], bidderRequest) => {
   const winTop = getWindowTop();
-  const location = winTop.location;
   const placements = [];
 
   const request = {
     deviceWidth: winTop.screen.width,
     deviceHeight: winTop.screen.height,
     language: (navigator && navigator.language) ? navigator.language.split('-')[0] : '',
-    host: location.host,
-    page: location.pathname,
+    ...getRequestLocation(bidderRequest?.refererInfo),
     placements: placements
   };
   consentCheck(bidderRequest, request);
@@ -89,7 +98,7 @@ export const buildBidRequests = (adurl) => (validBidRequests = [], bidderRequest
     url: adurl,
     data: request
   };
-}
+};
 
 export function interpretResponse(serverResponse) {
   const response = [];
@@ -111,7 +120,7 @@ export function consentCheck(bidderRequest, req) {
       req.ccpa = bidderRequest.uspConsent;
     }
     if (bidderRequest.gdprConsent) {
-      req.gdpr = bidderRequest.gdprConsent
+      req.gdpr = bidderRequest.gdprConsent;
     }
     if (bidderRequest.gppConsent) {
       req.gpp = bidderRequest.gppConsent;
@@ -137,7 +146,7 @@ export const buildUserSyncs = (syncOptions, serverResponses, gdprConsent, uspCon
 
   if (isCk2trk) {
     syncUrl += uspConsent ? `&us_privacy=${uspConsent}` : `&us_privacy=`;
-    syncUrl += (syncOptions.iframeEnabled) ? `&t=4` : `&t=2`
+    syncUrl += (syncOptions.iframeEnabled) ? `&t=4` : `&t=2`;
   } else {
     if (uspConsent && uspConsent.consentString) {
       syncUrl += `&ccpa_consent=${uspConsent.consentString}`;
@@ -150,7 +159,7 @@ export const buildUserSyncs = (syncOptions, serverResponses, gdprConsent, uspCon
     type: syncType,
     url: syncUrl
   }];
-}
+};
 
 export function bidWinReport (bid) {
   const cpm = bid?.adserverTargeting?.hb_pb || '';

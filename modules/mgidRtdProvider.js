@@ -3,7 +3,9 @@ import { ajax } from '../src/ajax.js';
 import { deepAccess, logError, logInfo, mergeDeep } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -13,7 +15,7 @@ const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'mgid';
 const MGID_RTD_API_URL = 'https://servicer.mgid.com/sda';
 const MGUID_LOCAL_STORAGE_KEY = 'mguid';
-const ORTB2_NAME = 'www.mgid.com'
+const ORTB2_NAME = 'www.mgid.com';
 
 const GVLID = 358;
 /** @type {?Object} */
@@ -127,11 +129,14 @@ function getBidRequestData(reqBidsConfigObj, onDone, moduleConfig, userConsent) 
 }
 
 function getContextUrl() {
-  const refererInfo = getRefererInfo();
+  const params = activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME);
+  const refererInfo = getRefererInfo(params);
 
   let resultUrl = refererInfo.canonicalUrl || refererInfo.topmostLocation;
 
-  const metaElements = document.getElementsByTagName('meta');
+  // og:url is page detail: only read it when transmitPageDetail is allowed; otherwise keep the (redacted) refererInfo URL
+  const doc = getPageDocument(params);
+  const metaElements = doc ? doc.getElementsByTagName('meta') : [];
   for (let i = 0; i < metaElements.length; i++) {
     if (metaElements[i].getAttribute('property') === 'og:url') {
       resultUrl = metaElements[i].content;
@@ -155,7 +160,7 @@ function getDataForMerge(responseData) {
   if (responseData.siteSegtax) {
     siteData.ext = {
       segtax: responseData.siteSegtax
-    }
+    };
   }
 
   if (responseData.userSegments) {
@@ -164,7 +169,7 @@ function getDataForMerge(responseData) {
   if (responseData.userSegtax) {
     userData.ext = {
       segtax: responseData.userSegtax
-    }
+    };
   }
 
   const result = {};
@@ -173,13 +178,13 @@ function getDataForMerge(responseData) {
       content: {
         data: [siteData],
       }
-    }
+    };
   }
 
   if (userData.segment || userData.ext) {
     result.user = {
       data: [userData],
-    }
+    };
   }
 
   return result;

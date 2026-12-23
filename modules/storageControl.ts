@@ -1,6 +1,7 @@
 import { config } from '../src/config.js';
-import { metadata } from '../libraries/metadata/metadata.js';
+import { disclosureURLList, metadata } from '../libraries/metadata/metadata.js';
 import {
+  ACTIVITY_PARAM_ADAPTER_CODE,
   ACTIVITY_PARAM_COMPONENT,
   ACTIVITY_PARAM_COMPONENT_NAME,
   ACTIVITY_PARAM_COMPONENT_TYPE,
@@ -18,7 +19,7 @@ import { registerActivityControl } from '../src/activities/rules.js';
 import { ACTIVITY_ACCESS_DEVICE } from '../src/activities/activities.js';
 import { addApiMethod } from "../src/prebid.ts";
 // @ts-expect-error the ts compiler is confused by build-time renaming of summary.mjs to summary.js, reassure it
-// eslint-disable-next-line prebid/validate-imports
+
 import { getStorageDisclosureSummary } from "../libraries/storageDisclosure/summary.js";
 import { getGlobal } from "../src/prebidGlobal.ts";
 
@@ -45,27 +46,34 @@ function matches(params, disclosure) {
 export function getDisclosures(params, meta = metadata) {
   const matchingDisclosures = [];
   const disclosureURLs = {};
-  const data = meta.getMetadata(params[ACTIVITY_PARAM_COMPONENT_TYPE], params[ACTIVITY_PARAM_COMPONENT_NAME]);
-  if (!data) return null;
-  disclosureURLs[params[ACTIVITY_PARAM_COMPONENT_NAME]] = data.disclosureURL;
-  if (data.aliasOf) {
-    const parent = meta.getMetadata(params[ACTIVITY_PARAM_COMPONENT_TYPE], data.aliasOf);
-    if (parent) {
-      disclosureURLs[data.aliasOf] = parent.disclosureURL;
-    }
+  const componentType = params[ACTIVITY_PARAM_COMPONENT_TYPE];
+  const moduleName = params[ACTIVITY_PARAM_COMPONENT_NAME];
+  const data = meta.getMetadata(componentType, moduleName);
+  // aliases created at runtime (pbjs.aliasBidder) have no metadata of their own
+  const parentName = data ? data.aliasOf : params[ACTIVITY_PARAM_ADAPTER_CODE];
+  const parent = parentName ? meta.getMetadata(componentType, parentName) : null;
+  if (!data && !parent) return null;
+  if (data) {
+    disclosureURLs[moduleName] = data.disclosureURL;
   }
-  Object.entries(disclosureURLs).forEach(([componentName, disclosureURL]) => {
-    meta.getStorageDisclosure(disclosureURL)
-      ?.disclosures
-      ?.filter(disclosure => matches(params, disclosure))
-      ?.forEach(disclosure => {
-        matchingDisclosures.push({
-          [ACTIVITY_PARAM_COMPONENT_NAME]: componentName,
-          disclosureURL,
-          disclosure
-        })
-      })
-  })
+  if (parent) {
+    disclosureURLs[parentName] = parent.disclosureURL;
+  }
+  Object.entries(disclosureURLs).forEach(([componentName, urls]) => {
+    // a component with multiple disclosures (one for each of its GVL IDs) discloses a key if any of them does
+    disclosureURLList(urls).forEach(disclosureURL => {
+      meta.getStorageDisclosure(disclosureURL)
+        ?.disclosures
+        ?.filter(disclosure => matches(params, disclosure))
+        ?.forEach(disclosure => {
+          matchingDisclosures.push({
+            [ACTIVITY_PARAM_COMPONENT_NAME]: componentName,
+            disclosureURL,
+            disclosure
+          });
+        });
+    });
+  });
   return {
     matches: matchingDisclosures,
     disclosureURLs
@@ -76,30 +84,36 @@ export function checkDisclosure(params, getMatchingDisclosures = getDisclosures)
   let disclosed = false;
   let parent = false;
   let reason = null;
-  const key = params[ACTIVITY_PARAM_STORAGE_KEY]
+  const key = params[ACTIVITY_PARAM_STORAGE_KEY];
   const component = params[ACTIVITY_PARAM_COMPONENT];
   if (key) {
     const disclosures = getMatchingDisclosures(params);
     if (disclosures == null) {
-      reason = `Cannot determine if storage key "${key}" is disclosed by "${component}" because the necessary metadata is missing - was it included in the build?`
+      reason = `Cannot determine if storage key "${key}" is disclosed by "${component}" because the necessary metadata is missing - was it included in the build?`;
     } else {
       const { disclosureURLs, matches } = disclosures;
-      const moduleName = params[ACTIVITY_PARAM_COMPONENT_NAME]
+      const moduleName = params[ACTIVITY_PARAM_COMPONENT_NAME];
       for (const { componentName } of matches) {
         if (componentName === moduleName) {
           disclosed = true;
         } else {
           parent = true;
-          reason = `Storage key "${key}" is disclosed by module "${componentName}", but not by "${moduleName}" itself (the latter is an alias of the former)`
+          reason = `Storage key "${key}" is disclosed by module "${componentName}", but not by "${moduleName}" itself (the latter is an alias of the former)`;
         }
         if (disclosed || parent) break;
       }
       if (!disclosed && !parent) {
-        reason = `Storage key "${key}" (for ${params[ACTIVITY_PARAM_STORAGE_TYPE]} storage) is not disclosed by "${component}"`
-        if (disclosureURLs[moduleName]) {
-          reason += ` @ ${disclosureURLs[moduleName]}`
+        reason = `Storage key "${key}" (for ${params[ACTIVITY_PARAM_STORAGE_TYPE]} storage) is not disclosed by "${component}"`;
+        let discloser = moduleName;
+        if (!disclosureURLs.hasOwnProperty(moduleName)) {
+          discloser = Object.keys(disclosureURLs)[0];
+          reason += ` (an alias of "${discloser}")`;
+        }
+        const urls = disclosureURLList(disclosureURLs[discloser]);
+        if (urls.length > 0) {
+          reason += ` @ ${urls.join(', ')}`;
         } else {
-          reason += ` - no disclosure URL was provided, or it could not be retrieved`
+          reason += ` - no disclosure URL was provided, or it could not be retrieved`;
         }
       }
     }
@@ -108,7 +122,7 @@ export function checkDisclosure(params, getMatchingDisclosures = getDisclosures)
   }
   return {
     disclosed, parent, reason
-  }
+  };
 }
 
 export function storageControlRule(getEnforcement = () => enforcement, check = checkDisclosure) {
@@ -122,7 +136,7 @@ export function storageControlRule(getEnforcement = () => enforcement, check = c
         logWarn('storageControl:', reason);
       }
     }
-  }
+  };
 }
 
 const rule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'storageControl', storageControlRule());
@@ -140,17 +154,17 @@ export type StorageControlConfig = {
    * - 'off': logs a warning when an undisclosed storage key is used
    */
   enforcement?: typeof ENFORCE_OFF | typeof ENFORCE_ALIAS | typeof ENFORCE_STRICT;
-}
+};
 
 declare module '../src/config' {
   interface Config {
-    storageControl: StorageControlConfig
+    storageControl?: StorageControlConfig
   }
 }
 
 config.getConfig('storageControl', (cfg) => {
   enforcement = cfg?.storageControl?.enforcement ?? ENFORCE_STRICT;
-})
+});
 
 export function dynamicDisclosureCollector() {
   const disclosures = {};
@@ -187,7 +201,7 @@ export function dynamicDisclosureCollector() {
     getDisclosures() {
       return Object.values(disclosures);
     }
-  }
+  };
 }
 
 const { hook: discloseStorageHook, getDisclosures: dynamicDisclosures } = dynamicDisclosureCollector();
@@ -202,7 +216,7 @@ export type StorageDisclosure = Disclosure & {
    * Names of the modules associated with this disclosure.
    */
   disclosedBy: string[];
-}
+};
 
 function disclosureSummarizer(getDynamicDisclosures = dynamicDisclosures, getSummary = () => getStorageDisclosureSummary(getGlobal().installedModules, metadata.getModuleMetadata)) {
   return function() {
@@ -213,7 +227,7 @@ function disclosureSummarizer(getDynamicDisclosures = dynamicDisclosures, getSum
       })),
       getSummary()
     );
-  }
+  };
 }
 
 const getStorageUseDisclosures: () => StorageDisclosure[] = disclosureSummarizer();

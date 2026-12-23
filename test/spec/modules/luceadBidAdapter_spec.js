@@ -1,8 +1,7 @@
 import { expect } from 'chai';
-import { spec } from 'modules/luceadBidAdapter.js';
+import { dep, spec } from 'modules/luceadBidAdapter.js';
 import sinon from 'sinon';
 import { newBidder } from 'src/adapters/bidderFactory.js';
-import * as ajax from 'src/ajax.js';
 
 describe('Lucead Adapter', () => {
   describe('inherited functions', function () {
@@ -48,11 +47,11 @@ describe('Lucead Adapter', () => {
     });
 
     it('should trigger impression pixel', function () {
-      sandbox.spy(ajax, 'fetch');
+      sandbox.spy(dep, 'fetch');
 
       for (const bid of bids) {
         spec.onBidWon(bid);
-        expect(ajax?.fetch?.args[0][0]).to.match(/report\/impression$/);
+        expect(dep?.fetch?.args[0][0]).to.match(/report\/impression$/);
       }
     });
 
@@ -88,6 +87,14 @@ describe('Lucead Adapter', () => {
     it('should contains a request id equals to the bid id', function () {
       const request = spec.buildRequests(bidRequests, bidderRequest);
       expect(JSON.parse(request.data).bid_requests[0].bid_id).to.equal(bidRequests[0].bidId);
+    });
+
+    it('should take the domain from the frame location in refererInfo', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad' }
+      });
+      expect(JSON.parse(request.data).domain).to.equal('frame.example');
     });
 
     it('should have an url that contains sra keyword', function () {

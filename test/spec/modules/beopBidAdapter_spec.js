@@ -23,7 +23,7 @@ const validBid = {
     return {
       currency: 'USD',
       floor: 10,
-    }
+    };
   },
   'bidId': '30b31c1838de1e',
   'bidderRequestId': '22edbae2733bf6',
@@ -99,7 +99,7 @@ describe('BeOp Bid Adapter tests', () => {
           page: 'https://example.com'
         }
       };
-      setCurrencyConfig({ adServerCurrency: 'USD' })
+      setCurrencyConfig({ adServerCurrency: 'USD' });
 
       return addFPDToBidderRequest(bidderRequest).then(res => {
         const request = spec.buildRequests(bidRequests, res);
@@ -191,6 +191,27 @@ describe('BeOp Bid Adapter tests', () => {
       expect(payload.url).to.exist;
       expect(payload.url).to.equal('https://test.te');
     });
+
+    it('should take the page url from refererInfo.topmostLocation, then frameLocation, when there is no canonical url', function () {
+      let request = spec.buildRequests(bidRequests, {
+        refererInfo: { canonicalUrl: null, topmostLocation: 'https://topmost.example/article.html', frameLocation: 'https://frame.example/ad.html' }
+      });
+      expect(JSON.parse(request.data).url).to.equal('https://topmost.example/article.html');
+
+      request = spec.buildRequests(bidRequests, {
+        refererInfo: { canonicalUrl: null, topmostLocation: null, frameLocation: 'https://frame.example/ad.html' }
+      });
+      expect(JSON.parse(request.data).url).to.equal('https://frame.example/ad.html');
+    });
+
+    it('should not fall back to the browser location for the page url', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { canonicalUrl: null, page: null, topmostLocation: null, frameLocation: null }
+      });
+      const payload = JSON.parse(request.data);
+      expect(payload.url).to.not.equal(window.location.href);
+      expect(payload.url == null).to.be.true;
+    });
   });
 
   describe('interpretResponse', function() {
@@ -212,7 +233,7 @@ describe('BeOp Bid Adapter tests', () => {
           }
         ]
       }
-    }
+    };
     it('should interpret the response by pushing it in the bids elem', function () {
       const response = spec.interpretResponse(serverResponse, validBid);
 
@@ -323,7 +344,7 @@ describe('BeOp Bid Adapter tests', () => {
       });
       const request = spec.buildRequests(bidRequests, {});
       const payload = JSON.parse(request.data);
-      const url = request.url;
+
       expect(payload.kwds).to.exist;
       expect(payload.kwds).to.include('a');
       expect(payload.kwds).to.include('b');
@@ -338,7 +359,7 @@ describe('BeOp Bid Adapter tests', () => {
       });
       const request = spec.buildRequests(bidRequests, {});
       const payload = JSON.parse(request.data);
-      const url = request.url;
+
       expect(payload.kwds).to.exist;
       expect(payload.kwds).to.include('list of keywords');
     });
@@ -352,13 +373,13 @@ describe('BeOp Bid Adapter tests', () => {
       });
       const request = spec.buildRequests(bidRequests, {});
       const payload = JSON.parse(request.data);
-      const url = request.url;
+
       expect(payload.kwds).to.exist;
       expect(payload.kwds).to.include('list');
       expect(payload.kwds).to.include('of');
       expect(payload.kwds).to.include('keywords');
-    })
-  })
+    });
+  });
 
   describe('Ensure eids are get', function() {
     let bidRequests = [];
@@ -376,10 +397,9 @@ describe('BeOp Bid Adapter tests', () => {
       expect(payload.eids).to.exist;
       expect(payload.eids[0].source).to.equal('provider.com');
     });
-  })
+  });
 
   describe('Ensure first party cookie is well managed', function () {
-    const bidRequests = [];
     let sandbox;
 
     beforeEach(function () {

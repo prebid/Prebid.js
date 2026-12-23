@@ -24,7 +24,7 @@ describe('brightMountainMediaBidAdapter_spec', function () {
       return {
         currency: 'USD',
         floor: 0.5,
-      }
+      };
     },
     ortb2: {
       source: {
@@ -122,6 +122,14 @@ describe('brightMountainMediaBidAdapter_spec', function () {
   describe('buildRequests', function () {
     const request = spec.buildRequests([bidBanner], bidderRequest)[0];
     const data = JSON.parse(request.data);
+
+    it('takes the site name and publisher domain from the frame location in refererInfo', function () {
+      const build = refererInfo => JSON.parse(spec.buildRequests([bidBanner], { ...bidderRequest, refererInfo })[0].data).site;
+      expect(build({ domain: 'publisher.example', page: 'https://publisher.example/', frameLocation: 'https://frame.example:8443/ad' })).to.deep.include({
+        name: 'frame.example', publisher: { domain: 'frame.example' }
+      });
+      expect(build({ page: null }).publisher).to.deep.equal({});
+    });
 
     it('Creates a ServerRequest object with method, URL and data', function () {
       expect(request).to.exist;
@@ -315,13 +323,13 @@ describe('brightMountainMediaBidAdapter_spec', function () {
   describe('getUserSyncs', function () {
     const syncoptionsIframe = {
       'iframeEnabled': 'true'
-    }
+    };
     it('should return iframe sync option', function () {
       expect(spec.getUserSyncs(syncoptionsIframe)).to.be.an('array').with.lengthOf(1);
       expect(spec.getUserSyncs(syncoptionsIframe)[0].type).to.exist;
       expect(spec.getUserSyncs(syncoptionsIframe)[0].url).to.exist;
-      expect(spec.getUserSyncs(syncoptionsIframe)[0].type).to.equal('iframe')
-      expect(spec.getUserSyncs(syncoptionsIframe)[0].url).to.equal('https://console.brightmountainmedia.com:8443/cookieSync')
+      expect(spec.getUserSyncs(syncoptionsIframe)[0].type).to.equal('iframe');
+      expect(spec.getUserSyncs(syncoptionsIframe)[0].url).to.equal('https://console.brightmountainmedia.com:8443/cookieSync');
     });
   });
 });

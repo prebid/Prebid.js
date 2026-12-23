@@ -1,12 +1,13 @@
 import { expect } from 'chai';
-import { buildRequests, interpretResponse } from '../../../../libraries/precisoUtils/bidUtils.js';
+import { buildRequests, interpretResponse, onBidWon } from '../../../../libraries/precisoUtils/bidUtils.js';
+import { server } from '../../../mocks/xhr.js';
 
-const DEFAULT_PRICE = 1
-const DEFAULT_CURRENCY = 'USD'
-const DEFAULT_BANNER_WIDTH = 300
-const DEFAULT_BANNER_HEIGHT = 250
+const DEFAULT_PRICE = 1;
+const DEFAULT_CURRENCY = 'USD';
+const DEFAULT_BANNER_WIDTH = 300;
+const DEFAULT_BANNER_HEIGHT = 250;
 const BIDDER_CODE = 'preciso';
-const TESTDOMAIN = 'test.org'
+const TESTDOMAIN = 'test.org';
 const bidEndPoint = `https://${TESTDOMAIN}/bid_request/openrtb`;
 
 describe('bidUtils', function () {
@@ -112,7 +113,7 @@ describe('bidUtils', function () {
             seat: BIDDER_CODE
           }
         ],
-      }
+      };
       const expectedResponse = [
         {
           requestId: 'b4f290d7-d4ab-4778-ab94-2baf06420b22',
@@ -126,10 +127,10 @@ describe('bidUtils', function () {
           ttl: 300,
           meta: { advertiserDomains: [] },
         }
-      ]
-      const result = spec.interpretResponse({ body: response })
-      expect(Object.keys(result[0])).to.have.members(Object.keys(expectedResponse[0]))
-    })
+      ];
+      const result = spec.interpretResponse({ body: response });
+      expect(Object.keys(result[0])).to.have.members(Object.keys(expectedResponse[0]));
+    });
   });
   // describe('getUserSyncs', function () {
   //   const syncUrl = `https://${TESTDOMAIN}/rtb/user/usersync.aspx?/iframe?pbjs=1&coppa=0`;
@@ -146,4 +147,19 @@ describe('bidUtils', function () {
   //     ]);
   //   });
   // });
+
+  describe('onBidWon', () => {
+    it('requests nurl without credentials', () => {
+      onBidWon({ bidder: BIDDER_CODE, nurl: 'https://test.org/win?p=${AUCTION_PRICE}', price: 2 });
+      expect(server.requests.length).to.equal(1);
+      expect(server.requests[0].url).to.equal('https://test.org/win?p=2');
+      expect(server.requests[0].method).to.equal('GET');
+      expect(server.requests[0].fetch.request.credentials).to.equal('same-origin');
+    });
+
+    it('does nothing without nurl', () => {
+      onBidWon({ bidder: BIDDER_CODE, price: 2 });
+      expect(server.requests.length).to.equal(0);
+    });
+  });
 });

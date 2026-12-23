@@ -10,6 +10,7 @@
 import { submodule } from '../src/hook.js';
 import { prefixLog, generateUUID, getWindowSelf } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getGlobal, PrebidJS } from '../src/prebidGlobal.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
@@ -62,6 +63,16 @@ let implRef: HumanSecurityImpl | null = null;
 let clientId: string = '';
 let verbose: boolean = false;
 let sessionId: string = '';
+let pending: ((impl?: HumanSecurityImpl | null) => void)[] = [];
+
+/**
+ * Hands every auction waiting on the implementation script back to the caller, either to be
+ * enriched by the now available implementation or to be released unenriched
+ */
+
+const flushPending = (impl?: HumanSecurityImpl | null) => {
+  pending.splice(0).forEach((resume) => resume(impl));
+};
 
 /**
  * Injects HUMAN Security script on the page to facilitate pre-bid signal collection.
@@ -74,13 +85,15 @@ const load = (config: RTDProviderConfig<'humansecurity'>) => {
     throw new Error(`The 'clientId' parameter must be a short alphanumeric string`);
   }
 
-  // Load/reset the state
+  // Load/reset the state. Anything parked on the previous session is released rather than
+  // carried over, since the script this reload injects will publish under a new session ID
   verbose = !!config?.params?.verbose;
   implRef = null;
   sessionId = generateUUID();
+  flushPending(null);
 
   // Get the best domain possible here, it still might be null
-  const refDomain = getRefererInfo().domain || '';
+  const refDomain = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).domain || '';
 
   // Once loaded, the implementation script will publish an API using
   // the session ID value it was given in data attributes
@@ -88,7 +101,7 @@ const load = (config: RTDProviderConfig<'humansecurity'>) => {
   const scriptUrl = `${SCRIPT_URL}?r=${refDomain}${clientId ? `&c=${clientId}` : ''}&mv=${MODULE_VERSION}`;
 
   loadExternalScript(scriptUrl, MODULE_TYPE_RTD, SUBMODULE_NAME, () => onImplLoaded(config), null, scriptAttrs);
-}
+};
 
 /**
  * Retrieves the implementation object created by the loaded script
@@ -109,7 +122,7 @@ const getImpl = () => {
   }
   implRef = impl;
   return impl;
-}
+};
 
 /**
  * The callback to loadExternalScript
@@ -118,11 +131,14 @@ const getImpl = () => {
 
 const onImplLoaded = (config: RTDProviderConfig<'humansecurity'>) => {
   const impl = getImpl();
-  if (!impl) return;
 
   // And set up a bridge between the RTD submodule and the implementation.
-  impl.connect(getGlobal(), null, config);
-}
+  if (impl) impl.connect(getGlobal(), null, config);
+
+  // Runs even when the implementation could not be resolved, so that a script which loads but
+  // fails to publish its API releases the auctions waiting on it instead of stranding them
+  flushPending(impl);
+};
 
 /**
  * The bridge function will be called by the implementation script
@@ -141,13 +157,21 @@ const getBidRequestData = (
 ) => {
   const impl = getImpl();
   if (!impl || typeof impl.getBidRequestData !== 'function') {
-    // Implementation not available; continue auction by invoking the callback.
-    callback();
+    // The script is injected asynchronously, so an auction started in the same task as
+    // setConfig arrives before it lands. Park it for onImplLoaded instead of giving up on
+    // enriching it; the RTD module still releases the auction at auctionDelay either way
+    pending.push((readyImpl) => {
+      if (readyImpl && typeof readyImpl.getBidRequestData === 'function') {
+        readyImpl.getBidRequestData(reqBidsConfigObj, callback, config, userConsent);
+      } else {
+        callback();
+      }
+    });
     return;
   }
 
   impl.getBidRequestData(reqBidsConfigObj, callback, config, userConsent);
-}
+};
 
 /**
  * Event hooks
@@ -158,7 +182,7 @@ const onAuctionInitEvent = (auctionDetails: AuctionProperties, config: RTDProvid
   const impl = getImpl();
   if (!impl || typeof impl.onAuctionInitEvent !== 'function') return;
   impl.onAuctionInitEvent(getGlobal(), auctionDetails, config, userConsent);
-}
+};
 
 /**
  * Submodule registration
@@ -186,7 +210,7 @@ const subModule: RtdProviderSpecWithHooks<'humansecurity'> = ({
   onAuctionInitEvent,
 });
 
-const registerSubModule = () => { submodule('realTimeData', subModule); }
+const registerSubModule = () => { submodule('realTimeData', subModule); };
 registerSubModule();
 
 /**

@@ -24,6 +24,8 @@ import {
   getWindowTop,
   inIframe,
   isSafeFrameWindow,
+  getFrameElement,
+  getParentWindow,
 } from '../src/utils.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -254,13 +256,13 @@ function getElementFromTopWindowRecurs(element, currentWindow) {
     if (getWindowTop() === currentWindow) {
       return element;
     } else {
-      const frame = currentWindow.frameElement;
+      const frame = getFrameElement(currentWindow);
       const frameClientRect = getBoundingClientRect(frame);
       const elementClientRect = getBoundingClientRect(element);
       if (frameClientRect.width !== elementClientRect.width || frameClientRect.height !== elementClientRect.height) {
         return undefined;
       }
-      return getElementFromTopWindowRecurs(frame, currentWindow.parent);
+      return getElementFromTopWindowRecurs(frame, getParentWindow(currentWindow));
     }
   } catch (err) {
     logError(MODULE, err);
@@ -306,12 +308,10 @@ function getDivIdPosition(divId) {
       }
 
       const box = getBoundingClientRect(domElement);
-      const docEl = d.documentElement;
       const body = d.body;
       const clientTop = (d.clientTop ?? body.clientTop) ?? 0;
       const clientLeft = (d.clientLeft ?? body.clientLeft) ?? 0;
-      const scrollTop = (wt.scrollY ?? docEl.scrollTop) ?? body.scrollTop;
-      const scrollLeft = (wt.scrollX ?? docEl.scrollLeft) ?? body.scrollLeft;
+      const { scrollY: scrollTop, scrollX: scrollLeft } = getWinDimensions();
 
       position.visibility = getVisibilityStateElement(domElement, wt);
       position.x = Math.round(box.left + scrollLeft - clientLeft);
@@ -452,7 +452,7 @@ function getBidRequestData(reqBidsConfigObj, onDone, config, userConsent) {
               ],
             },
           }
-          ]
+          ];
         }));
   }
 

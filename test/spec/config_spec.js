@@ -20,9 +20,9 @@ describe('config API', function () {
 
   beforeEach(function () {
     config = newConfig();
-    getConfig = config.getAnyConfig;
+    getConfig = config.getConfig;
     setConfig = config.setConfig;
-    readConfig = config.readAnyConfig;
+    readConfig = config.readConfig;
     mergeConfig = config.mergeConfig;
     getBidderConfig = config.getBidderConfig;
     setBidderConfig = config.setBidderConfig;
@@ -73,11 +73,15 @@ describe('config API', function () {
   it('readConfig subscribers can unsubscribe', function () {
     const listener = sinon.spy();
 
-    const unsubscribe = getConfig(listener);
+    const unsubscribe = readConfig(listener);
+
+    setConfig({ logging: true });
+    sinon.assert.calledOnceWithExactly(listener, { logging: true });
+    listener.resetHistory();
 
     unsubscribe();
 
-    readConfig({ logging: true });
+    setConfig({ logging: false });
 
     sinon.assert.notCalled(listener);
   });
@@ -205,6 +209,25 @@ describe('config API', function () {
     sinon.assert.calledWithExactly(listener, { logging: true });
   });
 
+  ['getConfig', 'readConfig'].forEach(method => {
+    it(`${method} unsubscribe handles do not remove other subscribers when called twice`, () => {
+      const removed = sinon.spy();
+      const existing = sinon.spy();
+      const addedLater = sinon.spy();
+      config[method](existing);
+      const unsubscribe = config[method](removed);
+
+      unsubscribe();
+      config[method](addedLater);
+      unsubscribe();
+      setConfig({ logging: true });
+
+      sinon.assert.notCalled(removed);
+      sinon.assert.calledOnceWithExactly(existing, { logging: true });
+      sinon.assert.calledOnceWithExactly(addedLater, { logging: true });
+    });
+  });
+
   it('topic subscribers are only called when that topic is changed', function () {
     const listener = sinon.spy();
     const wildcard = sinon.spy();
@@ -285,9 +308,39 @@ describe('config API', function () {
 
   it('does not force defaults for bidder config', () => {
     config.setConfig({ bidderSequence: 'fixed' });
-    config.setBidderConfig({ bidders: ['mockBidder'], config: { other: 'config' } })
+    config.setBidderConfig({ bidders: ['mockBidder'], config: { other: 'config' } });
     expect(config.runWithBidder('mockBidder', () => config.getConfig('bidderSequence'))).to.eql('fixed');
-  })
+  });
+
+  it('restores the outer bidder after a nested runWithBidder', () => {
+    const seen = config.runWithBidder('outer', () => {
+      config.runWithBidder('inner', () => null);
+      return config.getCurrentBidder();
+    });
+    expect(seen).to.eql('outer');
+    expect(config.getCurrentBidder()).to.be.null;
+  });
+
+  it('reads nested settings merged with the current bidder config', () => {
+    config.setConfig({ custom: { shared: 'global', overridden: 'global' } });
+    config.setBidderConfig({ bidders: ['mockBidder'], config: { custom: { overridden: 'bidder' }, bidderOnly: 'bidder' } });
+    config.runWithBidder('mockBidder', () => {
+      expect(config.getConfig('custom.shared')).to.eql('global');
+      expect(config.getConfig('custom.overridden')).to.eql('bidder');
+      expect(config.getConfig('bidderOnly')).to.eql('bidder');
+    });
+    expect(config.getConfig('custom.overridden')).to.eql('global');
+    expect(config.getConfig('bidderOnly')).to.be.undefined;
+  });
+
+  it('returns undefined for a nested path under a missing setting', () => {
+    expect(config.getConfig('missing.nested.setting')).to.be.undefined;
+  });
+
+  it('accepts an array path', () => {
+    config.setConfig({ custom: { nested: 'value' } });
+    expect(config.getConfig(['custom', 'nested'])).to.eql('value');
+  });
 
   it('sets deviceAccess', function () {
     // When the deviceAccess flag config option is not set, cookies may be read and set
@@ -332,7 +385,7 @@ describe('config API', function () {
   it('sets auctionOptions secondaryBidders', function () {
     const auctionOptionsConfig = {
       'secondaryBidders': ['rubicon', 'appnexus']
-    }
+    };
     setConfig({ auctionOptions: auctionOptionsConfig });
     expect(getConfig('auctionOptions')).to.eql(auctionOptionsConfig);
   });
@@ -340,7 +393,7 @@ describe('config API', function () {
   it('sets auctionOptions suppressStaleRender', function () {
     const auctionOptionsConfig = {
       'suppressStaleRender': true
-    }
+    };
     setConfig({ auctionOptions: auctionOptionsConfig });
     expect(getConfig('auctionOptions')).to.eql(auctionOptionsConfig);
   });
@@ -348,9 +401,47 @@ describe('config API', function () {
   it('sets auctionOptions suppressExpiredRender', function () {
     const auctionOptionsConfig = {
       'suppressExpiredRender': true
-    }
+    };
     setConfig({ auctionOptions: auctionOptionsConfig });
     expect(getConfig('auctionOptions')).to.eql(auctionOptionsConfig);
+  });
+
+  it('sets auctionOptions viewabilityMeasurement', function () {
+    const auctionOptionsConfig = {
+      'viewabilityMeasurement': 'boundingBox'
+    };
+    setConfig({ auctionOptions: auctionOptionsConfig });
+    expect(getConfig('auctionOptions')).to.eql(auctionOptionsConfig);
+  });
+
+  it('should log warning for invalid auctionOptions viewabilityMeasurement', function () {
+    setConfig({
+      auctionOptions: {
+        'viewabilityMeasurement': 'nope',
+      }
+    });
+    expect(logWarnSpy.calledOnce).to.equal(true);
+    const warning = 'Auction Options viewabilityMeasurement must be one of: observer, boundingBox';
+    assert.ok(logWarnSpy.calledWith(warning), 'expected warning was logged');
+  });
+
+  it('sets auctionOptions replaceExpiredBid', function () {
+    const auctionOptionsConfig = {
+      replaceExpiredBid: () => null
+    };
+    setConfig({ auctionOptions: auctionOptionsConfig });
+    expect(getConfig('auctionOptions')).to.eql(auctionOptionsConfig);
+  });
+
+  it('should log warning for invalid auctionOptions replaceExpiredBid', function () {
+    setConfig({
+      auctionOptions: {
+        replaceExpiredBid: true,
+      }
+    });
+    expect(logWarnSpy.calledOnce).to.equal(true);
+    const warning = 'Auction Options replaceExpiredBid must be a function';
+    assert.ok(logWarnSpy.calledWith(warning), 'expected warning was logged');
   });
 
   it('should log warning for the wrong value passed to auctionOptions', function () {
@@ -445,7 +536,7 @@ describe('config API', function () {
           }
         }
       }
-    }
+    };
     expect(getConfig('ortb2')).to.deep.equal(expected);
   });
 
@@ -461,7 +552,7 @@ describe('config API', function () {
           }
         }
       }
-    }
+    };
     setConfig({
       ortb2: {
         user: {
@@ -483,8 +574,63 @@ describe('config API', function () {
           }
         }
       }
-    }
+    };
     expect(getConfig('ortb2')).to.deep.equal(expected);
+  });
+
+  it('mergeConfig only notifies updated topics', function () {
+    const baseOrtb2 = {
+      user: {
+        ext: {
+          data: {
+            registered: false
+          }
+        }
+      }
+    };
+    const updateOrtb2 = {
+      site: {
+        name: 'example'
+      }
+    };
+
+    setConfig({
+      currency: { adServerCurrency: 'USD' },
+      ortb2: baseOrtb2
+    });
+
+    const ortb2Listener = sinon.spy();
+    const currencyListener = sinon.spy();
+    const allTopicsListener = sinon.spy();
+
+    getConfig('ortb2', ortb2Listener);
+    getConfig('currency', currencyListener);
+    getConfig(allTopicsListener);
+
+    const result = mergeConfig({ ortb2: updateOrtb2 });
+    const expected = {
+      user: {
+        ext: {
+          data: {
+            registered: false
+          }
+        }
+      },
+      site: {
+        name: 'example'
+      }
+    };
+
+    sinon.assert.calledOnce(ortb2Listener);
+    sinon.assert.calledWithExactly(ortb2Listener, { ortb2: expected });
+    sinon.assert.notCalled(currencyListener);
+    sinon.assert.calledOnce(allTopicsListener);
+    const allTopicsPayload = allTopicsListener.firstCall.args[0];
+    expect(Object.keys(allTopicsPayload)).to.deep.equal(['ortb2']);
+    expect(allTopicsPayload.ortb2).to.deep.equal(expected);
+
+    expect(result.ortb2).to.deep.equal(expected);
+    expect(result.currency).to.deep.equal({ adServerCurrency: 'USD' });
   });
 
   it('should log error for a non-object value passed in', function () {
@@ -575,7 +721,7 @@ describe('config API', function () {
           }
         }
       }
-    }
+    };
     expect(getBidderConfig()).to.deep.equal(expected);
   });
 
@@ -651,7 +797,7 @@ describe('config API', function () {
           id: '1955'
         }
       ]
-    }
+    };
 
     setConfig({
       bidderTimeout: 2000,
@@ -707,7 +853,7 @@ describe('config API', function () {
         }
       }
     });
-    config.runWithBidder('bidder', () => config.getConfig())
+    config.runWithBidder('bidder', () => config.getConfig());
     expect(config.getConfig('outer')).to.eql({
       inner: ['global']
     });

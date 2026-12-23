@@ -5,6 +5,9 @@ import adapterManager from '../src/adapterManager.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const MODULE_CODE = 'finteza';
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_CODE });
@@ -27,13 +30,18 @@ const UNIQ_ID_KEY = '_fz_uniq';
 function getPageInfo() {
   const pageInfo = {
     domain: window.location.hostname,
-  }
+  };
 
   if (document.referrer) {
     pageInfo.referrerDomain = parseUrl(document.referrer).hostname;
   }
 
   return pageInfo;
+}
+
+function getFrameLocation() {
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).frameLocation;
 }
 
 function getUniqId() {
@@ -71,7 +79,7 @@ function initFirstVisit() {
 
   try {
     // TODO: commented out because of rule violations
-    cookies = {} // parseCookies(document.cookie);
+    cookies = {}; // parseCookies(document.cookie);
   } catch (a) {
     cookies = {};
   }
@@ -136,7 +144,7 @@ function parseCookies(cookie) {
 
 function getRandAsStr(digits) {
   let str = '';
-  let rand = 0;
+  let rand;
   let i;
 
   digits = digits || 4;
@@ -168,20 +176,11 @@ function initSession() {
   const now = new Date();
   const expires = new Date(now.getTime() + SESSION_DURATION);
   const timestamp = Math.floor(now.getTime() / 1000);
-  let begin = 0;
-  let cookies;
-  let sessionId;
+  let begin;
   let sessionDuration;
   let isNew = false;
 
-  try {
-    // TODO: commented out because of rule violations
-    cookies = {} // parseCookies(document.cookie);
-  } catch (a) {
-    cookies = {};
-  }
-
-  sessionId = cookies[SESSION_ID];
+  let sessionId = storage.getCookie(SESSION_ID);
 
   if (!sessionId ||
       !checkSessionByExpires() ||
@@ -268,7 +267,7 @@ function getTrackRequestLastTime() {
     }
 
     // TODO: commented out because of rule violations
-    cookie = {} // parseCookies(document.cookie);
+    cookie = {}; // parseCookies(document.cookie);
     cookie = cookie[TRACK_TIME_KEY];
     if (cookie) {
       return parseInt(cookie, 10);
@@ -297,7 +296,7 @@ function replaceBidder(str, bidder) {
 function prepareBidRequestedParams(args) {
   return [{
     event: encodeURIComponent(replaceBidder(fntzAnalyticsAdapter.context.bidRequestTrack, args.bidderCode)),
-    ref: encodeURIComponent(window.location.href),
+    ref: encodeURIComponent(getFrameLocation()),
   }];
 }
 
@@ -328,7 +327,7 @@ function prepareBidTimeoutParams(args) {
       value: bid.timeout,
       unit: 'ms'
     };
-  })
+  });
 }
 
 function prepareTrackData(evtype, args) {
@@ -360,12 +359,12 @@ function prepareTrackData(evtype, args) {
   return data.map(d => {
     const trackData = Object.assign(d, {
       id: fntzAnalyticsAdapter.context.id,
-      ref: encodeURIComponent(window.location.href),
-      title: encodeURIComponent(document.title),
+      ref: encodeURIComponent(getFrameLocation()),
+      title: encodeURIComponent(getDocumentTitle(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE))),
       scr_res: fntzAnalyticsAdapter.context.screenResolution,
       fv_date: fntzAnalyticsAdapter.context.firstVisit,
       ac: getAntiCacheParam(),
-    })
+    });
 
     if (fntzAnalyticsAdapter.context.uniqId) {
       trackData.fz_uniq = fntzAnalyticsAdapter.context.uniqId;

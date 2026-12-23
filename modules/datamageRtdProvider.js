@@ -1,8 +1,15 @@
 import { submodule } from '../src/hook.js';
 import { logError, logWarn, logInfo, generateUUID } from '../src/utils.js';
 import { ajaxBuilder } from '../src/ajax.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'datamage';
+
+export const dep = {
+  ajaxBuilder
+};
 
 let fetchPromise = null;
 let lastTargeting = null;
@@ -87,7 +94,7 @@ function cleanPageUrl(urlStr) {
 function buildApiUrl(params) {
   const apiKey = params.api_key || '';
   const selector = params.selector || '';
-  const rawPageUrl = (typeof window !== 'undefined' && window.location?.href) ? window.location.href : '';
+  const rawPageUrl = getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).frameLocation || '';
 
   // Use the new cleaning function here
   const pageUrl = cleanPageUrl(rawPageUrl);
@@ -107,7 +114,7 @@ function buildApiUrl(params) {
 function fetchContextData(apiUrl, fetchTimeoutMs) {
   if (fetchPromise) return fetchPromise;
 
-  const ajax = ajaxBuilder(fetchTimeoutMs);
+  const ajax = dep.ajaxBuilder(fetchTimeoutMs);
   fetchPromise = new Promise((resolve, reject) => {
     ajax(apiUrl, {
       success: (responseText) => {

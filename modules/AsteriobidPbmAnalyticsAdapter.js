@@ -5,6 +5,9 @@ import adapterManager from '../src/adapterManager.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 import { collectUtmTagData, trimAdUnit, trimBid, trimBidderRequest } from '../libraries/asteriobidUtils/asteriobidUtils.js';
 
@@ -76,11 +79,12 @@ prebidmanagerAnalytics.disableAnalytics = function () {
 };
 
 function collectPageInfo() {
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'prebidmanager'));
   const pageInfo = {
-    domain: window.location.hostname,
-  }
-  if (document.referrer) {
-    pageInfo.referrerDomain = parseUrl(document.referrer).hostname;
+    domain: getFrameLocationPart(refererInfo, 'hostname'),
+  };
+  if (refererInfo.ref) {
+    pageInfo.referrerDomain = parseUrl(refererInfo.ref).hostname;
   }
   return pageInfo;
 }
@@ -128,9 +132,9 @@ function flush() {
 
 function handleEvent(eventType, eventArgs) {
   if (eventArgs) {
-    eventArgs = hasNonSerializableProperty(eventArgs) ? eventArgs : deepClone(eventArgs)
+    eventArgs = hasNonSerializableProperty(eventArgs) ? eventArgs : deepClone(eventArgs);
   } else {
-    eventArgs = {}
+    eventArgs = {};
   }
 
   const pmEvent = {};
@@ -140,8 +144,8 @@ function handleEvent(eventType, eventArgs) {
       pmEvent.auctionId = eventArgs.auctionId;
       pmEvent.timeout = eventArgs.timeout;
       pmEvent.eventType = eventArgs.eventType;
-      pmEvent.adUnits = eventArgs.adUnits && eventArgs.adUnits.map(trimAdUnit)
-      pmEvent.bidderRequests = eventArgs.bidderRequests && eventArgs.bidderRequests.map(trimBidderRequest)
+      pmEvent.adUnits = eventArgs.adUnits && eventArgs.adUnits.map(trimAdUnit);
+      pmEvent.bidderRequests = eventArgs.bidderRequests && eventArgs.bidderRequests.map(trimBidderRequest);
       _startAuction = pmEvent.timestamp;
       _bidRequestTimeout = pmEvent.timeout;
       break;

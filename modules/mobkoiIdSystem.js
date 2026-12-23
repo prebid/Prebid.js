@@ -8,7 +8,9 @@
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
-import { logError, logInfo, deepAccess, insertUserSyncIframe } from '../src/utils.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getReferrerPolicy } from '../src/activities/pageDetail.js';
+import { logError, logInfo, deepAccess, createInvisibleIframe, insertElement } from '../src/utils.js';
 
 const GVL_ID = 898;
 const MODULE_NAME = 'mobkoiId';
@@ -20,6 +22,7 @@ const MODULE_NAME = 'mobkoiId';
 export const PROD_PREBID_JS_INTEGRATION_BASE_URL = 'https://pbjs.mobkoi.com';
 export const EQUATIV_BASE_URL = 'https://sync.smartadserver.com';
 export const EQUATIV_NETWORK_ID = '5290';
+export const EQUATIV_SAS_ID_TIMEOUT_MS = 8000;
 
 /**
  * The parameters that the publisher defined in the userSync.userIds[].params
@@ -30,7 +33,7 @@ const USER_SYNC_PARAMS = {
    * The name of the parameter that the publisher can use to specify the integration endpoint.
    */
   PARAM_NAME_PREBID_JS_INTEGRATION_ENDPOINT: 'integrationEndpoint',
-}
+};
 
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleName: MODULE_NAME });
 
@@ -69,25 +72,23 @@ export const mobkoiIdSubmodule = {
 
     logInfo(`Cannot found "${storageName}" in local cookie with name.`);
     return {
-      callback: () => {
-        return new Promise((resolve, _reject) => {
-          utils.requestEquativSasId(
-            userSyncOptions,
-            consentObject,
-            (sasId) => {
-              if (!sasId) {
-                logError('Equativ SAS ID is empty');
-                resolve({ id: null });
-                return;
-              }
-
-              logInfo(`Fetched Equativ SAS ID: "${sasId}"`);
-              storage.setCookie(storageName, sasId, userSyncOptions.storage.expires);
-              logInfo(`Stored Equativ SAS ID in local cookie with name: "${storageName}"`);
-              resolve({ id: sasId });
+      callback: (done) => {
+        utils.requestEquativSasId(
+          userSyncOptions,
+          consentObject,
+          (sasId) => {
+            if (!sasId) {
+              logError('Equativ SAS ID is empty');
+              done();
+              return;
             }
-          );
-        });
+
+            logInfo(`Fetched Equativ SAS ID: "${sasId}"`);
+            storage.setCookie(storageName, sasId, userSyncOptions.storage.expires);
+            logInfo(`Stored Equativ SAS ID in local cookie with name: "${storageName}"`);
+            done(sasId);
+          }
+        );
       }
     };
   },
@@ -115,30 +116,53 @@ export const utils = {
       'pixelUrl=' + encodeURIComponent(equativPixelUrl) +
       '&cookieName=sas_uid';
 
-    /**
-     * Listen for messages from the iframe with automatic cleanup
-     */
-    const messageHandler = function(event) {
-      switch (event.data.type) {
+    const referrerPolicy = getReferrerPolicy(activityParams(MODULE_TYPE_UID, MODULE_NAME));
+    const iframe = createInvisibleIframe(document, {
+      ...(referrerPolicy ? { referrerPolicy } : {}),
+      src: url,
+      sandbox: 'allow-scripts allow-same-origin',
+    });
+    let completed = false;
+    let messageHandler;
+    let timeoutId;
+    const complete = function(sasUid) {
+      if (completed) {
+        return;
+      }
+      completed = true;
+      clearTimeout(timeoutId);
+      window.removeEventListener('message', messageHandler);
+      iframe.parentNode?.removeChild(iframe);
+      onCompleteCallback(sasUid);
+    };
+
+    messageHandler = function(event) {
+      if (event.source !== iframe.contentWindow) {
+        return;
+      }
+      switch (event.data?.type) {
         case 'MOBKOI_PIXEL_SYNC_COMPLETE':
           const sasUid = event.data.syncData;
           logInfo('Parent window Sync completed. SAS ID:', sasUid);
-          window.removeEventListener('message', messageHandler);
-          onCompleteCallback(sasUid);
+          complete(sasUid);
           break;
         case 'MOBKOI_PIXEL_SYNC_ERROR':
           logError('Parent window Sync failed:', event.data.error);
-          window.removeEventListener('message', messageHandler);
-          onCompleteCallback(null);
+          complete(null);
           break;
       }
     };
 
+    timeoutId = setTimeout(() => {
+      logError('Equativ SAS ID sync timed out');
+      complete(null);
+    }, EQUATIV_SAS_ID_TIMEOUT_MS);
     window.addEventListener('message', messageHandler);
-
-    insertUserSyncIframe(url, () => {
-      logInfo('insertUserSyncIframe loaded');
+    iframe.addEventListener('error', () => {
+      logError('Equativ SAS ID iframe failed to load');
+      complete(null);
     });
+    insertElement(iframe, document, 'html', true);
 
     // Return the URL for testing purposes
     return url;

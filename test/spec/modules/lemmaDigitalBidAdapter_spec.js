@@ -2,7 +2,6 @@ import { expect } from 'chai';
 import { spec } from 'modules/lemmaDigitalBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
-const constants = require('src/constants.js');
 
 describe('lemmaDigitalBidAdapter', function () {
   let bidRequests;
@@ -205,7 +204,9 @@ describe('lemmaDigitalBidAdapter', function () {
       });
       it('buildRequests function should not modify original bidRequests object', function () {
         const originalBidRequests = utils.deepClone(bidRequests);
-        const request = spec.buildRequests(bidRequests);
+
+        spec.buildRequests(bidRequests);
+
         expect(bidRequests).to.deep.equal(originalBidRequests);
       });
       it('bidRequest imp array check empty', function () {
@@ -228,6 +229,32 @@ describe('lemmaDigitalBidAdapter', function () {
         expect(data.imp[0].bidfloorcur).to.equal(bidRequests[0].params.currency);
         expect(data.imp[0].bidfloor).to.equal(bidRequests[0].params.bidFloor);
         expect(data.source.ext.schain).to.deep.equal(bidRequests[0].ortb2.source.ext.schain);
+      });
+
+      Object.entries({
+        'the page, not the frame URL,': [{
+          page: 'https://video-publisher.example/watch/123?ep=4',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        }, 'https://video-publisher.example/watch/123?ep=4', 'video-publisher.example'],
+        'the topmost location when there is no page': [{
+          page: null,
+          topmostLocation: 'https://video-publisher.example/watch/123',
+          frameLocation: 'https://frame.example/player/1?ep=4'
+        }, 'https://video-publisher.example/watch/123', 'video-publisher.example']
+      }).forEach(([t, [refererInfo, page, domain]]) => {
+        it(`Request site.page and site.domain come from ${t} in bidderRequest.refererInfo`, function () {
+          const request = spec.buildRequests(bidRequests, { refererInfo });
+          const data = JSON.parse(request.data);
+          expect(data.site.page).to.equal(page);
+          expect(data.site.domain).to.equal(domain);
+        });
+      });
+
+      it('Request site.ref comes from bidderRequest.refererInfo.ref', function () {
+        const request = spec.buildRequests(bidRequests, {
+          refererInfo: { page: 'https://video-publisher.example/watch/123', ref: 'https://search.example/' }
+        });
+        expect(JSON.parse(request.data).site.ref).to.equal('https://search.example/');
       });
 
       it('Set sizes from mediaTypes object', function () {
@@ -619,5 +646,11 @@ describe('lemmaDigitalBidAdapter', function () {
         expect(spec.getUserSyncs({ iframeEnabled: false }, {}, undefined, undefined)).to.deep.equal(undefined);
       });
     });
+  });
+});
+
+describe('lemmaDigitalBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(1329);
   });
 });

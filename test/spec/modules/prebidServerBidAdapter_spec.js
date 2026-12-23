@@ -7,13 +7,15 @@ import {
 } from 'modules/prebidServerBidAdapter/index.js';
 import adapterManager, { PBS_ADAPTER_NAME } from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
-import { deepAccess, deepClone, getWinDimensions, mergeDeep } from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
+import * as userSyncModule from 'src/userSync.js';
+import * as gzip from 'src/utils/gzip.js';
+import { deepAccess, deepClone, getWinDimensions } from 'src/utils.js';
 import { ajax } from 'src/ajax.js';
 import { config } from 'src/config.js';
 import * as events from 'src/events.js';
 import { EVENTS, DEBUG_MODE } from 'src/constants.js';
 import { server } from 'test/mocks/xhr.js';
-import 'modules/appnexusBidAdapter.js'; // appnexus alias test
 import 'modules/rubiconBidAdapter.js'; // rubicon alias test
 import { requestBids } from 'src/prebid.js';
 import 'modules/currency.js'; // adServerCurrency test
@@ -28,12 +30,20 @@ import * as activityRules from 'src/activities/rules.js';
 import { hook } from '../../../src/hook.js';
 import { decorateAdUnitsWithNativeParams } from '../../../src/native.js';
 import { auctionManager } from '../../../src/auctionManager.js';
+import * as pbsOrtbConverter from 'modules/prebidServerBidAdapter/ortbConverter.js';
+import * as untrustedJson from 'src/utils/untrustedJson.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
-import { ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
+import {
+  onAuctionEndHandler,
+  resetPreviousAuctionInfo,
+  startAuctionHook
+} from '../../../modules/previousAuctionInfo/index.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from '../../../src/activities/activities.js';
 import { MODULE_TYPE_PREBID } from '../../../src/activities/modules.js';
+import { ACTIVITY_PARAM_S2S_NAME } from '../../../src/activities/params.js';
 import {
   consolidateEids,
   extractEids,
@@ -184,7 +194,7 @@ const NATIVE_ORTB_MTO = {
     },
     ver: '1.2'
   }
-}
+};
 
 const VIDEO_REQUEST = {
   'account_id': '1',
@@ -562,7 +572,7 @@ async function addFpdEnrichmentsToS2SRequest(s2sReq, bidderRequests) {
         ortb2: s2sReq.ortb2Fragments?.global || {}
       })).ortb2
     }
-  }
+  };
 }
 
 describe('s2s configuration', () => {
@@ -584,18 +594,27 @@ describe('s2s configuration', () => {
         p1Consent: 'second.endpoint',
       }
     };
-  })
+  });
   it('sets prebid server adapter by default', () => {
     expect(validateConfig(cfg1)[0].adapter).to.eql('prebidServer');
   });
   it('filters out disabled configs', () => {
     cfg1.enabled = false;
     expect(validateConfig([cfg1, cfg2])).to.eql([cfg2]);
-  })
+  });
+  it('keeps a bidder in every config that lists it', () => {
+    cfg1.bidders = ['bidderA', 'bidderB'];
+    expect(validateConfig([cfg1, cfg2]).map(cfg => cfg.bidders)).to.eql([['bidderA', 'bidderB'], ['bidderA']]);
+  });
+  it('removes a bidder listed twice by the same config', () => {
+    cfg1.bidders = ['bidderA', 'bidderB', 'bidderA'];
+    expect(validateConfig([cfg1, cfg2]).map(cfg => cfg.bidders)).to.eql([['bidderA', 'bidderB'], ['bidderA']]);
+  });
 });
 
 describe('S2S Adapter', function () {
   let adapter;
+  let browserRestrictionStubs;
   let addBidResponse = sinon.spy();
   let done = sinon.spy();
 
@@ -603,7 +622,7 @@ describe('S2S Adapter', function () {
 
   function prepRequest(req) {
     req.ad_units.forEach((adUnit) => {
-      delete adUnit.nativeParams
+      delete adUnit.nativeParams;
     });
     decorateAdUnitsWithNativeParams(req.ad_units);
   }
@@ -614,6 +633,11 @@ describe('S2S Adapter', function () {
   });
 
   beforeEach(function () {
+    browserRestrictionStubs = sinon.createSandbox();
+    browserRestrictionStubs.stub(utils, 'isSafariBrowser').returns(false);
+    browserRestrictionStubs.stub(utils, 'isFirefoxBrowser').returns(false);
+    browserRestrictionStubs.stub(utils, 'isChromeIOSBrowser').returns(false);
+
     config.resetConfig();
     config.setConfig({ floors: { enabled: false } });
     adapter = new Adapter();
@@ -661,6 +685,7 @@ describe('S2S Adapter', function () {
   });
 
   afterEach(function () {
+    browserRestrictionStubs.restore();
     addBidResponse.resetHistory();
     addBidResponse.reject = sinon.spy();
     done.resetHistory();
@@ -671,8 +696,28 @@ describe('S2S Adapter', function () {
   });
 
   describe('request function', function () {
+    const STUB_BIDDER = 'pbsStubBidder';
+    const STUB_ALIAS = 'pbsStubBidderAlias';
+
+    function registerStubBidder() {
+      registerBidder({
+        code: STUB_BIDDER,
+        aliases: [STUB_ALIAS],
+        isBidRequestValid: () => true,
+        buildRequests: () => [],
+        interpretResponse: () => [],
+      });
+    }
+
     beforeEach(function () {
       resetSyncedStatus();
+    });
+
+    afterEach(function () {
+      [STUB_BIDDER, STUB_ALIAS, 'foobar', 'foobar_1'].forEach(code => {
+        delete adapterManager.bidderRegistry[code];
+        delete adapterManager.aliasRegistry[code];
+      });
     });
 
     describe('FPD redaction', () => {
@@ -686,10 +731,10 @@ describe('S2S Adapter', function () {
             redactorMocks[params.component] = {
               ortb2: sinon.stub().callsFake(o => o),
               bidRequest: sinon.stub().callsFake(o => o)
-            }
+            };
           }
           return redactorMocks[params.component];
-        })
+        });
         ortb2Fragments = {
           global: {
             mock: 'value'
@@ -699,7 +744,7 @@ describe('S2S Adapter', function () {
               mock: 'A'
             }
           }
-        }
+        };
         const s2sConfig = {
           ...CONFIG,
         };
@@ -712,7 +757,7 @@ describe('S2S Adapter', function () {
 
       afterEach(() => {
         sandbox.restore();
-      })
+      });
 
       function callBids() {
         adapter.callBids({
@@ -735,9 +780,9 @@ describe('S2S Adapter', function () {
           sinon.assert.calledWith(redactorMocks['prebid.pbsBidAdapter'].bidRequest, au);
           au.bids.forEach((bid) => {
             sinon.assert.calledWith(redactorMocks[`bidder.${bid.bidder}`].bidRequest, bid);
-          })
-        })
-      })
+          });
+        });
+      });
     });
 
     describe('transaction IDs', () => {
@@ -769,13 +814,45 @@ describe('S2S Adapter', function () {
         const req = makeRequest();
         expect(req.source.tid).to.eql(BID_REQUESTS[0].auctionId);
         expect(req.imp[0].ext.tid).to.eql('mock-tid');
-      })
-    })
+      });
+    });
+
+    describe('allowPriorityBids', () => {
+      function makeRequest(allowPriorityBids) {
+        config.setConfig({ s2sConfig: CONFIG });
+        const bidRequests = BID_REQUESTS.map(req => ({ ...req, allowPriorityBids }));
+        adapter.callBids({ ...REQUEST, s2sConfig: CONFIG }, bidRequests, addBidResponse, done, ajax);
+        return JSON.parse(server.requests[0].requestBody);
+      }
+
+      it('sends ext.prebid.as with ap: true and the bidders whose requests allow priority bids as apb', () => {
+        expect(makeRequest(true).ext.prebid.as).to.eql({ ap: true, apb: ['appnexus'] });
+      });
+
+      Object.entries({
+        'not set': undefined,
+        'false': false,
+      }).forEach(([desc, allowPriorityBids]) => {
+        it(`does not send ext.prebid.as when allowPriorityBids is ${desc} on every bidder request`, () => {
+          expect(makeRequest(allowPriorityBids).ext.prebid.as).to.not.exist;
+        });
+      });
+
+      it('getPriorityBidders keeps only requested bidders, and ignores the null bidder of module-only requests', () => {
+        const bidderRequests = [
+          { bidderCode: 'appnexus', allowPriorityBids: true },
+          { bidderCode: 'other', allowPriorityBids: true },
+          { bidderCode: 'rubicon', allowPriorityBids: false },
+          { bidderCode: null, allowPriorityBids: false },
+        ];
+        expect(pbsOrtbConverter.getPriorityBidders(bidderRequests, [null, 'appnexus', 'rubicon'])).to.eql(['appnexus']);
+      });
+    });
 
     describe('browsingTopics', () => {
       const sandbox = sinon.createSandbox();
       afterEach(() => {
-        sandbox.restore()
+        sandbox.restore();
       });
       Object.entries({
         'allowed': true,
@@ -796,11 +873,11 @@ describe('S2S Adapter', function () {
           }));
         });
       });
-    })
+    });
 
     it('should set tmaxmax correctly when publisher has specified it', () => {
       const cfg = { ...CONFIG };
-      config.setConfig({ s2sConfig: cfg })
+      config.setConfig({ s2sConfig: cfg });
 
       // publisher has specified a tmaxmax in their setup
       const ortb2Fragments = {
@@ -810,7 +887,7 @@ describe('S2S Adapter', function () {
           }
         }
       };
-      const s2sCfg = { ...REQUEST, cfg }
+      const s2sCfg = { ...REQUEST, cfg };
       const payloadWithFragments = { ...s2sCfg, ortb2Fragments };
 
       adapter.callBids(payloadWithFragments, BID_REQUESTS, addBidResponse, done, ajax);
@@ -821,7 +898,7 @@ describe('S2S Adapter', function () {
 
     it('should set tmaxmax correctly when publisher has not specified it', () => {
       const cfg = { ...CONFIG };
-      config.setConfig({ s2sConfig: cfg })
+      config.setConfig({ s2sConfig: cfg });
 
       // publisher has not specified a tmaxmax in their setup - so we should be
       // falling back to requestBidsTimeout
@@ -844,7 +921,7 @@ describe('S2S Adapter', function () {
           beforeEach(() => {
             cfg = { accountId: '1', endpoint: 'mock-endpoint', maxTimeout };
             config.setConfig({ s2sConfig: cfg });
-            maxTimeout = maxTimeout ?? s2sDefaultConfig.maxTimeout
+            maxTimeout = maxTimeout ?? s2sDefaultConfig.maxTimeout;
           });
 
           it('should cap tmax to maxTimeout', () => {
@@ -854,13 +931,13 @@ describe('S2S Adapter', function () {
           });
 
           it('should be set to 0.75 * requestTimeout, if lower than maxTimeout', () => {
-            adapter.callBids({ ...REQUEST, requestBidsTimeout: maxTimeout / 2 }, BID_REQUESTS, addBidResponse, done, ajax);
+            adapter.callBids({ ...REQUEST, requestBidsTimeout: maxTimeout / 2, s2sConfig: cfg }, BID_REQUESTS, addBidResponse, done, ajax);
             const req = JSON.parse(server.requests[0].requestBody);
             expect(req.tmax).to.eql(Math.floor(maxTimeout / 2 * 0.75));
-          })
-        })
-      })
-    })
+          });
+        });
+      });
+    });
 
     it('should set customHeaders correctly when publisher has provided it', () => {
       const configWithCustomHeaders = utils.deepClone(CONFIG);
@@ -871,7 +948,7 @@ describe('S2S Adapter', function () {
       reqWithNewConfig.s2sConfig = configWithCustomHeaders;
 
       adapter.callBids(reqWithNewConfig, BID_REQUESTS, addBidResponse, done, ajax);
-      const reqHeaders = server.requests[0].requestHeaders
+      const reqHeaders = server.requests[0].requestHeaders;
       expect(reqHeaders.customHeader1).to.exist;
       expect(reqHeaders.customHeader1).to.equal('customHeader1Value');
     });
@@ -930,6 +1007,22 @@ describe('S2S Adapter', function () {
       expect(server.requests.length).to.equal(0);
     });
 
+    it('should not throw and should finish when a later config drops the endpoint', function () {
+      config.setConfig({ s2sConfig: CONFIG });
+      const badConfig = utils.deepClone(CONFIG);
+      delete badConfig.endpoint;
+      // Validation rejects this, so the adapter keeps the earlier config and still tries to bid.
+      config.setConfig({ s2sConfig: badConfig });
+
+      const badCfgRequest = utils.deepClone(REQUEST);
+      badCfgRequest.s2sConfig = badConfig;
+
+      expect(() => adapter.callBids(badCfgRequest, BID_REQUESTS, addBidResponse, done, ajax)).to.not.throw();
+      expect(server.requests.length).to.equal(0);
+      sinon.assert.calledOnce(done);
+      expect(done.firstCall.args[0]).to.equal(false);
+    });
+
     it('filters ad units without bidders when filterBidderlessCalls is true', function () {
       const cfg = { ...CONFIG, filterBidderlessCalls: true };
       config.setConfig({ s2sConfig: cfg });
@@ -980,8 +1073,8 @@ describe('S2S Adapter', function () {
     describe('gzip compression', function () {
       let gzipStub, gzipSupportStub, getParamStub, debugStub;
       beforeEach(function() {
-        gzipStub = sinon.stub(utils, 'compressDataWithGZip').resolves('compressed');
-        gzipSupportStub = sinon.stub(utils, 'isGzipCompressionSupported');
+        gzipStub = sinon.stub(gzip, 'compressDataWithGZip').resolves('compressed');
+        gzipSupportStub = sinon.stub(gzip, 'isGzipCompressionSupported');
         getParamStub = sinon.stub(utils, 'getParameterByName');
         debugStub = sinon.stub(utils, 'debugTurnedOn');
       });
@@ -998,7 +1091,7 @@ describe('S2S Adapter', function () {
         config.setConfig({ s2sConfig: s2sCfg });
         const req = utils.deepClone(REQUEST);
         req.s2sConfig = s2sCfg;
-        gzipSupportStub.returns(true);
+        gzipSupportStub.resolves(true);
         getParamStub.withArgs(DEBUG_MODE).returns('false');
         debugStub.returns(false);
 
@@ -1017,7 +1110,7 @@ describe('S2S Adapter', function () {
         config.setConfig({ s2sConfig: s2sCfg });
         const req = utils.deepClone(REQUEST);
         req.s2sConfig = s2sCfg;
-        gzipSupportStub.returns(true);
+        gzipSupportStub.resolves(true);
         getParamStub.withArgs(DEBUG_MODE).returns('true');
         debugStub.returns(true);
 
@@ -1026,6 +1119,25 @@ describe('S2S Adapter', function () {
         setTimeout(() => {
           expect(gzipStub.called).to.be.false;
           expect(server.requests[0].url).to.not.include('gzip=1');
+          done();
+        });
+      });
+
+      it('should send the uncompressed payload when gzip compression rejects', function(done) {
+        const s2sCfg = Object.assign({}, CONFIG, { endpointCompression: true });
+        config.setConfig({ s2sConfig: s2sCfg });
+        const req = utils.deepClone(REQUEST);
+        req.s2sConfig = s2sCfg;
+        gzipSupportStub.resolves(true);
+        gzipStub.rejects(new Error('compression failed'));
+        getParamStub.withArgs(DEBUG_MODE).returns('false');
+        debugStub.returns(false);
+
+        adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+
+        setTimeout(() => {
+          expect(server.requests[0].url).to.not.include('gzip=1');
+          expect(server.requests[0].requestBody).to.be.a('string');
           done();
         });
       });
@@ -1039,7 +1151,7 @@ describe('S2S Adapter', function () {
         consentString: 'mockConsent',
         gdprApplies: applies,
         vendorData: { purpose: { consents: { 1: hasP1Consent } } },
-      }
+      };
     }
 
     describe('gdpr tests', function () {
@@ -1094,6 +1206,86 @@ describe('S2S Adapter', function () {
 
         expect(requestBid.regs).to.not.exist;
         expect(requestBid.user).to.not.exist;
+      });
+    });
+
+    describe('hostGvlid endpoint selection', function () {
+      const HOST_GVLID = '52';
+      const P1_ENDPOINT = 'https://pbs.example/p1-auction';
+      const NO_P1_ENDPOINT = 'https://pbs.example/no-p1-auction';
+
+      function mockHostConsent({ purposeConsent = true, vendorConsent = true, gdprApplies = true, restriction } = {}) {
+        const consent = {
+          vendorData: {
+            purpose: {
+              consents: { 1: purposeConsent },
+              legitimateInterests: { 1: false }
+            },
+            vendor: {
+              consents: { [HOST_GVLID]: vendorConsent },
+              legitimateInterests: { [HOST_GVLID]: false }
+            }
+          },
+          apiVersion: 2,
+          gdprApplies
+        };
+        if (restriction != null) {
+          consent.vendorData.publisher = {
+            restrictions: {
+              1: { [HOST_GVLID]: restriction }
+            }
+          };
+        }
+        return consent;
+      }
+
+      function bidRequestsWithConsent(consent) {
+        const bidRequests = utils.deepClone(BID_REQUESTS);
+        bidRequests[0].gdprConsent = consent;
+        return bidRequests;
+      }
+
+      function hostGvlidConfig(overrides = {}) {
+        return Object.assign({}, CONFIG, {
+          hostGvlid: HOST_GVLID,
+          endpoint: {
+            p1Consent: P1_ENDPOINT,
+            noP1Consent: NO_P1_ENDPOINT
+          }
+        }, overrides);
+      }
+
+      it('uses noP1Consent auction endpoint when purpose 1 consent is given but host vendor consent is not', function () {
+        const s2sConfig = hostGvlidConfig();
+        config.setConfig({ s2sConfig, consentManagement: { cmpApi: 'iab' } });
+
+        const s2sBidRequest = utils.deepClone(REQUEST);
+        s2sBidRequest.s2sConfig = s2sConfig;
+
+        adapter.callBids(s2sBidRequest, bidRequestsWithConsent(mockHostConsent({ purposeConsent: true, vendorConsent: false })), addBidResponse, done, ajax);
+        expect(server.requests[0].url).to.equal(NO_P1_ENDPOINT);
+      });
+
+      it('uses noP1Consent auction endpoint when publisher restriction disallows host vendor for purpose 1', function () {
+        const s2sConfig = hostGvlidConfig();
+        config.setConfig({ s2sConfig, consentManagement: { cmpApi: 'iab' } });
+
+        const s2sBidRequest = utils.deepClone(REQUEST);
+        s2sBidRequest.s2sConfig = s2sConfig;
+
+        adapter.callBids(s2sBidRequest, bidRequestsWithConsent(mockHostConsent({ purposeConsent: true, vendorConsent: true, restriction: 0 })), addBidResponse, done, ajax);
+        expect(server.requests[0].url).to.equal(NO_P1_ENDPOINT);
+      });
+
+      it('uses p1Consent auction endpoint when gdpr does not apply', function () {
+        const s2sConfig = hostGvlidConfig();
+        config.setConfig({ s2sConfig, consentManagement: { cmpApi: 'iab' } });
+
+        const s2sBidRequest = utils.deepClone(REQUEST);
+        s2sBidRequest.s2sConfig = s2sConfig;
+
+        adapter.callBids(s2sBidRequest, bidRequestsWithConsent(mockHostConsent({ gdprApplies: false, vendorConsent: false })), addBidResponse, done, ajax);
+        expect(server.requests[0].url).to.equal(P1_ENDPOINT);
       });
     });
 
@@ -1162,7 +1354,7 @@ describe('S2S Adapter', function () {
         consentBidRequest[0].gdprConsent = mockTCF();
 
         const s2sBidRequest = utils.deepClone(REQUEST);
-        s2sBidRequest.s2sConfig = cookieSyncConfig
+        s2sBidRequest.s2sConfig = cookieSyncConfig;
 
         adapter.callBids(s2sBidRequest, consentBidRequest, addBidResponse, done, ajax);
         const requestBid = JSON.parse(server.requests[0].requestBody);
@@ -1188,14 +1380,14 @@ describe('S2S Adapter', function () {
             app: { bundle: 'com.test.app' },
           }
         }
-      }, BID_REQUESTS)
+      }, BID_REQUESTS);
       adapter.callBids(s2sreq, BID_REQUESTS, addBidResponse, done, ajax);
       const requestBid = JSON.parse(server.requests[0].requestBody);
       sinon.assert.match(requestBid.device, {
         ifa: '6D92078A-8246-4BA4-AE5B-76104861E7DC',
         w: getWinDimensions().screen.width,
         h: getWinDimensions().screen.height,
-      })
+      });
       sinon.assert.match(requestBid.app, {
         bundle: 'com.test.app',
         publisher: { 'id': '1' }
@@ -1220,14 +1412,14 @@ describe('S2S Adapter', function () {
             app: { bundle: 'com.test.app' },
           }
         }
-      }, BID_REQUESTS)
+      }, BID_REQUESTS);
       adapter.callBids(s2sReq, BID_REQUESTS, addBidResponse, done, ajax);
       const requestBid = JSON.parse(server.requests[0].requestBody);
       sinon.assert.match(requestBid.device, {
         ifa: '6D92078A-8246-4BA4-AE5B-76104861E7DC',
         w: getWinDimensions().screen.width,
         h: getWinDimensions().screen.height,
-      })
+      });
       sinon.assert.match(requestBid.app, {
         bundle: 'com.test.app',
         publisher: { 'id': '1' }
@@ -1384,7 +1576,7 @@ describe('S2S Adapter', function () {
         const s2sReq = {
           ...REQUEST,
           ad_units: adUnits
-        }
+        };
 
         adapter.callBids(s2sReq, bidderRequests, addBidResponse, done, ajax);
 
@@ -1465,7 +1657,7 @@ describe('S2S Adapter', function () {
         });
 
         Object.entries({
-          'cannot compute a floor': (bid) => { bid.getFloor = () => { throw new Error() } },
+          'cannot compute a floor': (bid) => { bid.getFloor = () => { throw new Error(); }; },
           'does not set a floor': (bid) => { delete bid.getFloor; },
         }).forEach(([t, updateBid]) => {
           it(`should not set pricefloor if any one of them ${t}`, () => {
@@ -1475,9 +1667,9 @@ describe('S2S Adapter', function () {
             [pbsReq.imp[0], pbsReq.imp[0].banner, pbsReq.imp[0].banner.format[0]].forEach(obj => {
               expect(obj.bidfloor).to.be.undefined;
               expect(obj.bidfloorcur).to.be.undefined;
-            })
+            });
           });
-        })
+        });
 
         Object.entries({
           'imp level floors': {
@@ -1503,9 +1695,9 @@ describe('S2S Adapter', function () {
                         return orig(params);
                       }
                     })(req.getFloor);
-                  })
+                  });
               }
-            })
+            });
 
             Object.entries({
               'is available': {
@@ -1534,13 +1726,11 @@ describe('S2S Adapter', function () {
               }
             }).forEach(([t, { expectDesc, expectedFloor, expectedCur, conversionFn }]) => {
               describe(`and currency conversion ${t}`, () => {
-                let mockConvertCurrency;
                 const origConvertCurrency = getGlobal().convertCurrency;
                 beforeEach(() => {
                   if (conversionFn) {
-                    getGlobal().convertCurrency = mockConvertCurrency = sinon.stub().callsFake(conversionFn)
+                    getGlobal().convertCurrency = sinon.stub().callsFake(conversionFn);
                   } else {
-                    mockConvertCurrency = null;
                     delete getGlobal().convertCurrency;
                   }
                 });
@@ -1557,12 +1747,12 @@ describe('S2S Adapter', function () {
                   adapter.callBids(s2sReq, BID_REQUESTS, addBidResponse, done, ajax);
                   const pbsReq = JSON.parse(server.requests[server.requests.length - 1].requestBody);
                   expect(deepAccess(pbsReq, `${target}.bidfloor`)).to.eql(expectedFloor);
-                  expect(deepAccess(pbsReq, `${target}.bidfloorcur`)).to.eql(expectedCur)
+                  expect(deepAccess(pbsReq, `${target}.bidfloorcur`)).to.eql(expectedCur);
                 });
               });
             });
-          })
-        })
+          });
+        });
       });
     });
 
@@ -1619,7 +1809,7 @@ describe('S2S Adapter', function () {
           sinon.assert.match(requestBid.device, {
             w: getWinDimensions().screen.width,
             h: getWinDimensions().screen.height,
-          })
+          });
           expect(requestBid.imp[0].native.ver).to.equal('1.2');
         });
 
@@ -1670,7 +1860,7 @@ describe('S2S Adapter', function () {
                 { event: 1, methods: [1, 2] }
               ]
             }
-          }
+          };
           config.setConfig({
             s2sConfig: cfg
           });
@@ -1682,10 +1872,10 @@ describe('S2S Adapter', function () {
             eventtrackers: [
               { event: 1, methods: [1, 2] }
             ]
-          })
-        })
+          });
+        });
 
-        it('should not include ext.aspectratios if adunit\'s aspect_ratios do not define radio_width and ratio_height', () => {
+        it('should not include ext.aspectratios if adunit\'s aspect_ratios do not define ratio_width and ratio_height', () => {
           const req = deepClone(REQUEST);
           req.ad_units[0].mediaTypes.native.icon.aspect_ratios[0] = { 'min_width': 1, 'min_height': 2 };
           prepRequest(req);
@@ -1767,18 +1957,19 @@ describe('S2S Adapter', function () {
             }
           }
         }
-      }, BID_REQUESTS)
+      }, BID_REQUESTS);
       adapter.callBids(s2sReq, BID_REQUESTS, addBidResponse, done, ajax);
       const requestBid = JSON.parse(server.requests[0].requestBody);
       expect(requestBid.site).to.not.exist;
       expect(requestBid.app.bundle).to.eql('com.test.app');
     });
 
-    it('adds appnexus aliases to request', function () {
+    it('adds static aliases to request', function () {
       config.setConfig({ s2sConfig: CONFIG });
+      registerStubBidder();
 
       const aliasBidder = {
-        bidder: 'beintoo',
+        bidder: STUB_ALIAS,
         bid_id: REQUEST.ad_units[0].bids[0].bid_id,
         params: { placementId: '123456' }
       };
@@ -1786,13 +1977,13 @@ describe('S2S Adapter', function () {
       const request = utils.deepClone(REQUEST);
       request.ad_units[0].bids = [aliasBidder];
 
-      adapter.callBids(request, [{ ...BID_REQUESTS[0], bidderCode: 'beintoo' }], addBidResponse, done, ajax);
+      adapter.callBids(request, [{ ...BID_REQUESTS[0], bidderCode: STUB_ALIAS }], addBidResponse, done, ajax);
 
       const requestBid = JSON.parse(server.requests[0].requestBody);
       expect(requestBid.ext).to.haveOwnProperty('prebid');
       expect(requestBid.ext.prebid).to.deep.include({
         aliases: {
-          beintoo: 'appnexus'
+          [STUB_ALIAS]: STUB_BIDDER
         },
         auctiontimestamp: 1510852447530,
         targeting: {
@@ -1804,7 +1995,7 @@ describe('S2S Adapter', function () {
 
     it('unregistered bidder should alias', function () {
       const adjustedConfig = utils.deepClone(CONFIG);
-      adjustedConfig.bidders = 'bidderD'
+      adjustedConfig.bidders = 'bidderD';
       config.setConfig({ s2sConfig: adjustedConfig });
 
       const aliasBidder = {
@@ -1840,15 +2031,15 @@ describe('S2S Adapter', function () {
       const request = utils.deepClone(REQUEST);
       request.ad_units[0].bids = [aliasBidder];
 
-      // TODO: stub this
-      getGlobal().aliasBidder('appnexus', alias);
+      registerStubBidder();
+      getGlobal().aliasBidder(STUB_BIDDER, alias);
       adapter.callBids(request, [{ ...BID_REQUESTS[0], bidderCode: 'foobar' }], addBidResponse, done, ajax);
 
       const requestBid = JSON.parse(server.requests[0].requestBody);
       expect(requestBid.ext).to.haveOwnProperty('prebid');
       expect(requestBid.ext.prebid).to.deep.include({
         aliases: {
-          [alias]: 'appnexus'
+          [alias]: STUB_BIDDER
         },
         auctiontimestamp: 1510852447530,
         targeting: {
@@ -1871,7 +2062,7 @@ describe('S2S Adapter', function () {
           code: 'bidderCodeForTestSkipBPSAlias_Alias',
           skipPbsAliasing: true
         }]
-      })
+      });
       const aliasBidder = {
         bidder: 'bidderCodeForTestSkipBPSAlias_Alias',
         bid_id: REQUEST.ad_units[0].bids[0].bid_id,
@@ -1895,7 +2086,7 @@ describe('S2S Adapter', function () {
           name: 'pbjs',
           version: 'v$prebid.version$'
         }
-      })
+      });
     });
 
     it('skips dynamic aliases to request when skipPbsAliasing enabled', function () {
@@ -1916,8 +2107,9 @@ describe('S2S Adapter', function () {
       const request = utils.deepClone(REQUEST);
       request.ad_units[0].bids = [aliasBidder];
 
-      // TODO: stub this
-      getGlobal().aliasBidder('appnexus', alias, { skipPbsAliasing: true });
+      registerStubBidder();
+      getGlobal().aliasBidder(STUB_BIDDER, alias, { skipPbsAliasing: true });
+      expect(adapterManager.aliasRegistry[alias]).to.equal(STUB_BIDDER);
       adapter.callBids(request, [{ ...BID_REQUESTS[0], bidderCode: aliasBidder.bidder }], addBidResponse, done, ajax);
 
       const requestBid = JSON.parse(server.requests[0].requestBody);
@@ -1942,7 +2134,7 @@ describe('S2S Adapter', function () {
         bidderReqs = utils.deepClone(BID_REQUESTS);
         s2sConfig = utils.deepClone(CONFIG);
         s2sConfig.syncEndpoint = { p1Consent: 'https://prebid.adnxs.com/pbs/v1/cookie_sync' };
-      })
+      });
 
       function callCookieSync() {
         const s2sBidRequest = utils.deepClone(REQUEST);
@@ -1986,7 +2178,7 @@ describe('S2S Adapter', function () {
                 }
               }
             }
-          })
+          });
 
           expect(callCookieSync().filterSettings).to.deep.equal({
             'image': {
@@ -2014,7 +2206,7 @@ describe('S2S Adapter', function () {
                 }
               }
             }
-          })
+          });
 
           expect(callCookieSync().filterSettings).to.deep.equal({
             'image': {
@@ -2042,7 +2234,7 @@ describe('S2S Adapter', function () {
                 }
               }
             }
-          })
+          });
 
           expect(callCookieSync().filterSettings).to.deep.equal({
             'image': {
@@ -2130,7 +2322,7 @@ describe('S2S Adapter', function () {
       const requestBid = JSON.parse(server.requests[0].requestBody);
       const requestParams = requestBid.imp[0].ext.prebid.bidder;
       expect(requestParams.appnexus).to.haveOwnProperty('key');
-      expect(requestParams.appnexus.key).to.be.equal('value')
+      expect(requestParams.appnexus.key).to.be.equal('value');
     });
 
     describe('config site value is added to the oRTB request', function () {
@@ -2202,13 +2394,31 @@ describe('S2S Adapter', function () {
       });
     });
 
+    it('forwards bidder-specific ext.prebid.previousauctioninfo in ext.prebid.bidderconfig', () => {
+      const previousauctioninfo = [{ bidId: 'prev-bid', source: 'pbjs', bidderCpm: 1.5, timestamp: 1 }];
+      config.setConfig({ s2sConfig: CONFIG });
+      adapter.callBids({
+        ...REQUEST,
+        ortb2Fragments: {
+          global: {},
+          bidder: { appnexus: { ext: { prebid: { previousauctioninfo } } } }
+        }
+      }, BID_REQUESTS, addBidResponse, done, ajax);
+      const payload = JSON.parse(server.requests[0].requestBody);
+      expect(payload.ext.prebid.bidderconfig).to.eql([{
+        bidders: ['appnexus'],
+        config: { ortb2: { ext: { prebid: { previousauctioninfo } } } }
+      }]);
+      expect(payload.ext.prebid.previousauctioninfo).to.not.exist;
+    });
+
     describe('user.ext.eids', () => {
       let req;
       beforeEach(() => {
         const s2sConfig = {
           ...CONFIG,
           bidders: ['appnexus', 'rubicon']
-        }
+        };
         config.setConfig({ s2sConfig });
         req = {
           ...REQUEST,
@@ -2231,8 +2441,8 @@ describe('S2S Adapter', function () {
               }
             }
           }
-        }
-      })
+        };
+      });
       it('should get picked up from from FPD', function () {
         adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
         const payload = JSON.parse(server.requests[0].requestBody);
@@ -2252,16 +2462,59 @@ describe('S2S Adapter', function () {
           user: {
             eids: [{ source: 'idC', id: 3 }, { source: 'idD', id: 4 }]
           }
-        }
+        };
         adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
         const payload = JSON.parse(server.requests[0].requestBody);
         expect(payload.ext.prebid.data.eidpermissions).to.eql([{
           bidders: ['appnexus'],
           source: 'idC'
-        }, {
-          bidders: [],
-          source: 'idD'
         }]);
+      });
+
+      it('should not include eidpermissions entries with empty bidder arrays when the only allowed bidder is not in s2s', () => {
+        const s2sConfig = {
+          ...CONFIG,
+          bidders: ['appnexus', 'rubicon']
+        };
+        config.setConfig({ s2sConfig });
+        BID_REQUESTS.push({
+          ...BID_REQUESTS[0],
+          bidderCode: 'rubicon',
+          bids: [{
+            bidder: 'rubicon',
+            params: {}
+          }]
+        });
+        req = {
+          ...REQUEST,
+          s2sConfig,
+          ortb2Fragments: {
+            global: {
+              user: {
+                ext: {
+                  eids: [{ source: 'idA', id: 1 }, { source: 'idB', id: 2 }]
+                }
+              }
+            },
+            bidder: {
+              bidderA: {
+                user: {
+                  ext: {
+                    eids: [{ source: 'idC', id: 3 }]
+                  }
+                }
+              }
+            }
+          }
+        };
+        adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+        const payload = JSON.parse(server.requests[0].requestBody);
+        const permissions = payload.ext.prebid?.data?.eidpermissions;
+        if (permissions) {
+          permissions.forEach(p => {
+            expect(p.bidders).to.be.an('array').that.is.not.empty;
+          });
+        }
       });
 
       it('should repeat global EIDs when bidder-specific EIDs conflict', () => {
@@ -2272,20 +2525,20 @@ describe('S2S Adapter', function () {
             bidder: 'rubicon',
             params: {}
           }]
-        })
+        });
         req.ortb2Fragments.bidder.rubicon = {
           user: {
             ext: {
               eids: [{ source: 'idC', id: 4 }]
             }
           }
-        }
+        };
         adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
         const payload = JSON.parse(server.requests[0].requestBody);
         const globalEids = [
           { source: 'idA', id: 1 },
           { source: 'idB', id: 2 },
-        ]
+        ];
         expect(payload.user.ext.eids).to.eql(globalEids);
         expect(payload.ext.prebid?.data?.eidpermissions).to.not.exist;
         expect(payload.ext.prebid.bidderconfig).to.have.deep.members([
@@ -2305,9 +2558,9 @@ describe('S2S Adapter', function () {
               }
             }
           }
-        ])
-      })
-    })
+        ]);
+      });
+    });
 
     it('when config \'currency.adServerCurrency\' value is a string: ORTB has property \'cur\' value set to a single item array', function () {
       config.setConfig({
@@ -2674,8 +2927,8 @@ describe('S2S Adapter', function () {
         adapter.callBids({ ...REQUEST, ortb2Fragments: { global: fpd } }, bidderReqs, addBidResponse, done, ajax);
         const req = JSON.parse(server.requests[0].requestBody);
         expect(req.source?.ext?.schain).to.eql(fpd?.source?.ext?.schain);
-      })
-    })
+      });
+    });
 
     it('passes multibid array in request', function () {
       const bidRequests = utils.deepClone(BID_REQUESTS);
@@ -2838,7 +3091,7 @@ describe('S2S Adapter', function () {
       const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
       config.setConfig({ s2sConfig: cfg });
 
-      const clonedReq = { ...REQUEST, s2sConfig: cfg }
+      const clonedReq = { ...REQUEST, s2sConfig: cfg };
       const s2sBidRequest = utils.deepClone(clonedReq);
       const bidRequests = utils.deepClone(BID_REQUESTS);
 
@@ -2921,10 +3174,8 @@ describe('S2S Adapter', function () {
       adapter.callBids(await addFpdEnrichmentsToS2SRequest({
         ...s2sBidRequest,
         ortb2Fragments
-      }, bidRequests, cfg), bidRequests, addBidResponse, done, ajax);
+      }, bidRequests), bidRequests, addBidResponse, done, ajax);
       const parsedRequestBody = JSON.parse(server.requests[0].requestBody);
-      // eslint-disable-next-line no-console
-      console.log(parsedRequestBody);
       expect(parsedRequestBody.ext.prebid.bidderconfig).to.deep.equal(expected);
       expect(parsedRequestBody.site).to.deep.equal(commonContextExpected);
       expect(parsedRequestBody.user).to.deep.equal(commonUser);
@@ -3017,8 +3268,8 @@ describe('S2S Adapter', function () {
           ...CONFIG,
           bidders: ['A', 'B']
         }
-      })
-    })
+      });
+    });
     it('should be set on imp.ext.prebid.imp', () => {
       const s2sReq = utils.deepClone(REQUEST);
       s2sReq.ad_units[0].ortb2Imp = { l0: 'adUnit' };
@@ -3055,7 +3306,7 @@ describe('S2S Adapter', function () {
             bidder: 'B'
           }]
         }
-      ]
+      ];
       adapter.callBids(s2sReq, bidderReqs, addBidResponse, done, ajax);
       const req = JSON.parse(server.requests[0].requestBody);
       expect(req.imp[0].l0).to.eql('adUnit');
@@ -3092,17 +3343,79 @@ describe('S2S Adapter', function () {
     });
   });
 
+  describe('parsing an untrusted response body', function () {
+    // What the guard removes, and that it leaves data alone, is covered where it is defined,
+    // in test/spec/unit/utils/untrustedJson_spec.js. These cover the wiring for this module's
+    // two response bodies, neither of which passes through bidderFactory.
+    afterEach(function () {
+      delete Object.prototype.polluted;
+      // The sync case below marks its bidders synced; without this the next spec that
+      // expects a sync finds one already done and sees no call at all.
+      resetSyncedStatus();
+    });
+
+    it('strips polluting keys from the auction response before the converter sees it', function () {
+      const interpret = sinon.stub(pbsOrtbConverter, 'interpretPBSResponse').returns({ bids: [] });
+      try {
+        config.setConfig({ s2sConfig: CONFIG });
+        adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+        const hostile = JSON.stringify(RESPONSE_OPENRTB).replace(/^\{/, '{"__proto__":{"polluted":true},');
+        server.requests[0].respond(200, {}, hostile);
+
+        sinon.assert.calledOnce(interpret);
+        const received = interpret.firstCall.args[0];
+        expect(Object.prototype.hasOwnProperty.call(received, '__proto__')).to.equal(false);
+        expect(received.seatbid).to.be.an('array');
+      } finally {
+        interpret.restore();
+      }
+    });
+
+    it('strips the cookie-sync body before the sync code reads it', function () {
+      const pixel = sinon.stub(pixels, 'sendPixel');
+      // A spy calls through, so the real guard runs and its return value can be asserted on.
+      // Nothing in doAllSyncs merges the body, so the sync's own behaviour cannot show the strip -
+      // asserting only that the sync fired would pass with no guard at all.
+      const guard = sinon.spy(untrustedJson, 'parseUntrustedJSON');
+      try {
+        const s2sConfig = utils.deepClone(CONFIG);
+        s2sConfig.syncEndpoint = { p1Consent: 'https://prebid.adnxs.com/pbs/v1/cookie_sync' };
+        const s2sBidRequest = utils.deepClone(REQUEST);
+        s2sBidRequest.s2sConfig = s2sConfig;
+        config.setConfig({ s2sConfig });
+        adapter.callBids(s2sBidRequest, utils.deepClone(BID_REQUESTS), addBidResponse, done, ajax);
+
+        server.requests[0].respond(200, {}, '{"__proto__":{"polluted":true},' +
+          '"constructor":{"keys":"pwned"},"bidder_status":' +
+          '[{"bidder":"appnexus","no_cookie":true,' +
+          '"usersync":{"url":"http://sync.test/px","type":"image"}}]}');
+
+        // Matched on the argument, not on call order: this test's own callBids also fires an
+        // auction request, and a future guarded parse anywhere earlier would silently make
+        // returnValues[0] a different body. Asserted on the root, because doAllSyncs shifts
+        // entries off bidder_status as it runs - by now that array is empty.
+        const syncCall = guard.getCalls().find(c => c.args[0].includes('bidder_status'));
+        expect(syncCall, 'the sync body was never parsed through the guard').to.exist;
+        expect(Object.keys(syncCall.returnValue)).to.deep.equal(['bidder_status']);
+        sinon.assert.calledWith(pixel, 'http://sync.test/px');
+      } finally {
+        guard.restore();
+        pixel.restore();
+      }
+    });
+  });
+
   describe('response handler', function () {
     beforeEach(function () {
-      sinon.stub(utils, 'triggerPixel');
-      sinon.stub(utils, 'insertUserSyncIframe');
+      sinon.stub(pixels, 'sendPixel');
+      sinon.stub(userSyncModule, 'insertUserSyncIframe');
       sinon.stub(utils, 'logError');
       sinon.stub(events, 'emit');
     });
 
     afterEach(function () {
-      utils.triggerPixel.restore();
-      utils.insertUserSyncIframe.restore();
+      pixels.sendPixel.restore();
+      userSyncModule.insertUserSyncIframe.restore();
       utils.logError.restore();
       events.emit.restore();
     });
@@ -3112,19 +3425,19 @@ describe('S2S Adapter', function () {
       adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
       server.requests[0].respond(400, {}, {});
       BID_REQUESTS.forEach(bidderRequest => {
-        sinon.assert.calledWith(events.emit, EVENTS.BIDDER_ERROR, sinon.match({ bidderRequest }))
-      })
-    })
+        sinon.assert.calledWith(events.emit, EVENTS.BIDDER_ERROR, sinon.match({ bidderRequest }));
+      });
+    });
 
     describe('calls done', () => {
       let success, error;
       beforeEach(() => {
         const mockAjax = function (_, callback) {
           ({ success, error } = callback);
-        }
+        };
         config.setConfig({ s2sConfig: CONFIG });
         adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, mockAjax);
-      })
+      });
 
       it('passing timedOut = false on succcess', () => {
         success({});
@@ -3138,9 +3451,9 @@ describe('S2S Adapter', function () {
         it(`passing timedOut = ${timedOut} on ${t}`, () => {
           error('', { timedOut });
           sinon.assert.calledWith(done, timedOut);
-        })
-      })
-    })
+        });
+      });
+    });
 
     // TODO: test dependent on pbjs_api_spec.  Needs to be isolated
     it('does not call addBidResponse and calls done when ad unit not set', function () {
@@ -3201,7 +3514,7 @@ describe('S2S Adapter', function () {
         };
 
         cacheResponse.seatbid.forEach(item => {
-          item.bid[0].ext.prebid.targeting = targetingTestData
+          item.bid[0].ext.prebid.targeting = targetingTestData;
         });
         adapter.callBids(VIDEO_REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
         server.requests[0].respond(200, {}, JSON.stringify(cacheResponse));
@@ -3242,7 +3555,7 @@ describe('S2S Adapter', function () {
       };
 
       cacheResponse.seatbid.forEach(item => {
-        item.bid[0].ext.prebid.targeting = targetingTestData
+        item.bid[0].ext.prebid.targeting = targetingTestData;
       });
 
       config.setConfig({ s2sConfig: CONFIG });
@@ -3264,6 +3577,40 @@ describe('S2S Adapter', function () {
       server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_NO_PBS_COOKIE));
 
       sinon.assert.calledOnce(rubiconAdapter.registerSyncs);
+
+      adapterManager.getBidAdapter.restore();
+    });
+
+    it('passes coppa = false to client user syncs when neither COPPA flag is set', function () {
+      const clientAdapter = {
+        registerSyncs: sinon.spy()
+      };
+      sinon.stub(adapterManager, 'getBidAdapter').returns(clientAdapter);
+
+      config.setConfig({ s2sConfig: CONFIG });
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_NO_PBS_COOKIE));
+
+      sinon.assert.calledOnce(clientAdapter.registerSyncs);
+      expect(clientAdapter.registerSyncs.firstCall.args[4]).to.equal(false);
+
+      adapterManager.getBidAdapter.restore();
+    });
+
+    it('passes a bidder-level COPPA flag from the bidder request to client user syncs', function () {
+      const clientAdapter = {
+        registerSyncs: sinon.spy()
+      };
+      sinon.stub(adapterManager, 'getBidAdapter').returns(clientAdapter);
+      const bidRequests = utils.deepClone(BID_REQUESTS);
+      utils.deepSetValue(bidRequests[0], 'ortb2.regs.coppa', 1);
+
+      config.setConfig({ s2sConfig: CONFIG, coppa: false });
+      adapter.callBids(REQUEST, bidRequests, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_NO_PBS_COOKIE));
+
+      sinon.assert.calledOnce(clientAdapter.registerSyncs);
+      expect(clientAdapter.registerSyncs.firstCall.args[4]).to.equal(true);
 
       adapterManager.getBidAdapter.restore();
     });
@@ -3311,6 +3658,30 @@ describe('S2S Adapter', function () {
       expect(response).to.have.property('ttl', 60);
     });
 
+    it('sets meta.seat from ext.prebid.meta.seat', function () {
+      config.setConfig({ CONFIG });
+      const response = deepClone(RESPONSE_OPENRTB);
+      response.seatbid[0].bid[0].ext.prebid.meta.seat = 'buyerSeat';
+
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(response));
+
+      sinon.assert.calledOnce(addBidResponse);
+      expect(addBidResponse.firstCall.args[1].meta.seat).to.equal('buyerSeat');
+    });
+
+    it('does not set meta.seat from seatbid.seat, which is the bidder code', function () {
+      config.setConfig({ CONFIG });
+
+      adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_OPENRTB));
+
+      sinon.assert.calledOnce(addBidResponse);
+      const bidResponse = addBidResponse.firstCall.args[1];
+      expect(bidResponse.bidderCode).to.equal('appnexus');
+      expect(bidResponse.meta).to.not.have.property('seat');
+    });
+
     it('emits the PBS_ANALYTICS event and captures seatnonbid responses', function () {
       const original = CONFIG;
       CONFIG.extPrebid = { returnallbidstatus: true };
@@ -3319,7 +3690,7 @@ describe('S2S Adapter', function () {
       CONFIG = original;
       adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
       const responding = deepClone(nonbidResponse);
-      Object.assign(responding.ext.seatnonbid, [{ auctionId: 2 }])
+      Object.assign(responding.ext.seatnonbid, [{ auctionId: 2 }]);
       server.requests[0].respond(200, {}, JSON.stringify(responding));
       const event = events.emit.getCall(2).args;
       expect(event[0]).to.equal(EVENTS.PBS_ANALYTICS);
@@ -3329,14 +3700,13 @@ describe('S2S Adapter', function () {
     });
 
     it('emits the PBS_ANALYTICS event and captures atag responses', function () {
-      const original = CONFIG;
-      CONFIG.extPrebid = { returnallbidstatus: true };
+      const localConfig = deepClone(CONFIG);
+      localConfig.extPrebid = { returnallbidstatus: true };
       const atagResponse = { ...RESPONSE_OPENRTB, ext: { prebid: { analytics: { tags: ['data'] } } } };
-      config.setConfig({ CONFIG });
-      CONFIG = original;
+      config.setConfig({ s2sConfig: localConfig });
       adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
       const responding = deepClone(atagResponse);
-      Object.assign(responding.ext.prebid.analytics.tags, ['stuff'])
+      Object.assign(responding.ext.prebid.analytics.tags, ['stuff']);
       server.requests[0].respond(200, {}, JSON.stringify(responding));
       const event = events.emit.thirdCall.args;
       expect(event[0]).to.equal(EVENTS.PBS_ANALYTICS);
@@ -3370,7 +3740,23 @@ describe('S2S Adapter', function () {
       server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_OPENRTB));
 
       sinon.assert.calledTwice(events.emit);
-      const event = events.emit.firstCall.args;
+
+      sinon.assert.calledOnce(addBidResponse);
+      const response = addBidResponse.firstCall.args[1];
+      expect(response).to.have.property('ttl', 30);
+    });
+
+    it('respects defaultTTL', function () {
+      const s2sConfig = Object.assign({}, CONFIG, {
+        defaultTTL: 30
+      });
+
+      const s2sBidRequest = utils.deepClone(REQUEST);
+      s2sBidRequest.s2sConfig = s2sConfig;
+
+      adapter.callBids(s2sBidRequest, BID_REQUESTS, addBidResponse, done, ajax);
+      server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_OPENRTB));
+
       sinon.assert.calledOnce(addBidResponse);
       const response = addBidResponse.firstCall.args[1];
       expect(response).to.have.property('ttl', 30);
@@ -3414,7 +3800,7 @@ describe('S2S Adapter', function () {
               cacheId: 'abcd1234',
               url: 'https://prebid-cache.net/cache?uuid=abcd1234'
             }
-          }
+          };
         });
 
         const s2sVidRequest = utils.deepClone(VIDEO_REQUEST);
@@ -3445,7 +3831,7 @@ describe('S2S Adapter', function () {
       };
 
       cacheResponse.seatbid.forEach(item => {
-        item.bid[0].ext.prebid.targeting = targetingTestData
+        item.bid[0].ext.prebid.targeting = targetingTestData;
       });
 
       if (FEATURES.VIDEO) {
@@ -3479,7 +3865,7 @@ describe('S2S Adapter', function () {
           hb_uuid: 'a5ad3993',
           hb_cache_host: 'prebid-cache.net',
           hb_cache_path: '/cache'
-        }
+        };
       });
 
       if (FEATURES.VIDEO) {
@@ -3513,7 +3899,7 @@ describe('S2S Adapter', function () {
           hb_uuid: 'a5ad3993',
           hb_cache_host: 'prebid-cache.net',
           hb_cache_path: '/cache'
-        }
+        };
       });
 
       if (FEATURES.VIDEO) {
@@ -3527,6 +3913,115 @@ describe('S2S Adapter', function () {
         const response = addBidResponse.firstCall.args[1];
         expect(response).to.have.property('pbsBidId', '654321');
       }
+    });
+
+    describe('ext.prebid.relaypreviousauctioninfo', () => {
+      function respondWith(relay) {
+        const response = utils.deepClone(RESPONSE_OPENRTB);
+        if (relay !== undefined) {
+          response.seatbid[0].bid[0].ext.prebid.relaypreviousauctioninfo = relay;
+        }
+        config.setConfig({ s2sConfig: CONFIG });
+        adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
+        server.requests[0].respond(200, {}, JSON.stringify(response));
+        sinon.assert.calledOnce(addBidResponse);
+        return addBidResponse.firstCall.args[1];
+      }
+
+      it('sets relayPreviousAuctionInfo on the bid when PBS asks for it', () => {
+        expect(respondWith(true).relayPreviousAuctionInfo).to.be.true;
+      });
+
+      [undefined, false, 'true'].forEach(relay => {
+        it(`does not set relayPreviousAuctionInfo when the flag is ${JSON.stringify(relay)}`, () => {
+          expect(respondWith(relay)).to.not.have.property('relayPreviousAuctionInfo');
+        });
+      });
+
+      describe('with the previousAuctionInfo module', () => {
+        afterEach(() => {
+          resetPreviousAuctionInfo();
+        });
+
+        function nextAuctionFragments(relay) {
+          const bid = respondWith(relay);
+          onAuctionEndHandler({
+            // auction.js sets adUnitCode, which the stubbed addBidResponse skips
+            bidsReceived: [{ ...bid, adUnitCode: addBidResponse.firstCall.args[0] }],
+            bidsRejected: [],
+            bidderRequests: BID_REQUESTS,
+            timestamp: 1
+          });
+          const ortb2Fragments = { global: {}, bidder: {} };
+          startAuctionHook(() => {}, { ortb2Fragments });
+          return ortb2Fragments;
+        }
+
+        it('forwards info for a Prebid Server bidder to PBS on the next auction when no bidders list is set', () => {
+          config.setConfig({ previousAuctionInfo: { enabled: true } });
+          const ortb2Fragments = nextAuctionFragments(undefined);
+          adapter.callBids({ ...REQUEST, ortb2Fragments }, BID_REQUESTS, addBidResponse, done, ajax);
+          const payload = JSON.parse(server.requests[1].requestBody);
+          expect(payload.ext.prebid.bidderconfig).to.have.lengthOf(1);
+          expect(payload.ext.prebid.bidderconfig[0].bidders).to.eql(['appnexus']);
+          const info = payload.ext.prebid.bidderconfig[0].config.ortb2.ext.prebid.previousauctioninfo;
+          expect(info).to.have.lengthOf(1);
+          expect(info[0]).to.include({
+            bidderRequestId: '3d1063078dfcc8',
+            bidId: '123',
+            source: 'pbjs',
+            adUnitCode: 'div-gpt-ad-1460505748561-0',
+            highestBidCpm: 0.5,
+            highestBidCurrency: 'EUR',
+            bidderCpm: 0.5,
+            bidderCurrency: 'EUR',
+            timestamp: 1
+          });
+          expect(info[0]).to.not.have.property('transactionId');
+        });
+
+        it('records a Prebid Server bidder whether or not it is flagged when no bidders list is set', () => {
+          config.setConfig({ previousAuctionInfo: { enabled: true } });
+          expect(nextAuctionFragments(true).bidder.appnexus.ext.prebid.previousauctioninfo).to.have.lengthOf(1);
+        });
+
+        it('does not record a flagged bidder that the publisher did not list', () => {
+          config.setConfig({ previousAuctionInfo: { enabled: true, bidders: ['someOtherBidder'] } });
+          expect(nextAuctionFragments(true).bidder).to.eql({});
+        });
+
+        it('records a listed bidder whether or not it is flagged', () => {
+          config.setConfig({ previousAuctionInfo: { enabled: true, bidders: ['appnexus'] } });
+          expect(nextAuctionFragments(undefined).bidder.appnexus.ext.prebid.previousauctioninfo).to.have.lengthOf(1);
+        });
+
+        it('attributes a flagged stored-impression response to the seat that responded', () => {
+          config.setConfig({ previousAuctionInfo: { enabled: true } });
+          const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
+          config.setConfig({ s2sConfig: cfg });
+          const bidReq = { ...BID_REQUESTS[0], bidderCode: null, bids: [{ ...BID_REQUESTS[0].bids[0], bidder: null, bidId: 'testId' }] };
+          const response = utils.deepClone(RESPONSE_OPENRTB);
+          response.seatbid[0].seat = 'storedImpression';
+          response.seatbid[0].bid[0].ext.prebid.relaypreviousauctioninfo = true;
+          adapter.callBids(
+            { ...REQUEST, s2sConfig: cfg, ad_units: [{ ...REQUEST.ad_units[0], bids: [{ bidder: null, bid_id: 'testId' }] }] },
+            [bidReq], addBidResponse, done, ajax
+          );
+          server.requests[0].respond(200, {}, JSON.stringify(response));
+          const bid = addBidResponse.firstCall.args[1];
+          expect(bid).to.include({ bidderCode: 'storedImpression', requestId: 'testId', relayPreviousAuctionInfo: true });
+          onAuctionEndHandler({
+            bidsReceived: [{ ...bid, adUnitCode: addBidResponse.firstCall.args[0] }],
+            bidsRejected: [],
+            bidderRequests: [bidReq],
+            timestamp: 1
+          });
+          const ortb2Fragments = { global: {}, bidder: {} };
+          startAuctionHook(() => {}, { ortb2Fragments });
+          expect(Object.keys(ortb2Fragments.bidder)).to.eql(['storedImpression']);
+          expect(ortb2Fragments.bidder.storedImpression.ext.prebid.previousauctioninfo[0]).to.include({ bidId: 'testId', bidderCpm: 0.5 });
+        });
+      });
     });
 
     it('add request property pbsBidId with ext.prebid.bidid value', function () {
@@ -3621,17 +4116,44 @@ describe('S2S Adapter', function () {
       }
 
       beforeEach(() => {
-        bidReq = { ...BID_REQUESTS[0], bidderCode: null, bids: [{ ...BID_REQUESTS[0].bids[0], bidder: null, bidId: 'testId' }] }
+        bidReq = { ...BID_REQUESTS[0], bidderCode: null, bids: [{ ...BID_REQUESTS[0].bids[0], bidder: null, bidId: 'testId' }] };
         response = deepClone(RESPONSE_OPENRTB);
         response.seatbid[0].seat = 'storedImpression';
-      })
+      });
 
       it('uses "null" request\'s ID for all responses, when a null request is present', function () {
         const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
         config.setConfig({ s2sConfig: cfg });
         adapter.callBids(mks2sReq(cfg), [bidReq], addBidResponse, done, ajax);
         server.requests[0].respond(200, {}, JSON.stringify(response));
-        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }))
+        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }));
+      });
+
+      it('uses the "null" request\'s ID for responses to a "module" stored impression, without adding it to the imp', function () {
+        const cfg = { ...CONFIG, allowUnknownBidderCodes: true };
+        config.setConfig({ s2sConfig: cfg });
+        const s2sReq = { ...REQUEST, s2sConfig: cfg, ad_units: [{ ...REQUEST.ad_units[0], bids: [], s2sBid: { module: 'pbsBidAdapter', bid_id: 'testId' } }] };
+        adapter.callBids(s2sReq, [bidReq], addBidResponse, done, ajax);
+        expect(JSON.parse(server.requests[0].requestBody).imp[0].ext.prebid.bidder).to.not.exist;
+        server.requests[0].respond(200, {}, JSON.stringify(response));
+        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: 'testId' }));
+      });
+
+      it('links responses to a "module" stored impression to the null bidder request built by adapterManager', function () {
+        const cfg = { ...CONFIG, name: 'stored', allowUnknownBidderCodes: true };
+        config.setConfig({ s2sConfig: cfg });
+        const adUnits = [{
+          code: 'div-gpt-ad-1460505748561-0',
+          mediaTypes: { banner: { sizes: [[300, 250]] } },
+          ortb2Imp: { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } },
+          bids: [{ module: 'pbsBidAdapter', params: { configName: 'stored' } }]
+        }];
+        const fragments = { global: {}, bidder: {} };
+        const bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], fragments);
+        expect(bidderRequests.map(req => req.bidderCode)).to.eql([null]);
+        adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), fragments);
+        server.requests[0].respond(200, {}, JSON.stringify(response));
+        sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: bidderRequests[0].bids[0].bidId }));
       });
 
       it('does not allow null requests (= stored impressions) if allowUnknownBidderCodes is not set', () => {
@@ -3641,14 +4163,14 @@ describe('S2S Adapter', function () {
         expect(addBidResponse.called).to.be.false;
         expect(addBidResponse.reject.calledOnce).to.be.true;
       });
-    })
+    });
 
     it('copies ortb2Imp to response when there is only a null bid', () => {
       const cfg = { ...CONFIG };
       config.setConfig({ s2sConfig: cfg });
       const ortb2Imp = { ext: { prebid: { storedrequest: 'value' } } };
       const req = { ...REQUEST, s2sConfig: cfg, ad_units: [{ ...REQUEST.ad_units[0], bids: [{ bidder: null, bid_id: 'testId' }], ortb2Imp }] };
-      const bidReq = { ...BID_REQUESTS[0], bidderCode: null, bids: [{ ...BID_REQUESTS[0].bids[0], bidder: null, bidId: 'testId' }] }
+      const bidReq = { ...BID_REQUESTS[0], bidderCode: null, bids: [{ ...BID_REQUESTS[0].bids[0], bidder: null, bidId: 'testId' }] };
       adapter.callBids(req, [bidReq], addBidResponse, done, ajax);
       const actual = JSON.parse(server.requests[0].requestBody);
       sinon.assert.match(actual.imp[0], sinon.match(ortb2Imp));
@@ -3666,7 +4188,7 @@ describe('S2S Adapter', function () {
     it('setting adapterCode for alternate bidder', function () {
       config.setConfig({ CONFIG });
       const RESPONSE_OPENRTB2 = deepClone(RESPONSE_OPENRTB);
-      RESPONSE_OPENRTB2.seatbid[0].bid[0].ext.prebid.meta.adaptercode = 'appnexus2'
+      RESPONSE_OPENRTB2.seatbid[0].bid[0].ext.prebid.meta.adaptercode = 'appnexus2';
       adapter.callBids(REQUEST, BID_REQUESTS, addBidResponse, done, ajax);
       server.requests[0].respond(200, {}, JSON.stringify(RESPONSE_OPENRTB2));
 
@@ -3700,18 +4222,91 @@ describe('S2S Adapter', function () {
 
       afterEach(() => {
         resetSyncedStatus();
-      })
+      });
 
       Object.entries({
-        iframe: () => utils.insertUserSyncIframe,
-        image: () => utils.triggerPixel,
-      }).forEach(([type, syncer]) => {
+        iframe: [() => userSyncModule.insertUserSyncIframe, args => args[2]],
+        image: [() => pixels.sendPixel, args => args[1].timeout],
+      }).forEach(([type, [syncer, getTimeout]]) => {
         it(`passes timeout to ${type} syncs`, () => {
           cfg.syncTimeout = 123;
           csRes.bidder_status[0].usersync.type = type;
           adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
           server.requests[0].respond(200, {}, JSON.stringify(csRes));
-          expect(syncer().args[0]).to.include.members([123]);
+          expect(getTimeout(syncer().args[0])).to.equal(123);
+        });
+      });
+
+      describe('referrer policy', () => {
+        let unregisterRule;
+        afterEach(() => {
+          unregisterRule?.();
+          unregisterRule = undefined;
+        });
+
+        function denyPageDetailTo(component) {
+          unregisterRule = activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+            params => params.component === component ? { allow: false } : undefined);
+        }
+
+        [true, false].forEach(denied => {
+          it(`${denied ? 'sends no Referer' : 'leaves the page policy'} on the cookie_sync request when transmitPageDetail is ${denied ? 'denied' : 'allowed'} to the s2sConfig`, () => {
+            cfg.name = 'cs';
+            unregisterRule = activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+              params => denied && params[ACTIVITY_PARAM_S2S_NAME] === 'cs' ? { allow: false } : undefined);
+            adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+            expect(server.requests[0].url).to.equal(cfg.syncEndpoint.p1Consent);
+            expect(server.requests[0].fetch.request.referrerPolicy).to.equal(denied ? 'no-referrer' : '');
+          });
+        });
+
+        Object.entries({
+          iframe: [() => userSyncModule.insertUserSyncIframe, args => args[4]],
+          image: [() => pixels.sendPixel, args => args[1].referrerPolicy],
+          redirect: [() => pixels.sendPixel, args => args[1].referrerPolicy],
+        }).forEach(([type, [syncer, getPolicy]]) => {
+          function runSync() {
+            csRes.bidder_status[0].usersync.type = type;
+            adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+            server.requests[0].respond(200, {}, JSON.stringify(csRes));
+            sinon.assert.calledOnce(syncer());
+            return getPolicy(syncer().args[0]);
+          }
+
+          it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the synced bidder`, () => {
+            denyPageDetailTo('bidder.pubmatic');
+            expect(runSync()).to.equal('no-referrer');
+          });
+
+          it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the s2sConfig`, () => {
+            cfg.name = 'denied';
+            unregisterRule = activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+              params => params[ACTIVITY_PARAM_S2S_NAME] === 'denied' ? { allow: false } : undefined);
+            expect(runSync()).to.equal('no-referrer');
+          });
+
+          it(`sets no-referrer on ${type} syncs when transmitPageDetail is denied to the PBS adapter`, () => {
+            denyPageDetailTo(`${MODULE_TYPE_PREBID}.${PBS_ADAPTER_NAME}`);
+            expect(runSync()).to.equal('no-referrer');
+          });
+
+          it(`sets no referrer policy on ${type} syncs when transmitPageDetail is allowed`, () => {
+            denyPageDetailTo('bidder.someOtherBidder');
+            expect(runSync()).to.be.undefined;
+          });
+        });
+      });
+
+      Object.entries({
+        Safari: 'isSafariBrowser',
+        Firefox: 'isFirefoxBrowser',
+        'Chrome on iOS': 'isChromeIOSBrowser'
+      }).forEach(([browser, detector]) => {
+        it(`does not request PBS syncs on ${browser}`, () => {
+          utils[detector].returns(true);
+          adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+          expect(server.requests).to.have.length(1);
+          expect(server.requests[0].url).to.equal(cfg.endpoint.p1Consent);
         });
       });
     });
@@ -3723,11 +4318,11 @@ describe('S2S Adapter', function () {
     const staticUniqueIds = ['1000', '1001', '1002', '1003'];
 
     before(function () {
-      triggerPixelStub = sinon.stub(utils, 'triggerPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPolitePixel');
     });
 
     beforeEach(function () {
-      sinon.stub(utils, 'insertUserSyncIframe');
+      sinon.stub(userSyncModule, 'insertUserSyncIframe');
       sinon.stub(utils, 'logError');
       sinon.stub(utils, 'getUniqueIdentifierStr').callsFake(() => {
         uniqueIdCount++;
@@ -3745,15 +4340,15 @@ describe('S2S Adapter', function () {
     });
 
     afterEach(function () {
-      utils.triggerPixel.resetHistory();
-      utils.insertUserSyncIframe.restore();
+      pixels.sendPolitePixel.resetHistory();
+      userSyncModule.insertUserSyncIframe.restore();
       utils.logError.restore();
       utils.getUniqueIdentifierStr.restore();
       uniqueIdCount = 0;
     });
 
     after(function () {
-      triggerPixelStub.restore();
+      pixels.sendPolitePixel.restore();
     });
 
     it('should translate wurl and burl into eventtrackers', () => {
@@ -3765,7 +4360,7 @@ describe('S2S Adapter', function () {
       resp.seatbid[0].bid[0].ext.eventtrackers = [
         trackerEvent,
         burlEvent
-      ]
+      ];
       resp.seatbid[0].bid[0].ext.prebid.events = {
         win: winEvent.url
       };
@@ -3775,9 +4370,9 @@ describe('S2S Adapter', function () {
       expect(addBidResponse.getCall(0).args[1].eventtrackers).to.have.deep.members([
         burlEvent, trackerEvent, winEvent
       ]);
-    })
+    });
 
-    it('should call triggerPixel if wurl is defined', function () {
+    it('should send a pixel if wurl is defined', function () {
       const clonedResponse = utils.deepClone(RESPONSE_OPENRTB);
       clonedResponse.seatbid[0].bid[0].ext.prebid.events = {
         win: 'https://wurl.org'
@@ -3787,13 +4382,13 @@ describe('S2S Adapter', function () {
       server.requests[0].respond(200, {}, JSON.stringify(clonedResponse));
 
       sinon.assert.calledOnce(addBidResponse);
-      markWinningBid(addBidResponse.getCall(0).args[1]);
+      markWinningBid({ ...addBidResponse.getCall(0).args[1], bidder: 'appnexus' });
 
-      expect(utils.triggerPixel.called).to.be.true;
-      expect(utils.triggerPixel.getCall(0).args[0]).to.include('https://wurl.org');
+      expect(pixels.sendPolitePixel.called).to.be.true;
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.include('https://wurl.org');
     });
 
-    it('should not call triggerPixel if wurl is undefined', function () {
+    it('should not send a pixel if wurl is undefined', function () {
       const clonedResponse = utils.deepClone(RESPONSE_OPENRTB);
       clonedResponse.seatbid[0].bid[0].ext.prebid.events = {};
 
@@ -3802,9 +4397,352 @@ describe('S2S Adapter', function () {
 
       sinon.assert.calledOnce(addBidResponse);
       markWinningBid(addBidResponse.getCall(0).args[1]);
-      expect(utils.triggerPixel.called).to.be.false;
+      expect(pixels.sendPolitePixel.called).to.be.false;
     });
-  })
+  });
+
+  describe('with multiple s2sConfigs', () => {
+    const ALIAS = 'pbsMultiConfigAlias';
+    const ENDPOINT_A = 'https://pbs-a.example/auction';
+    const ENDPOINT_B = 'https://pbs-b.example/auction';
+    const SCHAIN = { ver: '1.0', complete: 1, nodes: [{ asi: 'a.example', sid: '1', hp: 1 }] };
+
+    function s2sConfig(name, endpoint, bidders) {
+      return { ...CONFIG, name, accountId: name, bidders, endpoint: { p1Consent: endpoint, noP1Consent: endpoint } };
+    }
+
+    function requestTo(endpoint) {
+      const req = server.requests.find(req => req.url.startsWith(endpoint));
+      return [req, JSON.parse(req.requestBody)];
+    }
+
+    let bidderRequests, unregisterRules;
+
+    function runAuction(globalSite = { domain: 'global.example' }) {
+      const adUnits = [{
+        code: 'au',
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [
+          { bidder: ALIAS, params: { accountId: 1, siteId: 2, zoneId: 3 } },
+          { bidder: 'appnexus', params: { placementId: 1 } }
+        ]
+      }];
+      const ortb2Fragments = {
+        global: { site: globalSite, user: { keywords: 'global-kw' } },
+        bidder: {
+          [ALIAS]: {
+            source: { ext: { schain: SCHAIN } },
+            site: { keywords: 'alias-only' },
+            user: { yob: 1984 }
+          }
+        }
+      };
+      bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], ortb2Fragments);
+      adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), ortb2Fragments);
+    }
+
+    beforeEach(() => {
+      unregisterRules = [];
+      sinon.stub(events, 'emit');
+      adapterManager.aliasBidAdapter('rubicon', ALIAS);
+      config.setConfig({
+        s2sConfig: [
+          s2sConfig('a', ENDPOINT_A, [ALIAS]),
+          s2sConfig('b', ENDPOINT_B, ['appnexus'])
+        ]
+      });
+    });
+
+    afterEach(() => {
+      unregisterRules.forEach(unregister => unregister());
+      events.emit.restore();
+      delete adapterManager.bidderRegistry[ALIAS];
+      delete adapterManager.aliasRegistry[ALIAS];
+    });
+
+    describe('FPD', () => {
+      it('keeps bidder-specific FPD out of the top level of every server\'s request', () => {
+        runAuction();
+        expect(bidderRequests.find(req => req.bidderCode === ALIAS).ortb2.site.keywords).to.equal('alias-only');
+        [ENDPOINT_A, ENDPOINT_B].forEach(endpoint => {
+          const [, body] = requestTo(endpoint);
+          expect(body.site.keywords, endpoint).to.not.exist;
+          expect(body.user.yob, endpoint).to.not.exist;
+        });
+        expect(requestTo(ENDPOINT_A)[1].ext.prebid.bidderconfig).to.eql([{
+          bidders: [ALIAS],
+          config: { ortb2: { source: { ext: { schain: SCHAIN } }, site: { keywords: 'alias-only' }, user: { yob: 1984 } } }
+        }]);
+        expect(requestTo(ENDPOINT_B)[1].ext.prebid.bidderconfig).to.not.exist;
+      });
+
+      it('redacts each server\'s request under that server\'s own activity controls', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'test',
+          params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' ? { allow: false } : undefined));
+        runAuction();
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        const [, bodyB] = requestTo(ENDPOINT_B);
+        expect(bodyA.user.keywords).to.equal('global-kw');
+        expect(bodyB.site.domain).to.equal('global.example');
+        expect(bodyB.user?.keywords).to.not.exist;
+      });
+
+      it('limits the page URL in the requests of the servers and bidders transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params[ACTIVITY_PARAM_S2S_NAME] === 'b' || params.component === `bidder.${ALIAS}` ? { allow: false } : undefined));
+        const site = {
+          domain: 'global.example',
+          page: 'https://global.example/story?id=1',
+          ref: 'https://ref.example/search?q=story',
+          content: { title: 'Story', url: 'https://global.example/video/1', language: 'en' }
+        };
+        runAuction(site);
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        const [, bodyB] = requestTo(ENDPOINT_B);
+        expect(bodyA.site).to.include({ page: site.page, ref: site.ref });
+        expect(bodyA.site.content).to.eql(site.content);
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(bodyB.site).to.eql({ domain: 'global.example', page: 'https://global.example/', publisher: { id: 'b' }, content: { language: 'en' } });
+      });
+
+      it('sends no Referer on the auction requests of the servers transmitPageDetail is denied to', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'b' ? { allow: false } : undefined));
+        runAuction();
+        expect(requestTo(ENDPOINT_A)[0].fetch.request.referrerPolicy).to.equal('');
+        expect(requestTo(ENDPOINT_B)[0].fetch.request.referrerPolicy).to.equal('no-referrer');
+      });
+
+      it('applies a PBS-only transmitPageDetail denial to bidder-specific FPD too', () => {
+        unregisterRules.push(activityRules.registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+          params => params.component === 'prebid.pbsBidAdapter' && params[ACTIVITY_PARAM_S2S_NAME] === 'a' ? { allow: false } : undefined));
+        runAuction({ domain: 'global.example', page: 'https://global.example/story?id=1' });
+        const [, bodyA] = requestTo(ENDPOINT_A);
+        expect(bodyA.site.page).to.equal('https://global.example/');
+        // the alias's own FPD has `site.keywords`
+        expect(bodyA.ext.prebid.bidderconfig[0].config.ortb2.site).to.eql({});
+        expect(requestTo(ENDPOINT_B)[1].site.page).to.equal('https://global.example/story?id=1');
+      });
+    });
+
+    describe('ext.prebid and events', () => {
+      beforeEach(runAuction);
+
+      it('does not list another server\'s bidders in ext.prebid', () => {
+        const [, body] = requestTo(ENDPOINT_B);
+        expect(Object.keys(body.ext.prebid.page_view_ids)).to.eql(['appnexus']);
+        expect(body.ext.prebid.aliases).to.not.exist;
+        expect(body.ext.prebid.schains).to.not.exist;
+      });
+
+      it('still sends each server its own bidders in ext.prebid', () => {
+        const [, body] = requestTo(ENDPOINT_A);
+        expect(Object.keys(body.ext.prebid.page_view_ids)).to.eql([ALIAS]);
+        expect(body.ext.prebid.aliases).to.eql({ [ALIAS]: 'rubicon' });
+        expect(body.ext.prebid.schains).to.eql([{ bidders: [ALIAS], schain: SCHAIN }]);
+      });
+
+      it('emits BIDDER_DONE only for the bidders of the server that responded', () => {
+        const [req] = requestTo(ENDPOINT_B);
+        req.respond(200, {}, JSON.stringify({ id: 'resp', seatbid: [] }));
+        const doneFor = events.emit.getCalls()
+          .filter(call => call.args[0] === EVENTS.BIDDER_DONE)
+          .map(call => call.args[1].bidderCode);
+        expect(doneFor).to.eql(['appnexus']);
+      });
+
+      it('emits BIDDER_ERROR only for the bidders of the server that failed', () => {
+        const [req] = requestTo(ENDPOINT_B);
+        req.respond(500, {}, '');
+        const errorFor = events.emit.getCalls()
+          .filter(call => call.args[0] === EVENTS.BIDDER_ERROR)
+          .map(call => call.args[1].bidderRequest.bidderCode);
+        expect(errorFor).to.eql(['appnexus']);
+      });
+    });
+  });
+
+  describe('routing between s2sConfigs', () => {
+    const ENDPOINTS = {
+      a: 'https://pbs-a.example/auction',
+      b: 'https://pbs-b.example/auction',
+      c: 'https://pbs-c.example/auction'
+    };
+
+    function setS2SConfigs(biddersByName, props = {}) {
+      config.setConfig({
+        s2sConfig: Object.entries(biddersByName).map(([name, bidders]) => ({
+          ...CONFIG,
+          name,
+          accountId: name,
+          bidders,
+          endpoint: { p1Consent: ENDPOINTS[name], noP1Consent: ENDPOINTS[name] },
+          ...(props[name] ?? {})
+        }))
+      });
+    }
+
+    function runAuction(adUnits) {
+      const bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], {});
+      adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), {});
+    }
+
+    function adUnit(code, bids) {
+      return { code, mediaTypes: { banner: { sizes: [[300, 250]] } }, bids };
+    }
+
+    function requestsTo(name) {
+      return server.requests.filter(req => req.url.startsWith(ENDPOINTS[name])).map(req => JSON.parse(req.requestBody));
+    }
+
+    function biddersSentTo(name) {
+      return requestsTo(name).map(body => body.imp.flatMap(imp => Object.keys(imp.ext.prebid.bidder ?? {})));
+    }
+
+    beforeEach(() => {
+      sinon.stub(events, 'emit');
+    });
+
+    afterEach(() => {
+      events.emit.restore();
+    });
+
+    it('sends a bid routed with s2sConfigName to a later config that shares its bidder', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['appnexus'] });
+      runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: 'b' }])]);
+      expect(biddersSentTo('a')).to.eql([]);
+      expect(biddersSentTo('b')).to.eql([['appnexus']]);
+    });
+
+    it('sends a bid routed to several configs to each of them', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['appnexus'], c: ['appnexus'] });
+      runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: ['a', 'c'] }])]);
+      expect(biddersSentTo('a')).to.eql([['appnexus']]);
+      expect(biddersSentTo('b')).to.eql([]);
+      expect(biddersSentTo('c')).to.eql([['appnexus']]);
+    });
+
+    it('sends a bid without s2sConfigName only to the first config that lists its bidder', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['appnexus'] });
+      runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 } }])]);
+      expect(biddersSentTo('a')).to.eql([['appnexus']]);
+      expect(biddersSentTo('b')).to.eql([]);
+    });
+
+    it('sends a bid without s2sConfigName past an invalid config to the first valid one', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['appnexus'] });
+      const [invalid, valid] = config.getConfig('s2sConfig');
+      delete invalid.accountId;
+      config.setConfig({ s2sConfig: [invalid, valid] });
+      runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 } }])]);
+      expect(biddersSentTo('a')).to.eql([]);
+      expect(biddersSentTo('b')).to.eql([['appnexus']]);
+    });
+
+    it('sends stored impressions without s2sConfigName to every server', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['appnexus'] });
+      const storedImp = adUnit('stored', [{ bidder: null }]);
+      storedImp.ortb2Imp = { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } };
+      runAuction([storedImp]);
+      ['a', 'b'].forEach(name => {
+        expect(requestsTo(name).map(body => body.imp.map(imp => imp.ext.prebid.storedrequest?.id)), name).to.eql([['stored-imp']]);
+      });
+    });
+
+    it('still sends and completes requests when s2sConfig is replaced before callBids', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['rubicon'] });
+      const adUnits = [adUnit('au', [
+        { bidder: 'appnexus', params: { placementId: 1 } },
+        { bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } }
+      ])];
+      const bidderRequests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], {});
+      config.setConfig({ s2sConfig: config.getConfig('s2sConfig').map(cfg => deepClone(cfg)) });
+      adapterManager.callBids(adUnits, bidderRequests, addBidResponse, done, undefined, 1000, sinon.stub(), {});
+      expect(biddersSentTo('a')).to.eql([['appnexus']]);
+      expect(biddersSentTo('b')).to.eql([['rubicon']]);
+      server.requests.forEach(req => req.respond(200, {}, JSON.stringify({ id: 'resp', seatbid: [] })));
+      expect(done.getCalls().map(call => call.thisValue.bidderCode)).to.have.members(['appnexus', 'rubicon']);
+    });
+
+    describe('user syncs', () => {
+      const SYNC_ENDPOINTS = {
+        a: 'https://pbs-a.example/cookie_sync',
+        b: 'https://pbs-b.example/cookie_sync'
+      };
+
+      function setS2SConfigsWithSync(biddersByName) {
+        setS2SConfigs(biddersByName, Object.fromEntries(Object.keys(biddersByName).map(name => [name, { syncEndpoint: { p1Consent: SYNC_ENDPOINTS[name] } }])));
+      }
+
+      function biddersSyncedBy(name) {
+        return server.requests
+          .filter(req => req.url.startsWith(SYNC_ENDPOINTS[name]))
+          .map(req => JSON.parse(req.requestBody).bidders);
+      }
+
+      afterEach(() => {
+        resetSyncedStatus();
+      });
+
+      it('syncs a bidder listed by several configs on the first of them and on the server its bid was sent to', () => {
+        setS2SConfigsWithSync({ a: ['appnexus', 'rubicon'], b: ['appnexus', 'openx'] });
+        runAuction([adUnit('au', [
+          { bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: 'b' },
+          { bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } },
+          { bidder: 'openx', params: { unit: '1', delDomain: 'test' } }
+        ])]);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus', 'rubicon']]);
+        expect(biddersSyncedBy('b')).to.eql([['appnexus', 'openx']]);
+      });
+
+      it('syncs a bidder listed by several configs only on the first of them when no other server was sent its bid', () => {
+        setS2SConfigsWithSync({ a: ['appnexus', 'rubicon'], b: ['appnexus', 'openx'] });
+        runAuction([adUnit('au', [
+          { bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } },
+          { bidder: 'openx', params: { unit: '1', delDomain: 'test' } }
+        ])]);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus', 'rubicon']]);
+        expect(biddersSyncedBy('b')).to.eql([['openx']]);
+      });
+
+      it('syncs a bidder listed by several configs on every server that was sent its bid', () => {
+        setS2SConfigsWithSync({ a: ['appnexus'], b: ['appnexus'] });
+        runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: ['a', 'b'] }])]);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus']]);
+        expect(biddersSyncedBy('b')).to.eql([['appnexus']]);
+      });
+
+      it('syncs bidders listed by a single config even when the auction has no bid for them', () => {
+        setS2SConfigsWithSync({ a: ['appnexus', 'rubicon'] });
+        runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 } }])]);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus', 'rubicon']]);
+      });
+    });
+
+    it('sends bidders listed by a single config to that config', () => {
+      setS2SConfigs({ a: ['appnexus'], b: ['appnexus', 'rubicon'] });
+      runAuction([adUnit('au', [
+        { bidder: 'appnexus', params: { placementId: 1 } },
+        { bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } }
+      ])]);
+      expect(biddersSentTo('a')).to.eql([['appnexus']]);
+      expect(biddersSentTo('b')).to.eql([['rubicon']]);
+    });
+
+    it('sends stored impressions to their server when only another server has bidders', () => {
+      setS2SConfigs({ a: ['rubicon'], b: ['appnexus'] });
+      const storedImp = adUnit('stored', [{ module: 'pbsBidAdapter', params: { configName: 'a' } }]);
+      storedImp.ortb2Imp = { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } };
+      runAuction([
+        storedImp,
+        adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 } }])
+      ]);
+      const toA = requestsTo('a');
+      expect(toA.length).to.equal(1);
+      expect(toA[0].imp.map(imp => imp.ext.prebid.storedrequest?.id)).to.eql(['stored-imp']);
+      expect(biddersSentTo('b')).to.eql([['appnexus']]);
+    });
+  });
 
   describe('s2sConfig', function () {
     let logErrorSpy;
@@ -3873,7 +4811,7 @@ describe('S2S Adapter', function () {
           singleRequest: true,
           foo: 'bar'
         }
-      })
+      });
     });
 
     it('should set default s2s ttl', function () {
@@ -3894,7 +4832,7 @@ describe('S2S Adapter', function () {
           }
         }
       });
-      expect(typeof config.getConfig('s2sConfig').syncUrlModifier.appnexus).to.equal('function')
+      expect(typeof config.getConfig('s2sConfig').syncUrlModifier.appnexus).to.equal('function');
     });
 
     Object.entries({
@@ -3906,7 +4844,7 @@ describe('S2S Adapter', function () {
           aliases: {
             'rubicon-alias': 'rubicon'
           }
-        }
+        };
       }
     }).forEach(([t, setupAlias]) => {
       describe(`when using ${t}`, () => {
@@ -4386,12 +5324,52 @@ describe('S2S Adapter', function () {
             array: [{ id: 1 }, { id: 2 }]
           }
         }
+      },
+      {
+        t: 'concatenates schain nodes from global config and a bidder schain by default',
+        global: {
+          source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'global' }] } } }
+        },
+        bidder: {
+          bidderA: {
+            source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'bidderA' }] } } }
+          }
+        },
+        expected: {
+          bidderA: {
+            source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'global' }, { asi: 'bidderA' }] } } }
+          }
+        }
+      },
+      {
+        t: 'does not merge schain nodes from global config into a bidder schain with firstPartyData.replaceGlobalSchain',
+        fpdConfig: { replaceGlobalSchain: true },
+        global: {
+          source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'global' }] } } }
+        },
+        bidder: {
+          bidderA: {
+            source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'bidderA' }] } } }
+          }
+        },
+        expected: {
+          bidderA: {
+            source: { ext: { schain: { ver: '1.0', complete: 1, nodes: [{ asi: 'bidderA' }] } } }
+          }
+        }
       }
-    ].forEach(({ t, global, bidder, expected }) => {
+    ].forEach(({ t, global, bidder, expected, fpdConfig }) => {
       it(t, () => {
-        expect(getPBSBidderConfig({ global, bidder })).to.eql(expected);
-      })
-    })
+        if (fpdConfig) {
+          config.setConfig({ firstPartyData: fpdConfig });
+        }
+        try {
+          expect(getPBSBidderConfig({ global, bidder })).to.eql(expected);
+        } finally {
+          config.resetConfig();
+        }
+      });
+    });
   });
   describe('EID handling', () => {
     function mkEid(source, value = source) {
@@ -4506,7 +5484,7 @@ describe('S2S Adapter', function () {
           const { eids, conflicts } = extractEids({ global, bidder });
           expect(eids).to.have.deep.members(expected.eids);
           expect(Array.from(conflicts)).to.have.members(expected.conflicts || []);
-        })
+        });
       });
     });
     describe('consolidateEids', () => {
@@ -4517,7 +5495,7 @@ describe('S2S Adapter', function () {
           global: [mkEid('idA'), mkEid('idB')],
           permissions: [],
           bidder: {}
-        })
+        });
       });
 
       it('returns conflicting, but global EIDs', () => {
@@ -4528,8 +5506,8 @@ describe('S2S Adapter', function () {
           global: [mkEid('idA', 'idA1'), mkEid('idA', 'idA2')],
           permissions: [],
           bidder: {}
-        })
-      })
+        });
+      });
 
       it('sets permissions for bidder-speficic EIDS', () => {
         expect(consolidateEids({
@@ -4541,8 +5519,8 @@ describe('S2S Adapter', function () {
           global: [mkEid('idA'), mkEid('idB')],
           permissions: [{ source: 'idB', bidders: ['bidderB'] }],
           bidder: {}
-        })
-      })
+        });
+      });
 
       it('does not consolidate conflicting bidder-specific EIDs', () => {
         expect(consolidateEids({
@@ -4559,8 +5537,8 @@ describe('S2S Adapter', function () {
             bidderA: [mkEid('idA', 'idA1')],
             bidderB: [mkEid('idA', 'idA2')]
           }
-        })
-      })
+        });
+      });
 
       it('does not set permissions for conflicting bidder-specific eids', () => {
         expect(consolidateEids({
@@ -4572,7 +5550,7 @@ describe('S2S Adapter', function () {
           bidder: {
             bidderA: [mkEid('idA', 'idA2')]
           }
-        })
+        });
       });
 
       it('can do partial consolidation when only some IDs are conflicting', () => {
@@ -4591,6 +5569,19 @@ describe('S2S Adapter', function () {
           }
         });
       });
-    })
+
+      it('does not include restricted IDs that are not for any requested bidder', () => {
+        expect(consolidateEids({
+          eids: [
+            eidEntry('idA', 'idA1'),
+            eidEntry('idB', 'idB1', ['bidderA'])
+          ]
+        }, ['bidderB'])).to.eql({
+          global: [mkEid('idA', 'idA1')],
+          permissions: [],
+          bidder: {}
+        });
+      });
+    });
   });
 });

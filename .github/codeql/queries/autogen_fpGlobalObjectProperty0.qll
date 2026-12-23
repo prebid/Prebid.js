@@ -7,57 +7,61 @@ class GlobalObjectProperty0 extends string {
   
   GlobalObjectProperty0() {
       
-      ( this = "availHeight"  and weight = 90.61  and global0 = "screen" )
+      ( this = "availHeight"  and weight = 78.8  and global0 = "screen" )
        or 
-      ( this = "availWidth"  and weight = 85.6  and global0 = "screen" )
+      ( this = "availWidth"  and weight = 73.86  and global0 = "screen" )
        or 
-      ( this = "colorDepth"  and weight = 41.83  and global0 = "screen" )
+      ( this = "colorDepth"  and weight = 45.01  and global0 = "screen" )
        or 
-      ( this = "availTop"  and weight = 1105.77  and global0 = "screen" )
+      ( this = "deviceMemory"  and weight = 38.53  and global0 = "navigator" )
        or 
-      ( this = "deviceMemory"  and weight = 63.53  and global0 = "navigator" )
+      ( this = "onLine"  and weight = 22.1  and global0 = "navigator" )
        or 
-      ( this = "getBattery"  and weight = 37.52  and global0 = "navigator" )
+      ( this = "availTop"  and weight = 1414.78  and global0 = "screen" )
        or 
-      ( this = "webdriver"  and weight = 25.57  and global0 = "navigator" )
+      ( this = "plugins"  and weight = 15.13  and global0 = "navigator" )
        or 
-      ( this = "plugins"  and weight = 15.26  and global0 = "navigator" )
+      ( this = "mimeTypes"  and weight = 16.8  and global0 = "navigator" )
        or 
-      ( this = "permission"  and weight = 23.82  and global0 = "Notification" )
+      ( this = "getBattery"  and weight = 40.61  and global0 = "navigator" )
        or 
-      ( this = "storage"  and weight = 38.41  and global0 = "navigator" )
+      ( this = "javaEnabled"  and weight = 15.75  and global0 = "navigator" )
        or 
-      ( this = "orientation"  and weight = 34.21  and global0 = "screen" )
+      ( this = "permission"  and weight = 37.83  and global0 = "Notification" )
        or 
-      ( this = "onLine"  and weight = 17.99  and global0 = "navigator" )
+      ( this = "storage"  and weight = 55.2  and global0 = "navigator" )
        or 
-      ( this = "pixelDepth"  and weight = 43.44  and global0 = "screen" )
+      ( this = "hardwareConcurrency"  and weight = 76.31  and global0 = "navigator" )
        or 
-      ( this = "availLeft"  and weight = 563.17  and global0 = "screen" )
+      ( this = "mediaCapabilities"  and weight = 76.59  and global0 = "navigator" )
        or 
-      ( this = "vendorSub"  and weight = 1885.5  and global0 = "navigator" )
+      ( this = "pixelDepth"  and weight = 68.37  and global0 = "screen" )
        or 
-      ( this = "productSub"  and weight = 362.15  and global0 = "navigator" )
+      ( this = "availLeft"  and weight = 768.82  and global0 = "screen" )
        or 
-      ( this = "webkitTemporaryStorage"  and weight = 39.59  and global0 = "navigator" )
+      ( this = "mediaDevices"  and weight = 174.71  and global0 = "navigator" )
        or 
-      ( this = "hardwareConcurrency"  and weight = 73.39  and global0 = "navigator" )
+      ( this = "keyboard"  and weight = 4947.44  and global0 = "navigator" )
        or 
-      ( this = "appCodeName"  and weight = 173.45  and global0 = "navigator" )
+      ( this = "orientation"  and weight = 27.43  and global0 = "screen" )
        or 
-      ( this = "keyboard"  and weight = 3613.15  and global0 = "navigator" )
+      ( this = "vendorSub"  and weight = 3575.33  and global0 = "navigator" )
        or 
-      ( this = "mediaDevices"  and weight = 138.99  and global0 = "navigator" )
+      ( this = "productSub"  and weight = 664.38  and global0 = "navigator" )
        or 
-      ( this = "mediaCapabilities"  and weight = 91.11  and global0 = "navigator" )
+      ( this = "webkitTemporaryStorage"  and weight = 70.63  and global0 = "navigator" )
        or 
-      ( this = "permissions"  and weight = 65.71  and global0 = "navigator" )
+      ( this = "webkitPersistentStorage"  and weight = 866.43  and global0 = "navigator" )
        or 
-      ( this = "requestMediaKeySystemAccess"  and weight = 27.74  and global0 = "navigator" )
+      ( this = "appCodeName"  and weight = 263.69  and global0 = "navigator" )
        or 
-      ( this = "webkitPersistentStorage"  and weight = 108.05  and global0 = "navigator" )
+      ( this = "permissions"  and weight = 85.61  and global0 = "navigator" )
        or 
-      ( this = "getGamepads"  and weight = 185.55  and global0 = "navigator" )
+      ( this = "presentation"  and weight = 108.26  and global0 = "navigator" )
+       or 
+      ( this = "requestMediaKeySystemAccess"  and weight = 53.28  and global0 = "navigator" )
+       or 
+      ( this = "getGamepads"  and weight = 286.81  and global0 = "navigator" )
   }  
 
   float getWeight() {

@@ -1,4 +1,4 @@
-import { ortbConverter } from '../libraries/ortbConverter/converter.js'
+import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
@@ -10,6 +10,7 @@ import {
   isFn,
   isStr,
   isPlainObject,
+  getWindowTop,
 } from '../src/utils.js';
 
 const BIDDER_CODE = 'playstream';
@@ -127,7 +128,7 @@ const converter = ortbConverter({
     let mt = prebidBid.mediaType || reqMediaType || inferMediaTypeFromAdm(bid?.adm);
 
     if (!mt) {
-      mt = reqMediaType
+      mt = reqMediaType;
     }
 
     prebidBid.mediaType = mt;
@@ -260,7 +261,7 @@ export const spec = {
   },
 
   getUserSyncs: () => []
-}
+};
 
 registerBidder(spec);
 
@@ -349,9 +350,9 @@ function getPageContext() {
   const ctx = { width: 0, height: 0, topframe: false };
 
   try {
-    ctx.width = window.top.screen.width;
-    ctx.height = window.top.screen.height;
-    window.top.location.toString();
+    ctx.width = getWindowTop().screen.width;
+    ctx.height = getWindowTop().screen.height;
+    getWindowTop().location.toString();
     ctx.topframe = true;
   } catch (error) {
     logMessage('Error getting top frame context', error);

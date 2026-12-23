@@ -1,3 +1,5 @@
+import * as refererDetection from 'src/refererDetection.js';
+import sinon from 'sinon';
 import * as dgRtd from 'modules/dgkeywordRtdProvider.js';
 import { cloneDeep } from 'lodash';
 import { server } from 'test/mocks/xhr.js';
@@ -106,7 +108,7 @@ describe('Digital Garage Keyword Module', function () {
       for (const test of keywordsTest) {
         expect(dgRtd.convertKeywordsToString(test.keywords)).equal(test.result);
       }
-    })
+    });
     it('should have targets', function () {
       const adUnits_targets = [
         {
@@ -367,7 +369,7 @@ describe('Digital Garage Keyword Module', function () {
       );
     });
     it('change url.', function (done) {
-      const dummyUrl = 'https://www.test.com/test'
+      const dummyUrl = 'https://www.test.com/test';
       const pbjs = cloneDeep(config);
       pbjs.adUnits = cloneDeep(AD_UNITS);
       if (IGNORE_SET_ORTB2) {
@@ -448,5 +450,29 @@ describe('Digital Garage Keyword Module', function () {
         JSON.stringify(DUMMY_RESPONSE)
       );
     });
+  });
+});
+
+describe('dgkeywordRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    config.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  it('sends refererInfo.frameLocation', function () {
+    stubFrameLocation();
+    expect(dgRtd.getProfileApiUrl(null)).to.contain('?url=' + encodeURIComponent('https://frame.example/article?id=1'));
+  });
+
+  it('sends only the origin when transmitPageDetail is denied', function () {
+    config.setConfig({ pageDetail: { reduce: true } });
+    expect(dgRtd.getProfileApiUrl(null)).to.match(new RegExp('\\?url=' + encodeURIComponent(window.location.origin + '/') + '$'));
   });
 });

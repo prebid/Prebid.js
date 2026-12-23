@@ -1,5 +1,7 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { deepClone, deepAccess, logWarn, logError, triggerPixel } from '../src/utils.js';
+import { deepClone, deepAccess, logWarn, logError, parseUrl } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 
 const BIDDER_CODE = 'revantage';
@@ -8,6 +10,7 @@ const SYNC_URL = 'https://sync.revantage.io/sync';
 
 export const spec = {
   code: BIDDER_CODE,
+  aliases: ['revbidortb'],
   supportedMediaTypes: [BANNER, VIDEO],
 
   isBidRequestValid: function(bid) {
@@ -169,7 +172,7 @@ export const spec = {
 
   onBidWon: function(bid) {
     if (bid.burl) {
-      triggerPixel(bid.burl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.burl);
     }
   }
 };
@@ -233,10 +236,12 @@ function makeOpenRtbRequest(validBidRequests, bidderRequest) {
   }
 
   const ortb2 = bidderRequest.ortb2 || {};
+  // the frame Prebid runs in: its URL and host
+  const { frameLocation, ref } = bidderRequest.refererInfo || {};
   const site = {
-    domain: typeof window !== 'undefined' ? window.location.hostname : '',
-    page: typeof window !== 'undefined' ? window.location.href : '',
-    ref: typeof document !== 'undefined' ? document.referrer : ''
+    domain: frameLocation ? parseUrl(frameLocation, { noDecodeWholeURL: true, decodeSearchAsString: true }).hostname : '',
+    page: frameLocation || '',
+    ref: ref || ''
   };
 
   // Merge ortb2 site data

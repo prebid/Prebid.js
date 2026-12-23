@@ -1,11 +1,10 @@
 // jshint esversion: 6, es3: false, node: true
 import { assert, expect } from 'chai';
-import { getStorageManager } from 'src/storageManager.js';
 import { spec } from 'modules/seedingAllianceBidAdapter.js';
+import { config } from 'src/config.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 
 describe('SeedingAlliance adapter', function () {
-  let serverResponse, bidRequest, bidResponses;
   const bid = {
     'bidder': 'seedingAlliance',
     'params': {
@@ -20,6 +19,14 @@ describe('SeedingAlliance adapter', function () {
       native: {}
     }
   }];
+
+  describe('spec metadata', function () {
+    it('should expose code, gvlid, and supportedMediaTypes', function () {
+      expect(spec.code).to.equal('seedingAlliance');
+      expect(spec.gvlid).to.equal(371);
+      expect(spec.supportedMediaTypes).to.have.members(['native', 'banner']);
+    });
+  });
 
   describe('isBidRequestValid', function () {
     it('should return true when required params found', function () {
@@ -55,88 +62,140 @@ describe('SeedingAlliance adapter', function () {
 
       assert.equal(request.site.page, siteUrl);
     });
+
+    it('should set imp.tagid from params.adUnitId', function () {
+      const bidRequests = [{ bidId: 'bidId', params: { adUnitId: 'unit-1' }, mediaType: { native: {} } }];
+      const request = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } }).data);
+
+      assert.equal(request.imp[0].tagid, 'unit-1');
+    });
+
+    it('should remove device from request', function () {
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const request = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } }).data);
+
+      assert.isUndefined(request.device);
+    });
+
+    it('should set regs.ext.pb_ver', function () {
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const request = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } }).data);
+
+      assert.ok(request.regs.ext.pb_ver);
+    });
+
+    it('should default currency to EUR', function () {
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const request = JSON.parse(spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } }).data);
+
+      assert.deepEqual(request.cur, ['EUR']);
+    });
+
+    it('should use the ad server currency from the bidder request', function () {
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const bidderRequest = { refererInfo: { page: 'page' }, ortb2: { ext: { prebid: { adServerCurrency: 'USD' } } } };
+      const request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
+
+      assert.deepEqual(request.cur, ['USD']);
+    });
+
+    it('should use custom endpoint from config when seedingAlliance.endpoint is set', function () {
+      config.setConfig({ seedingAlliance: { endpoint: 'https://custom.example/rtb' } });
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const result = spec.buildRequests(bidRequests, { refererInfo: { page: 'page' } });
+
+      assert.equal(result.url, 'https://custom.example/rtb');
+      config.resetConfig();
+    });
+
+    it('should set GDPR consent fields when gdprConsent is present', function () {
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const bidderRequest = {
+        refererInfo: { page: 'page' },
+        gdprConsent: { gdprApplies: true, consentString: 'CONSENT-XYZ' }
+      };
+      const request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
+
+      assert.equal(request.user.ext.consent, 'CONSENT-XYZ');
+      assert.equal(request.regs.ext.gdpr, 1);
+    });
+
+    it('should set regs.ext.gdpr to 0 when gdprApplies is not a boolean', function () {
+      const bidRequests = [{ bidId: 'bidId', params: {}, mediaType: { native: {} } }];
+      const bidderRequest = {
+        refererInfo: { page: 'page' },
+        gdprConsent: { gdprApplies: undefined, consentString: 'X' }
+      };
+      const request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
+
+      assert.equal(request.regs.ext.gdpr, 0);
+    });
   });
 
   describe('check user ID functionality', function () {
-    const storage = getStorageManager({ bidderCode: 'seedingAlliance' });
-    const localStorageIsEnabledStub = sinon.stub(storage, 'localStorageIsEnabled');
-    const getDataFromLocalStorageStub = sinon.stub(storage, 'getDataFromLocalStorage');
     const bidRequests = [{
       bidId: 'bidId',
       params: {}
     }];
     const bidderRequest = {
       refererInfo: { referer: 'page' },
-      gdprConsent: 'CP0j9IAP0j9IAAGABCENAYEgAP_gAAAAAAYgIxBVBCpNDWFAMHBVAJIgCYAU1sARIAQAABCAAyAFAAOA8IAA0QECEAQAAAACAAAAgVABAAAAAABEAACAAAAEAQFkAAQQgAAIAAAAAAEQQgBQAAgAAAAAEAAIgAABAwQAkACQIYLEBUCAhIAgCgAAAIgBgICAAgMACEAYAAAAAAIAAIBAAgIEMIAAAAECAQAAAFhIEoACAAKgAcgA-AEAAMgAaABEACYAG8APwAhIBDAESAJYATQAw4B9gH6ARQAjQBKQC5gF6AMUAbQA3ACdgFDgLzAYMAw0BmYDVwGsgOCAcmA8cCEMELQQuCAAgGQgQMHQKAAKgAcgA-AEAAMgAaABEACYAG8AP0AhgCJAEsAJoAYYA0YB9gH6ARQAiwBIgCUgFzAL0AYoA2gBuAEXgJkATsAocBeYDBgGGgMqAZYAzMBpoDVwHFgOTAeOBC0cAHAAQABcAKACEAF0AMEAZCQgFABMADeARQAlIBcwDFAG0AeOBCgCFpAAGAAgBggEMyUAwABAAHAAPgBEACZAIYAiQB-AFzAMUAi8BeYEISQAMAC4DLAIZlIEAAFQAOQAfACAAGQANAAiABMACkAH6AQwBEgDRgH4AfoBFgCRAEpALmAYoA2gBuAEXgJ2AUOAvMBhoDLAGsgOCAcmA8cCEIELQIZlAAoAFwB9gLoAYIBAwtADAL0AzMB44AAA.f_wAAAAAAAAA'
-    }
+      gdprConsent: { gdprApplies: true, consentString: 'CONSENT-XYZ' }
+    };
     let request;
 
-    before(function () {
-      storage.removeDataFromLocalStorage('nativendo_id');
-      const localStorageData = {
-        nativendo_id: '123'
-      };
-
-      getDataFromLocalStorageStub.callsFake(function (key) {
-        return localStorageData[key];
-      });
+    afterEach(function () {
+      getGlobal().bidderSettings = {};
     });
 
-    after(function () {
-      localStorageIsEnabledStub.restore();
-      getDataFromLocalStorageStub.restore();
-    });
-
-    it('should return an empty array if local storage is not enabled', function () {
-      localStorageIsEnabledStub.returns(false);
+    it('should not read or write nativendo_id in local storage', function () {
       getGlobal().bidderSettings = {
-        seedingAlliance: {
-          storageAllowed: false
-        }
+        seedingAlliance: { storageAllowed: true }
       };
-
-      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
-      expect(request.user.ext.eids).to.be.an('array').that.is.empty;
-    });
-
-    it('should return an empty array if local storage is enabled but storageAllowed is false', function () {
-      getGlobal().bidderSettings = {
-        seedingAlliance: {
-          storageAllowed: false
-        }
-      };
-      localStorageIsEnabledStub.returns(true);
-
-      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
-      expect(request.user.ext.eids).to.be.an('array').that.is.empty;
-    });
-
-    it('should return a non empty array if local storage is enabled and storageAllowed is true', function () {
-      getGlobal().bidderSettings = {
-        seedingAlliance: {
-          storageAllowed: true
-        }
-      };
-      localStorageIsEnabledStub.returns(true);
-
-      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
-      expect(request.user.ext.eids).to.be.an('array').that.is.not.empty;
-    });
-
-    it('should return an array containing the nativendoUserEid', function () {
-      getGlobal().bidderSettings = {
-        seedingAlliance: {
-          storageAllowed: true
-        }
-      };
-      localStorageIsEnabledStub.returns(true);
-
-      const nativendoUserEid = { source: 'nativendo.de', uids: [{ id: '123', atype: 1 }] };
-      storage.setDataInLocalStorage('nativendo_id', '123');
+      window.localStorage.removeItem('nativendo_id');
 
       request = JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data);
 
-      expect(request.user.ext.eids).to.deep.include(nativendoUserEid);
+      expect(window.localStorage.getItem('nativendo_id')).to.equal(null);
+      expect(request.user.ext.eids).to.equal(undefined);
+    });
+
+    it('should send the eids from ortb2.user.ext.eids as a flat list', function () {
+      const pubcidEid = { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] };
+      const criteoEid = { source: 'criteo.com', uids: [{ id: 'criteo-id-1', atype: 1 }] };
+      const bidderRequestWithEids = {
+        ...bidderRequest,
+        ortb2: { user: { ext: { eids: [pubcidEid, criteoEid] } } }
+      };
+
+      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequestWithEids).data);
+
+      expect(request.user.ext.eids).to.deep.equal([pubcidEid, criteoEid]);
+      expect(request.user.ext.consent).to.equal('CONSENT-XYZ');
+    });
+
+    it('should keep the other user fields from ortb2 when gdprConsent is present', function () {
+      const userData = [{ name: 'some-provider', segment: [{ id: '1' }] }];
+      const bidderRequestWithUser = {
+        ...bidderRequest,
+        ortb2: { user: { data: userData, ext: { eids: [] } } }
+      };
+
+      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequestWithUser).data);
+
+      expect(request.user.data).to.deep.equal(userData);
+      expect(request.user.ext.consent).to.equal('CONSENT-XYZ');
+    });
+
+    it('should send the eids from ortb2 without gdprConsent', function () {
+      const pubcidEid = { source: 'pubcid.org', uids: [{ id: 'pub-id-1', atype: 1 }] };
+      const bidderRequestWithoutConsent = {
+        refererInfo: { referer: 'page' },
+        ortb2: { user: { ext: { eids: [pubcidEid] } } }
+      };
+
+      request = JSON.parse(spec.buildRequests(bidRequests, bidderRequestWithoutConsent).data);
+
+      expect(request.user.ext.eids).to.deep.equal([pubcidEid]);
     });
   });
 
@@ -211,10 +270,10 @@ describe('SeedingAlliance adapter', function () {
       const result = spec.interpretResponse(badResponse, bidNativeRequest);
       assert.equal(result.length, 0);
 
-      delete badResponse.body
+      delete badResponse.body;
 
       const result1 = spec.interpretResponse(badResponse, bidNativeRequest);
-      assert.equal(result.length, 0);
+      assert.equal(result1.length, 0);
     });
 
     it('should return the correct params', function () {
@@ -232,6 +291,38 @@ describe('SeedingAlliance adapter', function () {
       assert.deepEqual(resultBanner[0].mediaType, 'banner');
       assert.deepEqual(resultBanner[0].width, bidBannerRequest.bidRequests[0].sizes[0]);
       assert.deepEqual(resultBanner[0].height, bidBannerRequest.bidRequests[0].sizes[1]);
+    });
+
+    it('should use ext.prebid.type for an ad unit with native and banner', function () {
+      const multiFormatRequest = {
+        data: {},
+        bidRequests: [{
+          bidId: '1',
+          sizes: [300, 250],
+          nativeParams: { title: { required: true, len: 800 } }
+        }]
+      };
+      const bannerBid = { ...goodBannerResponse.body.seatbid[0].bid[0], ext: { prebid: { type: 'banner' } } };
+      const nativeBid = { ...goodNativeResponse.body.seatbid[0].bid[0], ext: { prebid: { type: 'native' } } };
+
+      const bannerResult = spec.interpretResponse({ body: { cur: 'EUR', seatbid: [{ bid: [bannerBid] }] } }, multiFormatRequest);
+      const nativeResult = spec.interpretResponse({ body: { cur: 'EUR', seatbid: [{ bid: [nativeBid] }] } }, multiFormatRequest);
+
+      assert.equal(bannerResult[0].mediaType, 'banner');
+      assert.equal(bannerResult[0].width, 300);
+      assert.ok(bannerResult[0].ad.indexOf('<iframe') === 0);
+      assert.isUndefined(bannerResult[0].native);
+
+      assert.equal(nativeResult[0].mediaType, 'native');
+      assert.equal(nativeResult[0].native.clickUrl, 'https://domain.for/ad/');
+      assert.isUndefined(nativeResult[0].ad);
+    });
+
+    it('should fall back to the request media type for an unknown ext.prebid.type', function () {
+      const bid = { ...goodBannerResponse.body.seatbid[0].bid[0], ext: { prebid: { type: 'video' } } };
+      const result = spec.interpretResponse({ body: { cur: 'EUR', seatbid: [{ bid: [bid] }] } }, bidBannerRequest);
+
+      assert.equal(result[0].mediaType, 'banner');
     });
 
     it('should return the correct native tracking links', function () {
@@ -254,6 +345,147 @@ describe('SeedingAlliance adapter', function () {
       const regExpContent = new RegExp('<iframe.+?' + bid.price + '.+?</iframe>');
 
       assert.ok(result[0].ad.search(regExpContent) > -1);
+    });
+
+    it('should return an empty array when seatbid is undefined', function () {
+      const result = spec.interpretResponse({ body: { cur: 'EUR', id: 'bidid1' } }, bidNativeRequest);
+      assert.equal(result.length, 0);
+    });
+
+    it('should accept adm provided as an object', function () {
+      const objectAdmResponse = {
+        body: {
+          cur: 'EUR',
+          seatbid: [{
+            seat: 'seedingAlliance',
+            bid: [{
+              adm: {
+                native: {
+                  link: { url: 'https://domain.for/ad/' }
+                }
+              },
+              impid: 1,
+              price: 0.55
+            }]
+          }]
+        }
+      };
+      const result = spec.interpretResponse(objectAdmResponse, bidNativeRequest);
+
+      expect(result[0].native.clickUrl).to.equal('https://domain.for/ad/');
+    });
+
+    it('should leave native undefined when adm string is not valid JSON', function () {
+      const invalidJsonResponse = {
+        body: {
+          cur: 'EUR',
+          seatbid: [{
+            seat: 'seedingAlliance',
+            bid: [{
+              adm: 'not-json',
+              impid: 1,
+              price: 0.55
+            }]
+          }]
+        }
+      };
+      const result = spec.interpretResponse(invalidJsonResponse, bidNativeRequest);
+
+      expect(result).to.have.length(1);
+      expect(result[0].native).to.be.undefined;
+    });
+
+    it('should replace AUCTION_PRICE in native eventtrackers', function () {
+      const eventTrackerResponse = {
+        body: {
+          cur: 'EUR',
+          seatbid: [{
+            seat: 'seedingAlliance',
+            bid: [{
+              adm: JSON.stringify({
+                native: {
+                  link: { url: 'https://domain.for/ad/' },
+                  eventtrackers: [
+                    { event: 1, method: 1, url: 'https://domain.for/event?price=${AUCTION_PRICE}' }
+                  ]
+                }
+              }),
+              impid: 1,
+              price: 1.23
+            }]
+          }]
+        }
+      };
+      const result = spec.interpretResponse(eventTrackerResponse, bidNativeRequest);
+
+      expect(result[0].native.ortb.eventtrackers[0].url).to.equal('https://domain.for/event?price=1.23');
+    });
+
+    it('should default meta.advertiserDomains to an empty array when adomain is missing', function () {
+      const result = spec.interpretResponse(goodNativeResponse, bidNativeRequest);
+
+      expect(result[0].meta.advertiserDomains).to.deep.equal([]);
+    });
+
+    it('should populate meta.advertiserDomains from adomain', function () {
+      const responseWithAdomain = {
+        body: {
+          cur: 'EUR',
+          seatbid: [{
+            seat: 'seedingAlliance',
+            bid: [{
+              adm: JSON.stringify({ native: { link: { url: 'https://domain.for/ad/' } } }),
+              impid: 1,
+              price: 0.55,
+              adomain: ['example.com']
+            }]
+          }]
+        }
+      };
+      const result = spec.interpretResponse(responseWithAdomain, bidNativeRequest);
+
+      expect(result[0].meta.advertiserDomains).to.deep.equal(['example.com']);
+    });
+
+    it('should replace AUCTION_PRICE macro in banner ad', function () {
+      const bannerWithMacro = {
+        body: {
+          cur: 'EUR',
+          seatbid: [{
+            seat: 'seedingAlliance',
+            bid: [{
+              adm: '<iframe src="https://domain.tld/cds/delivery?wp=${AUCTION_PRICE}"></iframe>',
+              impid: 1,
+              price: 1.5,
+              h: 250,
+              w: 300
+            }]
+          }]
+        }
+      };
+      const result = spec.interpretResponse(bannerWithMacro, bidBannerRequest);
+
+      expect(result[0].ad).to.contain('wp=1.5');
+      expect(result[0].ad).to.not.contain('${AUCTION_PRICE}');
+    });
+
+    it('should filter out bid requests without a matching seatbid response', function () {
+      const noMatchResponse = {
+        body: {
+          cur: 'EUR',
+          seatbid: [{
+            seat: 'seedingAlliance',
+            bid: [{
+              adm: JSON.stringify({ native: { link: { url: 'https://x' } } }),
+              impid: 999,
+              price: 0.5
+            }]
+          }]
+        }
+      };
+      const result = spec.interpretResponse(noMatchResponse, bidNativeRequest);
+
+      expect(result).to.have.length(0);
     });
   });
 });

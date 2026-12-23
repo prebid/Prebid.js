@@ -3,18 +3,15 @@
 
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
-import { generateUUID, deepSetValue, isEmpty, replaceAuctionPrice } from '../src/utils.js';
+import { deepSetValue, isEmpty, replaceAuctionPrice } from '../src/utils.js';
 import { config } from '../src/config.js';
-import { getStorageManager } from '../src/storageManager.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 const GVL_ID = 371;
 const BIDDER_CODE = 'seedingAlliance';
 const DEFAULT_CUR = 'EUR';
 const ENDPOINT_URL = 'https://b.nativendo.de/cds/rtb/bid?format=openrtb2.5&ssp=pb';
-const NATIVENDO_KEY = 'nativendo_id';
-
-export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 
 const converter = ortbConverter({
   context: {
@@ -26,7 +23,7 @@ const converter = ortbConverter({
     // set basic page, this might be updated later by adunit param
     deepSetValue(request, 'site.page', bidderRequest.refererInfo.page);
     deepSetValue(request, 'regs.ext.pb_ver', '$prebid.version$');
-    deepSetValue(request, 'cur', [config.getConfig('currency.adServerCurrency') || DEFAULT_CUR]);
+    deepSetValue(request, 'cur', [getCurrencyFromBidderRequest(bidderRequest) || DEFAULT_CUR]);
 
     // As this is client side, we get needed info from headers
     delete request.device;
@@ -52,8 +49,8 @@ export const spec = {
   },
 
   buildRequests: (validBidRequests = [], bidderRequest) => {
+    // user (consent, eids from the userId module, ...) comes from bidderRequest.ortb2 via the converter
     const oRtbRequest = converter.toORTB({ bidRequests: validBidRequests, bidderRequest });
-    const eids = getEids(validBidRequests[0]);
 
     // check for url in params and set in site object
     validBidRequests.forEach(bidRequest => {
@@ -63,11 +60,8 @@ export const spec = {
     });
 
     if (bidderRequest.gdprConsent) {
-      oRtbRequest.user = {};
-
       deepSetValue(oRtbRequest, 'user.ext.consent', bidderRequest.gdprConsent.consentString);
       deepSetValue(oRtbRequest, 'regs.ext.gdpr', (typeof bidderRequest.gdprConsent.gdprApplies === 'boolean' && bidderRequest.gdprConsent.gdprApplies) ? 1 : 0);
-      deepSetValue(oRtbRequest, 'user.ext.eids', eids);
     }
 
     const endpoint = config.getConfig('seedingAlliance.endpoint') || ENDPOINT_URL;
@@ -95,9 +89,9 @@ export const spec = {
       .map((bidRequest) => {
         const bidId = bidRequest.bidId;
         const bidResponse = bidResponses[bidId];
-        const type = bidRequest.nativeParams ? NATIVE : BANNER;
 
         if (bidResponse) {
+          const type = getMediaType(bidResponse, bidRequest);
           const bidObject = {
             requestId: bidRequest.bidId, // TODO get this value from response?
             cpm: bidResponse.price,
@@ -131,43 +125,15 @@ export const spec = {
   }
 };
 
-const getNativendoID = () => {
-  let nativendoID = storage.localStorageIsEnabled() &&
-      storage.getDataFromLocalStorage(NATIVENDO_KEY);
+// the server names the type of each bid in ext.prebid.type; an ad unit with native and banner can get either
+function getMediaType(bid, bidRequest) {
+  const type = bid.ext?.prebid?.type;
 
-  if (!nativendoID) {
-    if (storage.localStorageIsEnabled()) {
-      nativendoID = generateUUID();
-      storage.setDataInLocalStorage(NATIVENDO_KEY, nativendoID);
-    }
+  if (type === NATIVE || type === BANNER) {
+    return type;
   }
 
-  return nativendoID;
-}
-
-const getEids = (bidRequest) => {
-  const eids = [];
-  const nativendoID = getNativendoID();
-
-  if (nativendoID) {
-    const nativendoUserEid = {
-      source: 'nativendo.de',
-      uids: [
-        {
-          id: nativendoID,
-          atype: 1
-        }
-      ]
-    };
-
-    eids.push(nativendoUserEid);
-  }
-
-  if (bidRequest.userIdAsEids) {
-    eids.push(bidRequest.userIdAsEids);
-  }
-
-  return eids;
+  return bidRequest.nativeParams ? NATIVE : BANNER;
 }
 
 function flatten(arr) {
@@ -186,60 +152,34 @@ function parseNative(bid, nativeParams) {
     native = bid.adm.native;
   }
 
-  const { assets, link, imptrackers } = native;
+  if (native.link.url) {
+    native.link.url = native.link.url.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
+  }
 
-  const clickUrl = link.url.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
-
-  if (link.clicktrackers) {
-    link.clicktrackers.forEach(function (clicktracker, index) {
-      link.clicktrackers[index] = clicktracker.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
+  if (native.link.clicktrackers) {
+    native.link.clicktrackers.forEach(function (clicktracker, index) {
+      native.link.clicktrackers[index] = clicktracker.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
     });
   }
 
-  if (imptrackers) {
-    imptrackers.forEach(function (imptracker, index) {
-      imptrackers[index] = imptracker.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
+  if (native.imptrackers) {
+    native.imptrackers.forEach(function (imptracker, index) {
+      native.imptrackers[index] = imptracker.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
     });
   }
 
-  const result = {
-    url: clickUrl,
-    clickUrl: clickUrl,
-    clickTrackers: link.clicktrackers || undefined,
-    impressionTrackers: imptrackers || undefined
+  if (native.eventtrackers) {
+    native.eventtrackers.forEach(function(eventtracker, index) {
+      native.eventtrackers[index].url = eventtracker.url.replace(/\$\{AUCTION_PRICE\}/g, bid.price);
+    });
+  }
+
+  return {
+    ortb: native,
+    clickUrl: native.link.url,
+    clickTrackers: native.link.clicktrackers || [],
+    impressionTrackers: native.imptrackers || []
   };
-
-  const nativeParamKeys = Object.keys(nativeParams);
-  let id = 0;
-
-  nativeParamKeys.forEach(nativeParam => {
-    assets.forEach(asset => {
-      if (asset.id === id) {
-        switch (nativeParam) {
-          case 'title':
-            result.title = asset.title.text;
-            break;
-          case 'body':
-          case 'cta':
-          case 'sponsoredBy':
-            result[nativeParam] = asset.data.value;
-            break;
-          case 'image':
-          case 'icon':
-            result[nativeParam] = {
-              url: asset.img.url,
-              width: asset.img.w,
-              height: asset.img.h
-            };
-            break;
-        }
-      }
-    });
-
-    id++;
-  });
-
-  return result;
 }
 
 registerBidder(spec);

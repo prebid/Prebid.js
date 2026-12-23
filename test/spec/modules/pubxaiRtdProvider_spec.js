@@ -15,6 +15,7 @@ import {
   setPriceFloors,
 } from '../../../modules/pubxaiRtdProvider.js';
 import { config } from '../../../src/config.js';
+import * as refererDetection from '../../../src/refererDetection.js';
 import * as hook from '../../../src/hook.js';
 import { server } from '../../mocks/xhr.js';
 
@@ -396,12 +397,12 @@ describe('pubxaiRtdProvider', () => {
     });
     it('dispatch event', () => {
       setFloorsApiStatus(FloorsApiStatus.SUCCESS);
-      assert(
-        window.dispatchEvent.calledOnceWith(
-          new CustomEvent(FLOORS_EVENT_HANDLE, {
-            detail: { status: FloorsApiStatus.SUCCESS },
-          })
-        )
+      sinon.assert.calledWith(
+        window.dispatchEvent,
+        sinon.match({
+          type: FLOORS_EVENT_HANDLE,
+          detail: { status: FloorsApiStatus.SUCCESS },
+        })
       );
     });
   });
@@ -424,6 +425,26 @@ describe('pubxaiRtdProvider', () => {
       expect(getUrl(provider)).to.equal(
         `https://custom.floor.com/?pubxId=12345&page=${window.location.href}`
       );
+    });
+    it('takes the page from refererInfo.frameLocation', () => {
+      const getRefererInfoStub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://example.com/article?x=1' });
+      try {
+        expect(getUrl({ params: { pubxId: '12345', endpoint: 'https://custom.floor.com/' } })).to.equal(
+          'https://custom.floor.com/?pubxId=12345&page=https://example.com/article?x=1'
+        );
+      } finally {
+        getRefererInfoStub.restore();
+      }
+    });
+    it('sends only the origin as the page when transmitPageDetail is denied', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        expect(getUrl({ params: { pubxId: '12345', endpoint: 'https://custom.floor.com/' } })).to.equal(
+          `https://custom.floor.com/?pubxId=12345&page=${window.location.origin}/`
+        );
+      } finally {
+        config.resetConfig();
+      }
     });
   });
 });

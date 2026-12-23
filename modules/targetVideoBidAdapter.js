@@ -61,7 +61,7 @@ export const spec = {
             const params = bid.params;
             const video = mediaTypes[VIDEO];
             const placementId = params.placementId;
-            const site = getSiteObj();
+            const site = getSiteObj(bidderRequest);
             const floor = getBidFloor(bid);
 
             if (sizes && !Array.isArray(sizes[0])) sizes = [sizes];
@@ -73,7 +73,7 @@ export const spec = {
               device: deepAccess(bidderRequest, 'ortb2.device'),
               user: { ext: {} },
               imp: []
-            }
+            };
 
             const gpid = deepAccess(bid, 'ortb2Imp.ext.gpid');
             const tid = deepAccess(bid, 'ortb2Imp.ext.tid');
@@ -87,7 +87,7 @@ export const spec = {
                 tid,
               },
               video: getDefinedParams(video, VIDEO_PARAMS)
-            }
+            };
 
             const bidFloor = typeof floor === 'string' ? Number(floor.trim())
               : typeof floor === 'number' ? floor
@@ -184,7 +184,7 @@ export const spec = {
             }
 
             if (bidderRequest && bidderRequest.uspConsent) {
-              payload.us_privacy = bidderRequest.uspConsent
+              payload.us_privacy = bidderRequest.uspConsent;
             }
 
             return formatRequest({ payload, url: BANNER_ENDPOINT_URL, bidderRequest });
@@ -241,6 +241,6 @@ export const spec = {
     return getSyncResponse(syncOptions, gdprConsent, uspConsent, gppConsent, 'targetvideo');
   }
 
-}
+};
 
 registerBidder(spec);

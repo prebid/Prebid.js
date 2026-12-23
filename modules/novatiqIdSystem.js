@@ -5,11 +5,14 @@
  * @requires module:modules/userId
  */
 
-import { logInfo, getWindowLocation } from '../src/utils.js';
+import { logInfo } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -85,7 +88,7 @@ export const novatiqIdSubmodule = {
     const sharedStatus = (sharedId !== null && sharedId !== undefined && sharedId !== false) ? 'Found' : 'Not Found';
 
     if (useCallbacks) {
-      const res = this.sendAsyncSyncRequest(novatiqId, url); ;
+      const res = this.sendAsyncSyncRequest(novatiqId, url);
       res.sharedStatus = sharedStatus;
 
       return res;
@@ -95,7 +98,7 @@ export const novatiqIdSubmodule = {
       return {
         'id': novatiqId,
         'sharedStatus': sharedStatus
-      }
+      };
     }
   },
 
@@ -124,7 +127,7 @@ export const novatiqIdSubmodule = {
       ajax(url,
         { success: onSuccess },
         undefined, { method: 'GET', withCredentials: false });
-    }
+    };
 
     return { callback: resp };
   },
@@ -160,7 +163,7 @@ export const novatiqIdSubmodule = {
     }
 
     if (urlParams.useSspHost) {
-      const ssphost = getWindowLocation().hostname;
+      const ssphost = getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)), 'hostname') ?? '';
       logInfo('NOVATIQ partner hostname: ' + ssphost);
 
       url = url + '&ssphost=' + ssphost;
@@ -174,7 +177,7 @@ export const novatiqIdSubmodule = {
     return {
       url: url,
       novatiqId: novatiqId
-    }
+    };
   },
 
   getUrlParams(configParams) {
@@ -183,7 +186,7 @@ export const novatiqIdSubmodule = {
       useStandardUuid: false,
       useSspId: true,
       useSspHost: true
-    }
+    };
 
     if (typeof configParams.urlParams !== 'undefined') {
       if (configParams.urlParams.novatiqId !== undefined) {

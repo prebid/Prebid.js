@@ -4,6 +4,8 @@ import {
 } from 'modules/ucfunnelAnalyticsAdapter.js';
 
 import { expect } from 'chai';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 
 const events = require('src/events');
 const constants = require('src/constants.js');
@@ -192,6 +194,24 @@ describe('ucfunnel Prebid AnalyticsAdapter Testing', function () {
 
           assertHavingRequiredMessageFields(message);
         });
+
+        it('should read referrer from refererInfo', function() {
+          const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/path?q=1' });
+          try {
+            expect(ucfunnelAnalyticsAdapter.createCommonMessage(auctionId).referrer).to.equal('https://frame.example/path?q=1');
+          } finally {
+            stub.restore();
+          }
+        });
+
+        it('should send only the origin as referrer when transmitPageDetail is denied', function() {
+          config.setConfig({ pageDetail: { reduce: true } });
+          try {
+            expect(ucfunnelAnalyticsAdapter.createCommonMessage(auctionId).referrer).to.equal(window.location.origin + '/');
+          } finally {
+            config.resetConfig();
+          }
+        });
       });
 
       describe('#serializeBidResponse', function() {
@@ -372,7 +392,7 @@ describe('ucfunnel Prebid AnalyticsAdapter Testing', function () {
               currency: 'USD',
               ad: '<html>fake ad1</html>'
             },
-          ]
+          ];
 
           ucfunnelAnalyticsAdapter.handleBidWon(receivedBids[0]);
           sinon.assert.callCount(ucfunnelAnalyticsAdapter.createImpressionMessage, 1);

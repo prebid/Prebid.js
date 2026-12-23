@@ -17,7 +17,16 @@ import { config } from '../src/config.js';
 import { getPriceBucketString } from '../src/cpmBucketManager.js';
 import { Renderer } from '../src/Renderer.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { toOrtb25 } from '../libraries/ortb2.5Translator/translator.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+
+/**
+ * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
+ * @typedef {import('./ozoneBidAdapter.d.ts').OzoneBidderParams} OzoneBidderParams
+ * @typedef {BidRequest & {params: OzoneBidderParams}} OzoneBidRequest
+ */
 
 const BIDDER_CODE = 'ozone';
 const ORIGIN = 'https://elb.the-ozone-project.com';
@@ -28,6 +37,7 @@ const KEY_PREFIX = 'oz';
 const OZONEVERSION = '4.0.2';
 export const spec = {
   gvlid: 524,
+  alwaysHasCapacity: true,
   version: OZONEVERSION,
   code: BIDDER_CODE,
   supportedMediaTypes: [VIDEO, BANNER],
@@ -65,6 +75,10 @@ export const spec = {
     }
     return false;
   },
+  /**
+   * @param {OzoneBidRequest} bid
+   * @returns {boolean}
+   */
   isBidRequestValid(bid) {
     const vf = 'VALIDATION FAILED';
     logInfo('isBidRequestValid : ', config.getConfig(), bid);
@@ -176,7 +190,7 @@ export const spec = {
       const placementId = placementIdOverrideFromGetParam || this.getPlacementId(ozoneBidRequest);
       obj.id = ozoneBidRequest.bidId;
       obj.tagid = placementId;
-      obj.secure = parseUrl(getRefererInfo().page).protocol === 'https' ? 1 : 0;
+      obj.secure = parseUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).page).protocol === 'https' ? 1 : 0;
       let arrBannerSizes = [];
       if (!ozoneBidRequest.hasOwnProperty('mediaTypes')) {
         if (ozoneBidRequest.hasOwnProperty('sizes')) {
@@ -306,7 +320,7 @@ export const spec = {
     const userExtEids = deepAccess(validBidRequests, '0.userIdAsEids', []);
     mergeDeep(ozoneRequest.site, {
       'publisher': { 'id': htmlParams.publisherId },
-      'page': getRefererInfo().page,
+      'page': bidderRequest?.refererInfo?.page,
       'id': htmlParams.siteId
     });
     ozoneRequest.test = config.getConfig('debug') ? 1 : 0;
@@ -336,7 +350,7 @@ export const spec = {
       logInfo('schain found');
       deepSetValue(ozoneRequest, 'source.ext.schain', schain);
     }
-    if (config.getConfig('coppa') === true) {
+    if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
       deepSetValue(ozoneRequest, 'regs.coppa', 1);
     }
     const batchRequestsVal = this.getBatchRequests();
@@ -412,7 +426,7 @@ export const spec = {
       banner: deepAccess(bidRequestRef, 'mediaTypes.banner.sizes', null),
       video: deepAccess(bidRequestRef, 'mediaTypes.video.playerSize', null),
       native: deepAccess(bidRequestRef, 'mediaTypes.native.image.sizes', null)
-    }
+    };
     logInfo('getFloorObjectForAuction mediaTypesSizes : ', mediaTypesSizes);
     const ret = {};
     if (mediaTypesSizes.banner) {
@@ -644,7 +658,7 @@ export const spec = {
   getVideoContextForBidId(bidId, arrBids) {
     const requestBid = this.getBidRequestForBidId(bidId, arrBids);
     if (requestBid != null) {
-      return deepAccess(requestBid, 'mediaTypes.video.context', 'unknown')
+      return deepAccess(requestBid, 'mediaTypes.video.context', 'unknown');
     }
     return null;
   },
@@ -681,7 +695,7 @@ export const spec = {
     return null;
   },
   getGetParametersAsObject() {
-    const parsed = parseUrl(getRefererInfo().location);
+    const parsed = parseUrl(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE)).location);
     logInfo('getGetParametersAsObject found:', parsed.search);
     return parsed.search;
   },

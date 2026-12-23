@@ -15,9 +15,18 @@ function mockFetchServer() {
   const requests = [];
   const { DONE, UNSENT } = XMLHttpRequest;
 
-  function makeRequest(resource, options) {
+  function makeRequest(resource, options, sent = false) {
     const requestBody = options?.body || bodies.get(resource);
-    const request = new Request(resource, options);
+    const request = new Request(resource, Object.assign({
+      // firefox will lose keepalive otherwise
+      keepalive: resource?.keepalive,
+      // a non-empty init resets the referrer policy; keep the sent request's, as fetch(request) does
+      ...(sent && resource?.referrerPolicy ? { referrerPolicy: resource.referrerPolicy } : {})
+    }, options));
+    request.clone = () => ({
+      ...request,
+      blob: () => GreedyPromise.resolve(new Blob([requestBody]))
+    });
     bodies.set(request, requestBody);
     return request;
   }
@@ -34,7 +43,7 @@ function mockFetchServer() {
       reject(reason);
     }
 
-    const request = makeRequest(resource, options);
+    const request = makeRequest(resource, options, true);
     request.signal.onabort = () => error(new DOMException('The user aborted a request'));
     let responseHeaders;
 
@@ -67,7 +76,7 @@ function mockFetchServer() {
               configurable: true,
               writable: false,
               value: target.get(prop)
-            }
+            };
           }
         }
       }),
@@ -102,7 +111,7 @@ function mockFetchServer() {
         Object.assign(mockReq.fetch, {
           response: resp,
           responseBody: body || ''
-        })
+        });
         resolve(resp);
       },
       respond(status = 200, headers, body) {

@@ -2,6 +2,8 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
 import { getAllOrtbKeywords } from '../libraries/keywords/keywords.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
   buildUrl,
   deepAccess,
@@ -64,10 +66,10 @@ export const spec = {
   isBidRequestValid: function(bid) {
     const id = bid.params.accountId || bid.params.networkId;
     if (id === null || typeof id === 'undefined') {
-      return false
+      return false;
     }
     if (!validIdRegExp.test(id)) {
-      return false
+      return false;
     }
     return bid.mediaTypes.banner !== null && typeof bid.mediaTypes.banner !== 'undefined';
   },
@@ -130,7 +132,7 @@ export const spec = {
       method: 'POST',
       url: ENDPOINT_URL,
       data: payloadString
-    }
+    };
   },
   interpretResponse: function(serverResponse, request) {
     if (serverResponse && serverResponse.body && isArray(serverResponse.body.bids) && serverResponse.body.bids.length > 0) {
@@ -198,7 +200,7 @@ export const spec = {
 
     return syncs;
   }
-}
+};
 
 function buildTrackingParams(data, info, value) {
   const params = Array.isArray(data.params) ? data.params[0] : data.params || {};
@@ -280,15 +282,15 @@ function beOpRequestSlotsMaker(bid, bidderRequest) {
     bdrc: getBidIdParameter('bidderRequestCount', bid),
     bwc: getBidIdParameter('bidderWinsCount', bid),
     eids: bid.userIdAsEids,
-  }
+  };
 }
 
-const protocolRelativeRegExp = /^\/\//
+const protocolRelativeRegExp = /^\/\//;
 function isProtocolRelativeUrl(url) {
   return url && url.match(protocolRelativeRegExp) != null;
 }
 
-const withProtocolRegExp = /[a-z]{1,}:\/\//
+const withProtocolRegExp = /[a-z]{1,}:\/\//;
 function isNoProtocolUrl(url) {
   return url && url.match(withProtocolRegExp) == null;
 }
@@ -309,15 +311,15 @@ function ensureProtocolInUrl(url, defaultProtocol) {
  */
 function safeDeepAccess(obj, path) {
   try {
-    return deepAccess(obj, path)
+    return deepAccess(obj, path);
   } catch (_e) {
     return null;
   }
 }
 
 function getPageUrl(refererInfo, window) {
-  refererInfo = refererInfo || getRefererInfo();
-  let pageUrl = refererInfo.canonicalUrl || safeDeepAccess(window, 'top.location.href') || deepAccess(window, 'location.href');
+  refererInfo = refererInfo || getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
+  let pageUrl = refererInfo.canonicalUrl || refererInfo.topmostLocation || refererInfo.frameLocation;
   // Ensure the protocol is present (looks like sometimes the extracted pageUrl misses it)
   if (pageUrl != null) {
     const defaultProtocol = safeDeepAccess(window, 'top.location.protocol') || deepAccess(window, 'location.protocol');

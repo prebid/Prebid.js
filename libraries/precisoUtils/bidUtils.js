@@ -1,10 +1,20 @@
 import { convertOrtbRequestToProprietaryNative } from '../../src/native.js';
 import { replaceAuctionPrice, deepAccess, logInfo } from '../../src/utils.js';
-import { ajax } from '../../src/ajax.js';
+import { qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 // import { NATIVE } from '../../src/mediaTypes.js';
 import { consentCheck, getBidFloor } from './bidUtilsCommon.js';
 import { interpretNativeBid } from './bidNativeUtils.js';
 import { getTimeZone } from '../timezone/timezone.js';
+
+/**
+ * Prebid 10+ no longer sets `bid.userId`; read the SharedID / PubCommon ID from the `pubcid.org` EID.
+ */
+export function getPubcid(bidRequest, bidderRequest) {
+  const eids = bidRequest?.userIdAsEids || bidderRequest?.ortb2?.user?.ext?.eids || [];
+  const pubcidEid = eids.find(eid => eid?.source === 'pubcid.org');
+  return pubcidEid?.uids?.[0]?.id || '';
+}
 
 export const buildRequests = (endpoint) => (validBidRequests = [], bidderRequest) => {
   validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
@@ -14,7 +24,7 @@ export const buildRequests = (endpoint) => (validBidRequests = [], bidderRequest
     id: validBidRequests[0].auctionId,
     imp: validBidRequests.map(slot => mapImpression(slot, bidderRequest)),
     user: {
-      id: validBidRequests[0].userId.pubcid || '',
+      id: getPubcid(validBidRequests[0], bidderRequest),
       buyeruid: validBidRequests[0].buyerUid || '',
       geo: {
         country: validBidRequests[0].params.region || city,
@@ -47,11 +57,11 @@ export const buildRequests = (endpoint) => (validBidRequests = [], bidderRequest
     data: req,
 
   };
-}
+};
 
 export function interpretResponse(serverResponse) {
-  const bidsValue = []
-  const bidResponse = serverResponse.body
+  const bidsValue = [];
+  const bidResponse = serverResponse.body;
   bidResponse.seatbid.forEach(seat => {
     seat.bid.forEach(bid => {
       bidsValue.push({
@@ -67,16 +77,16 @@ export function interpretResponse(serverResponse) {
         meta: {
           advertiserDomains: bid.adomain || '',
         },
-      })
-    })
-  })
-  return bidsValue
+      });
+    });
+  });
+  return bidsValue;
 }
 
 export function onBidWon(bid) {
   if (bid.nurl) {
     const resolvedNurl = replaceAuctionPrice(bid.nurl, bid.price);
-    ajax(resolvedNurl);
+    qualifiedAjaxBuilder(MODULE_TYPE_BIDDER, bid.adapterCode || bid.bidder)(resolvedNurl, undefined, undefined, { withCredentials: false });
   }
 }
 
@@ -93,11 +103,11 @@ function mapImpression(slot, bidderRequest) {
   };
 
   if (slot.mediaType === 'native' || deepAccess(slot, 'mediaTypes.native')) {
-    imp.native = mapNative(slot)
+    imp.native = mapNative(slot);
   } else {
-    imp.banner = mapBanner(slot)
+    imp.banner = mapBanner(slot);
   }
-  return imp
+  return imp;
 }
 
 function mapNative(slot) {
@@ -108,19 +118,19 @@ function mapNative(slot) {
     };
     return {
       request: JSON.stringify(request)
-    }
+    };
   }
 }
 
 function mapBanner(slot) {
   if (slot.mediaTypes.banner) {
     let format = (slot.mediaTypes.banner.sizes || slot.sizes).map(size => {
-      return { w: size[0], h: size[1] }
+      return { w: size[0], h: size[1] };
     });
 
     return {
       format
-    }
+    };
   }
 }
 
@@ -154,7 +164,7 @@ export function buildBidResponse(serverResponse) {
           },
         });
       }
-    })
+    });
   });
   return bids;
 }

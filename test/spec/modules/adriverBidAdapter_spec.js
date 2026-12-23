@@ -1,7 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/adriverBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
-import * as bidderFactory from 'src/adapters/bidderFactory.js';
 import { auctionManager } from 'src/auctionManager.js';
 
 const ENDPOINT = 'https://pb.adriver.ru/cgi-bin/bid.cgi';
@@ -254,6 +253,27 @@ describe('adriverAdapter', function () {
       expect(payload.tmax).to.equal(1000);
     });
 
+    it('should take site name, domain and page from refererInfo.frameLocation', function () {
+      const request = spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', domain: 'page.example', frameLocation: 'https://www.frame.example:8443/ad?a=1' }
+      });
+      const { site } = JSON.parse(request.data);
+      expect(site.name).to.equal('https://www.frame.example:8443');
+      expect(site.domain).to.equal('www.frame.example');
+      expect(site.page).to.equal('https://www.frame.example:8443/ad?a=1');
+    });
+
+    it('should never fall back to the browser location', function () {
+      const { site } = JSON.parse(spec.buildRequests(bidRequests, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://page.example/article', topmostLocation: 'https://top.example/', domain: 'page.example', frameLocation: null }
+      }).data);
+      expect(site.name).to.equal(undefined);
+      expect(site.domain).to.equal(undefined);
+      expect(site.page).to.equal(null);
+    });
+
     it('should exist at', function () {
       const request = spec.buildRequests(bidRequests);
       const payload = JSON.parse(request.data);
@@ -295,12 +315,12 @@ describe('adriverAdapter', function () {
     const cookieValues = [
       { adrcid: 'adrcidValue' },
       { adrcid: undefined }
-    ]
+    ];
     cookieValues.forEach(cookieValue => describe('test cookie exist or not behavior', function () {
       const expectedValues = [
         'buyerid',
         'ext'
-      ]
+      ];
 
       it('check adrcid if it exists', function () {
         bidRequests[0].userId.adrcid = cookieValue.adrcid;
@@ -522,9 +542,9 @@ describe('adriverAdapter', function () {
         return {
           'currency': 'RUB',
           'floor': 3.33
-        }
+        };
       } else {
-        return {}
+        return {};
       }
     };
 
@@ -601,5 +621,12 @@ describe('adriverAdapter', function () {
       expect(payload.user.ext.eids[1].source).to.equal('sharedid.org');
       expect(payload.user.ext.eids[1].uids[0].id).to.equal('01F4W41TMN7NBXBA0PXJMPB7GF');
     });
+  });
+});
+
+describe('adriverBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(46);
+    expect(spec.gvlid).to.be.undefined;
   });
 });

@@ -1,8 +1,9 @@
 import { expect } from 'chai';
 import { spec, BotClientTests } from '../../../modules/datablocksBidAdapter.js';
 
-import { getStorageManager } from '../../../src/storageManager.js';
+import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
+import * as utils from '../../../src/utils.js';
 
 const bid = {
   bidId: '2dd581a2b6281d',
@@ -85,7 +86,7 @@ const nativeBid = {
     host: 'v5demo.datablocks.net'
   },
   transactionId: '0a4e9788-4def-4b94-bc25-564d7cac99f6'
-}
+};
 
 const bidderRequest = {
   auctionId: '8bfef1be-d3ac-4d18-8859-754c7b4cf017',
@@ -175,7 +176,7 @@ const res_object = {
       ]
     }
   }
-}
+};
 
 const bid_request = {
   method: 'POST',
@@ -302,7 +303,7 @@ const bid_request = {
       }
     }
   }
-}
+};
 
 describe('DatablocksAdapter', function() {
   before(() => {
@@ -316,59 +317,59 @@ describe('DatablocksAdapter', function() {
 
   describe('All needed functions are available', function() {
     it(`isBidRequestValid is present and type function`, function () {
-      expect(spec.isBidRequestValid).to.exist.and.to.be.a('function')
+      expect(spec.isBidRequestValid).to.exist.and.to.be.a('function');
     });
 
     it(`buildRequests is present and type function`, function () {
-      expect(spec.buildRequests).to.exist.and.to.be.a('function')
+      expect(spec.buildRequests).to.exist.and.to.be.a('function');
     });
 
     it(`getUserSyncs is present and type function`, function () {
-      expect(spec.getUserSyncs).to.exist.and.to.be.a('function')
+      expect(spec.getUserSyncs).to.exist.and.to.be.a('function');
     });
 
     it(`onBidWon is present and type function`, function () {
-      expect(spec.onBidWon).to.exist.and.to.be.a('function')
+      expect(spec.onBidWon).to.exist.and.to.be.a('function');
     });
 
     it(`onSetTargeting is present and type function`, function () {
-      expect(spec.onSetTargeting).to.exist.and.to.be.a('function')
+      expect(spec.onSetTargeting).to.exist.and.to.be.a('function');
     });
 
     it(`interpretResponse is present and type function`, function () {
-      expect(spec.interpretResponse).to.exist.and.to.be.a('function')
+      expect(spec.interpretResponse).to.exist.and.to.be.a('function');
     });
 
     it(`store_dbid is present and type function`, function () {
-      expect(spec.store_dbid).to.exist.and.to.be.a('function')
+      expect(spec.store_dbid).to.exist.and.to.be.a('function');
     });
 
     it(`get_dbid is present and type function`, function () {
-      expect(spec.get_dbid).to.exist.and.to.be.a('function')
+      expect(spec.get_dbid).to.exist.and.to.be.a('function');
     });
 
     it(`store_syncs is present and type function`, function () {
-      expect(spec.store_syncs).to.exist.and.to.be.a('function')
+      expect(spec.store_syncs).to.exist.and.to.be.a('function');
     });
 
     it(`get_syncs is present and type function`, function () {
-      expect(spec.get_syncs).to.exist.and.to.be.a('function')
+      expect(spec.get_syncs).to.exist.and.to.be.a('function');
     });
 
     it(`queue_metric is present and type function`, function () {
-      expect(spec.queue_metric).to.exist.and.to.be.a('function')
+      expect(spec.queue_metric).to.exist.and.to.be.a('function');
     });
 
     it(`send_metrics is present and type function`, function () {
-      expect(spec.send_metrics).to.exist.and.to.be.a('function')
+      expect(spec.send_metrics).to.exist.and.to.be.a('function');
     });
 
     it(`get_client_info is present and type function`, function () {
-      expect(spec.get_client_info).to.exist.and.to.be.a('function')
+      expect(spec.get_client_info).to.exist.and.to.be.a('function');
     });
 
     it(`get_viewability is present and type function`, function () {
-      expect(spec.get_viewability).to.exist.and.to.be.a('function')
+      expect(spec.get_viewability).to.exist.and.to.be.a('function');
     });
   });
 
@@ -377,24 +378,24 @@ describe('DatablocksAdapter', function() {
       expect(spec.store_dbid('12345')).to.be.true;
       expect(spec.get_dbid()).to.be.a('string');
     });
-  })
+  });
 
   describe('get / store syncs', function() {
     it('Should return true / array', function() {
       expect(spec.store_syncs([{ id: 1, uid: 'test' }])).to.be.true;
       expect(spec.get_syncs()).to.be.a('object');
     });
-  })
+  });
 
   describe('get_viewability', function() {
     it('Should return undefined', function() {
       expect(spec.get_viewability()).to.equal(undefined);
     });
-  })
+  });
 
   describe('get client info', function() {
     it('Should return object', function() {
-      const client_info = spec.get_client_info()
+      const client_info = spec.get_client_info();
       expect(client_info).to.be.a('object');
       expect(client_info).to.have.all.keys('wiw', 'wih', 'saw', 'sah', 'scd', 'sw', 'sh', 'whl', 'wxo', 'wyo', 'wpr', 'is_bot', 'is_hid', 'vs');
     });
@@ -403,7 +404,7 @@ describe('DatablocksAdapter', function() {
       const bot_test = new BotClientTests();
       expect(bot_test.doTests()).to.be.a('boolean');
     });
-  })
+  });
 
   describe('isBidRequestValid', function() {
     it('Should return true when source_id and Host are set', function() {
@@ -421,7 +422,7 @@ describe('DatablocksAdapter', function() {
       spec.isBidRequestValid(moddedBid);
       expect(spec.db_obj.vis_optout).to.be.true;
     });
-  })
+  });
 
   describe('getUserSyncs', function() {
     it('Should return array of syncs', function() {
@@ -447,7 +448,7 @@ describe('DatablocksAdapter', function() {
     before(() => {
       request = spec.buildRequests([bid, bid2, nativeBid], bidderRequest);
       expect(request).to.exist;
-    })
+    });
 
     it('Returns POST method', function() {
       expect(request.method).to.exist;
@@ -461,6 +462,16 @@ describe('DatablocksAdapter', function() {
 
     it('Creates an array of request objects', function() {
       expect(request.data.imp).to.be.an('array').that.is.not.empty;
+    });
+
+    it('takes site.domain from the frame location in refererInfo', function() {
+      const req = spec.buildRequests([bid, bid2, nativeBid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, frameLocation: 'https://frame.example:8080/ad' } });
+      expect(req.data.site.domain).to.equal('frame.example:8080');
+      expect(spec.buildRequests([bid, bid2, nativeBid], bidderRequest).data.site.domain).to.be.undefined;
+    });
+
+    it('Sends the timeout of this auction', function() {
+      expect(request.data.site.ext.timeout).to.equal(bidderRequest.timeout);
     });
 
     it('Should be a valid openRTB request', function() {
@@ -491,7 +502,7 @@ describe('DatablocksAdapter', function() {
         expect(imp.tagid).to.be.a('string');
         expect(imp.tagid).to.equal(curBid.adUnitCode);
         expect(imp.secure).to.equal(false);
-      })
+      });
     });
 
     it('Returns empty data if no valid requests are passed', function() {
@@ -522,12 +533,80 @@ describe('DatablocksAdapter', function() {
         } else if (bid.mediaType === 'native') {
           expect(bid.native).to.be.a('object');
         }
-      })
-
-      it('Returns an empty array if invalid response is passed', function() {
-        serverResponses = spec.interpretResponse('invalid_response');
-        expect(serverResponses).to.be.an('array').that.is.empty;
       });
+    });
+
+    it('Returns an empty array if invalid response is passed', function() {
+      const serverResponses = spec.interpretResponse('invalid_response');
+      expect(serverResponses).to.be.an('array').that.is.empty;
+    });
+  });
+});
+
+describe('datablocksBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(3172);
+    expect(spec.gvlid).to.be.undefined;
+  });
+
+  describe('page meta tags', function () {
+    let metas;
+    beforeEach(function () {
+      metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+        const meta = document.createElement('meta');
+        meta.name = name;
+        meta.content = content;
+        document.head.appendChild(meta);
+        return meta;
+      });
+    });
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      config.resetConfig();
+    });
+
+    it('should send the keywords meta tag as site.keywords', function () {
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should also read a keywords meta tag identified by id', function () {
+      metas[0].removeAttribute('name');
+      metas[0].id = 'keywords';
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should not send site.keywords when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site).to.not.have.property('keywords');
+    });
+  });
+  describe('site.ref', function () {
+    let sandbox;
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(utils, 'inIframe').returns(false);
+    });
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('should take site.ref from refererInfo.ref', function () {
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: 'https://referrer.example/from' } });
+      expect(request.data.site.ref).to.equal('https://referrer.example/from');
+    });
+
+    it('should not send site.ref from document.referrer when refererInfo.ref is null', function () {
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: null } });
+      expect(request.data.site).to.not.have.property('ref');
+    });
+
+    it('should not send site.ref from an iframe', function () {
+      utils.inIframe.returns(true);
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: 'https://referrer.example/from' } });
+      expect(request.data.site).to.not.have.property('ref');
     });
   });
 });

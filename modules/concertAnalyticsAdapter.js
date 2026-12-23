@@ -3,6 +3,9 @@ import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
 
@@ -55,12 +58,13 @@ function mapBidEvent(eventType, args) {
     auctionId,
     creativeId: gamCreativeId,
     position: args.adUnitCode,
-    url: window.location.href,
+    // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+    url: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'concert')).frameLocation,
     cpm,
     width,
     height,
     timeToRespond
-  }
+  };
 
   return payload;
 }
@@ -100,7 +104,7 @@ function sendEvents() {
       contentType: 'application/json',
       method: 'POST'
     });
-  } catch (err) { logMessage('Concert Analytics error') }
+  } catch (err) { logMessage('Concert Analytics error'); }
 }
 
 // save the base class function

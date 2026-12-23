@@ -3,10 +3,12 @@
 import { logWarn, deepAccess, isFn, isPlainObject, isBoolean, isNumber, isStr, isArray } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { Renderer } from '../src/Renderer.js';
 import { parseDomain } from '../src/refererDetection.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -43,7 +45,7 @@ const VIDEO_CUSTOM_PARAMS = {
   'minbitrate': DATA_TYPES.NUMBER,
   'maxbitrate': DATA_TYPES.NUMBER,
   'skip': DATA_TYPES.NUMBER
-}
+};
 
 var hostDomain;
 
@@ -61,11 +63,11 @@ export const spec = {
   isBidRequestValid: function(bid) {
     // bid.params.host
     if ((new RegExp(`^(vz.*|zz.*)\\.*$`, 'i')).test(bid.params.host)) { // New endpoint
-      if ((new RegExp(`^(zz.*)\\.*$`, 'i')).test(bid.params.host)) return validBasic(bid)
-      else return validBasic(bid) && validMediaType(bid)
+      if ((new RegExp(`^(zz.*)\\.*$`, 'i')).test(bid.params.host)) return validBasic(bid);
+      else return validBasic(bid) && validMediaType(bid);
     } else { // This is backward compatible feature. It will be remove in the future
-      if ((new RegExp(`^(ZZ.*)\\.*$`, 'i')).test(bid.params.endpoint)) return validBasic(bid)
-      else return validBasic(bid) && validMediaType(bid)
+      if ((new RegExp(`^(ZZ.*)\\.*$`, 'i')).test(bid.params.endpoint)) return validBasic(bid);
+      else return validBasic(bid) && validMediaType(bid);
     }
   },
 
@@ -129,20 +131,20 @@ export const spec = {
 
     // SyncOptions
     if (syncOptions.iframeEnabled) {
-      url += '&type=iframe'
+      url += '&type=iframe';
       return [{
         type: 'iframe',
         url: url
       }];
     } else {
-      url += '&type=img'
+      url += '&type=img';
       return [{
         type: 'image',
         url: url
       }];
     }
   }
-}
+};
 
 function validBasic(bid) {
   if (bid.params == null) {
@@ -203,13 +205,13 @@ function interpretBid(serverBid, request) {
     ttl: TTL,
     creativeId: serverBid.crid,
     netRevenue: true,
-  }
+  };
 
-  if (typeof serverBid.dealId !== 'undefined') { bidReturned.dealId = serverBid.dealId }
-  if (typeof serverBid.lurl !== 'undefined') { bidReturned.lurl = serverBid.lurl }
-  if (typeof serverBid.nurl !== 'undefined') { bidReturned.nurl = serverBid.nurl }
-  if (typeof serverBid.burl !== 'undefined') { bidReturned.burl = serverBid.burl }
-  if (typeof serverBid.adomain !== 'undefined') { bidReturned.adomain = serverBid.adomain }
+  if (typeof serverBid.dealId !== 'undefined') { bidReturned.dealId = serverBid.dealId; }
+  if (typeof serverBid.lurl !== 'undefined') { bidReturned.lurl = serverBid.lurl; }
+  if (typeof serverBid.nurl !== 'undefined') { bidReturned.nurl = serverBid.nurl; }
+  if (typeof serverBid.burl !== 'undefined') { bidReturned.burl = serverBid.burl; }
+  if (typeof serverBid.adomain !== 'undefined') { bidReturned.adomain = serverBid.adomain; }
 
   if (typeof request.bids?.mediaTypes !== 'undefined' && typeof request.bids?.mediaTypes.video !== 'undefined') {
     bidReturned.vastXml = serverBid.adm;
@@ -279,27 +281,24 @@ function buildOneRequest(validBidRequests, bidderRequest) {
     const bundle = _extractPageUrl(validBidRequests, bidderRequest);
     const site = deepAccess(validBidRequests, 'params.site') || {};
     site.name = bundle;
-    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || window.location.href || bundle;
+    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || bundle;
     site.domain = bundle;
-    try {
-      site.ref = bidderRequest?.refererInfo?.ref || window.top.document.referrer || '';
-    } catch (e) {
-      site.ref = bidderRequest?.refererInfo?.ref || window.document.referrer || '';
-    }
+    site.ref = bidderRequest?.refererInfo?.ref || '';
     site.ext = {};
     site.ext.is_amp = bidderRequest?.refererInfo?.isAmp || 0;
     site.ext.page_da = deepAccess(validBidRequests, 'params.site.page') || '-';
     site.ext.page_rip = bidderRequest?.refererInfo?.page || '-';
     site.ext.page_rit = bidderRequest?.refererInfo?.topmostLocation || '-';
-    site.ext.page_wlh = window.location.href || '-';
+    site.ext.page_wlh = bidderRequest?.refererInfo?.frameLocation || '-';
     publisher.name = bundle;
     publisher.domain = bundle;
-    const sitename = document.getElementsByTagName('meta')['title'];
+    const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+    const sitename = doc?.getElementsByTagName('meta')['title'];
     if (sitename && sitename.content) {
       site.name = sitename.content;
     }
     tagid = `${site.name}_typeAdBanVid_${getOs()}`;
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+    const keywords = doc?.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       site.keywords = keywords.content;
     }
@@ -330,7 +329,7 @@ function buildOneRequest(validBidRequests, bidderRequest) {
 
     banner.api = api;
 
-    const formatArr = bannerMediaType.sizes.map(size => ({ w: size[0], h: size[1] }))
+    const formatArr = bannerMediaType.sizes.map(size => ({ w: size[0], h: size[1] }));
     banner.format = Object.assign({}, formatArr);
 
     imp.banner = banner;
@@ -476,8 +475,8 @@ function buildOneRequest(validBidRequests, bidderRequest) {
   }
 
   // COPPA compliance
-  if (config.getConfig('coppa') === true) {
-    regs.coppa = config.getConfig('coppa') === true ? 1 : 0;
+  if (bidderRequest.ortb2?.regs?.coppa === 1) {
+    regs.coppa = 1;
   }
   // < GDPR
 
@@ -554,12 +553,12 @@ export function _getHostInfo(validBidRequests) {
 
   if (regexNewEndpoints.test(domainInfo.domain)) {
     domainInfo.newEndpoint = true;
-    domainInfo.endpoint = domainInfo.domain.split('.', 1)[0]
-    domainInfo.url = `https://${hostParam}`
+    domainInfo.endpoint = domainInfo.domain.split('.', 1)[0];
+    domainInfo.url = `https://${hostParam}`;
   } else if (regexClassicEndpoints.test(domainInfo.domain)) {
     domainInfo.newEndpoint = false;
-    domainInfo.endpoint = endpoint
-    domainInfo.url = `https://${hostParam}${endpoint}`
+    domainInfo.endpoint = endpoint;
+    domainInfo.url = `https://${hostParam}${endpoint}`;
   }
 
   return domainInfo;

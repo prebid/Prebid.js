@@ -11,8 +11,20 @@ const ENDPOINTS = {
   SGP: 'https://hb.gammaplatform.com',
   JPN: 'https://hb-jp.gammaplatform.com',
   US_WEST: 'https://hb-us.gammaplatform.com',
+  US_EAST: 'https://hb-us-east.gammaplatform.com',
   EU: 'https://hb-eu.gammaplatform.com'
-}
+};
+// IANA timezones in the US/Canada Eastern time zone (and nearby Atlantic/Caribbean) routed to US_EAST
+const EAST_TIMEZONES = [
+  'America/New_York', 'America/Detroit', 'America/Toronto', 'America/Montreal', 'America/Nassau',
+  'America/Indiana/Indianapolis', 'America/Indianapolis', 'America/Fort_Wayne',
+  'America/Indiana/Marengo', 'America/Indiana/Petersburg', 'America/Indiana/Vevay',
+  'America/Indiana/Vincennes', 'America/Indiana/Winamac',
+  'America/Kentucky/Louisville', 'America/Louisville', 'America/Kentucky/Monticello',
+  'America/Iqaluit', 'America/Nipigon', 'America/Thunder_Bay', 'America/Pangnirtung',
+  'America/Grand_Turk', 'America/Port-au-Prince', 'America/Jamaica', 'America/Panama',
+  'America/Cayman', 'America/Havana', 'America/Halifax', 'America/Puerto_Rico'
+];
 
 export const spec = {
   code: BIDDER_CODE,
@@ -68,7 +80,7 @@ export const spec = {
 
     return bids;
   }
-}
+};
 
 /**
  * Get endpoint url by region
@@ -82,7 +94,8 @@ function getAdUrlByRegion(bid) {
     ENDPOINT = ENDPOINTS[bid.params.region];
   } else {
     try {
-      const region = getTimeZone().split('/')[0];
+      const timeZone = getTimeZone();
+      const region = timeZone.split('/')[0];
 
       switch (region) {
         case 'Europe':
@@ -95,7 +108,7 @@ function getAdUrlByRegion(bid) {
           ENDPOINT = ENDPOINTS['SGP'];
           break;
         case 'America':
-          ENDPOINT = ENDPOINTS['US_WEST'];
+          ENDPOINT = EAST_TIMEZONES.indexOf(timeZone) !== -1 ? ENDPOINTS['US_EAST'] : ENDPOINTS['US_WEST'];
           break;
         default: ENDPOINT = ENDPOINTS['SGP'];
       }

@@ -170,7 +170,7 @@ describe('Sublime Adapter', function () {
       });
 
       uaStub.restore();
-    })
+    });
   });
 
   describe('sendEvent', function () {
@@ -204,7 +204,7 @@ describe('Sublime Adapter', function () {
     afterEach(function () {
       sandbox.restore();
     });
-  })
+  });
 
   describe('inherited functions', function () {
     it('exists and is a function', function () {
@@ -223,11 +223,11 @@ describe('Sublime Adapter', function () {
           endpoint: '',
         },
       };
-    })
+    });
 
     afterEach(function () {
       delete window.sublime;
-    })
+    });
 
     it('should return true when required params found', function () {
       expect(spec.isBidRequestValid(bid)).to.equal(true);
@@ -366,6 +366,14 @@ describe('Sublime Adapter', function () {
     });
   });
 
+  describe('buildRequests: timeout', function () {
+    it('should send the timeout of this auction and keep it in state', function () {
+      const request = spec.buildRequests([{ bidder: 'sublime', adUnitCode: 'sublime_code', bidId: 'abc1234', sizes: [[1800, 1000]], params: { zoneId: 123 } }], { timeout: 1500 });
+      expect(JSON.parse(request[0].data).timeout).to.equal(1500);
+      expect(spec.state).to.deep.include({ timeout: 1500 });
+    });
+  });
+
   describe('buildRequests: default arguments', function () {
     const bidRequests = [{
       bidder: 'sublime',
@@ -393,13 +401,6 @@ describe('Sublime Adapter', function () {
     };
 
     it('should get correct bid response', function () {
-      // Mock the fire method
-      top.window.sublime = {
-        analytics: {
-          fire: function () { }
-        }
-      };
-
       const expectedResponse = [
         {
           requestId: '',
@@ -541,9 +542,8 @@ describe('Sublime Adapter', function () {
 
       expect(result).to.deep.equal(expectedResponse);
 
-      describe('On bid Time out', function () {
-        spec.onTimeout(result);
-      });
+      // on bid timeout
+      spec.onTimeout(result);
     });
 
     it('should add advertiserDomains', function () {
@@ -610,5 +610,5 @@ describe('Sublime Adapter', function () {
     afterEach(function () {
       sandbox.restore();
     });
-  })
+  });
 });

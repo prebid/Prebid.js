@@ -9,57 +9,32 @@ import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { EVENTS } from '../src/constants.js';
 import * as events from '../src/events.js';
-import { getRefererInfo } from '../src/refererDetection.js';
+import { getUnredactedRefererInfo } from '../src/refererDetection.js';
 import { targeting } from '../src/targeting.js';
-import {
-  buildUrl,
-  formatQS,
-  isEmpty,
-  isNumber,
-  logError,
-  logWarn,
-  parseSizesInput,
-  parseUrl
-} from '../src/utils.js';
-import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams } from '../libraries/gamUtils/gamUtils.js';
+import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
+import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
 import { vastLocalCache } from '../src/videoCache.js';
-import { fetch } from '../src/ajax.js';
+import { qualifiedFetcherFactory } from '../src/ajax.js';
 import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
 import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
-/**
- * @typedef {Object} DfpVideoParams
- *
- * This object contains the params needed to form a URL which hits the
- * [DFP API]{@link https://support.google.com/dfp_premium/answer/1068325?hl=en}.
- *
- * All params (except iu, mentioned below) should be considered optional. This module will choose reasonable
- * defaults for all of the other required params.
- *
- * The cust_params property, if present, must be an object. It will be merged with the rest of the
- * standard Prebid targeting params (hb_adid, hb_bidder, etc).
- *
- * @param {string} iu This param *must* be included, in order for us to create a valid request.
- * @param [string] description_url This field is required if you want Ad Exchange to bid on our ad unit...
- *   but otherwise optional
- */
+import { getHomePage } from '../src/activities/redactor.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
+
+const MODULE_NAME = 'gamAdServerVideo';
+const fetch = qualifiedFetcherFactory(MODULE_TYPE_PREBID, MODULE_NAME);
 
 /**
- * @typedef {Object} DfpVideoOptions
- *
- * @param {Object} adUnit The adUnit which this bid is supposed to help fill.
- * @param [Object] bid The bid which should be considered alongside the rest of the adserver's demand.
- *   If this isn't defined, then we'll use the winning bid for the adUnit.
- *
- * @param {DfpVideoParams} [params] Query params which should be set on the DFP request.
- *   These will override this module's defaults whenever they conflict.
- * @param {string} [url] video adserver url
+ * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
  */
 
 export const dep = {
-  ri: getRefererInfo
-}
+  ri: getUnredactedRefererInfo
+};
 
 export const VAST_TAG_URI_TAGNAME = 'VASTAdTagURI';
 
@@ -68,7 +43,7 @@ export const VAST_TAG_URI_TAGNAME = 'VASTAdTagURI';
  *
  * @see [The DFP API]{@link https://support.google.com/dfp_premium/answer/1068325?hl=en#env} for details.
  *
- * @param {DfpVideoOptions} options Options which should be used to construct the URL.
+ * @param {GamVideoOptions} options Options which should be used to construct the URL.
  *
  * @return {string} A URL which calls DFP, letting options.bid
  *   (or the auction's winning bid for this adUnit, if undefined) compete alongside the rest of the
@@ -98,7 +73,7 @@ export function buildGamVideoUrl(options) {
   const derivedParams = {
     correlator: Date.now(),
     sz: parseSizesInput(adUnit?.mediaTypes?.video?.playerSize).join('|'),
-    url: encodeURIComponent(location.href),
+    url: encodeURIComponent(getPageUrl(location.href)),
   };
 
   const urlSearchComponent = urlComponents.search;
@@ -115,7 +90,8 @@ export function buildGamVideoUrl(options) {
     derivedParams,
     options.params,
     { cust_params: encodedCustomParams },
-    gdprParams()
+    gdprParams(),
+    gppParams()
   );
 
   // The IMA player adds usp info, but not gpp info
@@ -192,9 +168,10 @@ export function buildGamVideoUrl(options) {
   if (signals.length) {
     queryParams.ppsj = btoa(JSON.stringify({
       PublisherProvidedTaxonomySignals: signals
-    }))
+    }));
   }
 
+  replacePageUrlMacro(queryParams);
   return buildUrl(Object.assign({}, GAM_ENDPOINT, urlComponents, { search: queryParams }));
 }
 
@@ -213,6 +190,7 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
   }
 
   components.search.cust_params = getCustParams(bid, options, components.search.cust_params);
+  replacePageUrlMacro(components.search);
   return buildUrl(components);
 }
 
@@ -225,7 +203,44 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
  * @return {string | undefined} The encoded vast url if it exists, or undefined
  */
 function getDescriptionUrl(bid, components, prop) {
-  return components?.[prop]?.description_url || encodeURIComponent(dep.ri().page);
+  return components?.[prop]?.description_url || encodeURIComponent(getPageUrl(dep.ri().page));
+}
+
+/**
+ * True if the `transmitPageDetail` activity is denied to this module (as `pageDetail` config or an
+ * `allowActivities` rule can do).
+ */
+function useHomePage() {
+  return !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
+}
+
+/**
+ * The site's home page instead of `url` when `useHomePage()` is true.
+ */
+function getPageUrl(url) {
+  return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+}
+
+const PAGE_URL_MACRO = /__page-url__/g;
+
+/**
+ * When `useHomePage()` is true, replaces the IMA `__page-url__` macro, which the IMA SDK expands to the full page
+ * URL, with the site's home page in every query param (including `url` and `description_url`), whether it comes
+ * from `options.params` or from the query string of `options.url`. Explicit URLs the publisher supplies are left
+ * as given. The home page is URI-encoded once, as for the URLs Prebid derives; query params are not encoded again
+ * when the URL is built. `encodeURIComponent` leaves the macro unchanged, so its encoded form is the same string.
+ * @param {Object} search query params, modified in place
+ */
+function replacePageUrlMacro(search) {
+  if (!useHomePage()) return;
+  const homePage = encodeURIComponent(getPageUrl(location.href));
+  Object.entries(search).forEach(([param, value]) => {
+    if (typeof value === 'string') {
+      search[param] = value.replace(PAGE_URL_MACRO, homePage);
+    } else if (Array.isArray(value)) {
+      search[param] = value.map(v => typeof v === 'string' ? v.replace(PAGE_URL_MACRO, homePage) : v);
+    }
+  });
 }
 
 /**
@@ -259,7 +274,13 @@ function getCustParams(bid, options, urlCustParams) {
   // merge the prebid + publisher targeting sets
   const publisherTargetingSet = options?.params?.cust_params;
   const targetingSet = Object.assign({}, prebidTargetingSet, publisherTargetingSet);
-  let encodedParams = encodeURIComponent(formatQS(targetingSet));
+  let encodedParams = encodeURIComponent(
+    Object.entries(targetingSet)
+      // arrays should be comma separated - https://support.google.com/admanager/answer/1080597?sjid=507182241587626931-NC
+      .map(([key, value]) => `${key}=${Array.isArray(value) ? value.join(',') : value}`)
+      .join('&')
+  );
+
   if (urlCustParams) {
     encodedParams = urlCustParams + '%26' + encodedParams;
   }
@@ -300,7 +321,9 @@ async function getVastForLocallyCachedBids(gamVastWrapper, localCacheMap) {
     return gamVastWrapper;
   }
 };
-
+/**
+ * @param {GamVideoOptions} options
+ */
 export async function getVastXml(options, localCacheMap = vastLocalCache) {
   let vastUrl = buildGamVideoUrl(options);
 
@@ -323,7 +346,7 @@ export async function getVastXml(options, localCacheMap = vastLocalCache) {
     vastUrl = vastUrl.toString();
   }
 
-  const response = await fetch(vastUrl);
+  const response = await fetch(vastUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     throw new Error('Unable to fetch GAM VAST wrapper');
   }
@@ -348,7 +371,7 @@ function retrieveUspInfoFromGpp(gpp) {
   if (parsedSections) {
     if (parsedSections.uspv1) {
       const usp = parsedSections.uspv1;
-      return `${usp.Version}${usp.Notice}${usp.OptOutSale}${usp.LspaCovered}`
+      return `${usp.Version}${usp.Notice}${usp.OptOutSale}${usp.LspaCovered}`;
     } else {
       let saleOptOut;
       let saleOptOutNotice;
@@ -370,11 +393,11 @@ function retrieveUspInfoFromGpp(gpp) {
       }
     }
   }
-  return undefined
+  return undefined;
 }
 
 export async function getBase64BlobContent(blobUrl) {
-  const response = await fetch(blobUrl);
+  const response = await fetch(blobUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     logError('Unable to fetch blob');
     throw new Error('Blob not found');
@@ -383,7 +406,14 @@ export async function getBase64BlobContent(blobUrl) {
   // from a context where the blob resource is not accessible.
   // like IMA SDK iframe
   const blobContent = await response.text();
-  const dataUrl = `data://text/xml;base64,${btoa(blobContent)}`;
+  // btoa only accepts Latin-1, so encode as UTF-8 bytes first.
+  const utf8Bytes = new TextEncoder().encode(blobContent);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...utf8Bytes.subarray(i, i + chunkSize));
+  }
+  const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(binary)}`;
   return dataUrl;
 }
 

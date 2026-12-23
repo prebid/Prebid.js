@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { BANNER, VIDEO } from 'src/mediaTypes.js';
 import { config } from 'src/config.js';
 import { deepClone } from 'src/utils.js';
-import { getBidFloor } from 'libraries/equativUtils/equativUtils.js'
+import { getBidFloor } from 'libraries/equativUtils/equativUtils.js';
 import { spec } from 'modules/smartadserverBidAdapter.js';
 import { setConfig as setCurrencyConfig } from '../../../modules/currency.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
@@ -250,22 +250,24 @@ describe('Smart bid adapter tests', function () {
     }
   ];
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   it('Verify build request', function () {
     setCurrencyConfig({ adServerCurrency: 'EUR' });
-    config.setConfig({
-      ortb2: {
-        'user': {
-          'data': sellerDefinedAudience
-        },
-        'site': {
-          'content': {
-            'data': sellerDefinedContext
-          }
+    const ortb2 = {
+      'user': {
+        'data': sellerDefinedAudience
+      },
+      'site': {
+        'content': {
+          'data': sellerDefinedContext
         }
       }
-    });
+    };
 
-    return addFPDToBidderRequest(DEFAULT_PARAMS[0]).then(res => {
+    return addFPDToBidderRequest({ ...DEFAULT_PARAMS[0], ortb2 }).then(res => {
       const request = spec.buildRequests(DEFAULT_PARAMS, res);
       expect(request[0]).to.have.property('url').and.to.equal('https://prg.smartadserver.com/prebid/v1');
       expect(request[0]).to.have.property('method').and.to.equal('POST');
@@ -293,6 +295,16 @@ describe('Smart bid adapter tests', function () {
     });
   });
 
+  it('Verify build request sends the timeout of this auction', function () {
+    config.setConfig({ bidderTimeout: 6000 });
+    try {
+      const request = spec.buildRequests(DEFAULT_PARAMS, { timeout: 1500 });
+      expect(JSON.parse(request[0].data)).to.have.property('timeout').and.to.equal(1500);
+    } finally {
+      config.resetConfig();
+    }
+  });
+
   it('Verify parse response with no ad', function () {
     const request = spec.buildRequests(DEFAULT_PARAMS);
     const bids = spec.interpretResponse(BID_RESPONSE_IS_NO_AD, request[0]);
@@ -301,7 +313,7 @@ describe('Smart bid adapter tests', function () {
     expect(function () {
       spec.interpretResponse(BID_RESPONSE_IS_NO_AD, {
         data: 'invalid Json'
-      })
+      });
     }).to.not.throw();
   });
 
@@ -345,7 +357,7 @@ describe('Smart bid adapter tests', function () {
     expect(function () {
       spec.interpretResponse(BID_RESPONSE, {
         data: 'invalid Json'
-      })
+      });
     }).to.not.throw();
   });
 
@@ -588,7 +600,7 @@ describe('Smart bid adapter tests', function () {
         }
       });
 
-      const uspConsentValue = '1YNN'
+      const uspConsentValue = '1YNN';
       const request = spec.buildRequests(DEFAULT_PARAMS_WO_OPTIONAL, {
         uspConsent: uspConsentValue
       });
@@ -651,20 +663,18 @@ describe('Smart bid adapter tests', function () {
 
     it('Verify instream video build request', function () {
       setCurrencyConfig({ adServerCurrency: 'EUR' });
-      config.setConfig({
-        ortb2: {
-          'user': {
-            'data': sellerDefinedAudience
-          },
-          'site': {
-            'content': {
-              'data': sellerDefinedContext
-            }
+      const ortb2 = {
+        'user': {
+          'data': sellerDefinedAudience
+        },
+        'site': {
+          'content': {
+            'data': sellerDefinedContext
           }
         }
-      });
+      };
 
-      return addFPDToBidderRequest(INSTREAM_DEFAULT_PARAMS[0]).then(res => {
+      return addFPDToBidderRequest({ ...INSTREAM_DEFAULT_PARAMS[0], ortb2 }).then(res => {
         const request = spec.buildRequests(INSTREAM_DEFAULT_PARAMS, res);
         expect(request[0]).to.have.property('url').and.to.equal('https://prg.smartadserver.com/prebid/v1');
         expect(request[0]).to.have.property('method').and.to.equal('POST');
@@ -713,7 +723,7 @@ describe('Smart bid adapter tests', function () {
       expect(function () {
         spec.interpretResponse(INSTREAM_BID_RESPONSE, {
           data: 'invalid Json'
-        })
+        });
       }).to.not.throw();
     });
 
@@ -994,20 +1004,18 @@ describe('Smart bid adapter tests', function () {
 
     it('Verify outstream video build request', function () {
       setCurrencyConfig({ adServerCurrency: 'EUR' });
-      config.setConfig({
-        ortb2: {
-          'user': {
-            'data': sellerDefinedAudience
-          },
-          'site': {
-            'content': {
-              'data': sellerDefinedContext
-            }
+      const ortb2 = {
+        'user': {
+          'data': sellerDefinedAudience
+        },
+        'site': {
+          'content': {
+            'data': sellerDefinedContext
           }
         }
-      });
+      };
 
-      return addFPDToBidderRequest(OUTSTREAM_DEFAULT_PARAMS[0]).then(res => {
+      return addFPDToBidderRequest({ ...OUTSTREAM_DEFAULT_PARAMS[0], ortb2 }).then(res => {
         const request = spec.buildRequests(OUTSTREAM_DEFAULT_PARAMS, res);
         expect(request[0]).to.have.property('url').and.to.equal('https://prg.smartadserver.com/prebid/v1');
         expect(request[0]).to.have.property('method').and.to.equal('POST');
@@ -1056,7 +1064,7 @@ describe('Smart bid adapter tests', function () {
       expect(function () {
         spec.interpretResponse(OUTSTREAM_BID_RESPONSE, {
           data: 'invalid Json'
-        })
+        });
       }).to.not.throw();
     });
   });
@@ -1291,11 +1299,6 @@ describe('Smart bid adapter tests', function () {
     });
 
     it('Verifiy that schain with null nodes produce null result', function () {
-      const schain = {
-        'ver': '1.0',
-        'complete': 1
-
-      };
       const actual = spec.serializeSupplyChain(null);
       expect(null, actual);
     });

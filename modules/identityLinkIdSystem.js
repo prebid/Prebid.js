@@ -5,7 +5,7 @@
  * @requires module:modules/userId
  */
 
-import * as utils from '../src/utils.js'
+import * as utils from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -16,6 +16,8 @@ import { MODULE_TYPE_UID } from '../src/activities/modules.js';
  * @typedef {import('../modules/userId/index.js').SubmoduleConfig} SubmoduleConfig
  * @typedef {import('../modules/userId/index.js').ConsentData} ConsentData
  * @typedef {import('../modules/userId/index.js').IdResponse} IdResponse
+ * @typedef {import('../modules/userId/spec.js').IdProviderSpec} IdProviderSpec
+ * @typedef {import('./identityLinkIdSystem.d.ts').IdentityLinkIdSystemModuleName} IdentityLinkIdSystemModuleName
  */
 
 const MODULE_NAME = 'identityLink';
@@ -24,7 +26,23 @@ export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleNa
 
 const liverampEnvelopeName = '_lr_env';
 
-/** @type {Submodule} */
+/**
+ * LiveRamp envelope (type 19) from an RTIS v2 response. No fallback to other types.
+ * @param {Object} data
+ * @returns {string|undefined}
+ */
+function getType19EnvelopeValue(data) {
+  const envelopes = data && Array.isArray(data.envelopes) ? data.envelopes : [];
+  const liverampEnvelope = envelopes.find((item) => (
+    item &&
+    item.type === 19 &&
+    typeof item.value === 'string' &&
+    item.value.trim()
+  ));
+  return liverampEnvelope ? liverampEnvelope.value.trim() : undefined;
+}
+
+/** @type {IdProviderSpec<IdentityLinkIdSystemModuleName>} */
 export const identityLinkSubmodule = {
   /**
    * used to link submodule with config
@@ -43,7 +61,7 @@ export const identityLinkSubmodule = {
    * @returns {{idl_env:string}}
    */
   decode(value) {
-    return { 'idl_env': value }
+    return { 'idl_env': value };
   },
   /**
    * performs action to obtain id and return a value in the callback's response argument
@@ -69,7 +87,7 @@ export const identityLinkSubmodule = {
     const gppString = gppData && gppData.gppString ? gppData.gppString : false;
     const gppSectionId = gppData && gppData.gppString && gppData.applicableSections.length > 0 && gppData.applicableSections[0] !== -1 ? gppData.applicableSections[0] : false;
     const hasGpp = gppString && gppSectionId;
-    const url = `https://api.rlcdn.com/api/identity/envelope?pid=${configParams.pid}${hasGdpr ? '&ct=4&cv=' + gdprConsentString : ''}${hasGpp ? '&gpp=' + gppString + '&gpp_sid=' + gppSectionId : ''}`;
+    const url = `https://api.rlcdn.com/api/identity/v2/envelope?pid=${configParams.pid}${hasGdpr ? '&ct=4&cv=' + gdprConsentString : ''}${hasGpp ? '&gpp=' + gppString + '&gpp_sid=' + gppSectionId : ''}`;
     let resp;
     resp = function (callback) {
       // Check ats during callback so it has a chance to initialise.
@@ -118,7 +136,14 @@ function getEnvelope(url, callback, configParams) {
           utils.logInfo(error);
         }
       }
-      callback((responseObj && responseObj.envelope) ? responseObj.envelope : '');
+      const envelope = getType19EnvelopeValue(responseObj);
+      if (!envelope) {
+        utils.logInfo('identityLink: RTIS response has no liveRamp envelope');
+        const emptyEnvelope = '';
+        callback(emptyEnvelope);
+        return;
+      }
+      callback(envelope);
     },
     error: error => {
       utils.logInfo(`identityLink: identityLink: ID fetch encountered an error`, error);
@@ -132,7 +157,7 @@ function getEnvelope(url, callback, configParams) {
     setEnvelopeSource(false);
     ajax(url, callbacks, undefined, { method: 'GET', withCredentials: true });
   } else {
-    callback()
+    callback();
   }
 }
 

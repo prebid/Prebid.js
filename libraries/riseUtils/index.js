@@ -12,6 +12,7 @@ import {
 } from '../../src/utils.js';
 import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
 import { config } from '../../src/config.js';
+import { parseDomain } from '../../src/refererDetection.js';
 import { getDNT } from '../dnt/index.js';
 import { ADAPTER_VERSION, DEFAULT_CURRENCY, DEFAULT_TTL, SUPPORTED_AD_TYPES } from './constants.js';
 import { getGlobalVarName } from '../../src/buildOptions.js';
@@ -35,7 +36,7 @@ export const makeBaseSpec = (baseUrl, modes) => {
         method: 'POST',
         url: getEndpoint(testMode, rtbDomain, modes),
         data: combinedRequestsObject
-      }
+      };
     },
     interpretResponse: function ({ body }) {
       const bidResponses = [];
@@ -63,7 +64,7 @@ export const makeBaseSpec = (baseUrl, modes) => {
             return {
               type: 'image',
               url: pixel
-            }
+            };
           });
           syncs.push(...pixels);
         }
@@ -80,8 +81,8 @@ export const makeBaseSpec = (baseUrl, modes) => {
         triggerPixel(bid.nurl);
       }
     }
-  }
-}
+  };
+};
 
 export function getBidRequestMediaTypes(bidRequest) {
   const mediaTypes = deepAccess(bidRequest, 'mediaTypes');
@@ -112,7 +113,7 @@ export function getFloor(bid) {
     return 0;
   }
 
-  const mediaTypes = getBidRequestMediaTypes(bid)
+  const mediaTypes = getBidRequestMediaTypes(bid);
   const firstMediaType = mediaTypes[0];
 
   const floorResult = bid.getFloor({
@@ -336,12 +337,10 @@ export function buildBidResponse(adUnit) {
     height: adUnit.height,
     ttl: adUnit.ttl || DEFAULT_TTL,
     creativeId: adUnit.creativeId,
-    netRevenue: adUnit.netRevenue || true,
+    netRevenue: adUnit.netRevenue ?? true,
     nurl: adUnit.nurl,
     mediaType: adUnit.mediaType,
-    meta: {
-      mediaType: adUnit.mediaType
-    }
+    meta: buildBidMeta(adUnit)
   };
 
   if (adUnit.mediaType === VIDEO) {
@@ -352,15 +351,25 @@ export function buildBidResponse(adUnit) {
     bidResponse.native = { ortb: adUnit.native };
   }
 
-  if (adUnit.adomain && adUnit.adomain.length) {
-    bidResponse.meta.advertiserDomains = adUnit.adomain;
-  }
-
   return bidResponse;
 }
 
+export function buildBidMeta(adUnit) {
+  const meta = {
+    mediaType: adUnit.mediaType,
+    ...(adUnit.meta || {})
+  };
+
+  if (!meta.advertiserDomains && adUnit.adomain && adUnit.adomain.length) {
+    meta.advertiserDomains = adUnit.adomain;
+  }
+
+  return meta;
+}
+
 export function generateGeneralParams(generalObject, bidderRequest, adapterVersion) {
-  const domain = window.location.hostname;
+  const refererInfo = bidderRequest?.refererInfo;
+  const domain = refererInfo?.domain || parseDomain(refererInfo?.topmostLocation, { noPort: true });
   const { syncEnabled, filterSettings } = config.getConfig('userSync') || {};
   const { bidderCode } = bidderRequest;
   const generalBidParams = generalObject.params;
@@ -401,7 +410,7 @@ export function generateGeneralParams(generalObject, bidderRequest, adapterVersi
     generalParams.device = ortb2Metadata.device;
   }
 
-  const previousAuctionInfo = deepAccess(bidderRequest, 'ortb2.ext.prebid.previousauctioninfo')
+  const previousAuctionInfo = deepAccess(bidderRequest, 'ortb2.ext.prebid.previousauctioninfo');
   if (previousAuctionInfo) {
     generalParams.prev_auction_info = JSON.stringify(previousAuctionInfo);
   }
@@ -440,8 +449,7 @@ export function generateGeneralParams(generalObject, bidderRequest, adapterVersi
 
   if (bidderRequest && bidderRequest.refererInfo) {
     generalParams.referrer = deepAccess(bidderRequest, 'refererInfo.ref');
-    generalParams.page_url = deepAccess(bidderRequest, 'refererInfo.page') || deepAccess(window, 'location.href');
-    generalParams.site_domain = deepAccess(bidderRequest, 'refererInfo.domain') || deepAccess(window, 'location.hostname');
+    generalParams.page_url = bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation;
   }
 
   return generalParams;

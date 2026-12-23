@@ -121,7 +121,7 @@ export const spec = {
         page: url
       },
       device: {
-        ua: navigator.userAgent
+        ua: bidderRequest.ortb2?.device?.ua
       },
       cur,
       imp,
@@ -143,9 +143,6 @@ export const spec = {
       method: 'POST',
       url: ENDPOINT_URL,
       data: JSON.stringify(request),
-      options: {
-        contentType: 'application/json'
-      },
       bids: validBidRequests
     };
   },

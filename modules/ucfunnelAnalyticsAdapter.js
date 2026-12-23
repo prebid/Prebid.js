@@ -4,8 +4,12 @@ import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { logError, logInfo, deepClone } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
+const ANALYTICS_CODE = 'ucfunnelAnalytics';
 
 export const ANALYTICS_VERSION = '1.0.0';
 
@@ -59,8 +63,8 @@ export const ucfunnelAnalyticsAdapter = Object.assign(adapter({ ANALYTICS_SERVER
       analyticsOptions.sampled = Math.random() < parseFloat(config.options.sampling);
     }
 
-    analyticsOptions.pbuid = config.options.pbuid
-    analyticsOptions.adid = config.options.adid
+    analyticsOptions.pbuid = config.options.pbuid;
+    analyticsOptions.adid = config.options.adid;
     analyticsOptions.server = ANALYTICS_SERVER;
     return true;
   },
@@ -76,7 +80,7 @@ export const ucfunnelAnalyticsAdapter = Object.assign(adapter({ ANALYTICS_SERVER
     return {
       version: ANALYTICS_VERSION,
       auctionId: auctionId,
-      referrer: window.location.href,
+      referrer: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE)).frameLocation,
       sampling: analyticsOptions.options.sampling,
       prebid: '$prebid.version$',
       adid: analyticsOptions.adid,
@@ -193,5 +197,5 @@ ucfunnelAnalyticsAdapter.enableAnalytics = function (config) {
 
 adapterManager.registerAnalyticsAdapter({
   adapter: ucfunnelAnalyticsAdapter,
-  code: 'ucfunnelAnalytics'
+  code: ANALYTICS_CODE
 });

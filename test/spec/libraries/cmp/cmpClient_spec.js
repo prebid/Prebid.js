@@ -1,6 +1,56 @@
-import { cmpClient, MODE_CALLBACK, MODE_RETURN } from '../../../../libraries/cmp/cmpClient.js';
+/* eslint-disable prebid/no-window-top -- fake window trees */
+import { CMP_POLL_INTERVAL, cmpClient, MODE_CALLBACK, MODE_RETURN, pollForCmp } from '../../../../libraries/cmp/cmpClient.js';
 
 describe('cmpClient', () => {
+  describe('pollForCmp', () => {
+    let clock, findCmp, onFound, onMissing;
+    beforeEach(() => {
+      clock = sinon.useFakeTimers();
+      findCmp = sinon.stub();
+      onFound = sinon.stub();
+      onMissing = sinon.stub();
+    });
+    afterEach(() => {
+      clock.restore();
+    });
+
+    it('passes a CMP that is already present to onFound', () => {
+      findCmp.returns('cmp');
+      pollForCmp(findCmp, { onFound, onMissing });
+      sinon.assert.calledWith(onFound, 'cmp');
+      sinon.assert.notCalled(onMissing);
+    });
+
+    it('calls onMissing, and stops looking, when the CMP is not present', () => {
+      pollForCmp(findCmp, { onFound, onMissing });
+      sinon.assert.calledOnce(onMissing);
+      clock.tick(CMP_POLL_INTERVAL * 2);
+      sinon.assert.calledOnce(findCmp);
+    });
+
+    describe('with wait', () => {
+      it('keeps looking until the CMP appears', () => {
+        pollForCmp(findCmp, { onFound, onMissing, wait: true });
+        clock.tick(CMP_POLL_INTERVAL);
+        sinon.assert.notCalled(onFound);
+        findCmp.returns('cmp');
+        clock.tick(CMP_POLL_INTERVAL);
+        sinon.assert.calledWith(onFound, 'cmp');
+        clock.tick(CMP_POLL_INTERVAL * 2);
+        sinon.assert.calledThrice(findCmp);
+        sinon.assert.notCalled(onMissing);
+      });
+
+      it('stops looking when stopped', () => {
+        const stop = pollForCmp(findCmp, { onFound, onMissing, wait: true });
+        stop();
+        clock.tick(CMP_POLL_INTERVAL * 2);
+        sinon.assert.calledOnce(findCmp);
+        sinon.assert.notCalled(onMissing);
+      });
+    });
+  });
+
   function mockWindow(props = {}) {
     let listeners = [];
     const win = {
@@ -15,7 +65,7 @@ describe('cmpClient', () => {
         }
       }),
       postMessage: sinon.stub().callsFake((msg) => {
-        listeners.forEach(ln => ln({ data: msg }))
+        listeners.forEach(ln => ln({ data: msg }));
       }),
       ...props,
     };
@@ -27,17 +77,34 @@ describe('cmpClient', () => {
     expect(cmpClient({ apiName: 'missing' }, mockWindow())).to.not.exist;
   });
 
+  it('should return undefined when there is no CMP above a child frame', () => {
+    const iframe = document.createElement('iframe');
+    document.body.appendChild(iframe);
+    try {
+      expect(cmpClient({ apiName: 'missing' }, iframe.contentWindow)).to.not.exist;
+    } finally {
+      iframe.remove();
+    }
+  });
+
+  it('should stop at a window that is its own parent even if it is not its top', () => {
+    const win = mockWindow();
+    win.parent = win;
+    win.top = {};
+    expect(cmpClient({ apiName: 'missing' }, win)).to.not.exist;
+  });
+
   it('should return undefined when parent is inaccessible', () => {
     const win = mockWindow();
     win.top = mockWindow();
     expect(cmpClient({ apiName: 'missing' }, win)).to.not.exist;
-  })
+  });
 
   describe('direct access', () => {
     let mockApiFn;
     beforeEach(() => {
       mockApiFn = sinon.stub();
-    })
+    });
     Object.entries({
       'on same frame': () => mockWindow({ mockApiFn }),
       'on parent frame': () => mockWindow({ parent: mockWindow({ parent: mockWindow({ parent: mockWindow(), mockApiFn }) }) }),
@@ -46,7 +113,7 @@ describe('cmpClient', () => {
         let win, mkClient;
         beforeEach(() => {
           win = mkWindow();
-          mkClient = (opts) => cmpClient(Object.assign({ apiName: 'mockApiFn' }, opts), win)
+          mkClient = (opts) => cmpClient(Object.assign({ apiName: 'mockApiFn' }, opts), win);
         });
 
         it('should mark client function as direct', () => {
@@ -66,9 +133,9 @@ describe('cmpClient', () => {
               if (typeof callback === 'function') {
                 callback.apply(this, cbResult);
               }
-              return 'val'
-            })
-          })
+              return 'val';
+            });
+          });
 
           Object.entries({
             callback: [sinon.stub(), 'undefined', undefined],
@@ -88,15 +155,15 @@ describe('cmpClient', () => {
                   mkClient({ mode })({ callback }).then((val) => {
                     expect(val).to.equal(expectedResult);
                     done();
-                  })
+                  });
                 });
 
                 it('should pass either a function or undefined as callback', () => {
                   mkClient({ mode })({ callback });
-                  sinon.assert.calledWith(mockApiFn, sinon.match.any, sinon.match(arg => typeof arg === 'undefined' || typeof arg === 'function'))
-                })
+                  sinon.assert.calledWith(mockApiFn, sinon.match.any, sinon.match(arg => typeof arg === 'undefined' || typeof arg === 'function'));
+                });
               });
-            })
+            });
           });
 
           it('rejects to undefined when callback is provided and success = false', (done) => {
@@ -104,7 +171,7 @@ describe('cmpClient', () => {
             mkClient()({ callback: sinon.stub() }).catch(val => {
               expect(val).to.not.exist;
               done();
-            })
+            });
           });
 
           it('rejects to callback arg when callback is NOT provided, success = false, mode = MODE_CALLBACK', (done) => {
@@ -112,8 +179,8 @@ describe('cmpClient', () => {
             mkClient({ mode: MODE_CALLBACK })().catch(val => {
               expect(val).to.eql('cbVal');
               done();
-            })
-          })
+            });
+          });
 
           it('rejects when CMP api throws', (done) => {
             mockApiFn.resetBehavior();
@@ -125,7 +192,7 @@ describe('cmpClient', () => {
               done();
             });
           });
-        })
+        });
 
         it('should use apiArgs to choose and order the arguments to pass to the API fn', () => {
           mkClient({ apiArgs: ['parameter', 'command'] })({
@@ -138,10 +205,10 @@ describe('cmpClient', () => {
 
         it('should not choke on .close()', () => {
           mkClient({}).close();
-        })
-      })
-    })
-  })
+        });
+      });
+    });
+  });
 
   describe('postMessage access', () => {
     let messenger, win, response;
@@ -164,8 +231,8 @@ describe('cmpClient', () => {
         win.addEventListener('message', (evt) => messenger(evt.data));
       },
       'on parent frame': () => {
-        win = mockWindow({ parent: mockWindow({ frames: { mockApiLocator: true } }) })
-        win.parent.addEventListener('message', evt => messenger(evt.data))
+        win = mockWindow({ parent: mockWindow({ frames: { mockApiLocator: true } }) });
+        win.parent.addEventListener('message', evt => messenger(evt.data));
       }
     }).forEach(([t, setup]) => {
       describe(t, () => {
@@ -182,7 +249,7 @@ describe('cmpClient', () => {
               command: 'mockCmd',
               parameter: 'param'
             }
-          })
+          });
         });
 
         it('should use apiArgs to choose what to include in the message payload', () => {
@@ -193,7 +260,7 @@ describe('cmpClient', () => {
           sinon.assert.calledWithMatch(messenger, sinon.match((arg) => {
             return arg.mockApiCall.command === 'cmd' &&
               !arg.mockApiCall.hasOwnProperty('parameter');
-          }))
+          }));
         });
 
         it('should not include callback in the payload, but still run it on response', () => {
@@ -211,12 +278,12 @@ describe('cmpClient', () => {
           response = { a: 'one', b: 'two' };
           mkClient({ callbackArgs: ['a', 'b'] })({ callback: cb });
           sinon.assert.calledWith(cb, 'one', 'two');
-        })
+        });
 
         describe('should return a promise that', () => {
           beforeEach(() => {
-            response = { returnValue: 'val' }
-          })
+            response = { returnValue: 'val' };
+          });
           Object.entries({
             'callback': [sinon.stub(), 'undefined', undefined],
             'callback, mode = MODE_RETURN': [sinon.stub(), 'undefined', undefined, MODE_RETURN],
@@ -234,8 +301,8 @@ describe('cmpClient', () => {
                   Object.assign(response, resp);
                   mkClient({ mode })({ callback }).then((val) => {
                     expect(val).to.equal(expectedResult);
-                  })
-                })
+                  });
+                });
               });
 
               if (mode !== MODE_RETURN) { // in return mode, the promise never rejects
@@ -247,7 +314,7 @@ describe('cmpClient', () => {
                   });
                 });
               }
-            })
+            });
           });
         });
 
@@ -294,7 +361,7 @@ describe('cmpClient', () => {
             runCallback('b');
             sinon.assert.calledWith(callback, 'a');
             sinon.assert.calledOnce(callback);
-          })
+          });
         });
       });
     });

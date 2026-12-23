@@ -19,7 +19,9 @@ describe('RedtramBidAdapter', function () {
 
   const bidderRequest = {
     refererInfo: {
-      referer: 'test.com'
+      domain: 'publisher.example',
+      page: 'https://publisher.example/canonical',
+      topmostLocation: 'https://top.example/article?query=1'
     }
   };
 
@@ -54,8 +56,8 @@ describe('RedtramBidAdapter', function () {
       expect(data.deviceWidth).to.be.a('number');
       expect(data.deviceHeight).to.be.a('number');
       expect(data.language).to.be.a('string');
-      expect(data.host).to.be.a('string');
-      expect(data.page).to.be.a('string');
+      expect(data.host).to.equal('top.example');
+      expect(data.page).to.equal('/article');
       expect(data.gdpr).to.not.exist;
       expect(data.ccpa).to.not.exist;
       const placement = data['placements'][0];
@@ -169,11 +171,11 @@ describe('RedtramBidAdapter', function () {
         gdprApplies: true
       }, {});
       expect(syncData).to.be.an('array').which.is.not.empty;
-      expect(syncData[0]).to.be.an('object')
-      expect(syncData[0].type).to.be.a('string')
-      expect(syncData[0].type).to.equal('image')
-      expect(syncData[0].url).to.be.a('string')
-      expect(syncData[0].url).to.equal('https://prebid.redtram.com/sync/image?pbjs=1&gdpr=1&gdpr_consent=ALL&coppa=0')
+      expect(syncData[0]).to.be.an('object');
+      expect(syncData[0].type).to.be.a('string');
+      expect(syncData[0].type).to.equal('image');
+      expect(syncData[0].url).to.be.a('string');
+      expect(syncData[0].url).to.equal('https://prebid.redtram.com/sync/image?pbjs=1&gdpr=1&gdpr_consent=ALL&coppa=0');
     });
   });
 

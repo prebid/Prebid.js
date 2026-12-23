@@ -48,7 +48,7 @@ const request_banner = {
   params: {
     placementId: 'to0QI2aPgkbBZq6vgf0oHitouZduz0qw'
   }
-}
+};
 
 const bidRequest = {
   gdprConsent: {
@@ -61,7 +61,7 @@ const bidRequest = {
     referer: 'testdomain.com'
   },
   timeout: 700
-}
+};
 
 const request_video = {
   code: 'brave-video-prebid',
@@ -92,7 +92,7 @@ const request_video = {
     placementId: 'to0QI2aPgkbBZq6vgf0oHitouZduz0qw'
   }
 
-}
+};
 
 const response_banner = {
   id: 'request_id',
@@ -246,18 +246,70 @@ describe('BraveBidAdapter', function() {
     });
   });
 
+  describe('bidfloor', function () {
+    const floorCalls = [];
+    const withFloor = (request, getFloor) => ({ ...request, getFloor: (params) => { floorCalls.push(params); return getFloor(params); } });
+    const flatFloor = () => ({ floor: 1.5, currency: 'USD' });
+
+    beforeEach(function () {
+      floorCalls.length = 0;
+    });
+
+    it('asks for the floor in the request currency', function () {
+      const request = spec.buildRequests([withFloor(request_banner, flatFloor)], bidRequest);
+      expect(floorCalls).to.deep.equal([{ currency: 'USD', mediaType: 'banner', size: '*' }]);
+      expect(request.data.cur).to.deep.equal(['USD']);
+      expect(request.data.imp[0].bidfloor).to.equal(1.5);
+    });
+
+    it('asks for the floor of the format the imp carries on a multi format ad unit', function () {
+      const multiFormat = { ...request_banner, mediaTypes: { video: request_video.mediaTypes.video, banner: request_banner.mediaTypes.banner } };
+      const floors = { banner: 1, video: 3 };
+      const request = spec.buildRequests([withFloor(multiFormat, ({ mediaType }) => ({ floor: floors[mediaType], currency: 'USD' }))], bidRequest);
+      expect(floorCalls[0].mediaType).to.equal('banner');
+      expect(request.data.imp[0]).to.have.property('banner');
+      expect(request.data.imp[0]).to.not.have.property('video');
+      expect(request.data.imp[0].bidfloor).to.equal(1);
+    });
+
+    it('asks for the video floor on a video only ad unit', function () {
+      const request = spec.buildRequests([withFloor(request_video, flatFloor)], bidRequest);
+      expect(floorCalls[0].mediaType).to.equal('video');
+      expect(request.data.imp[0]).to.have.property('video');
+    });
+
+    it('asks for the native floor on a native only ad unit', function () {
+      const request = spec.buildRequests([withFloor(request_native, flatFloor)], bidRequest);
+      expect(floorCalls[0].mediaType).to.equal('native');
+      expect(request.data.imp[0]).to.have.property('native');
+    });
+
+    it('falls back to the default floor when getFloor is missing or returns no floor', function () {
+      expect(spec.buildRequests([request_banner], bidRequest).data.imp[0].bidfloor).to.equal(0.05);
+      expect(spec.buildRequests([withFloor(request_banner, () => ({}))], bidRequest).data.imp[0].bidfloor).to.equal(0.05);
+      expect(spec.buildRequests([withFloor(request_banner, () => undefined)], bidRequest).data.imp[0].bidfloor).to.equal(0.05);
+    });
+
+    it('builds an imp without a format when the ad unit has no media types', function () {
+      const { mediaTypes, ...noMediaTypes } = request_banner;
+      const request = spec.buildRequests([withFloor(noMediaTypes, flatFloor)], bidRequest);
+      expect(floorCalls[0]).to.deep.equal({ currency: 'USD', mediaType: undefined, size: '*' });
+      expect(request.data.imp[0]).to.not.have.any.keys('banner', 'video', 'native');
+    });
+  });
+
   describe('interpretResponse', function () {
     it('Empty response must return empty array', function() {
       const emptyResponse = null;
       const response = spec.interpretResponse(emptyResponse);
 
       expect(response).to.be.an('array').that.is.empty;
-    })
+    });
 
     it('Should interpret banner response', function () {
       const bannerResponse = {
         body: response_banner
-      }
+      };
 
       const expectedBidResponse = {
         requestId: response_banner.seatbid[0].bid[0].impid,
@@ -271,7 +323,7 @@ describe('BraveBidAdapter', function() {
         dealId: response_banner.seatbid[0].bid[0].dealid,
         mediaType: 'banner',
         ad: response_banner.seatbid[0].bid[0].adm
-      }
+      };
 
       const bannerResponses = spec.interpretResponse(bannerResponse);
 
@@ -293,7 +345,7 @@ describe('BraveBidAdapter', function() {
     it('Should interpret video response', function () {
       const videoResponse = {
         body: response_video
-      }
+      };
 
       const expectedBidResponse = {
         requestId: response_video.seatbid[0].bid[0].impid,
@@ -307,7 +359,7 @@ describe('BraveBidAdapter', function() {
         dealId: response_video.seatbid[0].bid[0].dealid,
         mediaType: 'video',
         vastXml: response_video.seatbid[0].bid[0].adm
-      }
+      };
 
       const videoResponses = spec.interpretResponse(videoResponse);
 
@@ -317,7 +369,7 @@ describe('BraveBidAdapter', function() {
         'netRevenue', 'currency', 'dealId', 'mediaType');
       expect(dataItem.requestId).to.equal(expectedBidResponse.requestId);
       expect(dataItem.cpm).to.equal(expectedBidResponse.cpm);
-      expect(dataItem.vastXml).to.equal(expectedBidResponse.vastXml)
+      expect(dataItem.vastXml).to.equal(expectedBidResponse.vastXml);
       expect(dataItem.ttl).to.equal(expectedBidResponse.ttl);
       expect(dataItem.creativeId).to.equal(expectedBidResponse.creativeId);
       expect(dataItem.netRevenue).to.be.true;
@@ -329,7 +381,7 @@ describe('BraveBidAdapter', function() {
     it('Should interpret native response', function () {
       const nativeResponse = {
         body: response_native
-      }
+      };
 
       const expectedBidResponse = {
         requestId: response_native.seatbid[0].bid[0].impid,
@@ -343,7 +395,7 @@ describe('BraveBidAdapter', function() {
         dealId: response_native.seatbid[0].bid[0].dealid,
         mediaType: 'native',
         native: { clickUrl: response_native.seatbid[0].bid[0].adm.native.link.url }
-      }
+      };
 
       const nativeResponses = spec.interpretResponse(nativeResponse);
 
@@ -353,7 +405,7 @@ describe('BraveBidAdapter', function() {
         'netRevenue', 'currency', 'dealId', 'mediaType');
       expect(dataItem.requestId).to.equal(expectedBidResponse.requestId);
       expect(dataItem.cpm).to.equal(expectedBidResponse.cpm);
-      expect(dataItem.native.clickUrl).to.equal(expectedBidResponse.native.clickUrl)
+      expect(dataItem.native.clickUrl).to.equal(expectedBidResponse.native.clickUrl);
       expect(dataItem.ttl).to.equal(expectedBidResponse.ttl);
       expect(dataItem.creativeId).to.equal(expectedBidResponse.creativeId);
       expect(dataItem.netRevenue).to.be.true;
@@ -362,4 +414,10 @@ describe('BraveBidAdapter', function() {
       expect(dataItem.height).to.equal(expectedBidResponse.height);
     });
   });
-})
+});
+
+describe('braveBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(869);
+  });
+});

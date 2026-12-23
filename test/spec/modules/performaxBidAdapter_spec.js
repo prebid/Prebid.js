@@ -1,10 +1,13 @@
 import { expect } from 'chai';
-import { spec, converter, storeData, readData, storage, resetUserSyncsInit } from 'modules/performaxBidAdapter.js';
+import { converter, dep, readData, resetUserSyncsInit, spec, storage, storeData } from 'modules/performaxBidAdapter.js';
 import * as utils from '../../../src/utils.js';
-import * as ajax from 'src/ajax.js';
 import sinon from 'sinon';
 
 describe('Performax adapter', function () {
+  it('declares the px alias with Performax\'s GVL ID', function () {
+    expect(spec.aliases).to.deep.equal([{ code: 'px', gvlid: 732 }]);
+  });
+
   const bids = [{
     bidder: 'performax',
     params: {
@@ -114,7 +117,7 @@ describe('Performax adapter', function () {
           ]
         }]
     },
-  }
+  };
 
   describe('isBidRequestValid', function () {
     const bid = {};
@@ -129,7 +132,7 @@ describe('Performax adapter', function () {
       bid.params = { tagid: 'sample' };
       expect(spec.isBidRequestValid(bid)).to.equal(true);
     });
-  })
+  });
 
   describe('buildRequests', function () {
     let sandbox;
@@ -199,7 +202,7 @@ describe('Performax adapter', function () {
       expect(imp[0]).to.be.an('object');
       const bid = imp[0];
       expect(bid.id).to.equal('2bc545c347dbbe');
-      expect(bid.banner).to.deep.equal({ topframe: 0, format: [{ w: 300, h: 300 }] });
+      expect(bid.banner).to.deep.equal({ topframe: 1, format: [{ w: 300, h: 300 }] });
     });
 
     it('should process multiple bids', function () {
@@ -209,9 +212,9 @@ describe('Performax adapter', function () {
       const { imp } = data;
       expect(imp).to.be.an('array').that.has.lengthOf(bids.length);
       const bid1 = imp[0];
-      expect(bid1.banner).to.deep.equal({ topframe: 0, format: [{ w: 300, h: 300 }] });
+      expect(bid1.banner).to.deep.equal({ topframe: 1, format: [{ w: 300, h: 300 }] });
       const bid2 = imp[1];
-      expect(bid2.banner).to.deep.equal({ topframe: 0, format: [{ w: 300, h: 600 }] });
+      expect(bid2.banner).to.deep.equal({ topframe: 1, format: [{ w: 300, h: 600 }] });
     });
   });
 
@@ -362,7 +365,7 @@ describe('Performax adapter', function () {
     let randomStub;
 
     beforeEach(() => {
-      ajaxStub = sinon.stub(ajax, 'ajax');
+      ajaxStub = sinon.stub(dep, 'ajax');
       randomStub = sinon.stub(Math, 'random').returns(0);
     });
 
@@ -377,7 +380,7 @@ describe('Performax adapter', function () {
 
       expect(ajaxStub.calledOnce).to.be.true;
 
-      const [url, callback, data, options] = ajaxStub.firstCall.args;
+      const [, , data, options] = ajaxStub.firstCall.args;
       const parsedData = JSON.parse(data);
 
       expect(parsedData.type).to.equal('timeout');
@@ -391,7 +394,7 @@ describe('Performax adapter', function () {
 
       expect(ajaxStub.calledOnce).to.be.true;
 
-      const [url, callback, data] = ajaxStub.firstCall.args;
+      const [, , data] = ajaxStub.firstCall.args;
       const parsedData = JSON.parse(data);
 
       expect(parsedData.type).to.equal('bidderError');
@@ -410,7 +413,7 @@ describe('Performax adapter', function () {
       spec.onIntervention({ bid: bidData });
 
       expect(ajaxStub.calledOnce).to.be.true;
-      const [url, callback, data] = ajaxStub.firstCall.args;
+      const [, , data] = ajaxStub.firstCall.args;
       const parsed = JSON.parse(data);
 
       expect(parsed.type).to.equal('intervention');

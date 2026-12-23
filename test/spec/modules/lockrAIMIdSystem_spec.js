@@ -1,76 +1,231 @@
-import * as lockrAIMSystem from "../../../modules/lockrAIMIdSystem.js";
-import { hook } from "../../../src/hook.js";
-import { expect } from "chai";
-import { coreStorage } from "../../../modules/userId/index.js";
+import { expect } from 'chai';
+import { lockrAIMCodeVersion, lockrAIMSubmodule, resetRefresher, storage } from 'modules/lockrAIMIdSystem.js';
+import { hook } from 'src/hook.js';
+import { server } from 'test/mocks/xhr.js';
 
-const defaultConfig = {
-  appID: "3b5a0f6c-7e91-11ec-b9c7-e330d98440a7",
-  email: "example@test.com",
+const config = {
+  params: {
+    appID: 'publisher-app',
+    email: 'example@test.com'
+  }
 };
+const tokenEndpoint = 'https://identity.loc.kr/publisher/app/v1/identityLockr/generate-tokens';
 
-const LIVE_RAMP_COOKIE = "_lr_env";
-const UID2_COOKIE = "_uid2_advertising_token";
-const ID5_COOKIE = "id5id";
-const dummyTokenValue = 'Success OK';
+describe('lockr AIM ID System', function () {
+  let sandbox;
+  let clock;
+  let localStorage;
 
-const getDataFromStorage = (dataKey) => {
-  return coreStorage.getDataFromLocalStorage(dataKey);
-};
+  before(() => hook.ready());
 
-const mockHTTPRequestSuccess = (key, value) => {
-  coreStorage.setDataInLocalStorage(key, value);
-}
-
-describe("lockr AIM ID System", function () {
-  before(() => {
-    hook.ready();
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    clock = sandbox.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+    localStorage = {};
+    sandbox.stub(storage, 'getDataFromLocalStorage').callsFake(key => localStorage[key] ?? null);
+    sandbox.stub(storage, 'setDataInLocalStorage').callsFake((key, value) => {
+      localStorage[key] = value;
+    });
+    sandbox.stub(storage, 'setCookie');
   });
 
   afterEach(() => {
-    coreStorage.removeDataFromLocalStorage(LIVE_RAMP_COOKIE);
-    coreStorage.removeDataFromLocalStorage(UID2_COOKIE);
-    coreStorage.removeDataFromLocalStorage(ID5_COOKIE);
+    resetRefresher();
+    sandbox.restore();
   });
 
-  describe("Check for invalid publisher config and GDPR", function () {
-    it("Should fail for invalid config", async function () {
-      // no Config
-      const idResult = await lockrAIMSystem.lockrAIMSubmodule.getId();
-      expect(idResult).is.eq(undefined);
-      const idResultNoConfig = await lockrAIMSystem.lockrAIMSubmodule.getId({});
-      expect(idResultNoConfig).is.eq(undefined);
-    });
+  function respond(data = [], lockrMappingToken = 'mapping-token') {
+    server.requests[server.requests.length - 1].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ lockrMappingToken, data }));
+  }
 
-    it("Does not generate the token, when GDPR is enabled", async function () {
-      // Mocking the GDPR
-      const idResult = await lockrAIMSystem.lockrAIMSubmodule.getId(
-        defaultConfig,
-        { gdprApplies: true }
-      );
-      expect(idResult).is.eq(undefined);
+  function token(key, settings, expiry = Date.now() + 60000) {
+    return {
+      key_name: key,
+      advertising_token: `${key}-token`,
+      identity_expires: expiry,
+      ...(settings ? { settings } : {})
+    };
+  }
+
+  it('identifies and initializes the submodule without starting a request', function () {
+    expect(lockrAIMSubmodule.name).to.equal('lockrAIMId');
+    expect(lockrAIMCodeVersion).to.equal('1.0');
+    lockrAIMSubmodule.init();
+    expect(server.requests).to.be.empty;
+  });
+
+  it('does not request tokens without both publisher credentials', function () {
+    [undefined, {}, { params: {} }, { params: { appID: 'publisher' } }, { params: { email: 'user@example.com' } }].forEach(invalidConfig => {
+      expect(lockrAIMSubmodule.getId(invalidConfig)).to.be.undefined;
+    });
+    expect(server.requests).to.be.empty;
+    expect(storage.getDataFromLocalStorage.called).to.be.false;
+    expect(clock.countTimers()).to.equal(0);
+  });
+
+  it('does not access identity storage or start a request when GDPR applies', function () {
+    expect(lockrAIMSubmodule.getId(config, { gdpr: { gdprApplies: true } })).to.be.undefined;
+    expect(server.requests).to.be.empty;
+    expect(storage.getDataFromLocalStorage.called).to.be.false;
+  });
+
+  it('posts the publisher credentials and GPP consent to the identity endpoint', function () {
+    const result = lockrAIMSubmodule.getId(config, { gdpr: { gdprApplies: false }, gpp: { gppString: 'gpp-consent' } });
+    expect(result).to.be.undefined;
+    expect(server.requests).to.have.lengthOf(1);
+    expect(server.requests[0].url).to.equal(tokenEndpoint);
+    expect(JSON.parse(server.requests[0].requestBody)).to.deep.equal({
+      appID: 'publisher-app',
+      data: { type: 'email', value: 'example@test.com', gppString: 'gpp-consent' }
+    });
+    expect(server.requests[0].method).to.equal('POST');
+    expect(server.requests[0].requestHeaders['content-type']).to.equal('application/json;charset=UTF-8');
+  });
+
+  it('uses an empty GPP string when no consent data is supplied', function () {
+    lockrAIMSubmodule.getId(config);
+    expect(JSON.parse(server.requests[0].requestBody).data.gppString).to.equal('');
+  });
+
+  it('stores the mapping token, partner tokens, and their expiry timestamps', function () {
+    lockrAIMSubmodule.getId(config);
+    const entries = [token('_uid2_advertising_token'), token('id5id'), token('_lr_env')];
+    respond(entries);
+
+    expect(localStorage.ilui).to.equal('mapping-token');
+    entries.forEach(entry => {
+      expect(localStorage[entry.key_name]).to.equal(entry.advertising_token);
+      expect(localStorage[`${entry.key_name}_expiry`]).to.equal(entry.identity_expires);
+      expect(storage.setCookie.calledWithExactly(entry.key_name, entry.advertising_token, new Date(entry.identity_expires).toUTCString())).to.be.true;
+    });
+    expect(JSON.parse(localStorage.lockr_expiry_keys)).to.deep.equal(entries.map(entry => `${entry.key_name}_expiry`));
+    expect(storage.setCookie.callCount).to.equal(3);
+  });
+
+  it('respects each partner token storage setting while retaining expiry metadata', function () {
+    lockrAIMSubmodule.getId(config);
+    const localOnly = token('local', { dropCookie: true });
+    const cookieOnly = token('cookie', { dropLocalStorage: true });
+    const neither = token('neither', { dropCookie: true, dropLocalStorage: true });
+    respond([localOnly, cookieOnly, neither]);
+
+    expect(localStorage.local).to.equal('local-token');
+    expect(localStorage).not.to.have.property('cookie');
+    expect(localStorage).not.to.have.property('neither');
+    expect(storage.setCookie.calledOnceWithExactly('cookie', 'cookie-token', new Date(cookieOnly.identity_expires).toUTCString())).to.be.true;
+    expect(JSON.parse(localStorage.lockr_expiry_keys)).to.deep.equal(['local_expiry', 'cookie_expiry', 'neither_expiry']);
+  });
+
+  it('retains existing expiry keys without duplicating a returned partner', function () {
+    localStorage.lockr_expiry_keys = JSON.stringify(['existing_expiry', 'uid_expiry']);
+    lockrAIMSubmodule.getId(config);
+    respond([token('uid'), token('new')]);
+    expect(JSON.parse(localStorage.lockr_expiry_keys)).to.deep.equal(['existing_expiry', 'uid_expiry', 'new_expiry']);
+  });
+
+  it('refreshes expired partner tokens using the stored mapping token', function () {
+    lockrAIMSubmodule.getId(config, { gpp: { gppString: 'gpp-consent' } });
+    respond([token('uid', undefined, Date.now() - 1)]);
+    expect(server.requests).to.have.lengthOf(1);
+    clock.tick(999);
+    expect(server.requests).to.have.lengthOf(1);
+    clock.tick(1);
+
+    expect(server.requests).to.have.lengthOf(2);
+    expect(server.requests[1].url).to.equal(tokenEndpoint);
+    expect(JSON.parse(server.requests[1].requestBody)).to.deep.equal({
+      appID: 'publisher-app',
+      data: { type: 'refresh', value: 'mapping-token', gppString: 'gpp-consent' }
     });
   });
 
-  describe("Generates the token successfully", function () {
-    it("Generates the UID2 token successfully", async function () {
-      mockHTTPRequestSuccess(UID2_COOKIE, dummyTokenValue);
-      await lockrAIMSystem.lockrAIMSubmodule.getId(defaultConfig);
-      const uid2Cookie = getDataFromStorage(UID2_COOKIE);
-      expect(uid2Cookie).is.eq(dummyTokenValue);
-    });
+  it('does not refresh partner tokens before their expiry', function () {
+    lockrAIMSubmodule.getId(config);
+    respond([token('uid')]);
+    clock.tick(5000);
+    expect(server.requests).to.have.lengthOf(1);
+  });
 
-    it("Generates the ID5 token successfully", async function () {
-      mockHTTPRequestSuccess(ID5_COOKIE, dummyTokenValue);
-      await lockrAIMSystem.lockrAIMSubmodule.getId(defaultConfig);
-      const id5Cookie = getDataFromStorage(ID5_COOKIE);
-      expect(id5Cookie).is.eq(dummyTokenValue);
-    });
+  it('does not refresh without an expiry timestamp or a mapping token', function () {
+    localStorage.lockr_expiry_keys = JSON.stringify(['missing_expiry', 'expired_expiry']);
+    localStorage.expired_expiry = Date.now() - 1;
+    lockrAIMSubmodule.getId(config);
+    respond([], '');
+    clock.tick(1000);
+    expect(server.requests).to.have.lengthOf(1);
+  });
 
-    it("Generates the liveramp token successfully", async function () {
-      mockHTTPRequestSuccess(LIVE_RAMP_COOKIE, dummyTokenValue);
-      await lockrAIMSystem.lockrAIMSubmodule.getId(defaultConfig);
-      const liveRampCookie = getDataFromStorage(LIVE_RAMP_COOKIE);
-      expect(liveRampCookie).is.eq(dummyTokenValue);
+  async function unhandledRejections(fn) {
+    const reasons = [];
+    const listener = event => reasons.push(event.reason);
+    window.addEventListener('unhandledrejection', listener);
+    try {
+      fn();
+      clock.restore();
+      for (let i = 0; i < 3; i++) {
+        await new Promise(resolve => setTimeout(resolve));
+      }
+    } finally {
+      window.removeEventListener('unhandledrejection', listener);
+    }
+    return reasons;
+  }
+
+  it('returns no id or callback, so auctions do not wait for the token request', function () {
+    expect(lockrAIMSubmodule.getId(config)).to.be.undefined;
+    expect(server.requests).to.have.lengthOf(1);
+    respond([token('uid')]);
+    expect(localStorage.uid).to.equal('uid-token');
+  });
+
+  it('writes a session cookie when the expiry is missing, invalid or in the past', function () {
+    lockrAIMSubmodule.getId(config);
+    respond([token('missing', undefined, null), token('invalid', undefined, 'soon'), token('past', undefined, Date.now() - 1)]);
+    ['missing', 'invalid', 'past'].forEach(key => {
+      expect(storage.setCookie.calledWithExactly(key, `${key}-token`)).to.be.true;
     });
+  });
+
+  it('does not reject on a malformed token response', async function () {
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      server.requests[0].respond(200, { 'Content-Type': 'application/json' }, 'invalid-json');
+    });
+    expect(reasons).to.be.empty;
+    expect(storage.setDataInLocalStorage.called).to.be.false;
+  });
+
+  it('does not reject when the token request fails', async function () {
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      server.requests[0].respond(500, {}, 'server error');
+    });
+    expect(reasons).to.be.empty;
+    expect(storage.setDataInLocalStorage.called).to.be.false;
+    expect(storage.setCookie.called).to.be.false;
+  });
+
+  it('does not reject or write partner cookies when the token cannot be stored', async function () {
+    storage.setDataInLocalStorage.throws(new Error('Storage quota exceeded'));
+    const reasons = await unhandledRejections(() => {
+      lockrAIMSubmodule.getId(config);
+      respond([token('uid')]);
+    });
+    expect(reasons).to.be.empty;
+    expect(storage.setCookie.called).to.be.false;
+  });
+
+  it('runs a single refresher no matter how many times getId is called', function () {
+    lockrAIMSubmodule.getId(config);
+    respond([token('uid', undefined, Date.now() - 1)]);
+    expect(clock.countTimers()).to.equal(1);
+    lockrAIMSubmodule.getId(config, { gpp: { gppString: 'later-consent' } });
+    expect(clock.countTimers()).to.equal(1);
+    respond([token('uid', undefined, Date.now() - 1)]);
+    expect(server.requests).to.have.lengthOf(2);
+
+    clock.tick(1000);
+    expect(server.requests).to.have.lengthOf(3);
+    expect(JSON.parse(server.requests[2].requestBody).data).to.deep.equal({ type: 'refresh', value: 'mapping-token', gppString: 'later-consent' });
   });
 });

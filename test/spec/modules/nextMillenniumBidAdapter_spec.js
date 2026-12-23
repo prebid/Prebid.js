@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import * as winDimensions from 'src/utils/winDimensions.js';
 import {
   getImp,
   setImpPos,
@@ -13,6 +14,11 @@ import {
 } from 'modules/nextMillenniumBidAdapter.js';
 
 describe('nextMillenniumBidAdapterTests', () => {
+  it('declares its Google Additional Consent provider ID instead of the deleted GVL ID', () => {
+    expect(spec.acpId).to.equal(21731);
+    expect(spec.gvlid).to.be.undefined;
+  });
+
   describe('function getImp', () => {
     const dataTests = [
       {
@@ -902,7 +908,17 @@ describe('nextMillenniumBidAdapterTests', () => {
   }
 
   describe('check parameters group_id or placement_id', function() {
-    let numberTest = 0
+    it('uses the bidder request page and domain in the site and group placement', function () {
+      const refererInfo = { domain: 'publisher.example', page: 'https://publisher.example/', ref: null, topmostLocation: 'https://top.example:8443/article' };
+      const data = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo })[0].data);
+      expect(data.site).to.include({ domain: refererInfo.domain, page: refererInfo.page, ref: null });
+      expect(data.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;top.example:8443');
+      const missing = JSON.parse(spec.buildRequests([bidRequestDataGI[0]], { refererInfo: {} })[0].data);
+      expect(missing.site).not.to.have.property('page');
+      expect(missing.site).not.to.have.property('domain');
+      expect(missing.imp[0].ext.prebid.storedrequest.id).to.equal('g1234;300x250;');
+    });
+    let numberTest = 0;
     for (const test of bidRequestDataGI) {
       it(`test - ${++numberTest}`, () => {
         const request = spec.buildRequests([test]);
@@ -931,6 +947,24 @@ describe('nextMillenniumBidAdapterTests', () => {
     };
   });
 
+  describe('page data from bidderRequest.refererInfo', function() {
+    it('should use bidderRequest.refererInfo for site', () => {
+      const bidderRequest = {
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          ref: 'https://video-referrer.example/list',
+          domain: 'video-publisher.example',
+        },
+      };
+
+      const request = spec.buildRequests([bidRequestDataGI[2]], bidderRequest);
+      const requestData = JSON.parse(request[0].data);
+      expect(requestData.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(requestData.site.ref).to.equal('https://video-referrer.example/list');
+      expect(requestData.site.domain).to.equal('video-publisher.example');
+    });
+  });
+
   describe('Check ext.next_mil_imps', function() {
     const expectedNextMilImps = [
       {
@@ -950,17 +984,22 @@ describe('nextMillenniumBidAdapterTests', () => {
     ];
 
     const dataForRequest = getBidRequestDataGI(expectedNextMilImps.map(el => el.impId));
+    let requests;
+    before(() => {
+      window.nmmRefreshCounts = {};
+      requests = [0, 1].map(() => JSON.parse(spec.buildRequests(dataForRequest)[0].data));
+    });
+
     for (let j = 0; j < 2; j++) {
-      const request = spec.buildRequests(dataForRequest);
-      const bidRequest = JSON.parse(request[0].data);
-      for (let i = 0; i < bidRequest.ext.next_mil_imps.length; i++) {
-        it(`test - ${j * i + 1}`, () => {
-          const nextMilImp = bidRequest.ext.next_mil_imps[i];
-          expect(nextMilImp.impId).to.deep.equal(expectedNextMilImps[i].impId);
-          expect(nextMilImp.nextMillennium.refresh_count).to.deep.equal(expectedNextMilImps[i].nextMillennium.refresh_count + j);
-        })
-      };
-    };
+      expectedNextMilImps.forEach((expected, i) => {
+        it(`request ${j + 1}, imp ${i + 1}`, () => {
+          const nextMilImps = requests[j].ext.next_mil_imps;
+          expect(nextMilImps).to.have.lengthOf(expectedNextMilImps.length);
+          expect(nextMilImps[i].impId).to.equal(expected.impId);
+          expect(nextMilImps[i].nextMillennium.refresh_count).to.equal(expected.nextMillennium.refresh_count + j);
+        });
+      });
+    }
   });
 
   describe('function spec._getUrlPixelMetric', function() {
@@ -1141,7 +1180,7 @@ describe('nextMillenniumBidAdapterTests', () => {
     const tests = [
       {
         title: 'test - 1',
-        bidderRequest: { bidderRequestId: 'mock-uuid', timeout: 1200 },
+        bidderRequest: { bidderRequestId: 'mock-uuid', timeout: 1200, refererInfo: { domain: 'example.com', page: 'http://example.com' } },
         bidRequests: [
           {
             adUnitCode: 'test-div',
@@ -1331,12 +1370,15 @@ describe('nextMillenniumBidAdapterTests', () => {
 
     for (const { title, serverResponse, bidRequest, expected } of tests) {
       describe(title, () => {
-        const bids = spec.interpretResponse(serverResponse, bidRequest);
-        for (let i = 0; i < bids.length; i++) {
+        let bids;
+        before(() => {
+          bids = spec.interpretResponse(serverResponse, bidRequest);
+        });
+        for (let i = 0; i < expected.length; i++) {
           it(expected[i].title, () => {
             expect(bids).to.have.lengthOf(expected.length);
 
-            const bid = bids[i]
+            const bid = bids[i];
             expect(bid.creativeId).to.equal(expected[i].creativeId);
             expect(bid.requestId).to.equal(expected[i].requestId);
             expect(bid.ad).to.equal(expected[i].ad);
@@ -1392,5 +1434,14 @@ describe('nextMillenniumBidAdapterTests', () => {
         expect(extNextMilImp.nextMillennium.allowedAds).to.deep.equal(expected.allowedAds);
       });
     };
+
+    it('reports the scroll offset from getWinDimensions', () => {
+      const stub = sinon.stub(winDimensions, 'getWinDimensions').returns({ scrollY: 1234 });
+      try {
+        expect(getExtNextMilImp('1', { params: {} }).nextMillennium.scrollTop).to.equal(1234);
+      } finally {
+        stub.restore();
+      }
+    });
   });
 });

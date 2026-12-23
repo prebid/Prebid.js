@@ -1,6 +1,5 @@
 import { logInfo, generateUUID, formatQS, triggerPixel, deepAccess } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 /**
@@ -58,7 +57,7 @@ export const state = {
   zoneId: '',
   transactionId: '',
   notifyId: '',
-  timeout: config.getConfig('bidderTimeout'),
+  timeout: undefined,
 };
 
 /**
@@ -154,7 +153,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     // Current Prebid params
     prebidVersion: '$prebid.version$',
     currencyCode: getCurrencyFromBidderRequest(bidderRequest) || DEFAULT_CURRENCY,
-    timeout: (typeof bidderRequest === 'object' && !!bidderRequest) ? bidderRequest.timeout : config.getConfig('bidderTimeout'),
+    timeout: bidderRequest?.timeout,
   };
 
   setState({ timeout: commonPayload.timeout });
@@ -211,7 +210,7 @@ function buildRequests(validBidRequests, bidderRequest) {
         contentType: 'text/plain',
         withCredentials: false
       },
-    }
+    };
   });
 }
 
