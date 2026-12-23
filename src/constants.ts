@@ -48,7 +48,7 @@ export const EVENTS = {
   BROWSI_INIT: 'browsiInit',
   BROWSI_DATA: 'browsiData',
   BROWSER_INTERVENTION: 'browserIntervention',
-  TAKEOVER_RESULT: 'takeoverResult'
+  TAKEOVER_RESULT: 'takeoverResult',
   UNAUTHORIZED_VIDEO: 'unauthorizedVideo'
 } as const;
 
