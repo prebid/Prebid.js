@@ -68,10 +68,12 @@ export interface WeboramaCtxConf extends WeboramaCommonConf {
   /** Contextual API domain. Defaults to `ctx.weborama.com`. */
   baseURLProfileAPI?: string;
   /**
-   * Also send the profile to `equativ` bidders as ortb2 `site.keywords`.
-   * Defaults to the module-level `equativSiteKeywords`.
+   * Also send the profile to the `siteKeywordsBidders` as ortb2 `site.keywords`.
+   * Defaults to the module-level `useSiteKeywords`.
    */
-  equativSiteKeywords?: boolean;
+  useSiteKeywords?: boolean;
+  /** Bidder codes or adapter names for `useSiteKeywords`. Defaults to the module-level `siteKeywordsBidders`. */
+  siteKeywordsBidders?: string[];
 }
 
 export interface WeboramaUserDataConf extends WeboramaCommonConf {
@@ -80,10 +82,12 @@ export interface WeboramaUserDataConf extends WeboramaCommonConf {
   /** Defaults to `webo_wam2gam_entry`. */
   localStorageProfileKey?: string;
   /**
-   * Also send the profile to `equativ` bidders as ortb2 `site.keywords`.
-   * Defaults to the module-level `equativSiteKeywords`.
+   * Also send the profile to the `siteKeywordsBidders` as ortb2 `site.keywords`.
+   * Defaults to the module-level `useSiteKeywords`.
    */
-  equativSiteKeywords?: boolean;
+  useSiteKeywords?: boolean;
+  /** Bidder codes or adapter names for `useSiteKeywords`. Defaults to the module-level `siteKeywordsBidders`. */
+  siteKeywordsBidders?: string[];
 }
 
 export interface WeboramaSfbxLiteDataConf extends WeboramaCommonConf {
@@ -97,7 +101,9 @@ export interface WeboramaRtdProviderParams {
   /** Default of every section. Defaults to `true`. */
   sendToBidders?: WeboramaSendToBidders;
   /** Default of the `weboCtxConf` and `weboUserDataConf` sections. Defaults to `false`. */
-  equativSiteKeywords?: boolean;
+  useSiteKeywords?: boolean;
+  /** Default of the `weboCtxConf` and `weboUserDataConf` sections. Defaults to `['equativ']`. */
+  siteKeywordsBidders?: string[];
   /** Default of every section. */
   onData?: WeboramaDataCallback;
   /** Site-centric contextual configuration. */

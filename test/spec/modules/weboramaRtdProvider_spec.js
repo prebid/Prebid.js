@@ -3933,7 +3933,7 @@ describe('weboramaRtdProvider default targetURL', function() {
   });
 });
 
-describe('weboramaRtdProvider equativ site.keywords', function() {
+describe('weboramaRtdProvider site.keywords', function() {
   const ctxData = {
     webo_ctx: ['foo', 'bar'],
     webo_ds: ['baz'],
@@ -4025,7 +4025,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     });
     const moduleConfig = {
       params: {
-        equativSiteKeywords: true,
+        useSiteKeywords: true,
         weboCtxConf: {
           token: 'foo',
           targetURL: 'https://prebid.org',
@@ -4066,13 +4066,53 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     expect(reqBidsConfigObj.ortb2Fragments.global.site.keywords).to.equal('news,sport');
   });
 
+  it('should send site.keywords to the configured bidders only', function() {
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        siteKeywordsBidders: ['smartadserver', 'equativAlias'],
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj();
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    ['smartadserver', 'equativAlias'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder].site.keywords).to.equal(
+        'webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+      );
+    });
+    ['equativ', 'appnexus'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder].site.keywords).to.be.undefined;
+    });
+  });
+
+  it('should not initialize with an invalid siteKeywordsBidders', function() {
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        siteKeywordsBidders: 'equativ',
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+      },
+    };
+
+    expect(weboramaSubmodule.init(moduleConfig)).to.be.false;
+  });
+
   it('should keep every bidder-specific keyword and not repeat pairs already present', function() {
     const moduleConfig = {
       params: {
         weboCtxConf: {
           token: 'foo',
           targetURL: 'https://prebid.org',
-          equativSiteKeywords: true,
+          useSiteKeywords: true,
         },
       },
     };
@@ -4099,7 +4139,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
         weboCtxConf: {
           token: 'foo',
           targetURL: 'https://prebid.org',
-          equativSiteKeywords: true,
+          useSiteKeywords: true,
         },
       },
     };
@@ -4120,11 +4160,11 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     });
     const moduleConfig = {
       params: {
-        equativSiteKeywords: true,
+        useSiteKeywords: true,
         weboCtxConf: {
           token: 'foo',
           targetURL: 'https://prebid.org',
-          equativSiteKeywords: false,
+          useSiteKeywords: false,
         },
         weboUserDataConf: {
           accountId: 12345,
@@ -4143,7 +4183,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
   it('should respect sendToBidders', function() {
     const moduleConfig = {
       params: {
-        equativSiteKeywords: true,
+        useSiteKeywords: true,
         weboCtxConf: {
           token: 'foo',
           targetURL: 'https://prebid.org',
@@ -4170,7 +4210,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     }));
     const moduleConfig = {
       params: {
-        equativSiteKeywords: true,
+        useSiteKeywords: true,
         weboCtxConf: {
           token: 'foo',
           targetURL: 'https://prebid.org',
@@ -4215,7 +4255,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
         unregisterRules.push(denyRule());
         const moduleConfig = {
           params: {
-            equativSiteKeywords: true,
+            useSiteKeywords: true,
             weboCtxConf: {
               token: 'foo',
               targetURL: 'https://prebid.org',
@@ -4242,7 +4282,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
       unregisterRules.push(testcases['transmitUfpd for a prebid server routing the bidder']());
       const moduleConfig = {
         params: {
-          equativSiteKeywords: true,
+          useSiteKeywords: true,
           weboUserDataConf: {
             accountId: 12345,
           },
@@ -4267,9 +4307,9 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     });
     const moduleConfig = {
       params: {
-        equativSiteKeywords: true,
+        useSiteKeywords: true,
         sfbxLiteDataConf: {
-          equativSiteKeywords: true,
+          useSiteKeywords: true,
         },
       },
     };
@@ -4292,7 +4332,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     });
     const moduleConfig = {
       params: {
-        equativSiteKeywords: true,
+        useSiteKeywords: true,
         weboUserDataConf: {
           accountId: 12345,
         },

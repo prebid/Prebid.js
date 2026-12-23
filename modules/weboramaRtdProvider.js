@@ -84,7 +84,9 @@ const SFBX_LITE_DATA_SOURCE_LABEL = 'lite';
 /** @type {number} */
 const GVLID = 284;
 /** @type {string} */
-const EQUATIV_SITE_KEYWORDS_SEPARATOR = ';';
+const SITE_KEYWORDS_SEPARATOR = ';';
+/** @type {string[]} */
+const DEFAULT_SITE_KEYWORDS_BIDDERS = ['equativ'];
 
 const logger = prefixLog('[WeboramaRTD]');
 
@@ -138,7 +140,8 @@ class WeboramaRtdProvider {
     const globalDefaults = {
       setPrebidTargeting: true,
       sendToBidders: true,
-      equativSiteKeywords: false,
+      useSiteKeywords: false,
+      siteKeywordsBidders: DEFAULT_SITE_KEYWORDS_BIDDERS,
       onData: () => {
         /* do nothing */
       },
@@ -402,11 +405,12 @@ class WeboramaRtdProvider {
   #normalizeConf(moduleParams, submoduleParams) {
     submoduleParams.defaultProfile = submoduleParams.defaultProfile || {};
 
-    const { setPrebidTargeting, sendToBidders, equativSiteKeywords, onData } = moduleParams;
+    const { setPrebidTargeting, sendToBidders, useSiteKeywords, siteKeywordsBidders, onData } = moduleParams;
 
     submoduleParams.setPrebidTargeting ??= setPrebidTargeting;
     submoduleParams.sendToBidders ??= sendToBidders;
-    submoduleParams.equativSiteKeywords ??= equativSiteKeywords;
+    submoduleParams.useSiteKeywords ??= useSiteKeywords;
+    submoduleParams.siteKeywordsBidders ??= siteKeywordsBidders;
     submoduleParams.onData ??= onData;
 
     // handle setPrebidTargeting
@@ -425,6 +429,10 @@ class WeboramaRtdProvider {
       const msg = 'defaultProfile is not valid';
       logger.logError(msg);
       return false;
+    }
+
+    if (!isArray(submoduleParams.siteKeywordsBidders) || !submoduleParams.siteKeywordsBidders.every(isStr)) {
+      throw new Error('siteKeywordsBidders parameter should be an array of bidder codes');
     }
   }
 
@@ -538,7 +546,7 @@ class WeboramaRtdProvider {
             if (ph.sendToBidders(bid, adUnit.code, data, metadata)) {
               // logger.logMessage(`handling bidder '${bid.bidder}' with ${ph.metadata.source} data`);
 
-              this.#handleBid(reqBidsConfigObj, bid, data, ph.metadata, ph.equativSiteKeywords);
+              this.#handleBid(reqBidsConfigObj, bid, data, ph.metadata, ph.siteKeywordsBidders);
             }
           })
         )
@@ -729,7 +737,7 @@ class WeboramaRtdProvider {
    * @property {dataCallbackMetadata} metadata
    * @property {setPrebidTargetingCallback} setTargeting
    * @property {sendToBiddersCallback} sendToBidders
-   * @property {boolean} equativSiteKeywords
+   * @property {string[]} siteKeywordsBidders bidders receiving the profile as site.keywords
    * @property {dataCallback} onData
    */
 
@@ -775,7 +783,8 @@ class WeboramaRtdProvider {
       },
       setTargeting: dataConf.setPrebidTargeting,
       sendToBidders: dataConf.sendToBidders,
-      equativSiteKeywords: dataConf.equativSiteKeywords === true && source !== SFBX_LITE_DATA_SOURCE_LABEL,
+      siteKeywordsBidders:
+        dataConf.useSiteKeywords === true && source !== SFBX_LITE_DATA_SOURCE_LABEL ? dataConf.siteKeywordsBidders : [],
       onData: dataConf.onData,
     };
   }
@@ -790,11 +799,11 @@ class WeboramaRtdProvider {
    * @param {string} bid.bidder
    * @param {Profile} profile
    * @param {dataCallbackMetadata} metadata
-   * @param {boolean} equativSiteKeywords
+   * @param {string[]} siteKeywordsBidders bidder codes or adapter names receiving the profile as site.keywords
    * @returns {void}
    */
 
-  #handleBid(reqBidsConfigObj, bid, profile, metadata, equativSiteKeywords) {
+  #handleBid(reqBidsConfigObj, bid, profile, metadata, siteKeywordsBidders) {
     this.#handleBidViaORTB2(reqBidsConfigObj, bid.bidder, profile, metadata);
 
     /** @type {string} */
@@ -802,8 +811,10 @@ class WeboramaRtdProvider {
 
     if (bidder === 'appnexus') {
       this.#handleAppnexusBid(reqBidsConfigObj, bid, profile);
-    } else if (bidder === 'equativ' && equativSiteKeywords) {
-      this.#handleEquativBid(reqBidsConfigObj, bid.bidder, profile, metadata);
+    }
+
+    if (siteKeywordsBidders.includes(bid.bidder) || siteKeywordsBidders.includes(bidder)) {
+      this.#handleSiteKeywordsBid(reqBidsConfigObj, bid.bidder, profile, metadata);
     }
   }
 
@@ -851,7 +862,7 @@ class WeboramaRtdProvider {
   }
 
   /**
-   * handle equativ bid: equativ only reads key-value targeting from ortb2 site.keywords
+   * handle site keywords bid: some bidders (e.g. equativ) only read key-value targeting from ortb2 site.keywords
    * @function
    * @private
    * @param {Object} reqBidsConfigObj
@@ -864,7 +875,7 @@ class WeboramaRtdProvider {
    * @returns {void}
    */
 
-  #handleEquativBid(reqBidsConfigObj, bidder, profile, metadata) {
+  #handleSiteKeywordsBid(reqBidsConfigObj, bidder, profile, metadata) {
     // the RTD guard hides site.keywords from the module without transmitPageDetail, so a merge would drop them
     if (!isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME))) {
       logger.logMessage(`SKIP site.keywords for bidder '${bidder}': transmitPageDetail is not allowed`);
@@ -891,7 +902,7 @@ class WeboramaRtdProvider {
     deepSetValue(
       fragments,
       `bidder.${bidder}.site.keywords`,
-      mergeSiteKeywords(keywords, profile, EQUATIV_SITE_KEYWORDS_SEPARATOR)
+      mergeSiteKeywords(keywords, profile, SITE_KEYWORDS_SEPARATOR)
     );
   }
 
