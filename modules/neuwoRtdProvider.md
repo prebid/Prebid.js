@@ -119,20 +119,20 @@ The API answers with a `group` (`enriched` or `baseline`) and, when the page is 
 
 - A 200 answer in either group is final for that page URL while `enableCache` is `true`. The module does not ask again for it, so the group stays the same for the page URL.
 - Only a success (2xx) answer can be final. A 404 or another error status gives only the group it carries; it is not kept, and neither is a failed call or a timeout. The next auction on that page asks again, and the server draws the group again.
-- With `enableCache: false`, only the request started at `setConfig` (the module's own or the page snippet's) is shared, and only with the first auction. Every other auction makes its own request, even when auctions overlap, which can help with dynamic content.
+- With `enableCache: false`, only the request started at `setConfig` (the module's own or the page snippet's) is shared, and only with the first auction. Every other auction makes its own request, even when auctions overlap, which can help with dynamic content. If you pass your own `auctionId` to `requestBids`, give overlapping auctions different ids: the module keeps one group per auction id, so overlapping auctions that share one all get the group of the last answer.
 - With `enableCache: true`, overlapping auctions that start while a call is running share it.
 
 ### The `neuwo_rtd_group` Key
 
-The module sets the ad server targeting key `neuwo_rtd_group` on every ad unit of an auction, with the group of the answer that served that auction: `enriched` or `baseline`. A 404 that served the auction sets the group it carried. An auction whose call failed, or whose answer arrived after Prebid.js stopped waiting for it (for example because `auctionDelay` ran out), gets no key of its own. Its ad units can then keep the key that an earlier auction on the page set for them while Prebid.js still holds that auction; otherwise they have none. Keep `waitForIt: true` and an `auctionDelay` that leaves time for the answer. The key is set as ad server targeting, so `pbjs.setTargetingForGPTAsync()` applies it; wrappers that set GPT targeting themselves can read it with `pbjs.getAdserverTargetingForAdUnitCode()`. The group goes to the ad server only. It is not added to bid requests, so bidders cannot treat the two groups differently.
+The module sets the ad server targeting key `neuwo_rtd_group` on every ad unit of an auction, with the group of the answer that served that auction: `enriched` or `baseline`. A 404 that served the auction sets the group it carried. An auction whose call failed, or whose answer arrived after Prebid.js stopped waiting for it (for example because `auctionDelay` ran out), gets `none`, so its ad units do not keep the group of an earlier auction and it counts in neither group. Keep `waitForIt: true` and an `auctionDelay` that leaves time for the answer. The key is set as ad server targeting, so `pbjs.setTargetingForGPTAsync()` applies it; wrappers that set GPT targeting themselves can read it with `pbjs.getAdserverTargetingForAdUnitCode()`. The group goes to the ad server only. It is not added to bid requests, so bidders cannot treat the two groups differently.
 
 **GAM setup, before relying on it:**
 
-1. Create the key `neuwo_rtd_group` with the predefined values `enriched` and `baseline`.
+1. Create the key `neuwo_rtd_group` with the predefined values `enriched`, `baseline` and `none`.
 2. In the key's settings, choose "Include values in the Key-values dimension & add key as custom dimension".
 3. GAM reports a key only for ad requests made after it was set up; it does not fill in earlier traffic.
 
-Revenue per group then comes from a GAM report split by the `neuwo_rtd_group` custom dimension.
+Revenue per group then comes from a GAM report split by the `neuwo_rtd_group` custom dimension, comparing `enriched` with `baseline`.
 
 > **Important:** if Neuwo data is copied elsewhere on the page, for example into GAM Publisher Provided Signals or a `window` variable, make sure it is never reused on baseline page loads. Otherwise the baseline group receives Neuwo data and the measured difference shrinks.
 

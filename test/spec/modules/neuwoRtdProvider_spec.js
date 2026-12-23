@@ -1,8 +1,10 @@
 import * as neuwo from "modules/neuwoRtdProvider";
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from "src/activities/activities.js";
 import { registerActivityControl } from "src/activities/rules.js";
+import { auctionManager } from "src/auctionManager.js";
 import { config as prebidConfig } from "src/config.js";
 import * as refererDetection from "src/refererDetection.js";
+import { targeting } from "src/targeting.js";
 import * as utils from "src/utils.js";
 import { server } from "test/mocks/xhr.js";
 
@@ -1181,12 +1183,12 @@ describe("neuwoRtdModule", function () {
   });
 
   describe("getTargetingData", function () {
-    it("should set no key without an auction or before its answer", function () {
-      expect(neuwo.getTargetingData(["div-1"]), "no auction").to.deep.equal({});
+    it("should set none without an auction or before its answer", function () {
+      expect(neuwo.getTargetingData(["div-1"]), "no auction").to.deep.equal({ "div-1": { neuwo_rtd_group: "none" } });
 
       const { bidsConfig } = auction(pageConfig("pending"));
 
-      expect(groupOf(bidsConfig), "a pending request is no answer").to.be.undefined;
+      expect(groupOf(bidsConfig), "a pending request is no answer").to.equal("none");
     });
 
     it("should give each auction its own id, keep the one it already has, and label each by its id", async function () {
@@ -1212,7 +1214,9 @@ describe("neuwoRtdModule", function () {
         "div-2": { neuwo_rtd_group: "enriched" },
       });
       expect(neuwo.getTargetingData([], {}, {}, { auctionId: bidsConfig.auctionId }), "no codes give no targeting").to.deep.equal({});
-      expect(neuwo.getTargetingData(["div-1"], {}, {}, { auctionId: "other" }), "another auction").to.deep.equal({});
+      expect(neuwo.getTargetingData(["div-1"], {}, {}, { auctionId: "other" }), "another auction").to.deep.equal({
+        "div-1": { neuwo_rtd_group: "none" },
+      });
     });
 
     it("should set baseline from a baseline 200", async function () {
@@ -1246,7 +1250,7 @@ describe("neuwoRtdModule", function () {
       expect(groupOf(second)).to.equal("enriched");
     });
 
-    it("should set no key for an auction whose request failed", async function () {
+    it("should set none for an auction whose request failed", async function () {
       const conf = pageConfig("targeting");
       const { bidsConfig: first } = auction(conf);
       respondNotReady(server.requests[0], "baseline");
@@ -1256,7 +1260,7 @@ describe("neuwoRtdModule", function () {
       server.requests[1].error();
       await flushPromises();
 
-      expect(groupOf(second)).to.be.undefined;
+      expect(groupOf(second)).to.equal("none");
       expect(callback.calledOnce, "should continue the auction once").to.be.true;
       expect(groupOf(first), "the earlier auction keeps its group").to.equal("baseline");
     });
@@ -1265,7 +1269,7 @@ describe("neuwoRtdModule", function () {
       { name: "an enriched 200", answer: (request) => respondOk(request) },
       { name: "a baseline 404", answer: (request) => respondNotReady(request, "baseline") },
     ].forEach(({ name, answer }) => {
-      it(`should neither label nor enrich an auction that RTD released before ${name} arrived`, async function () {
+      it(`should label none and not enrich an auction that RTD released before ${name} arrived`, async function () {
         const logWarnStub = sinon.stub(utils, "logWarn");
         try {
           const { bidsConfig, callback, release } = auction(pageConfig("late"));
@@ -1273,7 +1277,7 @@ describe("neuwoRtdModule", function () {
           answer(server.requests[0]);
           await flushPromises();
 
-          expect(groupOf(bidsConfig)).to.be.undefined;
+          expect(groupOf(bidsConfig)).to.equal("none");
           expect(bidsConfig.ortb2Fragments.global, "should write nothing").to.deep.equal({});
           expect(callback.calledOnce, "should still call back once").to.be.true;
           expect(logWarnStub.calledWithMatch("NeuwoRTDModule", sinon.match.any, sinon.match(/after the auction started/)), "should warn").to.be.true;
@@ -1337,9 +1341,36 @@ describe("neuwoRtdModule", function () {
       }
       await flushPromises();
 
-      expect(groupOf(first), "the oldest auction is dropped").to.be.undefined;
+      expect(groupOf(first), "the oldest auction is dropped").to.equal("none");
       expect(groupOf(later[0])).to.equal("enriched");
       expect(groupOf(later[49])).to.equal("enriched");
+    });
+
+    it("should replace an earlier auction's group with none in the ad server targeting when a later auction has no answer", async function () {
+      const conf = pageConfig("refresh", { enableCache: false });
+      const { bidsConfig: first } = auction(conf);
+      respondOk(server.requests[0]);
+      await flushPromises();
+      const { bidsConfig: second } = auction(conf);
+      server.requests[1].error();
+      await flushPromises();
+      const adUnitsOf = (bidsConfig) => {
+        const adUnit = { code: "div-1" };
+        adUnit.adserverTargeting = neuwo.getTargetingData(["div-1"], {}, {}, { auctionId: bidsConfig.auctionId })["div-1"];
+        return adUnit;
+      };
+      const adUnits = [adUnitsOf(first), adUnitsOf(second)];
+      const sandbox = sinon.createSandbox();
+      try {
+        sandbox.stub(auctionManager, "getAdUnits").returns(adUnits);
+        sandbox.stub(auctionManager, "getAdUnitCodes").returns(["div-1"]);
+        sandbox.stub(auctionManager, "getBidsReceived").returns([]);
+
+        expect(adUnits[0].adserverTargeting.neuwo_rtd_group, "the first auction was enriched").to.equal("enriched");
+        expect(targeting.getAllTargeting(["div-1"])["div-1"].neuwo_rtd_group).to.equal("none");
+      } finally {
+        sandbox.restore();
+      }
     });
 
     it("should never put the group where bidders can see it", async function () {

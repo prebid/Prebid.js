@@ -57,6 +57,7 @@ const ENRICHMENT_GROUPS = {
   ENRICHED: "enriched",
   BASELINE: "baseline",
 };
+const NO_GROUP = "none";
 
 const ORTB2_PATHS = [
   "site.cat",
@@ -191,22 +192,21 @@ export function getBidRequestData(
 }
 
 /**
- * Returns the enrichment share group of the answer that served the auction as ad server targeting.
+ * Returns the enrichment share group of the answer that served the auction as ad server targeting, or `none` when no
+ * answer served it, so that the ad units do not keep the group of an earlier auction.
  *
  * @param {string[]} adUnitCodes The ad unit codes of the auction.
  * @param {Object} moduleConfig The module configuration.
  * @param {Object} userConsent The user consent object.
  * @param {Object} auction The auction, as passed with the auction end event.
- * @returns {Object} `{ [code]: { neuwo_rtd_group: group } }`, or `{}` when no answer served the auction.
+ * @returns {Object} `{ [code]: { neuwo_rtd_group: group } }`, with `none` as the group when no answer served the auction.
  */
 export function getTargetingData(adUnitCodes, moduleConfig, userConsent, auction) {
   const targeting = {};
-  const group = groupByAuction.get(auction?.auctionId);
-  if (group) {
-    adUnitCodes.forEach((code) => {
-      targeting[code] = { [ENRICHMENT_GROUP_KEY]: group };
-    });
-  }
+  const group = groupByAuction.get(auction?.auctionId) || NO_GROUP;
+  adUnitCodes.forEach((code) => {
+    targeting[code] = { [ENRICHMENT_GROUP_KEY]: group };
+  });
   return targeting;
 }
 
