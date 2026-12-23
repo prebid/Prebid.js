@@ -52,8 +52,10 @@ Without `host` or `token` the adapter logs an error and stays disabled.
 - When the page is hidden or unloaded (`pagehide`, or `visibilitychange` to hidden), the queue is sent before the
   page goes away.
 - Events are sent with `fetch` `keepalive` as a `text/plain` POST, so the browser makes no preflight request and the
-  request outlives the page. A request carries at most 500 events and stays under the 64 KiB keepalive limit; a larger
-  queue is split over several requests.
+  request outlives the page. A request carries at most 500 events and 60,000 bytes; a larger queue is split over several
+  requests.
+- Browsers allow 64 KiB of keepalive request bodies in flight at a time, so requests that would exceed that wait for
+  earlier ones to complete. When the page is hidden they are sent at once, without `keepalive`.
 
 # Payload
 

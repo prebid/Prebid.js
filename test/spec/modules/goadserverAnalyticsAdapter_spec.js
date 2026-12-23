@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import goadserverAnalytics, { MAX_BODY_SIZE } from 'modules/goadserverAnalyticsAdapter.js';
 import { setDebounceDelay } from 'libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from 'src/adapterManager.js';
+import { config } from 'src/config.js';
 import { EVENTS } from 'src/constants.js';
 import * as events from 'src/events.js';
 import * as utils from 'src/utils.js';
@@ -41,10 +42,29 @@ function enable(options = { host: HOST, token: TOKEN }) {
 }
 
 const bodies = () => server.requests.map((r) => JSON.parse(r.requestBody));
+const byteSize = (text) => new TextEncoder().encode(text).length;
+const manyBids = (count, adUnitCode) => ({
+  auctionId: 'a',
+  bidderCode: 'b',
+  bids: Array.from({ length: count }, (_, i) => ({ bidId: String(i), adUnitCode }))
+});
 const sentEvents = () => bodies().flatMap((b) => b.events);
 
 describe('goadserverAnalyticsAdapter', function () {
   let clock, sandbox, debounce, holdTasks, heldTasks;
+
+  // the adapter hears of a response asynchronously
+  async function respond(request, status = 200) {
+    request.respond(status, {}, '');
+    await clock.tickAsync(0);
+  }
+
+  // respond to every request, including those sent as earlier ones complete
+  async function respondAll() {
+    for (let i = 0; i < server.requests.length; i++) {
+      if (server.requests[i].readyState !== XMLHttpRequest.DONE) await respond(server.requests[i]);
+    }
+  }
 
   beforeEach(function () {
     sandbox = sinon.createSandbox();
@@ -59,8 +79,9 @@ describe('goadserverAnalyticsAdapter', function () {
     debounce = setDebounceDelay(0);
   });
 
-  afterEach(function () {
+  afterEach(async function () {
     if (goadserverAnalytics.enabled) goadserverAnalytics.disableAnalytics();
+    await respondAll(); // requests count against the keepalive quota until they complete
     setDebounceDelay(debounce);
     sandbox.restore();
   });
@@ -166,6 +187,22 @@ describe('goadserverAnalyticsAdapter', function () {
     ]);
   });
 
+  it('sends bidTimeout events when analyticsLabels are configured', function () {
+    config.setConfig({ analyticsLabels: { experiment: 'a' } });
+    try {
+      enable();
+      events.emit(EVENTS.BID_TIMEOUT, [bidRequest('b1', 'div-1'), bidRequest('b2', 'div-2')]);
+      events.emit(EVENTS.AUCTION_END, { auctionId: AUCTION });
+      expect(sentEvents()).to.deep.equal([
+        { eventType: 'bidTimeout', timestamp: NOW, auctionId: AUCTION, adUnitCode: 'div-1', bidder: 'appnexus', bidId: 'b1' },
+        { eventType: 'bidTimeout', timestamp: NOW, auctionId: AUCTION, adUnitCode: 'div-2', bidder: 'appnexus', bidId: 'b2' },
+        { eventType: 'auctionEnd', timestamp: NOW, auctionId: AUCTION }
+      ]);
+    } finally {
+      config.setConfig({ analyticsLabels: {} });
+    }
+  });
+
   it('sends on auctionEnd at once, without waiting for the flush interval', function () {
     enable();
     events.emit(EVENTS.BID_RESPONSE, bid());
@@ -197,25 +234,68 @@ describe('goadserverAnalyticsAdapter', function () {
     expect(server.requests).to.have.length(1);
   });
 
-  it('splits a queue of more than 500 events into requests of at most 500', function () {
+  it('splits a queue of more than 500 events into requests of at most 500', async function () {
     enable();
     const bids = Array.from({ length: 1200 }, (_, i) => ({ bidId: String(i), adUnitCode: 'd' }));
     events.emit(EVENTS.BID_REQUESTED, { auctionId: 'a', bidderCode: 'b', bids });
     events.emit(EVENTS.AUCTION_END, { auctionId: 'a' });
+    await respondAll();
     expect(bodies().map((b) => b.events.length)).to.deep.equal([500, 500, 201]);
     expect(bodies().every((b) => b.token === TOKEN)).to.be.true;
     expect(sentEvents().slice(0, 1200).map((e) => e.bidId)).to.deep.equal(bids.map((b) => b.bidId));
   });
 
-  it('keeps each request body under the keepalive size limit', function () {
+  for (const [chars, adUnitCode] of [['ASCII', 'x'.repeat(1000)], ['multi-byte', '\u5e83'.repeat(400)]]) {
+    it(`keeps each request body under the keepalive size limit in bytes, with ${chars} ad unit codes`, async function () {
+      enable();
+      events.emit(EVENTS.BID_REQUESTED, manyBids(200, adUnitCode));
+      events.emit(EVENTS.AUCTION_END, { auctionId: 'a' });
+      await respondAll();
+      expect(server.requests.length).to.be.greaterThan(1);
+      server.requests.forEach((r) => {
+        expect(byteSize(r.requestBody)).to.be.at.most(MAX_BODY_SIZE);
+        expect(r.fetch.request.keepalive).to.be.true;
+      });
+      expect(sentEvents()).to.have.length(201);
+    });
+  }
+
+  for (const [outcome, status] of [['succeed', 200], ['fail', 500]]) {
+    it(`keeps the keepalive requests in flight under the limit together, and sends the rest as they ${outcome}`, async function () {
+      enable();
+      events.emit(EVENTS.BID_REQUESTED, manyBids(200, 'x'.repeat(1000)));
+      events.emit(EVENTS.AUCTION_END, { auctionId: 'a' });
+      for (let i = 0; i < server.requests.length; i++) {
+        const inFlight = server.requests.filter((r) => r.readyState !== XMLHttpRequest.DONE);
+        expect(inFlight.reduce((sum, r) => sum + byteSize(r.requestBody), 0)).to.be.at.most(MAX_BODY_SIZE);
+        await respond(server.requests[i], status);
+      }
+      expect(sentEvents().map((e) => e.bidId)).to.deep.equal([...Array.from({ length: 200 }, (_, i) => String(i)), undefined]);
+    });
+  }
+
+  it('sends waiting batches at once when the page is hidden, without keepalive when over the quota', async function () {
     enable();
-    const adUnitCode = 'x'.repeat(1000);
-    events.emit(EVENTS.BID_REQUESTED, { auctionId: 'a', bidderCode: 'b', bids: Array.from({ length: 200 }, (_, i) => ({ bidId: String(i), adUnitCode })) });
+    events.emit(EVENTS.BID_REQUESTED, manyBids(200, 'x'.repeat(1000)));
     events.emit(EVENTS.AUCTION_END, { auctionId: 'a' });
-    expect(server.requests.length).to.be.greaterThan(1);
-    server.requests.forEach((r) => expect(r.requestBody.length).to.be.at.most(MAX_BODY_SIZE + 200));
+    expect(server.requests).to.have.length(1);
+    window.dispatchEvent(new Event('pagehide'));
     expect(sentEvents()).to.have.length(201);
-    server.requests.forEach((r) => expect(r.fetch.request.keepalive).to.be.true);
+    const keepalive = server.requests.filter((r) => r.fetch.request.keepalive);
+    expect(keepalive.length).to.be.lessThan(server.requests.length);
+    expect(keepalive.reduce((sum, r) => sum + byteSize(r.requestBody), 0)).to.be.at.most(MAX_BODY_SIZE);
+    const count = server.requests.length;
+    await respondAll();
+    expect(server.requests).to.have.length(count);
+  });
+
+  it('disableAnalytics drops batches waiting for earlier requests', async function () {
+    enable();
+    events.emit(EVENTS.BID_REQUESTED, manyBids(200, 'x'.repeat(1000)));
+    events.emit(EVENTS.AUCTION_END, { auctionId: 'a' });
+    goadserverAnalytics.disableAnalytics();
+    await respondAll();
+    expect(server.requests).to.have.length(1);
   });
 
   it('sends queued events with keepalive when the page is hidden, before the flush interval', function () {

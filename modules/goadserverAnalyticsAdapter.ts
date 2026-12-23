@@ -11,7 +11,8 @@ import { isNumber, isStr, logError, runBackgroundTask } from '../src/utils.js';
 const CODE = 'goadserver';
 export const DEFAULT_FLUSH_INTERVAL = 5000;
 export const MAX_EVENTS_PER_REQUEST = 500;
-// keepalive requests are limited to 64 KiB per body; leave room for the envelope
+// Browsers limit the bodies of all keepalive requests in flight together to 64 KiB. This is the most this adapter puts
+// in one body, and in all its keepalive requests in flight, in bytes; it leaves some room for others on the page.
 export const MAX_BODY_SIZE = 60000;
 
 export interface GoadserverAnalyticsOptions {
@@ -56,10 +57,20 @@ export interface GoadserverEvent {
 
 type EventArgs<E extends keyof Events> = Events[E][0];
 
+interface Batch {
+  body: string;
+  /** Size of `body` in bytes. */
+  size: number;
+}
+
 let endpoint = '';
 let token = '';
 let flushInterval = DEFAULT_FLUSH_INTERVAL;
 let queue: GoadserverEvent[] = [];
+// batches waiting for earlier ones to complete
+let outbox: Batch[] = [];
+// not cleared by reset(): requests keep using the browser's quota until they complete
+let keepaliveBytesInFlight = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let sendScheduled = false;
 
@@ -97,6 +108,13 @@ function fromBid(eventType: string, bid: EventArgs<typeof EVENTS.BID_RESPONSE>):
   });
 }
 
+// With `analyticsLabels` configured, the base adapter spreads the array of timed-out bids into an object:
+// { analyticsLabels, 0: bid, 1: bid }
+function timedOutBids(args: any): any[] {
+  if (Array.isArray(args)) return args;
+  return Object.keys(args).filter((key) => /^\d+$/.test(key)).map((key) => args[key]);
+}
+
 const mappers: { [E in keyof Events]?: (args: EventArgs<E>) => GoadserverEvent[] } = {
   [EVENTS.AUCTION_INIT]: (args) => [event(EVENTS.AUCTION_INIT, { auctionId: str(args.auctionId) })],
   [EVENTS.BID_REQUESTED]: (args) => (args.bids || []).map((bid: any) => event(EVENTS.BID_REQUESTED, {
@@ -106,7 +124,7 @@ const mappers: { [E in keyof Events]?: (args: EventArgs<E>) => GoadserverEvent[]
     bidId: str(bid.bidId),
   })),
   [EVENTS.BID_RESPONSE]: (args) => [fromBid(EVENTS.BID_RESPONSE, args)],
-  [EVENTS.BID_TIMEOUT]: (args) => (Array.isArray(args) ? args : []).map((bid: any) => event(EVENTS.BID_TIMEOUT, {
+  [EVENTS.BID_TIMEOUT]: (args) => timedOutBids(args).map((bid: any) => event(EVENTS.BID_TIMEOUT, {
     auctionId: str(bid.auctionId),
     adUnitCode: str(bid.adUnitCode),
     bidder: str(bid.bidder),
@@ -121,48 +139,81 @@ function pageHost(): string {
   return domain ? domain.replace(/:\d+$/, '') : '';
 }
 
-export function splitBatches(events: GoadserverEvent[]): GoadserverEvent[][] {
-  const batches: GoadserverEvent[][] = [];
-  let batch: GoadserverEvent[] = [];
-  let size = 0;
+let encoder: TextEncoder | null = null;
+function byteSize(text: string): number {
+  encoder = encoder || new TextEncoder();
+  return encoder.encode(text).length;
+}
+
+function toBatches(events: GoadserverEvent[]): Batch[] {
+  // the envelope without its closing "]}", so that events are serialized and measured only once
+  const head = JSON.stringify({ token, host: pageHost(), events: [] }).slice(0, -2);
+  const envelopeSize = byteSize(head) + 2;
+  const batches: Batch[] = [];
+  let parts: string[] = [];
+  let size = envelopeSize;
+  const close = () => {
+    if (parts.length) batches.push({ body: `${head}${parts.join(',')}]}`, size });
+    parts = [];
+    size = envelopeSize;
+  };
   events.forEach((ev) => {
-    const len = JSON.stringify(ev).length + 1;
-    if (batch.length && (batch.length >= MAX_EVENTS_PER_REQUEST || size + len > MAX_BODY_SIZE)) {
-      batches.push(batch);
-      batch = [];
-      size = 0;
-    }
-    batch.push(ev);
-    size += len;
+    const part = JSON.stringify(ev);
+    const partSize = byteSize(part) + 1; // with its comma
+    if (parts.length >= MAX_EVENTS_PER_REQUEST || size + partSize > MAX_BODY_SIZE) close();
+    parts.push(part);
+    size += partSize;
   });
-  if (batch.length) batches.push(batch);
+  close();
   return batches;
 }
 
-function send() {
+function post({ body, size }: Batch, keepalive: boolean) {
+  const done = () => {
+    if (keepalive) keepaliveBytesInFlight -= size;
+    drain();
+  };
+  ajax(endpoint, {
+    success: done,
+    error: (e, x) => {
+      logError('goadserver analytics: request failed', e, x);
+      done();
+    }
+  }, body, { method: 'POST', contentType: 'text/plain', keepalive });
+  if (keepalive) keepaliveBytesInFlight += size;
+}
+
+/**
+ * Send the waiting batches that fit in the keepalive quota; the others follow as requests complete.
+ * When the page is going away there may be no later: send all of them, without keepalive those that don't fit.
+ */
+function drain(leaving = false) {
+  while (outbox.length) {
+    const fits = !keepaliveBytesInFlight || keepaliveBytesInFlight + outbox[0].size <= MAX_BODY_SIZE;
+    if (!fits && !leaving) return;
+    post(outbox.shift()!, fits);
+  }
+}
+
+function send(leaving = false) {
   sendScheduled = false;
   if (timer != null) {
     clearTimeout(timer);
     timer = null;
   }
-  if (!queue.length || !endpoint) return;
-  const events = queue;
-  queue = [];
-  const host = pageHost();
-  splitBatches(events).forEach((batch) => {
-    ajax(endpoint, null, JSON.stringify({ token, host, events: batch }), {
-      method: 'POST',
-      contentType: 'text/plain',
-      keepalive: true,
-    });
-  });
+  if (!endpoint) return;
+  if (queue.length) {
+    outbox.push(...toBatches(queue));
+    queue = [];
+  }
+  drain(leaving);
 }
 
 // Events stay in the queue until the background task runs, so a page hide before then still sends them.
 function flushSoon() {
   if (sendScheduled) return;
   sendScheduled = true;
-  runBackgroundTask(send);
+  runBackgroundTask(() => send());
 }
 
 function scheduleFlush() {
@@ -177,6 +228,7 @@ function reset() {
   if (timer != null) clearTimeout(timer);
   timer = null;
   queue = [];
+  outbox = [];
   sendScheduled = false;
   endpoint = '';
   token = '';
@@ -195,7 +247,7 @@ const goadserverAnalytics = Object.assign(adapter<typeof CODE>({ analyticsType: 
     }
   },
   onPageHide() {
-    send();
+    send(true);
   },
 });
 
