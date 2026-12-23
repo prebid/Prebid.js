@@ -3,14 +3,16 @@
 ```
 Module Name:  goadserver Analytics Adapter
 Module Type:  Analytics Adapter
-Maintainer:   jan@goadserver.com
+Maintainer:   support@goadserver.com
 ```
 
 # Description
 
-Ships Prebid.js bid events (auction lifetime, requests, responses, wins, timeouts) to a goadserver deployment's `/openrtb2/analytics` ingestion endpoint. Publishers running goadserver get bid-level telemetry in the same platform that handles auctions, cookie sync, and Prebid Cache — no third-party analytics provider required.
+Sends Prebid.js bid events (auctions, bid requests, responses, timeouts and wins) in batches to a GoAdserver
+deployment's `/openrtb2/analytics` endpoint. The events show up in the publisher's GoAdserver panel under the
+Prebid analytics report.
 
-Pairs naturally with the `goadserver` bidder adapter but works alongside any other bidder: the adapter captures events from all bidders in the auction, not just goadserver's.
+The adapter reports the events of every bidder in the auction, not only the `goadserver` bidder's.
 
 # Configuration
 
@@ -18,58 +20,65 @@ Pairs naturally with the `goadserver` bidder adapter but works alongside any oth
 pbjs.enableAnalytics({
   provider: 'goadserver',
   options: {
-    host: 'ads.example.com',          // required — your goadserver domain
-    token: 'your-sspcampaigns-hash',  // optional — publisher identity for attribution
-    flushInterval: 5000               // optional, ms (default 5000)
+    host: 'ads.example.com',   // required: your GoAdserver domain
+    token: 'your-publisher-token', // required: from your GoAdserver panel
+    flushInterval: 5000        // optional, ms (default 5000)
   }
 });
 ```
 
-| Option          | Scope    | Description                                                                                                            | Type     |
-| --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- | -------- |
-| `host`          | required | The goadserver deployment's public domain. Events POST to `https://{host}/openrtb2/analytics`.                          | `string` |
-| `token`         | optional | SSP campaign hash from the publisher's goadserver panel. Included in every batch so events can be attributed per-pub.  | `string` |
-| `flushInterval` | optional | Milliseconds between periodic batch flushes (default `5000`). `AUCTION_END` always triggers an immediate flush.         | `number` |
+| Option          | Scope    | Description                                                                                       | Type     |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------- | -------- |
+| `host`          | required | Domain of the GoAdserver deployment. Events are sent to `https://{host}/openrtb2/analytics`.      | `string` |
+| `token`         | required | Publisher token from the GoAdserver panel. GoAdserver attributes the events to the publisher by it. | `string` |
+| `flushInterval` | optional | Milliseconds to wait before sending queued events (default `5000`). `auctionEnd` sends at once.   | `number` |
 
-# Events Captured
+Without `host` or `token` the adapter logs an error and stays disabled.
 
-- `AUCTION_INIT` — auction started
-- `BID_REQUESTED` — bidder asked
-- `BID_RESPONSE` — bidder responded
-- `BID_WON` — bidder won and was rendered
-- `BID_TIMEOUT` — bidder didn't respond in time
-- `AUCTION_END` — auction complete (triggers a batch flush)
+# Events
 
-# Flush Triggers
+| Prebid event    | Reported as                                                   |
+| --------------- | ------------------------------------------------------------- |
+| `AUCTION_INIT`  | one `auctionInit` event                                       |
+| `BID_REQUESTED` | one `bidRequested` event per bid in the bidder request        |
+| `BID_RESPONSE`  | one `bidResponse` event                                       |
+| `BID_TIMEOUT`   | one `bidTimeout` event per timed-out bid                      |
+| `BID_WON`       | one `bidWon` event                                            |
+| `AUCTION_END`   | one `auctionEnd` event; sends the queue at once               |
 
-- Periodic interval (default 5 seconds).
-- `AUCTION_END` — flushes the batched events for the auction immediately.
-- Page unload — best-effort via `navigator.sendBeacon` when available, so in-flight events aren't lost when the user navigates away.
+# Sending
 
-# Ingestion Endpoint Payload
+- `AUCTION_END` sends the queued events at once; other events are sent after `flushInterval` (default 5 seconds).
+- When the page is hidden or unloaded (`pagehide`, or `visibilitychange` to hidden), the queue is sent before the
+  page goes away.
+- Events are sent with `fetch` `keepalive` as a `text/plain` POST, so the browser makes no preflight request and the
+  request outlives the page. A request carries at most 500 events and stays under the 64 KiB keepalive limit; a larger
+  queue is split over several requests.
 
-The adapter POSTs batches to `https://{host}/openrtb2/analytics` with this shape:
+# Payload
 
 ```json
 {
-  "token": "your-sspcampaigns-hash",
-  "host": "publisher.com",
+  "token": "your-publisher-token",
+  "host": "publisher.example",
   "events": [
     {
       "eventType": "bidResponse",
+      "timestamp": 1728912345000,
       "auctionId": "...",
-      "adUnitCode": "/div-1",
+      "adUnitCode": "div-1",
       "bidder": "goadserver",
+      "bidId": "...",
       "cpm": 1.23,
       "currency": "USD",
       "mediaType": "banner",
-      "size": "300x250",
       "creativeId": "cr-abc",
-      "timeToRespond": 187,
-      "timestamp": 1728912345000
+      "size": "300x250",
+      "timeToRespond": 187
     }
   ]
 }
 ```
 
-goadserver's ingestion handler accepts empty batches (returns `200`) and unknown event fields gracefully, so Prebid.js version drift doesn't break reporting.
+Fields an event does not have are left out. `bidId` is the bid request's ID, the same on `bidRequested`,
+`bidResponse`, `bidTimeout` and `bidWon`. The module stores nothing on the device.
