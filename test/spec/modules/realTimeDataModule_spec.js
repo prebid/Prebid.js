@@ -522,9 +522,11 @@ describe('Real time module', function () {
         }
       };
       const request = { ortb2Fragments };
+      // setBidRequestsData catches what a provider throws, so the provider only records what it saw
+      let observedGlobalEids, observedBidderAEids;
       getBidRequestDataStub.callsFake((req) => {
-        expect(req.ortb2Fragments.global.user.eids).to.not.exist;
-        expect(req.ortb2Fragments.bidder.bidderA.user.eids).to.not.exist;
+        observedGlobalEids = req.ortb2Fragments.global.user.eids;
+        observedBidderAEids = req.ortb2Fragments.bidder.bidderA.user.eids;
         req.ortb2Fragments.global.user.yob = 123;
         req.ortb2Fragments.bidder.bidderB = {
           user: {
@@ -533,10 +535,97 @@ describe('Real time module', function () {
         };
       });
       rtdModule.setBidRequestsData(() => {
+        expect(observedGlobalEids).to.not.exist;
+        expect(observedBidderAEids).to.not.exist;
         expect(request.ortb2Fragments.global.user.eids).to.eql(['id']);
         expect(request.ortb2Fragments.bidder.bidderB?.user?.yob).to.not.exist;
         done();
       }, request);
+    });
+
+    describe('ortb2Fragments property descriptor', () => {
+      let ortb2Fragments, request;
+      beforeEach(() => {
+        ortb2Fragments = {
+          global: { user: { eids: ['id'], data: ['b'] } },
+          bidder: {}
+        };
+        request = { ortb2Fragments };
+      });
+
+      ['getOwnPropertyDescriptor', 'getOwnPropertyDescriptors'].forEach(method => {
+        it(`reports the guarded view through Object.${method}`, (done) => {
+          let observed;
+          getBidRequestDataStub.callsFake((req) => {
+            const descriptor = method === 'getOwnPropertyDescriptor'
+              ? Object.getOwnPropertyDescriptor(req, 'ortb2Fragments')
+              : Object.getOwnPropertyDescriptors(req).ortb2Fragments;
+            const fragments = descriptor.value;
+            observed = {
+              isGuard: fragments === req.ortb2Fragments,
+              eids: fragments.global.user.eids
+            };
+            fragments.global.user.data = ['a'];
+            fragments.global.site = { id: 1 };
+          });
+          rtdModule.setBidRequestsData(() => {
+            expect(observed).to.eql({ isGuard: true, eids: undefined });
+            expect(request.ortb2Fragments).to.equal(ortb2Fragments);
+            expect(request.ortb2Fragments.global).to.eql({ user: { eids: ['id'], data: ['b'] }, site: { id: 1 } });
+            done();
+          }, request);
+        });
+      });
+
+      Object.entries({
+        'assignment': (req, value) => { req.ortb2Fragments = value; },
+        'Object.defineProperty': (req, value) => { Object.defineProperty(req, 'ortb2Fragments', { value }); }
+      }).forEach(([t, replace]) => {
+        it(`is assigned through the guard by ${t}`, (done) => {
+          getBidRequestDataStub.callsFake((req) => {
+            replace(req, { global: { user: { data: ['a'] }, site: { id: 1 } } });
+          });
+          rtdModule.setBidRequestsData(() => {
+            expect(request.ortb2Fragments).to.equal(ortb2Fragments);
+            // ACTIVITY_ENRICH_UFPD is denied, so user.data is kept
+            expect(request.ortb2Fragments.global.user.data).to.eql(['b']);
+            expect(request.ortb2Fragments.global.site).to.eql({ id: 1 });
+            done();
+          }, request);
+        });
+      });
+
+      Object.entries({
+        'an accessor': { get: () => ({}) },
+        'a non-configurable value': { value: { global: { site: { id: 1 } } }, configurable: false }
+      }).forEach(([t, descriptor]) => {
+        it(`cannot be replaced with ${t}`, (done) => {
+          let observed;
+          getBidRequestDataStub.callsFake((req) => {
+            observed = {
+              defined: Reflect.defineProperty(req, 'ortb2Fragments', descriptor),
+              eids: req.ortb2Fragments.global.user.eids,
+              configurable: Object.getOwnPropertyDescriptor(req, 'ortb2Fragments').configurable
+            };
+          });
+          rtdModule.setBidRequestsData(() => {
+            expect(observed).to.eql({ defined: false, eids: undefined, configurable: true });
+            expect(request.ortb2Fragments).to.equal(ortb2Fragments);
+            expect(request.ortb2Fragments.global).to.eql({ user: { eids: ['id'], data: ['b'] } });
+            done();
+          }, request);
+        });
+      });
+
+      it('passes other properties through', (done) => {
+        getBidRequestDataStub.callsFake((req) => {
+          Object.defineProperty(req, 'other', { value: 1, enumerable: true, configurable: true, writable: true });
+        });
+        rtdModule.setBidRequestsData(() => {
+          expect(Object.getOwnPropertyDescriptor(request, 'other')).to.eql({ value: 1, enumerable: true, configurable: true, writable: true });
+          done();
+        }, request);
+      });
     });
 
     it('should place targeting on adUnits', function (done) {
