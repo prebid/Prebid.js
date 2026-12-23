@@ -73,7 +73,6 @@ export function buildGamVideoUrl(options) {
   const derivedParams = {
     correlator: Date.now(),
     sz: parseSizesInput(adUnit?.mediaTypes?.video?.playerSize).join('|'),
-    url: encodeURIComponent(getPageUrl(location.href)),
   };
 
   const urlSearchComponent = urlComponents.search;
@@ -110,7 +109,10 @@ export function buildGamVideoUrl(options) {
     }
   }
 
-  const descriptionUrl = getDescriptionUrl(bid, options, 'params');
+  // url and description_url given in the ad server url or in params are kept, even when empty; Prebid fills in the page URL
+  // only when neither gives one
+  if (queryParams.url == null) { queryParams.url = encodeURIComponent(getPageUrl(location.href)); }
+  const descriptionUrl = getDescriptionUrl(bid, { search: queryParams }, 'search');
   if (descriptionUrl) { queryParams.description_url = descriptionUrl; }
 
   if (!queryParams.ppid) {
@@ -195,15 +197,15 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
 }
 
 /**
- * Returns the encoded vast url if it exists on a bid object, only if prebid-cache
- * is disabled, and description_url is not already set on a given input
- * @param {Object} bid object to check for vast url
- * @param {Object} components the object to check that description_url is NOT set on
+ * Returns the description_url given in `components[prop]` (an empty value counts as given), or the encoded page URL
+ * when none is given
+ * @param {Object} bid the bid (unused)
+ * @param {Object} components the object that may hold description_url
  * @param {string} prop the property of components that would contain description_url
- * @return {string | undefined} The encoded vast url if it exists, or undefined
+ * @return {string} description_url
  */
 function getDescriptionUrl(bid, components, prop) {
-  return components?.[prop]?.description_url || encodeURIComponent(getPageUrl(dep.ri().page));
+  return components?.[prop]?.description_url ?? encodeURIComponent(getPageUrl(dep.ri().page));
 }
 
 /**
@@ -413,7 +415,7 @@ export async function getBase64BlobContent(blobUrl) {
   for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...utf8Bytes.subarray(i, i + chunkSize));
   }
-  const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(binary)}`;
+  const dataUrl = `data:text/xml;charset=utf-8;base64,${btoa(binary)}`;
   return dataUrl;
 }
 

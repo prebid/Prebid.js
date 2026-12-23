@@ -23,23 +23,42 @@ import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activitie
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
  * the GAM wrapper, then to fetch the blob that wrapper points at. The mock server responds to one
  * request per `respond()` call, and the second request is only issued once the first has resolved,
- * so the second response has to wait for it to arrive.
+ * so the second response has to wait for it to arrive. Polling stops after `maxAttempts` checks, and
+ * `cancelBlobResponder` (called after each test) stops it so it cannot answer a later test's requests.
  */
-function respondToAdServerThenBlob() {
+let blobResponderTimeout;
+
+function cancelBlobResponder() {
+  clearTimeout(blobResponderTimeout);
+  blobResponderTimeout = undefined;
+}
+
+function respondToAdServerThenBlob(maxAttempts = 40) {
+  cancelBlobResponder();
   server.respond();
 
-  let timeout;
-
+  let attempts = 0;
   const respondWhenBlobRequested = () => {
+    blobResponderTimeout = undefined;
     if (server.requests.length >= 2) {
       server.respond();
-      clearTimeout(timeout);
-    } else {
-      timeout = setTimeout(respondWhenBlobRequested, 50);
+    } else if (++attempts < maxAttempts) {
+      blobResponderTimeout = setTimeout(respondWhenBlobRequested, 50);
     }
   };
 
   respondWhenBlobRequested();
+}
+
+/**
+ * The VAST in the data URI that getVastXml puts in place of the wrapper's VASTAdTagURI, decoded from base64 and UTF-8.
+ */
+function decodedVastAdTagUri(vastXml) {
+  const doc = new DOMParser().parseFromString(vastXml, 'application/xml');
+  const uri = doc.getElementsByTagName('VASTAdTagURI')[0].textContent;
+  const match = /^data:[^,]*;base64,(.*)$/.exec(uri);
+  expect(match, `VASTAdTagURI is a base64 data URI: ${uri}`).to.not.equal(null);
+  return new TextDecoder().decode(Uint8Array.from(atob(match[1]), c => c.charCodeAt(0)));
 }
 
 describe('The DFP video support module', function () {
@@ -62,6 +81,7 @@ describe('The DFP video support module', function () {
   });
 
   afterEach(() => {
+    cancelBlobResponder();
     sandbox.restore();
   });
 
@@ -167,6 +187,11 @@ describe('The DFP video support module', function () {
         expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
       });
 
+      it('keeps an empty description_url given in the url', () => {
+        const prm = getQueryParams({ params: undefined, url: `${url}?description_url=` });
+        expect(prm.description_url).to.eql('');
+      });
+
       it('keeps a description_url given in the url', () => {
         config.setConfig({ pageDetail: { reduce: true } });
         const prm = getQueryParams({ params: undefined, url: `${url}?description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
@@ -203,6 +228,50 @@ describe('The DFP video support module', function () {
         const prm = getQueryParams({ params: undefined, url: `${url}?url=https%3A%2F%2Fexample.com%2Fnews%2Fstory&description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
         expect(prm.url).to.eql('https%3A%2F%2Fexample.com%2Fnews%2Fstory');
         expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
+      });
+
+      describe('alongside params', () => {
+        const explicitUrl = `${url}?url=https%3A%2F%2Fexample.com%2Fnews%2Fstory&description_url=https%3A%2F%2Fexample.com%2Fvideo-page`;
+
+        [false, true].forEach(reduce => {
+          it(`keeps explicit url and description_url given in the url with reduce: ${reduce}`, () => {
+            config.setConfig({ pageDetail: { reduce } });
+            const prm = getQueryParams({ url: explicitUrl });
+            expect(prm.url).to.eql('https%3A%2F%2Fexample.com%2Fnews%2Fstory');
+            expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
+            expect(prm.iu).to.eql('my/adUnit');
+          });
+        });
+
+        it('keeps the __page-url__ macro given in the url when page detail is allowed', () => {
+          const prm = getQueryParams({ url: macroUrl });
+          expect(prm.url).to.eql('__page-url__');
+          expect(prm.description_url).to.eql('__page-url__');
+          expect(prm.vid).to.eql('v__page-url__');
+        });
+
+        it('lets url and description_url in params take precedence over the ones in the url', () => {
+          const prm = getQueryParams({ url: explicitUrl, params: { iu: 'my/adUnit', url: 'https://example.com/player', description_url: 'https://example.com/other' } });
+          expect(prm.url).to.eql('https://example.com/player');
+          expect(prm.description_url).to.eql('https://example.com/other');
+        });
+
+        it('keeps an empty url and description_url given in the url', () => {
+          const prm = getQueryParams({ url: `${url}?url=&description_url=` });
+          expect(prm.url).to.eql('');
+          expect(prm.description_url).to.eql('');
+        });
+
+        it('keeps an empty url and description_url given in params', () => {
+          const prm = getQueryParams({ url: `${url}?iu=my/adUnit`, params: { iu: 'my/adUnit', url: '', description_url: '' } });
+          expect(prm.url).to.eql('');
+          expect(prm.description_url).to.eql('');
+        });
+
+        it('derives url and description_url when neither the url nor params give them', () => {
+          const prm = getQueryParams({ url: `${url}?iu=my/adUnit` });
+          expectFull(prm);
+        });
       });
     });
 
@@ -1024,7 +1093,7 @@ describe('The DFP video support module', function () {
       `</VAST>`
     );
 
-    const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(blobContent)}`;
+    const dataUrl = `data:text/xml;charset=utf-8;base64,${btoa(blobContent)}`;
     const expectedOutput = (
       `<VAST version="3.0">` +
         `<Ad>` +
@@ -1074,7 +1143,7 @@ describe('The DFP video support module', function () {
 
     getVastXml({ url, adUnit: {}, bid: {} }, localMap)
       .then((vastXml) => {
-        const match = vastXml.match(/data:\/\/text\/xml;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
+        const match = vastXml.match(/data:text\/xml;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
         expect(match, 'data url').to.not.equal(null);
         const bytes = Uint8Array.from(atob(match[1]), c => c.charCodeAt(0));
         expect(new TextDecoder().decode(bytes)).to.equal(blobContent);
@@ -1176,6 +1245,7 @@ describe('The DFP video support module', function () {
         expect(doc.getElementsByTagName('parsererror')).to.have.lengthOf(0);
         expect(doc.getElementsByTagName('VASTAdTagURI')).to.have.lengthOf(1);
         expect(doc.getElementsByTagName('Impression')).to.have.lengthOf(0);
+        expect(decodedVastAdTagUri(vastXml)).to.equal(blobContent);
         done();
       })
       .catch(done)
@@ -1283,7 +1353,10 @@ describe('The DFP video support module', function () {
     });
 
     describe('Retrieve US Privacy string from GPP when using the IMA player', () => {
+      let hadGoogle, originalGoogle;
       beforeEach(() => {
+        hadGoogle = Object.prototype.hasOwnProperty.call(window, 'google');
+        originalGoogle = window.google;
         config.setConfig({ cache: { useLocal: true } });
         // Install a fake IMA object, because the us_privacy is only set when IMA is available
         window.google = {
@@ -1294,6 +1367,11 @@ describe('The DFP video support module', function () {
       });
       afterEach(() => {
         config.resetConfig();
+        if (hadGoogle) {
+          window.google = originalGoogle;
+        } else {
+          delete window.google;
+        }
       });
 
       it('should use usp when available, even when gpp is available', async () => {
