@@ -615,7 +615,8 @@ pbjs.setConfig({
 
 will send `site.keywords` such as `news,sport;webo_ctx=foo;webo_ds=bar;webo_audiences=123;webo_cs=456` to Equativ:
 
-* the keywords already on the page (or already set for this bidder) are kept, and the profile pairs are added after them;
+* the keywords already on the page (or already set for this bidder) are kept, and the profile pairs are added after them, without repeating a pair already present;
+* nothing is sent this way if the `transmitPageDetail` activity is denied for the `weborama` RTD module;
 * a profile value is sent as one `key=value` pair per value; values containing `;` are skipped;
 * `site` is shared by every ad unit of the request, so if `sendToBidders` selects Equativ for at least one ad unit, the profile is sent for the whole request;
 * the user profile is sent only if the `enrichUfpd` activity is allowed for the `weborama` RTD module and the `transmitUfpd` activity is allowed for the bidder (and for every enabled Prebid Server configuration listing it), in addition to the user consent check of the `weboUserDataConf` section;

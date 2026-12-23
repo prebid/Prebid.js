@@ -44,7 +44,11 @@ import { ajax } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_BIDDER, MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { activityParams } from '../src/activities/activityParams.js';
-import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_UFPD } from '../src/activities/activities.js';
+import {
+  ACTIVITY_ENRICH_UFPD,
+  ACTIVITY_TRANSMIT_PAGE_DETAIL,
+  ACTIVITY_TRANSMIT_UFPD,
+} from '../src/activities/activities.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import adapterManager, { s2sActivityParams } from '../src/adapterManager.js';
@@ -861,6 +865,12 @@ class WeboramaRtdProvider {
    */
 
   #handleEquativBid(reqBidsConfigObj, bidder, profile, metadata) {
+    // the RTD guard hides site.keywords from the module without transmitPageDetail, so a merge would drop them
+    if (!isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME))) {
+      logger.logMessage(`SKIP site.keywords for bidder '${bidder}': transmitPageDetail is not allowed`);
+      return;
+    }
+
     // site.keywords is outside the ufpd paths guarded on enrichment and redacted on transmission
     if (metadata.user && !isUfpdAllowedInSiteKeywords(bidder)) {
       logger.logMessage(
@@ -1038,18 +1048,14 @@ function isUfpdAllowedInSiteKeywords(bidder) {
 
 /**
  * merge a profile into site keywords as key=value pairs
- * existing pairs of the profile keys are replaced, every other keyword is kept
+ * every existing keyword is kept, pairs already present are not repeated
  * @param {*} keywords current keywords
  * @param {Profile} profile
  * @param {string} separator
  * @returns {string}
  */
 function mergeSiteKeywords(keywords, profile, separator) {
-  const keys = Object.keys(profile);
-
-  const kept = (isStr(keywords) ? keywords.split(separator) : []).filter(
-    (keyword) => keyword && !keys.includes(keyword.split('=')[0].trim())
-  );
+  const kept = (isStr(keywords) ? keywords.split(separator) : []).filter((keyword) => keyword);
 
   const pairs = [];
   Object.entries(profile).forEach(([key, values]) => {
@@ -1059,7 +1065,9 @@ function mergeSiteKeywords(keywords, profile, separator) {
         logger.logWarn(`SKIP site keyword '${pair}': it contains the separator '${separator}'`);
         return;
       }
-      pairs.push(pair);
+      if (!kept.includes(pair) && !pairs.includes(pair)) {
+        pairs.push(pair);
+      }
     });
   });
 

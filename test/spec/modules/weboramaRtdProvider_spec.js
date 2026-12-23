@@ -14,7 +14,7 @@ import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
 import adapterManager from 'src/adapterManager.js';
 import { registerActivityControl } from 'src/activities/rules.js';
-import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
+import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
 
 const responseHeader = {
   'Content-Type': 'application/json'
@@ -4066,7 +4066,7 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     expect(reqBidsConfigObj.ortb2Fragments.global.site.keywords).to.equal('news,sport');
   });
 
-  it('should keep bidder-specific keywords and replace previous pairs of the profile keys', function() {
+  it('should keep every bidder-specific keyword and not repeat pairs already present', function() {
     const moduleConfig = {
       params: {
         weboCtxConf: {
@@ -4079,15 +4079,39 @@ describe('weboramaRtdProvider equativ site.keywords', function() {
     const reqBidsConfigObj = buildReqBidsConfigObj({
       global: { site: { keywords: 'news,sport' } },
       bidder: {
-        equativ: { site: { keywords: 'iid=8984466;webo_ctx=old;other=1' } },
+        equativ: { site: { keywords: 'iid=8984466;webo_ctx=manual;webo_ctx=bar;other=1' } },
       },
     }, ['equativ']);
 
     runAuction(moduleConfig, reqBidsConfigObj);
 
     expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal(
-      'iid=8984466;other=1;webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+      'iid=8984466;webo_ctx=manual;webo_ctx=bar;other=1;webo_ctx=foo;webo_ds=baz'
     );
+  });
+
+  it('should not set site.keywords if transmitPageDetail is denied for the module', function() {
+    unregisterRules.push(registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'weborama test', (params) => {
+      return params.componentName === 'weborama' ? { allow: false } : undefined;
+    }));
+    const moduleConfig = {
+      params: {
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+          equativSiteKeywords: true,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj({
+      global: { site: { keywords: 'news,sport' } },
+      bidder: {},
+    }, ['equativ']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ?.site?.keywords).to.be.undefined;
+    expect(reqBidsConfigObj.ortb2Fragments.global.site.keywords).to.equal('news,sport');
   });
 
   it('should allow a section to override the module option', function() {
