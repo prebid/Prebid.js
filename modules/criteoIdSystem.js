@@ -194,8 +194,8 @@ function callSyncPixel(submoduleConfig, domain, pixel) {
 }
 
 function callCriteoUserSync(submoduleConfig, parsedCriteoData, callback) {
-  const cw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_COOKIES) && storage.cookiesAreEnabled();
-  const lsw = (submoduleConfig?.storage?.type === undefined || submoduleConfig?.storage?.type === STORAGE_TYPE_LOCALSTORAGE) && storage.localStorageIsEnabled();
+  const cw = submoduleConfig?.storage?.type !== STORAGE_TYPE_LOCALSTORAGE && storage.cookiesAreEnabled();
+  const lsw = submoduleConfig?.storage?.type !== STORAGE_TYPE_COOKIES && storage.localStorageIsEnabled();
   const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, bidderCode));
   const topUrl = extractProtocolHost(refererInfo.page);
   // TODO: should domain really be extracted from the current frame?
