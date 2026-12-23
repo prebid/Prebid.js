@@ -140,6 +140,19 @@ describe('CriteoId module', function () {
     expect(callBackSpy.calledOnce).to.be.true;
   });
 
+  [
+    { type: undefined, cw: '1', lsw: '1' },
+    { type: 'cookie', cw: '1', lsw: null },
+    { type: 'html5', cw: null, lsw: '1' },
+    { type: 'cookie&html5', cw: '1', lsw: '1' },
+    { type: 'html5&cookie', cw: '1', lsw: '1' },
+  ].forEach(({ type, cw, lsw }) => it(`should send the writable storages with storage type ${type}`, function () {
+    criteoIdSubmodule.getId(type && { storage: { type, name: 'criteoId' } }).callback(sinon.spy());
+    const params = new URL(server.requests[0].url).searchParams;
+    expect(params.get('cw')).to.equal(cw);
+    expect(params.get('lsw')).to.equal(lsw);
+  }));
+
   it('should take the domain from refererInfo.frameLocation', function () {
     const getRefererInfo = refererDetection.getRefererInfo;
     const refererStub = sinon.stub(refererDetection, 'getRefererInfo').callsFake((params) => ({
