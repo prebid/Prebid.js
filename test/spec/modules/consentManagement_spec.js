@@ -137,6 +137,44 @@ describe('consentManagement', function () {
         await setConsentConfig({ gdpr: {} });
         expect(gdprDataHandler.enabled).to.be.true;
       });
+
+      it('should use config.gdpr when config.gcm is also set', async function () {
+        await setConsentConfig({
+          gdpr: { cmpApi: 'daa', timeout: 4321 },
+          gcm: { cmpApi: 'gtag', timeout: 50 }
+        });
+
+        expect(consentConfig.cmpHandler).to.be.equal('daa');
+        expect(consentConfig.cmpTimeout).to.be.equal(4321);
+      });
+    });
+
+    describe('setConsentConfig with only a gcm section', function () {
+      beforeEach(function () {
+        resetConsentData();
+        sinon.stub(utils, 'logWarn');
+        sinon.stub(utils, 'logError');
+        window.__tcfapi = sinon.stub();
+      });
+
+      afterEach(function () {
+        delete window.__tcfapi;
+        utils.logWarn.restore();
+        utils.logError.restore();
+        config.resetConfig();
+        resetConsentData();
+      });
+
+      it('should leave TCF inactive and not look up the CMP', async function () {
+        await setConsentConfig({ gcm: { cmpApi: 'gtag', timeout: 500 } });
+
+        expect(consentConfig.cmpHandler).to.be.undefined;
+        expect(consentConfig.requestBidsHook).to.be.undefined;
+        sinon.assert.notCalled(window.__tcfapi);
+        sinon.assert.notCalled(utils.logError);
+        expect(gdprDataHandler.enabled).to.be.false;
+        expect(gdprDataHandler.getConsentData()).to.be.null;
+      });
     });
 
     describe('static consent string setConsentConfig value', () => {

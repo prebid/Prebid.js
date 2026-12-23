@@ -186,7 +186,6 @@ function fetchId(callback: (id?: string) => void, params: SevioIdParams, consent
   };
   qualifiedAjaxBuilder(MODULE_TYPE_UID, MODULE_NAME)(ID_ENDPOINT, callbacks, JSON.stringify(body), {
     method: 'POST',
-    contentType: 'application/json',
     withCredentials: true
   });
 }

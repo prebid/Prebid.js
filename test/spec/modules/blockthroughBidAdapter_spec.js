@@ -131,6 +131,7 @@ describe('BT Bid Adapter', () => {
           height: 250,
           mediaType: 'banner',
           meta: {
+            seat: 'test-seat',
             advertiserDomains: ['test.com'],
           },
           netRevenue: true,

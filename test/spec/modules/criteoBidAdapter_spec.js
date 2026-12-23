@@ -44,6 +44,10 @@ describe('The Criteo bidding adapter', function () {
     }
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('getUserSyncs in pixel mode', function () {
     const syncOptions = {
       pixelEnabled: true
@@ -2489,6 +2493,7 @@ describe('The Criteo bidding adapter', function () {
         expect(bids).to.have.lengthOf(1);
 
         const expectedBidMetaPafData = {
+          seat: 'criteo',
           paf: {
             content_id: bidPafContentId,
             transmission: pafTransmission

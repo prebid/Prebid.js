@@ -1,4 +1,4 @@
-import { buildUrl, generateUUID, getWindowLocation, logError, logInfo, parseSizesInput, parseUrl } from '../src/utils.js';
+import { buildUrl, generateUUID, logError, logInfo, parseSizesInput, parseUrl } from '../src/utils.js';
 import { ajax, fetch } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
@@ -20,7 +20,20 @@ const events = {
 };
 const localStoragePrefix = 'yuktamediaAnalytics_';
 const utmTags = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-const location = getWindowLocation();
+const getOwnRefererInfo = () => getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE));
+
+/**
+ * The URL of the window Prebid runs in (what `window.location` returns), read from this module's refererInfo
+ * so that it is reduced to the origin when page detail is denied.
+ */
+function getFrameLocation() {
+  try {
+    return new URL(getOwnRefererInfo().frameLocation);
+  } catch (e) {
+    return null;
+  }
+}
+
 const _pageInfo = {
   userAgent: window.navigator.userAgent,
   timezoneOffset: new Date().getTimezoneOffset(),
@@ -28,17 +41,15 @@ const _pageInfo = {
   screenWidth: window.screen.width,
   screenHeight: window.screen.height,
   pageViewId: generateUUID(),
-  host: location.host,
-  path: location.pathname,
-  search: location.search,
-  hash: location.hash,
   yuktamediaAnalyticsVersion: yuktamediaAnalyticsVersion,
   prebidVersion: 'v' + 'prebid.version$'
 };
 
 function getParameterByName(param) {
   const vars = {};
-  window.location.href.replace(location.hash, '').replace(
+  const location = getFrameLocation();
+  if (!location) return '';
+  location.href.replace(location.hash, '').replace(
     /[?&]+([^=&]+)=?([^&]*)?/gi,
     function (m, key, value) {
       vars[key] = value !== undefined ? value : '';
@@ -76,8 +87,16 @@ function isUtmTimeoutExpired() {
 
 function send(data, status) {
   // TODO: is 'page' the right value here?
-  const referer = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).page;
-  data.initOptions = Object.assign(_pageInfo, { referer, refererDomain: parseUrl(referer).host }, initOptions);
+  const location = getFrameLocation();
+  const referer = getOwnRefererInfo().page;
+  data.initOptions = Object.assign(_pageInfo, {
+    host: location?.host,
+    path: location?.pathname,
+    search: location?.search,
+    hash: location?.hash,
+    referer,
+    refererDomain: parseUrl(referer).host
+  }, initOptions);
   const yuktamediaAnalyticsRequestUrl = buildUrl({
     protocol: 'https',
     hostname: 'analytics-prebid.yuktamedia.com',

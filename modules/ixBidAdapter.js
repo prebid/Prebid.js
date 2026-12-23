@@ -1579,6 +1579,7 @@ export const spec = {
 
   code: BIDDER_CODE,
   gvlid: GLOBAL_VENDOR_ID,
+  alwaysHasCapacity: true,
   supportedMediaTypes: SUPPORTED_AD_TYPES,
 
   /**

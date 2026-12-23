@@ -8,7 +8,7 @@ import type { USPConsentData } from '../../src/types/consent/usp.d.ts';
 import type { GPPConsentData } from '../../src/types/consent/gpp.d.ts';
 import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
 import { ortbConverter } from '../ortbConverter/converter.js';
-import { fetch as prebidFetch } from '../../src/ajax.js';
+import { qualifiedFetcherFactory } from '../../src/ajax.js';
 import { triggerPixel, politeTriggerPixel, runBackgroundTask, mergeDeep, replaceAuctionPrice, generateUUID, deepAccess } from '../../src/utils.js';
 import { isActivityAllowed } from '../../src/activities/rules.js';
 import { activityParams } from '../../src/activities/activityParams.js';
@@ -143,13 +143,13 @@ export function createFloxisSpec<B extends 'floxis' | 'adapex'>(config: FloxisSp
   }
 
   // Flushed on page hide so a busy page that closes before the background task runs still reports.
-  const pendingTimeoutBeacons = new Set<{ url: string }>();
+  const pendingTimeoutBeacons = new Set<{ url: string; bidder: string }>();
   let flushOnHideRegistered = false;
 
-  function sendTimeoutBeacon(beacon: { url: string }) {
+  function sendTimeoutBeacon(beacon: { url: string; bidder: string }) {
     if (!pendingTimeoutBeacons.delete(beacon)) return;
     try {
-      prebidFetch(beacon.url, { method: 'GET', mode: 'no-cors', credentials: 'omit', keepalive: true }).catch(() => {});
+      qualifiedFetcherFactory(MODULE_TYPE_BIDDER, beacon.bidder)(beacon.url, { method: 'GET', mode: 'no-cors', credentials: 'omit', keepalive: true }).catch(() => {});
     } catch (e) { }
   }
 
@@ -157,7 +157,7 @@ export function createFloxisSpec<B extends 'floxis' | 'adapex'>(config: FloxisSp
     pendingTimeoutBeacons.forEach(sendTimeoutBeacon);
   }
 
-  function queueTimeoutBeacon(url: string) {
+  function queueTimeoutBeacon(url: string, bidder: string) {
     if (!flushOnHideRegistered) {
       flushOnHideRegistered = true;
       window.addEventListener('pagehide', flushTimeoutBeacons);
@@ -165,7 +165,7 @@ export function createFloxisSpec<B extends 'floxis' | 'adapex'>(config: FloxisSp
         if (document.visibilityState === 'hidden') flushTimeoutBeacons();
       });
     }
-    const beacon = { url };
+    const beacon = { url, bidder };
     pendingTimeoutBeacons.add(beacon);
     runBackgroundTask(() => sendTimeoutBeacon(beacon));
   }
@@ -435,7 +435,7 @@ export function createFloxisSpec<B extends 'floxis' | 'adapex'>(config: FloxisSp
             ...(timeout != null ? { duration: timeout } : {}),
             ...(bidIds.length ? { bidIds: bidIds.join(',') } : {})
           };
-          queueTimeoutBeacon(buildEventUrl('timeout', { seat, region }, extras, ''));
+          queueTimeoutBeacon(buildEventUrl('timeout', { seat, region }, extras, ''), timeoutData[0]?.bidder || code);
         });
       } catch (e) { }
     },

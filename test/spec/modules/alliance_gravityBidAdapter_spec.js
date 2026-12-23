@@ -345,6 +345,7 @@ describe('Alliance Gravity bid adapter tests', () => {
         ttl: 90,
         mediaType: 'banner',
         meta: {
+          seat: 'appnexus',
           advertiserDomains: [
             'http://prebid.org',
           ],
@@ -483,7 +484,7 @@ describe('Alliance Gravity bid adapter tests', () => {
           netRevenue: false,
           ttl: 90,
           mediaType: 'video',
-          meta: { advertiserDomains: ['appnexus.com'], demandSource: 'appnexus' },
+          meta: { seat: 'appnexus', advertiserDomains: ['appnexus.com'], demandSource: 'appnexus' },
           vastXml: '<VAST>vast</VAST>',
           eventtrackers: [],
         }];
@@ -548,7 +549,7 @@ describe('Alliance Gravity bid adapter tests', () => {
           netRevenue: false,
           ttl: 90,
           mediaType: 'video',
-          meta: { advertiserDomains: ['appnexus.com'], demandSource: 'appnexus' },
+          meta: { seat: 'appnexus', advertiserDomains: ['appnexus.com'], demandSource: 'appnexus' },
           vastXml: '<VAST>vast</VAST>',
           renderer: output[0].renderer,
           eventtrackers: [],
@@ -619,6 +620,7 @@ describe('Alliance Gravity bid adapter tests', () => {
           ttl: 90,
           mediaType: 'native',
           meta: {
+            seat: 'appnexus',
             advertiserDomains: [
               'prebid.org',
             ],

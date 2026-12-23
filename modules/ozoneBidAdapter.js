@@ -37,6 +37,7 @@ const KEY_PREFIX = 'oz';
 const OZONEVERSION = '4.0.2';
 export const spec = {
   gvlid: 524,
+  alwaysHasCapacity: true,
   version: OZONEVERSION,
   code: BIDDER_CODE,
   supportedMediaTypes: [VIDEO, BANNER],

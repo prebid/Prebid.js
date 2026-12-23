@@ -9,10 +9,18 @@ import {
 
 describe('cross-domain creative', () => {
   const ORIGIN = 'https://example.com';
-  let win, top, renderAd, messages, channelMessages, mkIframe, consoleErrorStub;
+  let win, top, renderAd, messages, channelMessages, mkIframe, consoleErrorStub, appendedFrames;
+
+  function appendToBody(el) {
+    if (el.tagName === 'IFRAME') {
+      appendedFrames.push(el);
+    }
+    return document.body.appendChild(el);
+  }
 
   beforeEach(() => {
     consoleErrorStub = sinon.stub(console, 'error');
+    appendedFrames = [];
     messages = [];
     channelMessages = [];
     mkIframe = sinon.stub();
@@ -55,24 +63,38 @@ describe('cross-domain creative', () => {
 
   afterEach(() => {
     consoleErrorStub.restore();
+    appendedFrames.forEach(frame => frame.remove());
   });
 
   function waitFor(predicate, timeout = 1000) {
-    let timedOut = false;
     return new Promise((resolve, reject) => {
+      let settled = false;
       const to = setTimeout(() => {
-        timedOut = true;
-        reject(new Error('timeout'));
-      }, timeout);
-      resolve = (orig => () => { clearTimeout(to); orig(); })(resolve);
-      function check() {
-        if (!timedOut) {
-          setTimeout(() => {
-            if (predicate()) {
-              resolve();
-            } else check();
-          }, 50);
+        if (!settled) {
+          settle(reject, new Error('timeout'));
         }
+      }, timeout);
+      function settle(fn, arg) {
+        settled = true;
+        clearTimeout(to);
+        fn(arg);
+      }
+      function check() {
+        setTimeout(() => {
+          if (settled) return;
+          let done;
+          try {
+            done = predicate();
+          } catch (e) {
+            settle(reject, e);
+            return;
+          }
+          if (done) {
+            settle(resolve);
+          } else {
+            check();
+          }
+        }, 50);
       }
       check();
     });
@@ -228,9 +250,11 @@ describe('cross-domain creative', () => {
 
   it('runs scripts inserted through iframe srcdoc', (done) => {
     const iframe = document.createElement('iframe');
+    appendedFrames.push(iframe);
     iframe.setAttribute('srcdoc', '<script>window.ran = true;</script>');
     iframe.onload = function () {
       expect(iframe.contentWindow.ran).to.be.true;
+      iframe.remove();
       done();
     };
     document.body.appendChild(iframe);
@@ -316,10 +340,167 @@ describe('cross-domain creative', () => {
           });
         });
 
+        describe('messages received during startup', () => {
+          let channel, frame, listener, resolveRender;
+
+          beforeEach(() => {
+            channel = new MessageChannel();
+            listener = sinon.spy();
+            const rendered = new Promise(resolve => { resolveRender = resolve; });
+            frame = {
+              setAttribute: sinon.stub(),
+              contentWindow: {
+                document: {
+                  createElement: sinon.stub().returns({}),
+                  body: { appendChild: sinon.stub() }
+                },
+                Promise,
+                render: sinon.stub().callsFake((data, { onMessage }) => {
+                  onMessage(listener);
+                  return rendered;
+                })
+              }
+            };
+            mkIframe.returns(frame);
+          });
+
+          afterEach(() => {
+            channel.port1.close();
+            channel.port2.close();
+          });
+
+          ['loading', 'complete'].forEach(readyState => {
+            it(`delivers queued messages in order before render resolves when the document is ${readyState}`, () => {
+              win.document.readyState = readyState;
+              win.document.addEventListener = sinon.stub();
+              // Capture the receiving port so delivery and both startup stages can be controlled independently.
+              const channelStub = sinon.stub(window, 'MessageChannel').returns(channel);
+              try {
+                render({ adId: '123', pubUrl: ORIGIN });
+              } finally {
+                channelStub.restore();
+              }
+              const receive = data => channel.port1.onmessage({ data: JSON.stringify(data) });
+              const response = { message: MESSAGE_RESPONSE, adId: '123', renderer: '' };
+              const first = { message: 'first' };
+              const second = { message: 'second' };
+              const third = { message: 'third' };
+
+              receive(response);
+              receive(first);
+              if (readyState === 'loading') {
+                sinon.assert.notCalled(mkIframe);
+                win.document.addEventListener.getCall(0).args[1]();
+              }
+              receive(second);
+              receive(response);
+              sinon.assert.notCalled(listener);
+              sinon.assert.notCalled(frame.contentWindow.render);
+              sinon.assert.calledOnce(mkIframe);
+
+              frame.onload();
+              expect(listener.args).to.eql([[first], [second], [response]]);
+              receive(third);
+              expect(listener.args).to.eql([[first], [second], [response], [third]]);
+              sinon.assert.calledOnce(frame.contentWindow.render);
+              expect(getMessage(1)).to.not.exist;
+
+              resolveRender();
+              return waitFor(() => getMessage(1)?.payload).then(() => {
+                expect(getMessage(1).payload.event).to.equal(EVENT_AD_RENDER_SUCCEEDED);
+              });
+            });
+          });
+        });
+
         describe('renderer', () => {
           beforeEach(() => {
             win.document.createElement.callsFake(document.createElement.bind(document));
-            win.document.body.appendChild.callsFake(document.body.appendChild.bind(document.body));
+            win.document.body.appendChild.callsFake(appendToBody);
+          });
+
+          function replyWithInvalidMessages() {
+            messages[0].transfer[0].postMessage('{');
+            [null, true, false, 0, 123, 'response', [], [MESSAGE_RESPONSE]].forEach(data => reply(data));
+          }
+
+          it('ignores malformed and non-object messages before accepting a valid response', () => {
+            const renderSpy = window._render = sinon.spy();
+            render({ adId: '123', pubUrl: ORIGIN });
+            replyWithInvalidMessages();
+            reply({ message: MESSAGE_RESPONSE, adId: 'other', renderer: '' });
+            reply({ adId: '123' });
+            reply({
+              message: MESSAGE_RESPONSE,
+              adId: '123',
+              renderer: 'window.render = window.parent._render'
+            });
+            return waitFor(() => renderSpy.called && getMessage(1)?.payload).then(() => {
+              sinon.assert.calledOnce(renderSpy);
+              sinon.assert.calledOnce(win.document.body.appendChild);
+              expect(getMessage(1).payload.event).to.equal(EVENT_AD_RENDER_SUCCEEDED);
+              expect(getMessage(2)).to.not.exist;
+            }).finally(() => {
+              delete window._render;
+            });
+          });
+
+          it('ignores malformed and non-object follow-up messages', () => {
+            const listener = window._listener = sinon.spy();
+            const followUp = { message: 'valid', value: 123 };
+            render({ adId: '123', pubUrl: ORIGIN });
+            reply({
+              message: MESSAGE_RESPONSE,
+              adId: '123',
+              renderer: 'window.render = function(_, {onMessage}) { onMessage(window.parent._listener) }'
+            });
+            return waitFor(() => getMessage(1)?.payload).then(() => {
+              replyWithInvalidMessages();
+              reply(followUp);
+              return waitFor(() => listener.called);
+            }).then(() => {
+              expect(listener.args).to.eql([[followUp]]);
+              expect(getMessage(2)).to.not.exist;
+            }).finally(() => {
+              delete window._listener;
+            });
+          });
+
+          ['</script>', '</ScRiPt >', '</script><script>window.unexpected = true</script>'].forEach(text => {
+            it(`preserves literal ${JSON.stringify(text)} in renderer JavaScript`, () => {
+              const renderSpy = window._render = sinon.spy();
+              render({ adId: '123', pubUrl: ORIGIN });
+              reply({
+                message: MESSAGE_RESPONSE,
+                adId: '123',
+                renderer: `window.render = function() { window.parent._render(${JSON.stringify(text)}) }`
+              });
+              return waitFor(() => getMessage(1)?.payload).then(() => {
+                sinon.assert.calledOnceWithExactly(renderSpy, text);
+                expect(getMessage(1).payload.event).to.equal(EVENT_AD_RENDER_SUCCEEDED);
+                const rendererWindow = appendedFrames[0].contentWindow;
+                expect(rendererWindow.unexpected).to.be.undefined;
+                expect(rendererWindow.document.scripts).to.have.length(1);
+              }).finally(() => {
+                delete window._render;
+              });
+            });
+          });
+
+          it('marks the renderer frame so the native renderer keeps it when replacing markup', () => {
+            window._render = sinon.stub();
+            render({ adId: '123', pubUrl: ORIGIN });
+            reply({
+              message: MESSAGE_RESPONSE,
+              adId: '123',
+              renderer: 'window.render = window.parent._render'
+            });
+            return waitFor(() => window._render.called).then(() => {
+              // creative/renderers/native/renderer.js finds its own frame with this selector
+              expect(appendedFrames[0].matches('iframe[srcdoc*="render"]')).to.be.true;
+            }).finally(() => {
+              delete window._render;
+            });
           });
 
           it('sets up and runs renderer', () => {
@@ -475,7 +656,7 @@ describe('cross-domain creative', () => {
   describe('message routing', () => {
     beforeEach(() => {
       win.document.createElement.callsFake(document.createElement.bind(document));
-      win.document.body.appendChild.callsFake(document.body.appendChild.bind(document.body));
+      win.document.body.appendChild.callsFake(appendToBody);
     });
 
     function renderAndSend(token) {
@@ -568,7 +749,18 @@ describe('cross-domain creative', () => {
 
         beforeEach(() => {
           render = sinon.stub();
-          const frame = { setAttribute: sinon.stub(), contentWindow: { Promise, render } };
+          const frame = {
+            setAttribute: sinon.stub(),
+            contentWindow: {
+              // the renderer source is injected as a script element into the frame's document
+              document: {
+                createElement: sinon.stub().returns({}),
+                body: { appendChild: sinon.stub() }
+              },
+              Promise,
+              render
+            }
+          };
           win.document.createElement.callsFake(() => frame);
           win.document.body.appendChild.callsFake(() => frame.onload());
         });

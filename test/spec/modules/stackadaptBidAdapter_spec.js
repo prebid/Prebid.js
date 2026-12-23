@@ -3,6 +3,10 @@ import { spec } from 'modules/stackadaptBidAdapter';
 import { deepClone, mergeDeep, deepSetValue } from 'src/utils.js';
 
 describe('stackadaptBidAdapter', function () {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('intepretResponse() mediatypes - complete', () => {
     const defaultBidRequest = {
       'bidderRequestId': '2856b3d7c2c8e93e',
@@ -228,6 +232,7 @@ describe('stackadaptBidAdapter', function () {
       'ad': '<!-- creative wp=6.97 -->',
       'mediaType': 'banner',
       'meta': {
+        'seat': 'StackAdapt',
         'advertiserDomains': ['mobility.com'],
         'primaryCatId': 'IAB1',
         'secondaryCatIds': [
@@ -366,6 +371,7 @@ describe('stackadaptBidAdapter', function () {
         'ad': '<!-- creative wp=3.5 -->',
         'mediaType': 'banner',
         'meta': {
+          'seat': 'StackAdapt',
           'advertiserDomains': ['test.com'],
           'primaryCatId': undefined,
           'secondaryCatIds': []
@@ -386,6 +392,7 @@ describe('stackadaptBidAdapter', function () {
         'ad': '<!-- creative wp=4.75 -->',
         'mediaType': 'banner',
         'meta': {
+          'seat': 'StackAdapt',
           'advertiserDomains': ['test.com'],
           'primaryCatId': undefined,
           'secondaryCatIds': []
@@ -463,7 +470,7 @@ describe('stackadaptBidAdapter', function () {
         'height': 480,
         'mediaType': 'video',
         'vastXml': '<VAST version=\"4.0\"><Ad id=\"12345\"><Wrapper><Impression><![CDATA[https://example.com/impression?wp=11.5]]></Impression></Wrapper></Ad></VAST>',
-        'meta': {}
+        'meta': { 'seat': 'StackAdapt' }
       };
 
       it('should match bid response with adm', function () {

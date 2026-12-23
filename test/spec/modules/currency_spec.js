@@ -18,6 +18,8 @@ import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
 import { server } from '../../mocks/xhr.js';
 import * as events from 'src/events.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 var expect = require('chai').expect;
 
@@ -117,6 +119,22 @@ describe('currency', function () {
       });
       expect(currencyRates.conversions).to.eql({
         'USD': { 'JPY': 2 }
+      });
+    });
+
+    [false, true].forEach(deny => {
+      it(`should request the rates file without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (deny && component === 'prebid.currency') return { allow: false };
+        });
+        try {
+          setConfig({ 'adServerCurrency': 'JPY' });
+          const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+          expect(credentials).to.equal('same-origin');
+          expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+        } finally {
+          unregister();
+        }
       });
     });
 

@@ -187,6 +187,7 @@ describe('shBidAdapter', () => {
             requestId: '38b373e1e31c18',
             ttl: 300,
             meta: {
+              seat: 'showheroes',
               advertiserDomains: adomain
             },
             vastXml: vastXml,
@@ -299,6 +300,7 @@ describe('shBidAdapter', () => {
           requestId: '38b373e1e31c18',
           ttl: 300,
           meta: {
+            seat: 'showheroes',
             advertiserDomains: adomain,
           },
           ad: '<div>test banner</div>',

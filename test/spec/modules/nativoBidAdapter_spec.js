@@ -43,6 +43,10 @@ describe('bidDataMap', function () {
 });
 
 describe('nativoBidAdapterTests', function () {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     const bid = {
       bidder: 'nativo',

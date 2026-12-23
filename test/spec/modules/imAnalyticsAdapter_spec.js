@@ -4,6 +4,9 @@ import { EVENTS } from 'src/constants.js';
 import * as utils from 'src/utils.js';
 import { coppaDataHandler, gdprDataHandler, gppDataHandler, uspDataHandler } from 'src/adapterManager.js';
 import sinon from 'sinon';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
+import { server } from 'test/mocks/xhr.js';
 
 describe('imAnalyticsAdapter', function() {
   let sandbox;
@@ -291,6 +294,42 @@ describe('imAnalyticsAdapter', function() {
         });
 
         expect(requests.length).to.equal(1); // only the pv for auc-after
+      });
+    });
+
+    describe('page URL', function() {
+      const args = {
+        auctionId: 'auc-page',
+        timestamp: 1234567890,
+        bidderRequests: [],
+        adUnits: []
+      };
+
+      afterEach(function() {
+        config.resetConfig();
+      });
+
+      it('should read url and ref from refererInfo', async function() {
+        sandbox.stub(refererDetection, 'getRefererInfo').returns({
+          frameLocation: 'https://frame.example/path?q=1',
+          ref: 'https://referrer.example/'
+        });
+        imAnalyticsAdapter.track({ eventType: EVENTS.AUCTION_INIT, args });
+        const payload = JSON.parse(await requests[0].data.text());
+        expect(payload.url).to.equal('https://frame.example/path?q=1');
+        expect(payload.ref).to.equal('https://referrer.example/');
+      });
+
+      it('should send only the origin when transmitPageDetail is denied', async function() {
+        config.setConfig({ pageDetail: { reduce: true } });
+        imAnalyticsAdapter.track({ eventType: EVENTS.AUCTION_INIT, args });
+        // a component denied transmitPageDetail beacons through a keepalive fetch with no Referer
+        expect(requests.length).to.equal(0);
+        expect(server.requests.length).to.equal(1);
+        expect(server.requests[0].fetch.request.referrerPolicy).to.equal('no-referrer');
+        const payload = JSON.parse(await new Blob([server.requests[0].requestBody]).text());
+        expect(payload.url).to.equal(window.location.origin + '/');
+        expect(payload.ref).to.equal('');
       });
     });
 

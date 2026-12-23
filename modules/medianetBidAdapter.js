@@ -363,7 +363,7 @@ function logEvent(event, data) {
   event.cid = customerId;
   const bidder = data?.[0]?.bidder;
   const loggingEndpoint = getLoggingEndpoint(bidder);
-  errorLogger(event, logData, false, loggingEndpoint).send();
+  errorLogger(event, logData, false, loggingEndpoint, data?.[0]?.adapterCode || bidder).send();
 }
 
 function addRenderer(bid) {
@@ -404,6 +404,7 @@ export const spec = {
 
   code: BIDDER_CODE,
   gvlid: GLOBAL_VENDOR_ID,
+  alwaysHasCapacity: true,
   aliases,
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
 

@@ -250,6 +250,10 @@ describe('Smart bid adapter tests', function () {
     }
   ];
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   it('Verify build request', function () {
     setCurrencyConfig({ adServerCurrency: 'EUR' });
     const ortb2 = {
