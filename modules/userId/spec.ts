@@ -198,7 +198,7 @@ export type IdProviderSpec<P extends UserIdProvider> = StorageDisclosure & {
   /**
    * Invoked when:
    *  - Prebid.js did not previously store your ID, or
-   *  - your previously stored ID has expired (depending on the publisher’s expires and/or refreshInSecondsstorage configuration), or
+   *  - your previously stored ID has expired (depending on the publisher’s expires and/or refreshInSeconds storage configuration), or
    *  - consent data has changed since the last time it was stored, or
    *  - the publisher explicitly asked for a refresh using refreshUserIds.
    * @param config Configuration for your module as provided by the publisher
