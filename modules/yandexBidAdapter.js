@@ -345,22 +345,8 @@ function extractPlacementIds(bidRequestParams) {
  * @param {ExtendedBidRequest} bidRequest
  */
 function getBidfloor(bidRequest) {
-  const floors = [];
-
-  if (typeof bidRequest.getFloor === 'function') {
-    SUPPORTED_MEDIA_TYPES.forEach(type => {
-      if (bidRequest.hasOwnProperty(type)) {
-        const floorInfo = bidRequest.getFloor({
-          currency: DEFAULT_CURRENCY,
-          mediaType: type,
-          size: bidRequest.sizes || '*'
-        });
-        floors.push(floorInfo);
-      }
-    });
-  }
-
-  return floors.sort((a, b) => b.floor - a.floor)[0];
+  const floorInfo = bidRequest.getFloor?.({ currency: DEFAULT_CURRENCY, mediaType: '*', size: '*' });
+  return floorInfo?.floor ? floorInfo : undefined;
 }
 
 /**
