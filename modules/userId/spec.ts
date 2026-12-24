@@ -167,7 +167,7 @@ type EIDConfig<K extends keyof UserId> = {
   /**
    * Value for eid.uid.atype
    */
-  atype?: string;
+  atype?: EID['uids'][number]['atype'];
   /**
    * Returns an object to use for eids.uid.ext
    */

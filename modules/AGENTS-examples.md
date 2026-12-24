@@ -217,7 +217,7 @@ export const exampleIdSubmodule: IdProviderSpec<typeof MODULE_NAME> = {
   eids: {
     exampleId: {
       source: 'example.com',
-      atype: '1',
+      atype: 1,
     },
   },
 };
