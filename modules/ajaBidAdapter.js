@@ -240,7 +240,7 @@ export const spec = {
     const fields = ['asi', 'sid', 'hp', 'rid', 'name', 'domain'];
     return nodes.map((n) => {
       return fields.map((f) => {
-        return encodeURIComponent(n[f] || '').replace(/!/g, '%21');
+        return encodeURIComponent(n[f] ?? '').replace(/!/g, '%21');
       }).join(',');
     }).join('!');
   }

@@ -247,7 +247,7 @@ function validateSchain(schain) {
   }
   const requiredFields = ['asi', 'sid', 'hp'];
   return schain.nodes.every(node => {
-    return requiredFields.every(field => node[field]);
+    return requiredFields.every(field => node[field] != null && node[field] !== '');
   });
 }
 

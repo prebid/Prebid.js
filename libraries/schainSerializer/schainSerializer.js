@@ -4,7 +4,7 @@
  *
  * @param {Object} schain                 The supply chain object.
  * @param {string} schain.ver             The version of the supply chain.
- * @param {number} schain.complete        Indicates if the chain is complete (1) or not (0).
+ * @param {number} schain.complete        0: not complete, 1: complete, 2: complete including technical (hp: 0) nodes.
  * @param {Array<Object>} schain.nodes    An array of nodes in the supply chain.
  * @param {Array<string>} nodesProperties The list of node properties to include in the serialized string.
  *                                           Can include: 'asi', 'sid', 'hp', 'rid', 'name', 'domain', 'ext'.
@@ -16,7 +16,7 @@ export function serializeSupplyChain(schain, nodesProperties) {
   const header = `${schain.ver},${schain.complete}!`;
   const nodes = schain.nodes.map(
     node => nodesProperties.map(
-      prop => node[prop] ? encodeURIComponent(node[prop]).replace(/!/g, '%21') : ''
+      prop => node[prop] != null ? encodeURIComponent(node[prop]).replace(/!/g, '%21') : ''
     ).join(',')
   ).join('!');
 

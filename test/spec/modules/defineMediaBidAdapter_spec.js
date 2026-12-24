@@ -2,6 +2,7 @@
 import { assert } from 'chai';
 import { spec } from 'modules/defineMediaBidAdapter.js';
 import { deepClone } from 'src/utils.js';
+import { server } from 'test/mocks/xhr.js';
 
 describe('Define Media Bid Adapter', function () {
   const mockValidBids = [
@@ -386,6 +387,62 @@ describe('Define Media Bid Adapter', function () {
         assert.equal(request.data.site.page, siteUrl);
       }
     });
+
+    it('should use the dev endpoint and custom ttl in devMode', function () {
+      const bids = deepClone(mockValidBids).map(bid => ({ ...bid, params: { ...bid.params, devMode: true, ttl: 60 } }));
+      const [request] = spec.buildRequests(bids, mockBidderRequest);
+      assert.equal(request.url, 'https://rtb-dev.conative.network/openrtb2/auction');
+      assert.equal(request.converter.fromORTB({
+        request: request.data,
+        response: { id: request.data.id, seatbid: [{ bid: [{ impid: request.data.imp[0].id, price: 1, adm: '<div></div>', w: 300, h: 250, crid: 'c', mtype: 1 }] }] }
+      }).bids[0].ttl, 60);
+    });
+
+    it('should use the production endpoint outside devMode', function () {
+      const [request] = spec.buildRequests(mockValidBids, mockBidderRequest);
+      assert.equal(request.url, 'https://rtb.conative.network/openrtb2/auction');
+    });
+
+    it('should keep the publisher schain', function () {
+      const schain = { ver: '1.0', complete: 1, nodes: [{ asi: 'publisher.example', sid: '1', hp: 1 }] };
+      const bidderRequest = deepClone(mockBidderRequest);
+      bidderRequest.ortb2.source = { ext: { schain } };
+      const [request] = spec.buildRequests(mockValidBids, bidderRequest);
+      assert.deepEqual(request.data.source.ext.schain, schain);
+      assert.isUndefined(request.data.source.schain);
+    });
+  });
+
+  describe('onBidWon', function () {
+    it('should fire the burl', function () {
+      spec.onBidWon({ burl: 'https://win.example/burl' });
+      assert.lengthOf(server.requests.filter(req => req.url === 'https://win.example/burl'), 1);
+    });
+
+    it('should not fire anything without a burl', function () {
+      spec.onBidWon({});
+      assert.lengthOf(server.requests, 0);
+    });
+  });
+
+  describe('event handlers', function () {
+    it('should not throw for timeouts and render events', function () {
+      assert.doesNotThrow(() => spec.onTimeout([{ bidId: '1' }]));
+      assert.doesNotThrow(() => spec.onAdRenderSucceeded({ bidId: '1' }));
+    });
+
+    [
+      { message: 'request timeout' },
+      { message: 'network down' },
+      { message: 'bad request', code: 400 },
+      { message: 'server failure', code: 503 },
+      { message: 'other' },
+      undefined
+    ].forEach(error => {
+      it(`should not throw on bidder error ${JSON.stringify(error)}`, function () {
+        assert.doesNotThrow(() => spec.onBidderError({ error, bidderRequest: { auctionId: 'a', bidderRequestId: 'b', timeout: 1000, bids: [{}] } }));
+      });
+    });
   });
 });
 
@@ -647,10 +704,12 @@ describe('interpretResponse', function () {
     ],
     "source": {
       "schain": {
+        "ver": "1.0",
         "complete": 1,
         "nodes": [
           {
-            "asi": "traffective.com"
+            "asi": "traffective.com",
+            "hp": 1
           }
         ]
       }
@@ -794,6 +853,14 @@ describe('interpretResponse', function () {
 
     const result = spec.interpretResponse(serverResponse, request);
     assert.equal(result.length, 0);
+  });
+
+  it('should return an empty array when the response cannot be parsed', function () {
+    const result = spec.interpretResponse({ body: { seatbid: 'invalid' } }, {
+      data: {},
+      converter: { fromORTB: () => { throw new Error('parse failure'); } }
+    });
+    assert.deepEqual(result, []);
   });
 
   it('should return the correct params', function () {

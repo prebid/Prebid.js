@@ -181,7 +181,7 @@ export const spec = {
 
       // schain
       const schain = bidRequest?.ortb2?.source?.ext?.schain;
-      if (schain && schain.ver && schain.complete && schain.nodes) {
+      if (schain && schain.ver && schain.complete != null && schain.nodes) {
         let schainString = schain.ver + "," + schain.complete;
         for (const node of schain.nodes) {
           schainString += '!' + [
