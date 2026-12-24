@@ -570,6 +570,42 @@ describe('invibesBidAdapter:', function () {
       expect(JSON.parse(request.data.bidParamsJson)).to.not.have.property('userId');
     });
 
+    describe('eids', function () {
+      function getBidParams(eids) {
+        const bidderRequest = { ...bidderRequestWithPageInfo, ortb2: { user: { ext: { eids } } } };
+        return JSON.parse(spec.buildRequests(bidRequests, bidderRequest).data.bidParamsJson);
+      }
+
+      it('sends bidVersion 14', function () {
+        expect(getBidParams().bidVersion).to.equal(14);
+      });
+
+      it('sends only source, id and atype of the ortb2 eids', function () {
+        const eids = [
+          { source: 'pubcid.org', uids: [{ id: 'pubcid-1', atype: 1 }] },
+          { source: 'publisher.com', inserter: 'inserter.com', uids: [{ id: 'hash-1', atype: 3, ext: { stype: 'ppuid' } }, { id: 'hash-2' }] }
+        ];
+        expect(getBidParams(eids).eids).to.deep.equal([
+          { source: 'pubcid.org', uids: [{ id: 'pubcid-1', atype: 1 }] },
+          { source: 'publisher.com', uids: [{ id: 'hash-1', atype: 3 }, { id: 'hash-2' }] }
+        ]);
+      });
+
+      it('sends at most 10 eids with 3 uids each', function () {
+        const eids = Array.from({ length: 12 }, (_, i) => ({
+          source: `source${i}.com`,
+          uids: Array.from({ length: 5 }, (_, j) => ({ id: `id-${i}-${j}` }))
+        }));
+        const sent = getBidParams(eids).eids;
+        expect(sent.map(eid => eid.source)).to.deep.equal(eids.slice(0, 10).map(eid => eid.source));
+        sent.forEach((eid, i) => expect(eid.uids).to.deep.equal(eids[i].uids.slice(0, 3)));
+      });
+
+      it('does not send eids when there are none', function () {
+        expect(getBidParams()).to.not.have.property('eids');
+      });
+    });
+
     it('sends undefined lid when no cookie', function () {
       sandbox.stub(storage, 'getDataFromLocalStorage').returns(null);
       sandbox.stub(storage, 'getCookie').returns(null);

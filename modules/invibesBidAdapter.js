@@ -18,9 +18,11 @@ const CONSTANTS = {
   SYNC_ENDPOINT: 'https://k.r66net.com/GetUserSync',
   TIME_TO_LIVE: 300,
   DEFAULT_CURRENCY: 'EUR',
-  PREBID_VERSION: 13,
+  PREBID_VERSION: 14,
   METHOD: 'GET',
   INVIBES_VENDOR_ID: 436,
+  MAX_EIDS: 10,
+  MAX_UIDS_PER_EID: 3,
   META_TAXONOMY: ['networkId', 'networkName', 'agencyId', 'agencyName', 'advertiserId', 'advertiserName', 'advertiserDomains', 'brandId', 'brandName', 'primaryCatId', 'secondaryCatIds', 'mediaType'],
   DISABLE_USER_SYNC: true
 };
@@ -100,6 +102,15 @@ function isBidRequestValid(bid) {
   return true;
 }
 
+function getEids(bidderRequest) {
+  return bidderRequest.ortb2?.user?.ext?.eids
+    ?.slice(0, CONSTANTS.MAX_EIDS)
+    .map(({ source, uids }) => ({
+      source,
+      uids: uids.slice(0, CONSTANTS.MAX_UIDS_PER_EID).map(({ id, atype }) => ({ id, atype }))
+    }));
+}
+
 function getUserSync(syncOptions) {
   if (syncOptions.iframeEnabled) {
     if (!(_disableUserSyncs ?? CONSTANTS.DISABLE_USER_SYNC)) {
@@ -151,7 +162,8 @@ function buildRequest(bidRequests, bidderRequest) {
     placementIds: _placementIds,
     adUnitCodes: _adUnitCodes,
     auctionStartTime: _ivAuctionStart,
-    bidVersion: CONSTANTS.PREBID_VERSION
+    bidVersion: CONSTANTS.PREBID_VERSION,
+    eids: getEids(bidderRequest)
   };
   const data = {
     location: getDocumentLocation(bidderRequest),
