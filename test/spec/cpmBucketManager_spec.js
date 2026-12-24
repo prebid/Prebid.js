@@ -145,6 +145,29 @@ describe('cpmBucketManager', function () {
       expect(JSON.stringify(output)).to.deep.equal(expected);
     });
 
+    it('keeps a cpm that is exactly on an increment in its own bucket', function () {
+      for (let cents = 1; cents <= 2000; cents++) {
+        const cpm = cents / 100;
+        expect(getPriceBucketString(cpm).high).to.equal(cpm.toFixed(2));
+      }
+    });
+
+    it('keeps a cpm on an increment in its own bucket when the bucket does not start at 0', function () {
+      const customConfig = {
+        buckets: [
+          { max: 2.5, increment: 0.05 },
+          { max: 20, increment: 0.01 }
+        ]
+      };
+      expect(getPriceBucketString(2.51, customConfig).custom).to.equal('2.51');
+      expect(getPriceBucketString(2.78, customConfig).custom).to.equal('2.78');
+    });
+
+    it('does not round a cpm just below an increment up to it', function () {
+      expect(getPriceBucketString(1.1399).high).to.equal('1.13');
+      expect(getPriceBucketString(4.9999).auto).to.equal('4.95');
+    });
+
     it('gets custom bucket strings and it should honor 0', function () {
       const cpm = 16.50908;
       const customConfig = {
