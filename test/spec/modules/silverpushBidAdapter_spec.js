@@ -384,6 +384,33 @@ describe('Silverpush Adapter', function () {
           installStub.restore();
         }
       });
+
+      it('should load a VAST with characters outside Latin-1 into the outstream player', () => {
+        const vastXml = '<VAST version="4.2"><Ad><InLine><AdTitle>L’été – 広告</AdTitle></InLine></Ad></VAST>';
+        const response = utils.deepClone(videoResponse);
+        response.seatbid[0].bid[0].adm = vastXml;
+        const outstreamBid = utils.deepClone(videoBid);
+        outstreamBid.mediaTypes.video.context = 'outstream';
+        const renderer = { setRender: sinon.spy(), push: (command) => command() };
+        const installStub = sinon.stub(Renderer, 'install').returns(renderer);
+        const load = sinon.stub().resolves();
+        window.SPOutStreamPlayer = function () {
+          return { on: () => {}, load };
+        };
+
+        try {
+          const requests = spec.buildRequests([outstreamBid], bidderRequest);
+          spec.interpretResponse({ body: response }, requests[0]);
+          renderer.setRender.firstCall.args[0]();
+
+          sinon.assert.calledOnce(load);
+          const bytes = Uint8Array.from(atob(load.firstCall.args[0].split(',')[1]), c => c.charCodeAt(0));
+          expect(new TextDecoder().decode(bytes)).to.equal(vastXml);
+        } finally {
+          installStub.restore();
+          delete window.SPOutStreamPlayer;
+        }
+      });
     }
   });
 
