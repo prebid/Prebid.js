@@ -21,6 +21,8 @@ import * as mockGpt from '../integration/faker/googletag.js';
 import 'src/prebid.js';
 import { createBid } from '../../../src/bidfactory.js';
 import { auctionManager } from '../../../src/auctionManager.js';
+import { bidderSettings } from '../../../src/bidderSettings.js';
+import { addBidResponseHook as currencyBidResponseHook, resetCurrency, setConfig as setCurrencyConfig } from 'modules/currency.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { guardTids } from '../../../src/adapters/bidderFactory.js';
 import * as activities from '../../../src/activities/rules.js';
@@ -2435,6 +2437,88 @@ describe('the price floors module', function () {
         }
       });
       expect(returnedBidResponse.cpm).to.equal(7.5);
+    });
+  });
+
+  describe('bids at the value returned by getFloor', () => {
+    const AUCTION_ID = 'at-floor';
+    const RATES = { JPY: 149.85, KRW: 1334.75, INR: 92.89434315100515, EUR: 0.9350163627863488, KWD: 0.307 };
+    const FLOORS = [0.0001, 0.0007, 0.01, 0.29, 0.57, 1.1, 2.03, 4.35, 9.99, 250.07];
+    const bidRequest = { bidder: 'rubicon', adUnitCode: 'test_div_1', auctionId: AUCTION_ID, getFloor };
+    let sandbox;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(auctionManager, 'index').get(() => stubAuctionIndex({ bidRequests: [bidRequest] }));
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      resetCurrency();
+      delete _floorDataForAuction[AUCTION_ID];
+    });
+
+    function useCurrency(adServerCurrency, conversions = { USD: RATES }) {
+      resetCurrency();
+      setCurrencyConfig({ adServerCurrency, rates: conversions });
+    }
+
+    function setFloor(floor) {
+      _floorDataForAuction[AUCTION_ID] = utils.deepClone(basicFloorConfig);
+      _floorDataForAuction[AUCTION_ID].data.values = { banner: floor };
+    }
+
+    function floorFor(floor, currency) {
+      setFloor(floor);
+      return bidRequest.getFloor({ currency, mediaType: 'banner', size: '*' }).floor;
+    }
+
+    function isAccepted(cpm, currency, bidProps = { originalCpm: cpm, originalCurrency: currency }) {
+      const accept = sinon.stub();
+      const reject = sinon.stub();
+      const bid = Object.assign(createBid({ auctionId: AUCTION_ID }), {
+        bidderCode: 'rubicon', mediaType: 'banner', width: 300, height: 250, cpm, currency
+      }, bidProps);
+      currencyBidResponseHook((adUnitCode, bid, reject) => addBidResponseHook(accept, adUnitCode, bid, reject), 'test_div_1', bid, reject);
+      expect(accept.callCount + reject.callCount).to.equal(1);
+      return accept.called;
+    }
+
+    function rejectedFloors(currency) {
+      return FLOORS.filter(floor => !isAccepted(floorFor(floor, currency), currency));
+    }
+
+    Object.keys(RATES).forEach(currency => {
+      it(`are accepted in ${currency}, with a USD or ${currency} ad server`, () => {
+        ['USD', currency].forEach(adServerCurrency => {
+          useCurrency(adServerCurrency);
+          expect(rejectedFloors(currency), adServerCurrency).to.eql([]);
+        });
+      });
+    });
+
+    it('are accepted when a bidCpmAdjustment applies', () => {
+      sandbox.stub(bidderSettings, 'getOwn').callsFake((bidder, key) => key === 'bidCpmAdjustment' ? cpm => cpm * 0.9 : undefined);
+      ['USD', 'JPY', 'EUR'].forEach(currency => {
+        useCurrency(currency);
+        const rejected = Array.from({ length: 1000 }, (_, i) => (i + 1) / 100).filter(floor => !isAccepted(floorFor(floor, currency), currency));
+        expect(rejected, currency).to.eql([]);
+      });
+    });
+
+    it('are rounded up from a floor with more than 4 decimals', () => {
+      expect(floorFor(1.000004, 'USD')).to.equal(1.0001);
+      expect(floorFor(1.1, 'USD')).to.equal(1.1);
+      expect(isAccepted(floorFor(1.000004, 'USD'), 'USD')).to.be.true;
+    });
+
+    it('are rejected when lowered below the floor, however small it is', () => {
+      useCurrency('JPY');
+      [0.0001, 0.01, 1, 250.07].forEach(floor => {
+        setFloor(floor);
+        expect(isAccepted(floor * RATES.JPY * 0.999, 'JPY'), `JPY ${floor}`).to.be.false;
+        expect(isAccepted(floor * 0.999, 'USD'), `USD ${floor}`).to.be.false;
+      });
     });
   });
 

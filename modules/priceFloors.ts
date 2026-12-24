@@ -110,8 +110,10 @@ export let _floorDataForAuction = {};
  * @summary Simple function to round up to a certain decimal degree
  */
 function roundUp(number, precision) {
-  return Math.ceil((parseFloat(number) * Math.pow(10, precision) as any).toFixed(1)) / Math.pow(10, precision);
+  return Math.ceil(Number((parseFloat(number) * Math.pow(10, precision)).toPrecision(14))) / Math.pow(10, precision);
 }
+
+const RELATIVE_FLOOR_TOLERANCE = 1e-10;
 
 const getHostname = (() => {
   let domain;
@@ -996,7 +998,7 @@ function shouldFloorBid(floorData, floorInfo, bid) {
   const bidderCode = bid?.adapterCode || bid?.bidderCode || bid?.bidder;
   const shouldEnforceBidder = enforceBidders.includes('*') || (bidderCode != null && enforceBidders.includes(bidderCode));
   const shouldFloorDeal = deepAccess(floorData, 'enforcement.floorDeals') === true || !bid.dealId;
-  const bidBelowFloor = bid.floorData.cpmAfterAdjustments < floorInfo.matchingFloor;
+  const bidBelowFloor = bid.floorData.cpmAfterAdjustments < floorInfo.matchingFloor * (1 - RELATIVE_FLOOR_TOLERANCE);
   return enforceJS && shouldEnforceBidder && (bidBelowFloor && shouldFloorDeal);
 }
 
