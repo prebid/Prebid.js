@@ -136,12 +136,9 @@ function getCpmTarget(cpm, bucket, granularityMultiplier) {
   }
 
   // start increments at the bucket min and then add bucket min back to arrive at the correct rounding
-  // note - we're padding the values to avoid using decimals in the math prior to flooring
-  // this is done as JS can return values slightly below the expected mark which would skew the price bucket target
-  //   (eg 4.01 / 0.01 = 400.99999999999994)
-  // min precison should be 2 to move decimal place over.
-  const pow = Math.pow(10, precision + 2);
-  const cpmToRound = ((cpm * pow) - (bucketMin * pow)) / (increment * pow);
+  // drop binary division noise before rounding (4.01 / 0.01 = 400.99999999999994), or a price that is exactly on an
+  // increment lands in the wrong bucket
+  const cpmToRound = Number(((cpm - bucketMin) / increment).toFixed(8));
   let cpmTarget;
   let invalidRounding;
   // It is likely that we will be passed {cpmRoundingFunction: roundingFunction()}
