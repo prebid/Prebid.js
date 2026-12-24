@@ -1003,6 +1003,20 @@ function shouldFloorBid(floorData, floorInfo, bid) {
 }
 
 /**
+ * @summary Converts the CPM as the bidder sent it when known, since the currency module rounds `bid.cpm`
+ */
+function convertBidCpm(bid: Partial<Bid>, bidCurrency: string, floorCurrency: string) {
+  if (bid.originalCurrency) {
+    try {
+      return getGlobal().convertCurrency(bid.originalCpm, bid.originalCurrency.toUpperCase(), floorCurrency);
+    } catch (err) {
+      logInfo(`${MODULE_NAME}: no rate from ${bid.originalCurrency} to ${floorCurrency}, converting from ${bidCurrency} instead`);
+    }
+  }
+  return getGlobal().convertCurrency(bid.cpm, bidCurrency, floorCurrency);
+}
+
+/**
  * @summary The main driving force of floors. On bidResponse we hook in and intercept bidResponses.
  * And if the rule we find determines a bid should be floored we will do so.
  */
@@ -1038,7 +1052,7 @@ export const addBidResponseHook = timedBidResponseHook('priceFloors', function a
     adjustedCpm = bid.originalCpm;
   } else {
     try {
-      adjustedCpm = getGlobal().convertCurrency(bid.cpm, bidResponseCurrency.toUpperCase(), floorCurrency);
+      adjustedCpm = convertBidCpm(bid, bidResponseCurrency.toUpperCase(), floorCurrency);
     } catch (err) {
       logError(`${MODULE_NAME}: Unable to get currency conversion for bidResponse to Floor Currency. Do you have Currency module enabled?`, bid);
       return fn.call(this, adUnitCode, bid, reject);

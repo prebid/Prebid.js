@@ -2489,8 +2489,8 @@ describe('the price floors module', function () {
     }
 
     Object.keys(RATES).forEach(currency => {
-      it(`are accepted in ${currency}, with a USD or ${currency} ad server`, () => {
-        ['USD', currency].forEach(adServerCurrency => {
+      it(`are accepted in ${currency}, whatever the ad server currency`, () => {
+        ['USD', ...Object.keys(RATES)].forEach(adServerCurrency => {
           useCurrency(adServerCurrency);
           expect(rejectedFloors(currency), adServerCurrency).to.eql([]);
         });
@@ -2517,8 +2517,23 @@ describe('the price floors module', function () {
       [0.0001, 0.01, 1, 250.07].forEach(floor => {
         setFloor(floor);
         expect(isAccepted(floor * RATES.JPY * 0.999, 'JPY'), `JPY ${floor}`).to.be.false;
+        expect(isAccepted(floor * RATES.EUR * 0.999, 'EUR'), `EUR ${floor}`).to.be.false;
         expect(isAccepted(floor * 0.999, 'USD'), `USD ${floor}`).to.be.false;
       });
+    });
+
+    it('fall back to the ad server currency when the original one has no rate to the floor currency', () => {
+      useCurrency('JPY', { USD: { JPY: 150 }, GBP: { JPY: 200 } });
+      setFloor(1);
+      expect(isAccepted(0.8, 'GBP')).to.be.true;
+      expect(isAccepted(0.7, 'GBP')).to.be.false;
+    });
+
+    it('use the bid CPM when there is no original one', () => {
+      useCurrency('JPY');
+      setFloor(1);
+      expect(isAccepted(150, 'JPY', {})).to.be.true;
+      expect(isAccepted(149, 'JPY', {})).to.be.false;
     });
   });
 
