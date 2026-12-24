@@ -217,6 +217,23 @@ describe('the price floors module', function () {
         'au2|*': 2,
       });
     });
+    it('should not apply the default of one adUnit to the others', () => {
+      adUnits[0].floors = {
+        schema: {
+          fields: ['mediaType']
+        },
+        default: 5
+      };
+      adUnits[1].floors = {
+        values: {
+          banner: 1
+        }
+      };
+      expect(getFloorDataFromAdUnits(adUnits).values).to.eql({
+        'au1|*': 5,
+        'au2|banner': 1
+      });
+    });
   });
 
   describe('getFloorsDataForAuction', function () {
@@ -1037,6 +1054,20 @@ describe('the price floors module', function () {
             default: 2
           };
           expectFloors([1, 2]);
+        });
+        it('on one adUnit, without affecting adUnits that have no floors', () => {
+          handleSetFloorsConfig({
+            ...basicFloorConfig,
+            data: undefined
+          });
+          adUnits[0].floors = {
+            schema: {
+              fields: ['mediaType'],
+            },
+            default: 1
+          };
+          delete adUnits[1].floors;
+          expectFloors([1, undefined]);
         });
       });
       describe('should NOT be used when a star rule exists', () => {

@@ -415,7 +415,7 @@ export function getFloorDataFromAdUnits(adUnits) {
       logError(`${MODULE_NAME}: adUnit '${adUnit.code}' declares a different schema from one previously declared by adUnit '${schemaAu.code}'. Floor config for '${adUnit.code}' will be ignored.`);
       return accum;
     }
-    const floors = Object.assign({}, schemaAu?.floors, { values: undefined }, adUnit.floors);
+    const floors = Object.assign({}, schemaAu?.floors, { values: undefined, default: undefined }, adUnit.floors);
     if (isFloorsDataValid(floors)) {
       // if values already exist we want to not overwrite them
       if (!accum.values) {
