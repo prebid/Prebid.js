@@ -1384,18 +1384,20 @@ describe('Adagio bid adapter', () => {
         expect(bidResponse.vastUrl).to.match(/^data:text\/xml;/);
       });
 
-      it('should keep every bid when a VAST has characters outside Latin-1', function() {
-        const vastXml = '<VAST version="4.0"><Ad><InLine><AdTitle>L’été – 広告</AdTitle></InLine></Ad></VAST>';
-        const response = utils.deepClone(serverResponse);
-        const [bid] = response.body.bids;
-        response.body.bids = [{ ...bid, mediaType: 'video', vastXml }, { ...bid, cpm: 2 }];
+      if (FEATURES.VIDEO) {
+        it('should keep every bid when a VAST has characters outside Latin-1', function() {
+          const vastXml = '<VAST version="4.0"><Ad><InLine><AdTitle>L’été – 広告</AdTitle></InLine></Ad></VAST>';
+          const response = utils.deepClone(serverResponse);
+          const [bid] = response.body.bids;
+          response.body.bids = [{ ...bid, mediaType: 'video', vastXml }, { ...bid, cpm: 2 }];
 
-        const bids = spec.interpretResponse(response, bidRequestWithOutstream);
+          const bids = spec.interpretResponse(response, bidRequestWithOutstream);
 
-        expect(bids.map(bid => bid.cpm)).to.deep.equal([bid.cpm, 2]);
-        const bytes = Uint8Array.from(atob(bids[0].vastUrl.split(',')[1]), c => c.charCodeAt(0));
-        expect(new TextDecoder().decode(bytes)).to.equal(vastXml);
-      });
+          expect(bids.map(bid => bid.cpm)).to.deep.equal([bid.cpm, 2]);
+          const bytes = Uint8Array.from(atob(bids[0].vastUrl.split(',')[1]), c => c.charCodeAt(0));
+          expect(new TextDecoder().decode(bytes)).to.equal(vastXml);
+        });
+      }
 
       it('should execute Blue Billywig VAST Renderer bootstrap if defined', function() {
         window.bluebillywig = {
