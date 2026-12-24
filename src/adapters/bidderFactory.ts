@@ -107,7 +107,7 @@ const TIDS = {
 export interface AdapterRequest {
   url: string;
   data: any;
-  method?: 'GET' | 'POST';
+  method: 'GET' | 'POST';
   options?: Omit<AjaxOptions, 'method'> & { endpointCompression?: boolean };
 }
 
@@ -322,7 +322,10 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
       // After all the responses have come back, call done() and
       // register any required usersync pixels.
       const responses = [];
+      let completed = false;
       function afterAllResponses() {
+        if (completed) return;
+        completed = true;
         done();
         config.runWithBidder(spec.code, () => {
           events.emit(EVENTS.BIDDER_DONE, bidderRequest);
@@ -344,49 +347,66 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         bidRequestMap[bid.bidId] = bid;
       });
 
-      processBidderRequests(spec, validBidRequests as any, bidderRequest, ajax, configEnabledCallback, {
-        onRequest: requestObject => events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject),
-        onResponse: (resp) => {
-          onTimelyResponse(spec.code);
-          responses.push(resp);
-        },
-        // If the server responds with an error, there's not much we can do beside logging.
-        onError: (errorMessage, error) => {
-          if (!error.timedOut) {
+      let requestCount = 0;
+      try {
+        processBidderRequests(spec, validBidRequests as any, bidderRequest, ajax, configEnabledCallback, {
+          onRequest: requestObject => {
+            requestCount++;
+            events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject);
+          },
+          onResponse: (resp) => {
             onTimelyResponse(spec.code);
-          }
-          adapterManager.callBidderError(spec.code, error, bidderRequest);
-          events.emit(EVENTS.BIDDER_ERROR, { error, bidderRequest });
-          logError(`Server call for ${spec.code} failed: ${errorMessage} ${error.status}. Continuing without bids.`, { bidRequests: validBidRequests });
-        },
-        onBid: (bidResponse) => {
-          const bidRequest = bidRequestMap[bidResponse.requestId];
-          const bid = bidResponse as Bid;
-          if (bidRequest) {
-            bid.adapterCode = bidRequest.bidder;
-            if (isInvalidAlternateBidder(bidResponse.bidderCode, bidRequest.bidder)) {
-              logWarn(`${bidResponse.bidderCode} is not a registered partner or known bidder of ${bidRequest.bidder}, hence continuing without bid. If you wish to support this bidder, please mark allowAlternateBidderCodes as true in bidderSettings.`);
-              addBidResponse.reject(bidRequest.adUnitCode, bidResponse, REJECTION_REASON.BIDDER_DISALLOWED);
-              return;
+            responses.push(resp);
+          },
+          // If the server responds with an error, there's not much we can do beside logging.
+          onError: (errorMessage, error) => {
+            if (!error.timedOut) {
+              onTimelyResponse(spec.code);
             }
-            // creating a copy of original values as cpm and currency are modified later
-            bid.originalCpm = bidResponse.cpm;
-            bid.originalCurrency = bidResponse.currency;
-            bid.meta = bidResponse.meta || Object.assign({}, bidResponse[bidRequest.bidder]);
-            bid.deferBilling = bidRequest.deferBilling;
-            bid.deferRendering = bid.deferBilling && (bidResponse.deferRendering ?? typeof spec.onBidBillable !== 'function');
-            const prebidBid: Bid = Object.assign(createBid(bidRequest), bid, pick(bidRequest, Object.keys(TIDS)));
-            const responseMediaType = Object.prototype.hasOwnProperty.call(bidResponse, 'mediaType')
-              ? bidResponse.mediaType
-              : null;
-            addBidWithCode(bidRequest.adUnitCode, prebidBid, responseMediaType);
-          } else {
-            logWarn(`Bidder ${spec.code} made bid for unknown request ID: ${bidResponse.requestId}. Ignoring.`);
-            addBidResponse.reject(null, bidResponse, REJECTION_REASON.INVALID_REQUEST_ID);
-          }
-        },
-        onCompletion: afterAllResponses,
-      });
+            adapterManager.callBidderError(spec.code, error, bidderRequest);
+            events.emit(EVENTS.BIDDER_ERROR, { error, bidderRequest });
+            logError(`Server call for ${spec.code} failed: ${errorMessage} ${error.status}. Continuing without bids.`, { bidRequests: validBidRequests });
+          },
+          onBid: (bidResponse) => {
+            const bidRequest = bidRequestMap[bidResponse.requestId];
+            const bid = bidResponse as Bid;
+            if (bidRequest) {
+              bid.adapterCode = bidRequest.bidder;
+              if (isInvalidAlternateBidder(bidResponse.bidderCode, bidRequest.bidder)) {
+                logWarn(`${bidResponse.bidderCode} is not a registered partner or known bidder of ${bidRequest.bidder}, hence continuing without bid. If you wish to support this bidder, please mark allowAlternateBidderCodes as true in bidderSettings.`);
+                addBidResponse.reject(bidRequest.adUnitCode, bidResponse, REJECTION_REASON.BIDDER_DISALLOWED);
+                return;
+              }
+              // creating a copy of original values as cpm and currency are modified later
+              bid.originalCpm = bidResponse.cpm;
+              bid.originalCurrency = bidResponse.currency;
+              bid.meta = bidResponse.meta || Object.assign({}, bidResponse[bidRequest.bidder]);
+              bid.deferBilling = bidRequest.deferBilling;
+              bid.deferRendering = bid.deferBilling && (bidResponse.deferRendering ?? typeof spec.onBidBillable !== 'function');
+              const prebidBid: Bid = Object.assign(createBid(bidRequest), bid, pick(bidRequest, Object.keys(TIDS)));
+              const responseMediaType = Object.prototype.hasOwnProperty.call(bidResponse, 'mediaType')
+                ? bidResponse.mediaType
+                : null;
+              addBidWithCode(bidRequest.adUnitCode, prebidBid, responseMediaType);
+            } else {
+              logWarn(`Bidder ${spec.code} made bid for unknown request ID: ${bidResponse.requestId}. Ignoring.`);
+              addBidResponse.reject(null, bidResponse, REJECTION_REASON.INVALID_REQUEST_ID);
+            }
+          },
+          onCompletion: () => {
+            // a bidder that built no requests has nothing outstanding, so it did not time out
+            if (requestCount === 0) {
+              onTimelyResponse(spec.code);
+            }
+            afterAllResponses();
+          },
+        });
+      } catch (e) {
+        // a synchronous throw (e.g. from buildRequests) ends this bidder's part of the auction, as an error rather than a timeout
+        logError(`${spec.code} Bid Adapter emitted an uncaught error when parsing their bidRequest`, { e, bidRequest: bidderRequest });
+        onTimelyResponse(spec.code);
+        afterAllResponses();
+      }
     }
   });
 
@@ -464,11 +484,13 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   onCompletion = metrics.startTiming('total').stopBefore(onCompletion);
   const tidGuard = guardTids(bidderRequest);
   let requests = metrics.measureTime('buildRequests', () => spec.buildRequests(bids.map(tidGuard.bidRequest), tidGuard.bidderRequest(bidderRequest))) as AdapterRequest[];
-  if (!Array.isArray(requests)) {
+  if (requests == null) {
+    requests = [];
+  } else if (!Array.isArray(requests)) {
     requests = [requests];
   }
 
-  if (!requests || requests.length === 0) {
+  if (requests.length === 0) {
     onCompletion();
     return;
   }
@@ -565,7 +587,7 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
     switch (request.method) {
       case 'GET':
         doAjax(
-          `${request.url}${formatGetParameters(request.data)}`,
+          formatGetUrl(request.url, request.data),
           undefined,
           getOptions({
             method: 'GET',
@@ -600,9 +622,7 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
               return compressDataWithGZip(request.data)
                 .then(wrapCallback(compressedPayload => {
                   const url = new URL(request.url);
-                  if (!url.searchParams.has('gzip')) {
-                    url.searchParams.set('gzip', '1');
-                  }
+                  url.searchParams.set('gzip', '1');
                   callAjax({ url: url.href, payload: compressedPayload });
                 }));
             } else {
@@ -618,12 +638,16 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
         requestDone();
     }
 
-    function formatGetParameters(data) {
-      if (data) {
-        return `?${typeof data === 'object' ? parseQueryStringParameters(data) : data}`;
+    function formatGetUrl(url: string, data) {
+      if (!data) {
+        return url;
       }
-
-      return '';
+      // params go into the query string, before any #fragment
+      const hashIndex = url.indexOf('#');
+      const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+      const fragment = hashIndex === -1 ? '' : url.slice(hashIndex);
+      const separator = !base.includes('?') ? '?' : /[?&]$/.test(base) ? '' : '&';
+      return `${base}${separator}${typeof data === 'object' ? parseQueryStringParameters(data) : data}${fragment}`;
     }
   });
 }, 'processBidderRequests');
