@@ -15,6 +15,8 @@ interface MsftOptionalBidParams {
   ext_imp_id?: string;
   /** Banner API frameworks the publisher supports. */
   banner_frameworks?: number[];
+  /** API frameworks; a list containing `6` (OMID) declares OMID support. */
+  frameworks?: number[];
 }
 
 interface MsftPlacementIdParams extends MsftOptionalBidParams {
@@ -34,10 +36,13 @@ interface MsftInvCodeParams extends MsftOptionalBidParams {
 }
 
 /** Parameters accepted by the Microsoft bidder adapter: either `placement_id` (optionally with `member`), or `member` together with `inv_code`. */
-export type MsftBidParams = MsftPlacementIdParams | MsftInvCodeParams;
+export type MsftBidderParams = MsftPlacementIdParams | MsftInvCodeParams;
 
 declare module '../src/adUnits' {
   interface BidderParams {
-    msft: MsftBidParams;
+    msft: MsftBidderParams;
+    oftmedia: MsftBidderParams;
+    msftstaila: MsftBidderParams;
+    projectagora: MsftBidderParams;
   }
 }

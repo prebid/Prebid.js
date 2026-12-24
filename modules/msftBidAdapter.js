@@ -35,8 +35,8 @@ import { getAdUnitElement } from '../src/utils/adUnits.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
- * @typedef {import('./msftBidAdapter.d.ts').MsftBidParams} MsftBidParams
- * @typedef {BidRequest & {params: MsftBidParams}} MsftBidRequest
+ * @typedef {import('./msftBidAdapter.d.ts').MsftBidderParams} MsftBidderParams
+ * @typedef {BidRequest & {params: MsftBidderParams}} MsftBidRequest
  */
 
 const BIDDER_CODE = "msft";
