@@ -129,6 +129,65 @@ export type BidderError<B extends BidderCode> = {
   bidderRequest: BidderRequest<B>;
 };
 
+/**
+ * The user sync settings that apply to a bidder. Passed to `getUserSyncs`, and set on the bidder request
+ * given to `buildRequests` as `bidderRequest.syncOptions`.
+ */
+export type SyncOptions = {
+  /**
+   * True if the bidder may register iframe syncs.
+   */
+  iframeEnabled: boolean;
+  /**
+   * True if the bidder may register image syncs.
+   */
+  pixelEnabled: boolean;
+  /**
+   * `userSync.syncEnabled`: false if the publisher turned user syncs off.
+   */
+  syncEnabled?: boolean;
+  /**
+   * `userSync.syncsPerBidder`: the most syncs a bidder may register per auction; 0 means no limit.
+   */
+  syncsPerBidder?: number;
+  /**
+   * `userSync.syncDelay`: how long after the auction syncs run, in milliseconds.
+   */
+  syncDelay?: number;
+};
+
+/**
+ * User sync settings for `bidderCode`. The config is read in that bidder's context, so overrides set
+ * with `setBidderConfig({ bidders: [bidderCode], config: { userSync } })` apply.
+ */
+function getSyncOptions(bidderCode: BidderCode): SyncOptions {
+  const { syncEnabled, syncsPerBidder, syncDelay } = config.runWithBidder(bidderCode, () => config.getConfig('userSync')) ?? {};
+  return {
+    iframeEnabled: userSync.canBidderRegisterSync('iframe', bidderCode),
+    pixelEnabled: userSync.canBidderRegisterSync('image', bidderCode),
+    syncEnabled,
+    syncsPerBidder,
+    syncDelay,
+  };
+}
+
+/**
+ * A view on `bidderRequest` that adds `syncOptions`. Every other property is read from and written to
+ * `bidderRequest` itself, so data an adapter stores on its bidder request reaches the request emitted
+ * on `bidderDone`, while `syncOptions` stays off the request shared with events and other modules.
+ */
+function withSyncOptions<T extends object>(bidderRequest: T, syncOptions: SyncOptions): T & { syncOptions: SyncOptions } {
+  return new Proxy(bidderRequest, {
+    get: (target, prop, receiver) => prop === 'syncOptions' ? syncOptions : Reflect.get(target, prop, receiver),
+    set: (target, prop, value, receiver) => prop === 'syncOptions' || Reflect.set(target, prop, value, receiver),
+    has: (target, prop) => prop === 'syncOptions' || Reflect.has(target, prop),
+    ownKeys: (target) => [...Reflect.ownKeys(target).filter(key => key !== 'syncOptions'), 'syncOptions'],
+    getOwnPropertyDescriptor: (target, prop) => prop === 'syncOptions'
+      ? { value: syncOptions, writable: false, enumerable: true, configurable: true }
+      : Reflect.getOwnPropertyDescriptor(target, prop),
+  }) as T & { syncOptions: SyncOptions };
+}
+
 export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure {
   code: BIDDER;
   supportedMediaTypes?: readonly MediaType[];
@@ -160,10 +219,7 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
   onDataDeletionRequest?: (bidderRequests: BidderRequest<BIDDER>[], cmpRegisterDeletionResponse: any) => void;
   onTimeout?: (bidRequests: (BidRequest<BIDDER> & { timeout: number })[]) => void;
   getUserSyncs?: (
-    syncOptions: {
-      iframeEnabled: boolean;
-      pixelEnabled: boolean;
-    },
+    syncOptions: SyncOptions,
     responses: ServerResponse[],
     gdprConsent: null | ConsentDataForKey<typeof CONSENT_GDPR>,
     uspConsent: null | ConsentDataForKey<typeof CONSENT_USP>,
@@ -344,7 +400,11 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         bidRequestMap[bid.bidId] = bid;
       });
 
-      processBidderRequests(spec, validBidRequests as any, bidderRequest, ajax, configEnabledCallback, {
+      const bidderRequestWithSyncs: typeof bidderRequest = withSyncOptions(bidderRequest, getSyncOptions(spec.code));
+      // the view shares the bidder request's guard, so validation and buildRequests see one transmitTid decision
+      tidGuards.set(bidderRequestWithSyncs, tidGuard);
+
+      processBidderRequests(spec, validBidRequests as any, bidderRequestWithSyncs, ajax, configEnabledCallback, {
         onRequest: requestObject => events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject),
         onResponse: (resp) => {
           onTimelyResponse(spec.code);
@@ -631,10 +691,7 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
 export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent, coppa: boolean = coppaDataHandler.getCoppa()) {
   const aliasSyncEnabled = config.getConfig('userSync.aliasSyncEnabled');
   if (spec.getUserSyncs && (aliasSyncEnabled || !adapterManager.aliasRegistry[spec.code])) {
-    let syncs = spec.getUserSyncs({
-      iframeEnabled: userSync.canBidderRegisterSync('iframe', spec.code),
-      pixelEnabled: userSync.canBidderRegisterSync('image', spec.code),
-    }, responses, gdprConsent, uspConsent, gppConsent, coppa);
+    let syncs = spec.getUserSyncs(getSyncOptions(spec.code), responses, gdprConsent, uspConsent, gppConsent, coppa);
     if (syncs) {
       if (!Array.isArray(syncs)) {
         syncs = [syncs];

@@ -1,6 +1,5 @@
 import { BANNER } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { userSync } from '../src/userSync.js';
 import { triggerPixel, deepSetValue } from '../src/utils.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
@@ -12,8 +11,8 @@ export const SSMAS_REQUEST_METHOD = 'POST';
 
 const GDPR_VENDOR_ID = 1183;
 
-function allowedSyncs() {
-  if (config.getConfig('userSync.syncEnabled') === false) {
+function allowedSyncs(bidderRequest) {
+  if (bidderRequest?.syncOptions?.syncEnabled === false) {
     return;
   }
 
@@ -60,7 +59,7 @@ export const spec = {
       withCredentials: deviceAccess,
     };
 
-    const syncs = deviceAccess && allowedSyncs();
+    const syncs = deviceAccess && allowedSyncs(bidderRequest);
 
     if (syncs) {
       deepSetValue(data, 'ext.ssmas.usersync', syncs);
