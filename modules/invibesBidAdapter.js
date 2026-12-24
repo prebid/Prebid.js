@@ -102,41 +102,13 @@ function isBidRequestValid(bid) {
   return true;
 }
 
-function getEids(userIdAsEids, bidderRequest) {
-  let eids = userIdAsEids;
-  if (!Array.isArray(eids) || eids.length === 0) {
-    eids = bidderRequest?.ortb2?.user?.ext?.eids;
-  }
-  if (!Array.isArray(eids)) {
-    return undefined;
-  }
-
-  const trimmed = [];
-  for (const eid of eids) {
-    if (trimmed.length >= CONSTANTS.MAX_EIDS) {
-      break;
-    }
-    if (!eid || typeof eid.source !== 'string' || !eid.source || !Array.isArray(eid.uids)) {
-      continue;
-    }
-
-    const uids = eid.uids
-      .filter(uid => uid && (typeof uid.id === 'string' || typeof uid.id === 'number') && String(uid.id) !== '')
-      .slice(0, CONSTANTS.MAX_UIDS_PER_EID)
-      .map(uid => {
-        const trimmedUid = { id: String(uid.id) };
-        if (Number.isInteger(uid.atype)) {
-          trimmedUid.atype = uid.atype;
-        }
-        return trimmedUid;
-      });
-
-    if (uids.length > 0) {
-      trimmed.push({ source: eid.source, uids: uids });
-    }
-  }
-
-  return trimmed.length > 0 ? trimmed : undefined;
+function getEids(bidderRequest) {
+  return bidderRequest.ortb2?.user?.ext?.eids
+    ?.slice(0, CONSTANTS.MAX_EIDS)
+    .map(({ source, uids }) => ({
+      source,
+      uids: uids.slice(0, CONSTANTS.MAX_UIDS_PER_EID).map(({ id, atype }) => ({ id, atype }))
+    }));
 }
 
 function getUserSync(syncOptions) {
@@ -155,7 +127,7 @@ function buildRequest(bidRequests, bidderRequest) {
   bidderRequest = bidderRequest || {};
   const _placementIds = [];
   const _adUnitCodes = [];
-  let _customEndpoint, _userIdAsEids, _domainId;
+  let _customEndpoint, _domainId;
   const _ivAuctionStart = Date.now();
   window.invibes = window.invibes || {};
   window.invibes.placementIds = window.invibes.placementIds || [];
@@ -179,7 +151,6 @@ function buildRequest(bidRequests, bidderRequest) {
     _customEndpoint = _customEndpoint || bidRequest.params.customEndpoint;
     _customUserSync = _customUserSync || bidRequest.params.customUserSync;
     _disableUserSyncs = bidRequest?.params?.disableUserSyncs;
-    _userIdAsEids = _userIdAsEids || bidRequest.userIdAsEids;
   });
 
   invibes.optIn = invibes.optIn || readGdprConsent(bidderRequest.gdprConsent, bidderRequest.uspConsent);
@@ -191,12 +162,9 @@ function buildRequest(bidRequests, bidderRequest) {
     placementIds: _placementIds,
     adUnitCodes: _adUnitCodes,
     auctionStartTime: _ivAuctionStart,
-    bidVersion: CONSTANTS.PREBID_VERSION
+    bidVersion: CONSTANTS.PREBID_VERSION,
+    eids: getEids(bidderRequest)
   };
-  const eids = getEids(_userIdAsEids, bidderRequest);
-  if (eids) {
-    bidParamsJson.eids = eids;
-  }
   const data = {
     location: getDocumentLocation(bidderRequest),
     videoAdHtmlId: generateRandomId(),
