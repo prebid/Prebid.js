@@ -80,6 +80,20 @@ describe('adplusId module', function () {
     });
   });
 
+  it('should omit an invalid agent type returned by the AdPlus endpoint', function () {
+    const callbackSpy = sinon.spy();
+    adplusIdSystemSubmodule.getId().callback(callbackSpy);
+    server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ ...RESPONSE_VALUE, atype: '2' }));
+    const decoded = adplusIdSystemSubmodule.decode(callbackSpy.lastCall.lastArg);
+    expect(decoded.adplusId.atype).to.equal('2');
+
+    const eids = createEidsArray(decoded, new Map(Object.entries(adplusIdSystemSubmodule.eids)));
+    expect(eids).to.deep.equal([{
+      source: EID_VALUE.source,
+      uids: [{ id: DECODED_VALUE.adplusId.id }]
+    }]);
+  });
+
   it('should generate correct EID', () => {
     const eids = createEidsArray(adplusIdSystemSubmodule.decode(RESPONSE_VALUE), new Map(Object.entries(adplusIdSystemSubmodule.eids)));
     expect(eids).to.eql([

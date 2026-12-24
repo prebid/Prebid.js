@@ -1,4 +1,4 @@
-import { logError, deepClone, isFn, isStr } from '../../src/utils.js';
+import { logError, logWarn, deepClone, isFn, isStr } from '../../src/utils.js';
 
 export const EID_CONFIG = new Map();
 
@@ -49,6 +49,14 @@ function createEidObject(userIdData, subModuleKey, eidConf) {
 export function createEidsArray(bidRequestUserId, eidConfigs = EID_CONFIG) {
   const allEids = {};
   function collect(eid) {
+    if (Array.isArray(eid.uids)) {
+      eid.uids.forEach(uid => {
+        if (uid?.atype !== undefined && (!Number.isSafeInteger(uid.atype) || uid.atype < 0)) {
+          logWarn('Ignoring invalid EID uid.atype for source', eid.source);
+          delete uid.atype;
+        }
+      });
+    }
     const key = JSON.stringify([
       eid.source?.toLowerCase(),
       ...Object.keys(eid).filter(k => !['uids', 'source'].includes(k)).sort().map(k => eid[k])
