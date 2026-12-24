@@ -6,6 +6,7 @@ import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { Renderer } from '../src/Renderer.js';
 import { ajax } from '../src/ajax.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
+import { vastXmlToDataUri } from '../libraries/vastUtils/vastDataUri.js';
 
 const BIDDER_CODE = 'silverpush';
 const ACP_ID = 1661; // Google Additional Consent provider ID
@@ -258,7 +259,7 @@ function _renderer(bid) {
       });
 
       try {
-        const vastUrlbt = 'data:text/xml;charset=utf-8;base64,' + btoa(bid.vastUrl.replace(/\\"/g, '"'));
+        const vastUrlbt = vastXmlToDataUri(bid.vastUrl.replace(/\\"/g, '"'));
         spoplayer.load(vastUrlbt).then(function() {
           window.spoplayer = spoplayer;
         }).catch(function(reason) {

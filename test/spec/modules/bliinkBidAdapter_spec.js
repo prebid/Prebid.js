@@ -656,6 +656,18 @@ const testsBuildBid = [
 ];
 
 describe('BLIINK Adapter buildBid', function () {
+  it('keeps every bid when a VAST has characters outside Latin-1', () => {
+    const content = '<VAST version="4.0"><Ad><InLine><AdTitle>L’été – 広告</AdTitle></InLine></Ad></VAST>';
+    const videoBid = getConfigVideoBid();
+    videoBid.creative.video.content = content;
+
+    const bids = spec.interpretResponse({ body: { bids: [videoBid, getConfigBannerBid()] } });
+
+    expect(bids.map(bid => bid.mediaType)).to.eql(['video', 'banner']);
+    const bytes = Uint8Array.from(atob(bids[0].vastUrl.split(',')[1]), c => c.charCodeAt(0));
+    expect(new TextDecoder().decode(bytes)).to.equal(content);
+  });
+
   for (const test of testsBuildBid) {
     it(test.title, () => {
       const res = test.args.fn;
