@@ -162,7 +162,7 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
   const allowedMediaTypes = Object.keys(bidRequest?.mediaTypes || {});
   const rejectIbvBannerOnMultiFormat = mediaTypesConfig.rejectIbvBannerOnMultiFormat &&
     isIbvBannerOnMultiFormatAdUnit(metaMediaType, bidRequest);
-  if ((mediaTypesConfig.enforce && (!allowedMediaTypes.includes(metaMediaType) || rejectIbvBannerOnMultiFormat)) ||
+  if ((mediaTypesConfig.enforce && metaMediaType && (!allowedMediaTypes.includes(metaMediaType) || rejectIbvBannerOnMultiFormat)) ||
     (mediaTypesConfig.blockUnknown && !metaMediaType)) {
     reject(BID_MEDIA_TYPE_REJECTION_REASON);
   } else if (checkBidResponse(adUnitCode, bid, [attrConfig.battr ?? [], requestBattr])) {
