@@ -10,7 +10,7 @@ import { registerOrtbProcessor, REQUEST } from '../src/pbjsORTB.js';
 import { timedAuctionHook, timedBidResponseHook } from '../src/utils/perfMetrics.js';
 import { on as onEvent, off as offEvent } from '../src/events.js';
 import { enrichFPD } from '../src/fpd/enrichment.js';
-import { timeoutQueue } from '../libraries/timeoutQueue/timeoutQueue.js';
+import { timeoutQueue, type AuctionDelayScheduling } from '../libraries/timeoutQueue/timeoutQueue.js';
 import type { Currency, BidderCode } from "../src/types/common.d.ts";
 import { addApiMethod } from "../src/prebid.ts";
 
@@ -37,6 +37,7 @@ export let responseReady = defer<void>();
 
 const delayedAuctions = timeoutQueue();
 let auctionDelay = 0;
+let auctionDelayScheduling: AuctionDelayScheduling;
 
 export interface CurrencyConfig {
   /**
@@ -53,6 +54,8 @@ export interface CurrencyConfig {
    * Time (in milliseconds) that auctions should be delayed to wait for conversion rates to load. Default is 0.
    */
   auctionDelay?: number;
+  /** How to schedule the auction delay while waiting for exchange rates. */
+  auctionDelayScheduling?: AuctionDelayScheduling;
   /**
    * A decimal value representing how much to scale the price granularity calculations.
    */
@@ -113,6 +116,7 @@ export function setConfig(config: CurrencyConfig) {
 
   if (typeof config.adServerCurrency === 'string') {
     auctionDelay = config.auctionDelay;
+    auctionDelayScheduling = config.auctionDelayScheduling;
     logInfo('enabling currency support', config);
 
     adServerCurrency = config.adServerCurrency;
@@ -463,7 +467,7 @@ export const requestBidsHook = timedAuctionHook('currency', function requestBids
     delayedAuctions.submit(auctionDelay, continueAuction, () => {
       logWarn(`${MODULE_NAME}: Fetch attempt did not return in time for auction ${reqBidsConfigObj.auctionId}`);
       continueAuction();
-    });
+    }, auctionDelayScheduling);
   } else {
     continueAuction();
   }
