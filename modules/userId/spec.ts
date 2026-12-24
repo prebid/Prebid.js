@@ -235,6 +235,11 @@ export type IdProviderSpec<P extends UserIdProvider> = StorageDisclosure & {
   eids?: {
     [K in keyof UserId]?: K extends string ? EIDConfig<K> | EIDFn<K, P> : never;
   }
+  /**
+   * The ID keys this provider treats as primary, when it exposes several. Used to order the providers of an ID key
+   * when `idPriority` does not.
+   */
+  primaryIds?: (keyof UserId & string)[];
 };
 
 declare module '../../src/hook' {
