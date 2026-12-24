@@ -22,7 +22,7 @@ const EID_VALUE = {
 
 describe('adplusId module', function () {
   let getCookieStub;
-  let clock;
+  let sandbox;
 
   function getStorageValue() {
     const now = Date.now();
@@ -32,16 +32,18 @@ describe('adplusId module', function () {
     return storageValue;
   }
 
-  beforeEach(function (done) {
-    getCookieStub = sinon.stub(storage, 'getCookie');
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+    getCookieStub = sandbox.stub(storage, 'getCookie');
+    sandbox.stub(storage, 'getDataFromLocalStorage').returns(null);
+    sandbox.stub(storage, 'setDataInLocalStorage');
+    sandbox.stub(storage, 'setCookie');
     const fakeNow = new Date('2025-11-06T10:00:00Z').getTime();
-    clock = sinon.useFakeTimers(fakeNow);
-    done();
+    sandbox.useFakeTimers(fakeNow);
   });
 
   afterEach(function () {
-    getCookieStub.restore();
-    clock.restore();
+    sandbox.restore();
   });
 
   describe('getId()', function () {
@@ -78,6 +80,20 @@ describe('adplusId module', function () {
       decoded = adplusIdSystemSubmodule.decode(null);
       expect(decoded).to.equal(undefined);
     });
+  });
+
+  it('should omit an invalid agent type returned by the AdPlus endpoint', function () {
+    const callbackSpy = sinon.spy();
+    adplusIdSystemSubmodule.getId().callback(callbackSpy);
+    server.requests[0].respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ ...RESPONSE_VALUE, atype: '2' }));
+    const decoded = adplusIdSystemSubmodule.decode(callbackSpy.lastCall.lastArg);
+    expect(decoded.adplusId.atype).to.equal('2');
+
+    const eids = createEidsArray(decoded, new Map(Object.entries(adplusIdSystemSubmodule.eids)));
+    expect(eids).to.deep.equal([{
+      source: EID_VALUE.source,
+      uids: [{ id: DECODED_VALUE.adplusId.id }]
+    }]);
   });
 
   it('should generate correct EID', () => {
