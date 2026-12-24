@@ -14,6 +14,8 @@ import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
 import { getHLen } from '../../../libraries/navigatorData/navigatorData.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const pageDetailParams = () => activityParams(MODULE_TYPE_BIDDER, 'discovery');
 
@@ -756,7 +758,7 @@ describe('discovery: onBidWon and onTimeout', function() {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
-    sandbox.stub(utils, 'triggerPixel');
+    sandbox.stub(pixels, 'sendPolitePixel');
     sandbox.stub(utils, 'logError');
   });
 
@@ -765,20 +767,24 @@ describe('discovery: onBidWon and onTimeout', function() {
   });
 
   it('should call triggerPixel when nurl exists on bid win', function() {
-    spec.onBidWon({ nurl: 'https://trace.test.com/win?id=123' });
-    expect(utils.triggerPixel.calledOnce).to.be.true;
-    expect(utils.triggerPixel.calledWith('https://trace.test.com/win?id=123')).to.be.true;
+    spec.onBidWon({ bidder: 'discovery', nurl: 'https://trace.test.com/win?id=123' });
+    expect(pixels.sendPolitePixel.calledOnce).to.be.true;
+    expect(pixels.sendPolitePixel.calledWith('https://trace.test.com/win?id=123')).to.be.true;
   });
 
   it('should not call triggerPixel when nurl is missing', function() {
     spec.onBidWon({});
-    expect(utils.triggerPixel.called).to.be.false;
+    expect(pixels.sendPolitePixel.called).to.be.false;
   });
 
   it('should log error on timeout', function() {
     spec.onTimeout({});
     expect(utils.logError.calledOnce).to.be.true;
   });
+});
+
+it('discovery: applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+  expectWinPixelsFollowBidderRules(['discovery'], { nurl: 'https://example.com/win' });
 });
 
 describe('discovery: buildRequests with non-standard size', function() {

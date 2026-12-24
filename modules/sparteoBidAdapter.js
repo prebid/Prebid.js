@@ -1,4 +1,6 @@
-import { deepAccess, deepSetValue, logWarn, logError, parseSizesInput, triggerPixel } from '../src/utils.js';
+import { deepAccess, deepSetValue, logWarn, logError, parseSizesInput } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
@@ -309,7 +311,7 @@ export const spec = {
 
   onBidWon: function (bid) {
     if (bid && bid.nurl) {
-      triggerPixel(bid.nurl, null);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.nurl);
     }
   },
 

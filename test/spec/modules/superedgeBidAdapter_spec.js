@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import { spec } from 'modules/superedgeBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('superedge Bid Adapter', function () {
   describe('isBidRequestValid', function () {
@@ -593,7 +595,7 @@ describe('superedge Bid Adapter', function () {
 
     beforeEach(() => {
       sandbox = sinon.createSandbox();
-      sandbox.stub(utils, 'triggerPixel');
+      sandbox.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(() => {
@@ -601,14 +603,18 @@ describe('superedge Bid Adapter', function () {
     });
 
     it('should call triggerPixel when nurl exists', function () {
-      spec.onBidWon({ nurl: 'https://trace.example.com/win?id=123' });
-      expect(utils.triggerPixel.calledOnce).to.be.true;
-      expect(utils.triggerPixel.calledWith('https://trace.example.com/win?id=123')).to.be.true;
+      spec.onBidWon({ bidder: 'superedge', nurl: 'https://trace.example.com/win?id=123' });
+      expect(pixels.sendPolitePixel.calledOnce).to.be.true;
+      expect(pixels.sendPolitePixel.calledWith('https://trace.example.com/win?id=123')).to.be.true;
     });
 
     it('should not call triggerPixel when nurl is missing', function () {
       spec.onBidWon({});
-      expect(utils.triggerPixel.called).to.be.false;
+      expect(pixels.sendPolitePixel.called).to.be.false;
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['superedge'], { nurl: 'https://example.com/win' });
   });
 });

@@ -1,4 +1,6 @@
 import * as utils from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { parseDomain } from '../src/refererDetection.js';
@@ -497,7 +499,7 @@ export const spec = {
   onBidWon: function (bid) {
     utils.logInfo(`onBidWon -> bid:`, bid);
     if (bid.nurl) {
-      utils.triggerPixel(bid.nurl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.nurl);
     }
   },
   onSetTargeting: function (bid) {

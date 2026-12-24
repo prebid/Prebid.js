@@ -11,7 +11,7 @@ export function expectWinPixelsFollowBidderRules(bidderCodes, bid) {
   const unregisterRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => ({ allow: component !== denied }));
 
   try {
-    bidderCodes.forEach(deniedCode => {
+    [...bidderCodes, 'otherBidder'].forEach(deniedCode => {
       denied = `bidder.${deniedCode}`;
       bidderCodes.forEach(bidder => {
         sendPolitePixel.resetHistory();

@@ -6,9 +6,10 @@ import {
   isFn,
   isPlainObject,
   logError,
-  logInfo,
-  triggerPixel
+  logInfo
 } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 
@@ -33,9 +34,9 @@ const ADAPTER_VERSION = '1.0';
 export const STORAGE = getStorageManager({ bidderCode: BIDDER_CODE });
 const USER_FINGERPRINT_KEY = 'bitmedia_fid';
 
-const _handleOnBidWon = (endpoint) => {
+const _handleOnBidWon = (bidder, endpoint) => {
   logInfo(BIDDER_CODE, `____handle bid won____`, endpoint);
-  triggerPixel(endpoint);
+  qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bidder)(endpoint);
 };
 
 const _getFidFromBitmediaFid = (bitmediaFid) => {
@@ -250,7 +251,7 @@ const interpretResponse = (serverResponse, bidRequest) => {
 const onBidWon = (bid) => {
   const cpm = bid.adserverTargeting?.hb_pb || '';
   logInfo(BIDDER_CODE, `-----Bid won-----`, { bid, cpm: cpm });
-  _handleOnBidWon(bid.nurl);
+  _handleOnBidWon(bid.bidder, bid.nurl);
 };
 
 export const spec = {
