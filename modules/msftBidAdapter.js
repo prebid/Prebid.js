@@ -33,6 +33,12 @@ import {
 } from "../src/utils.js";
 import { getAdUnitElement } from '../src/utils/adUnits.js';
 
+/**
+ * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
+ * @typedef {import('./msftBidAdapter.d.ts').MsftBidderParams} MsftBidderParams
+ * @typedef {BidRequest & {params: MsftBidderParams}} MsftBidRequest
+ */
+
 const BIDDER_CODE = "msft";
 const DEBUG_PARAMS = ['enabled', 'dongle', 'member_id', 'debug_timeout'];
 const DEBUG_QUERY_PARAM_MAP = {
@@ -352,6 +358,9 @@ export const spec = {
   ], // TODO fill in after full transition or as separately requested
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
 
+  /**
+   * @param {MsftBidRequest} bid
+   */
   isBidRequestValid: (bid) => {
     const params = bid.params;
     return !!(
