@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import { spec } from 'modules/operaadsBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from 'src/mediaTypes.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('Opera Ads Bid Adapter', function () {
   describe('Test isBidRequestValid', function () {
@@ -830,8 +832,18 @@ describe('Opera Ads Bid Adapter', function () {
   });
 
   describe('Test onBidWon', function () {
-    it('onBidWon should not throw', function () {
-      expect(spec.onBidWon({ nurl: '#', originalCpm: '1.04', currency: 'USD' })).to.not.throw;
+    it('sends the nurl with its price and currency macros replaced', function () {
+      const sendPolitePixel = sinon.stub(pixels, 'sendPolitePixel');
+      try {
+        spec.onBidWon({ bidder: 'operaads', nurl: 'https://example.com/win?p=${AUCTION_PRICE}&c=${AUCTION_CURRENCY}', originalCpm: '1.04', originalCurrency: 'USD' });
+        sinon.assert.calledOnceWithMatch(sendPolitePixel, 'https://example.com/win?p=1.04&c=USD');
+      } finally {
+        sendPolitePixel.restore();
+      }
+    });
+
+    it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+      expectWinPixelsFollowBidderRules(['operaads', 'opera'], { nurl: 'https://example.com/win' });
     });
   });
 

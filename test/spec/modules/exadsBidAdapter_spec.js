@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec, imps } from 'modules/exadsBidAdapter.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('exadsBidAdapterTest', function () {
   const bidder = 'exads';
@@ -641,6 +642,10 @@ describe('exadsBidAdapterTest', function () {
       const result = spec.onBidWon({});
       expect(result).to.be.undefined;
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['exads'], { nurl: 'https://example.com/win' });
   });
 
   describe('checking timeut', function () {

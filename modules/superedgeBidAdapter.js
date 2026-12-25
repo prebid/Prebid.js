@@ -12,6 +12,7 @@
  */
 
 import * as utils from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE } from '../src/mediaTypes.js';
 import { getPageTitle, getPageDescription, getPageKeywords, getConnectionDownLink, getReferrer } from '../libraries/fpdUtils/pageInfo.js';
@@ -445,7 +446,7 @@ export const spec = {
    */
   onBidWon: function (bid) {
     if (bid.nurl) {
-      utils.triggerPixel(bid.nurl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.nurl);
     }
   }
 };

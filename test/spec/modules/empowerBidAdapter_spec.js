@@ -1,7 +1,8 @@
 import { expect } from "chai";
 import { spec, ENDPOINT } from "modules/empowerBidAdapter.js";
 import { setConfig as setCurrencyConfig } from "../../../modules/currency.js";
-import * as utils from "src/utils.js";
+import * as pixels from "src/utils/pixels.js";
+import { expectWinPixelsFollowBidderRules } from "../../helpers/winPixels.js";
 
 describe("EmpowerAdapter", function () {
   let baseBidRequest;
@@ -750,16 +751,16 @@ describe("EmpowerAdapter", function () {
 
   describe("onBidWon", function () {
     beforeEach(function () {
-      sinon.stub(utils, "triggerPixel");
+      sinon.stub(pixels, "sendPolitePixel");
     });
     afterEach(function () {
-      utils.triggerPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
 
     it("Should not trigger pixel if bid does not contain nurl", function () {
       spec.onBidWon({});
 
-      expect(utils.triggerPixel.called).to.be.false;
+      expect(pixels.sendPolitePixel.called).to.be.false;
     });
 
     it("Should not trigger pixel if nurl is empty", function () {
@@ -767,7 +768,7 @@ describe("EmpowerAdapter", function () {
         nurl: "",
       });
 
-      expect(utils.triggerPixel.called).to.be.false;
+      expect(pixels.sendPolitePixel.called).to.be.false;
     });
 
     it("Should trigger pixel with replaced nurl if nurl is not empty", function () {
@@ -779,13 +780,17 @@ describe("EmpowerAdapter", function () {
       bidToWon.adserverTargeting = {
         hb_pb: 0.1,
       };
-      spec.onBidWon(bidToWon);
+      spec.onBidWon({ ...bidToWon, bidder: "empower" });
 
-      expect(utils.triggerPixel.callCount).to.be.equal(1);
-      expect(utils.triggerPixel.firstCall.args[0]).to.be.equal(
+      expect(pixels.sendPolitePixel.callCount).to.be.equal(1);
+      expect(pixels.sendPolitePixel.firstCall.args[0]).to.be.equal(
         "https://ng.virgul.com/i_wu?a=fac123456&ext=,ap0.12,acUSD,sp0.1,scUSD"
       );
       setCurrencyConfig({});
     });
+  });
+
+  it("applies the transmitPageDetail rules of the running bidder code to win pixels", () => {
+    expectWinPixelsFollowBidderRules(["empower"], { nurl: "https://example.com/win" });
   });
 });

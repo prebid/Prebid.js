@@ -3,6 +3,8 @@ import { spec, STORAGE, ENDPOINT_URL } from 'modules/bitmediaBidAdapter.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
 import { BANNER } from '../../../src/mediaTypes.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('Bitmedia Bid Adapter', function () {
   const createBidRequest = (sandbox, overrides = {}) => {
@@ -482,10 +484,11 @@ describe('Bitmedia Bid Adapter', function () {
 
     it('should return nothing and trigger a pixel with nurl', function () {
       const bid = {
+        bidder: 'bitmedia',
         nurl: 'https://example.com/win',
       };
 
-      const triggerPixelSpy = sandbox.spy(utils, 'triggerPixel');
+      const triggerPixelSpy = sandbox.stub(pixels, 'sendPolitePixel');
 
       const response = spec.onBidWon(bid);
 
@@ -494,6 +497,10 @@ describe('Bitmedia Bid Adapter', function () {
       expect(triggerPixelSpy.calledOnce).to.equal(true);
 
       expect(triggerPixelSpy.calledWith(bid.nurl)).to.equal(true);
+    });
+
+    it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+      expectWinPixelsFollowBidderRules(['bitmedia'], { nurl: 'https://example.com/win' });
     });
   });
 });
