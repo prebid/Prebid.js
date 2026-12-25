@@ -31,6 +31,8 @@ import { coppaDataHandler } from '../src/consentHandler.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  * @typedef {import('../src/adapters/bidderFactory.js').TimedOutBid} TimedOutBid
+ * @typedef {import('./medianetBidAdapter.d.ts').MedianetBidParams} MedianetBidParams
+ * @typedef {BidRequest & {params: MedianetBidParams}} MedianetBidRequest
  */
 
 const BIDDER_CODE = MEDIANET;
@@ -411,7 +413,7 @@ export const spec = {
   /**
    * Determines whether or not the given bid request is valid.
    *
-   * @param {object} bid The bid to validate.
+   * @param {MedianetBidRequest} bid The bid to validate.
    * @return boolean True if this is a valid bid (if cid is present), and false otherwise.
    */
   isBidRequestValid: function(bid) {
