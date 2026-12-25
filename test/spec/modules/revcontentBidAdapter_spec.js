@@ -154,6 +154,28 @@ describe('revcontent adapter', function () {
         publisher: { id: 673, domain: 'test.com' }
       });
     });
+
+    it('should send every banner size and use the first one as the main size', function () {
+      const validBidRequests = [{
+        bidder: 'revcontent',
+        mediaTypes: {
+          banner: { sizes: [[300, 250], [728, 90]] }
+        },
+        params: {
+          apiKey: '8a33fa9cf220ae685dcc3544f847cdda858d3b1c',
+          userId: 673
+        }
+      }];
+      const [request] = spec.buildRequests(validBidRequests, { refererInfo: { page: 'page' } });
+      const [imp] = JSON.parse(request.data).imp;
+
+      assert.deepEqual(imp.banner, {
+        w: 300,
+        h: 250,
+        format: [{ w: 300, h: 250 }, { w: 728, h: 90 }]
+      });
+      assert.notProperty(imp, 'native');
+    });
   });
 
   describe('interpretResponse', function () {
@@ -310,6 +332,29 @@ describe('revcontent adapter', function () {
       assert.equal(result.requestId, '294a7f446202848');
       assert.equal(result.cpm, '0.1');
       assert.equal(result.creativeId, '4162547');
+    });
+
+    it('should return a banner bid with the size and markup from the response', function () {
+      const adm = '<a href="https://example.com/click">ad</a>';
+      const serverResponse = {
+        body: {
+          seatbid: [{
+            bid: [{ impid: '1', price: 0.1, crid: '4162547', w: 728, h: 90, adm }]
+          }]
+        }
+      };
+      const bidRequest = {
+        data: JSON.stringify({ imp: [{ id: 1, banner: { w: 300, h: 250 } }] }),
+        bid: [{ bidId: '294a7f446202848' }]
+      };
+      const [result] = spec.interpretResponse(serverResponse, bidRequest);
+
+      assert.equal(result.requestId, '294a7f446202848');
+      assert.equal(result.mediaType, 'banner');
+      assert.equal(result.width, 728);
+      assert.equal(result.height, 90);
+      assert.isTrue(result.ad.endsWith(adm));
+      assert.notProperty(result, 'native');
     });
 
     it('should return empty when there is no bids in response', function () {
