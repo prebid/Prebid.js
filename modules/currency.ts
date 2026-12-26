@@ -257,8 +257,8 @@ function initCurrency(hasRates: boolean) {
     onEvent(EVENTS.AUCTION_INIT, loadRates);
     loadRates();
   } else if (hasRates) {
-    processBidResponseQueue();
     resumeAfterConfig();
+    processBidResponseQueue();
   }
 }
 
@@ -286,9 +286,9 @@ export function resetCurrency() {
     bidResponseQueue = [];
     const ready = responseReady;
     responseReady = defer();
+    resumeAfterConfig();
     pending.forEach(([, , , , reject]) => reject(REJECTION_REASON.CANNOT_CONVERT_CURRENCY));
     ready.resolve();
-    resumeAfterConfig();
   }
 }
 

@@ -811,22 +811,27 @@ describe('currency', function () {
       });
     }
 
-    it('uses floor changes supplied in the same config update as explicit rates', async () => {
-      const bid = { bidder: 'test' };
-      const request = { auctionId: 'auction', adUnits: [{ code: 'slot', bids: [bid] }] };
-      const data = { currency: 'USD', schema: { fields: ['mediaType'] }, values: { banner: 1 } };
-      try {
-        config.setConfig({ currency: { auctionDelay: 2000, adServerCurrency: 'USD' }, floors: { floorMin: 1, data } });
-        requestBidsHook(options => floorsHook(continueAuction, options), request);
-        config.setConfig({ currency: { adServerCurrency: 'USD', rates: { USD: { EUR: 1 } } }, floors: { floorMin: 10, data } });
-        await Promise.resolve();
-        sinon.assert.calledOnce(continueAuction);
-        expect(bid.getFloor({ mediaType: 'banner', size: '*' }).floor).to.equal(10);
-      } finally {
-        config.resetConfig();
-        handleSetFloorsConfig({ enabled: false });
-      }
-    });
+    for (const [action, currency] of [
+      ['explicit rates arrive', { adServerCurrency: 'USD', rates: { USD: { EUR: 1 } } }],
+      ['currency is disabled', {}]
+    ]) {
+      it(`uses updated floors when ${action} in the same config update`, async () => {
+        const bid = { bidder: 'test' };
+        const request = { auctionId: 'auction', adUnits: [{ code: 'slot', bids: [bid] }] };
+        const data = { currency: 'USD', schema: { fields: ['mediaType'] }, values: { banner: 1 } };
+        try {
+          config.setConfig({ currency: { auctionDelay: 2000, adServerCurrency: 'USD' }, floors: { floorMin: 1, data } });
+          requestBidsHook(options => floorsHook(continueAuction, options), request);
+          config.setConfig({ currency, floors: { floorMin: 10, data } });
+          await Promise.resolve();
+          sinon.assert.calledOnce(continueAuction);
+          expect(bid.getFloor({ mediaType: 'banner', size: '*' }).floor).to.equal(10);
+        } finally {
+          config.resetConfig();
+          handleSetFloorsConfig({ enabled: false });
+        }
+      });
+    }
 
     it('keeps an auction queued after a reset on its own rates request', async () => {
       setConfig({ auctionDelay: 2000, adServerCurrency: 'USD' });
@@ -841,6 +846,43 @@ describe('currency', function () {
       sinon.assert.notCalled(nextAuction);
       server.requests[1].respond(200, {}, JSON.stringify(getCurrencyRates()));
       sinon.assert.calledOnce(nextAuction);
+    });
+
+    it('keeps a new auction delayed if processing a queued bid reconfigures currency', async () => {
+      setConfig({ auctionDelay: 2000, adServerCurrency: 'JPY' });
+      const previousAuction = sinon.spy();
+      const newAuction = sinon.spy();
+      requestBidsHook(previousAuction, { auctionId: 'previous' });
+      addBidResponseHook(() => {
+        setConfig({});
+        setConfig({ auctionDelay: 2000, adServerCurrency: 'EUR' });
+        requestBidsHook(newAuction, { auctionId: 'new' });
+      }, 'ad-unit', makeBid({ cpm: 1, currency: 'USD' }), sinon.spy());
+
+      setConfig({ adServerCurrency: 'JPY', rates: { USD: { JPY: 100 } } });
+      await Promise.resolve();
+      sinon.assert.calledOnce(previousAuction);
+      sinon.assert.notCalled(newAuction);
+      server.requests[1].respond(200, {}, JSON.stringify(getCurrencyRates()));
+      sinon.assert.calledOnce(newAuction);
+    });
+
+    it('keeps a new auction delayed if rejecting a queued bid reconfigures currency', async () => {
+      setConfig({ auctionDelay: 2000, adServerCurrency: 'JPY' });
+      const previousAuction = sinon.spy();
+      const newAuction = sinon.spy();
+      requestBidsHook(previousAuction, { auctionId: 'previous' });
+      addBidResponseHook(sinon.spy(), 'ad-unit', makeBid({ cpm: 1, currency: 'USD' }), () => {
+        setConfig({ auctionDelay: 2000, adServerCurrency: 'EUR' });
+        requestBidsHook(newAuction, { auctionId: 'new' });
+      });
+
+      setConfig({});
+      await Promise.resolve();
+      sinon.assert.calledOnce(previousAuction);
+      sinon.assert.notCalled(newAuction);
+      server.requests[1].respond(200, {}, JSON.stringify(getCurrencyRates()));
+      sinon.assert.calledOnce(newAuction);
     });
 
     it('should start auction when auctionDelay time passed', () => {
