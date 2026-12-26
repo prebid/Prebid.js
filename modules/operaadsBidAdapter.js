@@ -7,9 +7,10 @@ import {
   isPlainObject,
   isStr,
   logError,
-  logWarn,
-  triggerPixel
+  logWarn
 } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
@@ -213,7 +214,7 @@ export const spec = {
       winCurr = bid.currency;
     }
 
-    triggerPixel(
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(
       bid.nurl
         .replace(/\$\{AUCTION_PRICE\}/g, winCpm)
         .replace(/\$\{AUCTION_CURRENCY\}/g, winCurr)
