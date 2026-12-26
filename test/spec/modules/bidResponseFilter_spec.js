@@ -588,6 +588,47 @@ describe('bidResponseFilter', () => {
     sinon.assert.calledWith(reject, BID_MEDIA_TYPE_REJECTION_REASON);
     sinon.assert.notCalled(call);
   });
+
+  describe('mediaTypes', () => {
+    let reject, next;
+
+    beforeEach(() => {
+      reject = sinon.stub();
+      next = sinon.stub();
+      mockAuctionIndex.getOrtb2 = () => ({});
+      mockAuctionIndex.getBidRequest = () => ({ mediaTypes: { banner: {} } });
+    });
+
+    function runHook(mediaTypes, meta) {
+      config.setConfig({
+        [MODULE_NAME]: {
+          cat: { enforce: false, blockUnknown: false },
+          adv: { enforce: false, blockUnknown: false },
+          mediaTypes
+        }
+      });
+      addBidResponseHook(next, 'au', { mediaType: 'banner', meta }, reject, mockAuctionIndex);
+    }
+
+    it('should reject a bid without meta.mediaType by default', () => {
+      runHook({}, {});
+      sinon.assert.calledWith(reject, BID_MEDIA_TYPE_REJECTION_REASON);
+      sinon.assert.notCalled(next);
+    });
+
+    it('should accept a bid without meta.mediaType when blockUnknown is false', () => {
+      runHook({ enforce: true, blockUnknown: false }, {});
+      sinon.assert.notCalled(reject);
+      sinon.assert.called(next);
+    });
+
+    it('should reject a meta.mediaType that is not on the ad unit when blockUnknown is false', () => {
+      runHook({ enforce: true, blockUnknown: false }, { mediaType: 'video' });
+      sinon.assert.calledWith(reject, BID_MEDIA_TYPE_REJECTION_REASON);
+      sinon.assert.notCalled(next);
+    });
+  });
+
   describe('unauthorizedVideo', () => {
     const VIDEO_AD = '<div><video src="https://cdn.example/ad.mp4" autoplay muted></video></div>';
     let reject, next, onUnauthorized, requestBattr;
