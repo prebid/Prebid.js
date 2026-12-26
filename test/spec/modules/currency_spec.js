@@ -18,6 +18,7 @@ import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
 import { server } from '../../mocks/xhr.js';
 import * as events from 'src/events.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
+import { responsesReady } from 'src/auction.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
@@ -415,6 +416,33 @@ describe('currency', function () {
         }));
       });
 
+      [
+        null, {}, { conversions: [] }, { conversions: {} }, { conversions: { USD: null } },
+        { conversions: { USD: {} } }, { conversions: { USD: { JPY: 0 } } }, { conversions: { USD: { JPY: 'bad' } } }
+      ].forEach(body => {
+        it(`keeps defaults and retries when the rates file contains ${JSON.stringify(body)}`, () => {
+          setConfig({ adServerCurrency: 'USD', defaultRates: { USD: { JPY: 100 } } });
+          addBidResponseHook(addBidResponse, 'au', bid, reject);
+          server.requests[0].respond(200, {}, JSON.stringify(body));
+
+          sinon.assert.notCalled(reject);
+          sinon.assert.calledOnce(addBidResponse);
+          expect(bid).to.include({ cpm: 1, currency: 'USD' });
+          events.emit(EVENTS.AUCTION_INIT, {});
+          expect(server.requests).to.have.lengthOf(2);
+          server.requests[1].respond(200, {}, JSON.stringify(getCurrencyRates()));
+          expect(currencyRates.dataAsOf).to.equal('2017-04-25');
+        });
+      });
+
+      it('continues to accept a rates file with numeric strings', () => {
+        setConfig({ adServerCurrency: 'USD' });
+        addBidResponseHook(addBidResponse, 'au', bid, reject);
+        server.requests[0].respond(200, {}, JSON.stringify({ conversions: { USD: { JPY: '100' } } }));
+        sinon.assert.calledOnce(addBidResponse);
+        expect(bid).to.include({ cpm: 1, currency: 'USD' });
+      });
+
       it('rejects bids if no default rates are specified', () => {
         setConfig({
           adServerCurrency: 'USD',
@@ -527,18 +555,49 @@ describe('currency', function () {
       expect(reject.calledOnce).to.be.true;
     });
 
-    it('should convert bids queued before rates were configured with the configured rates, when the superseded request completes', function () {
+    it('releases queued bids and readiness as soon as explicit rates replace a pending request', async function () {
       fakeCurrencyFileServer.respondWith('not json');
-      setConfig({ 'adServerCurrency': 'JPY' });
+      setConfig({ adServerCurrency: 'EUR', defaultRates: { USD: { JPY: 90 } } });
+      expect(getGlobal().convertCurrency(1, 'USD', 'JPY')).to.equal(90);
       const addBidResponse = sinon.spy();
+      const ready = sinon.spy();
+      responseReady.promise.then(ready);
       addBidResponseHook(addBidResponse, 'elementId', makeBid({ 'cpm': 1, 'currency': 'USD' }), reject);
       setConfig({ 'adServerCurrency': 'JPY', rates: { USD: { JPY: 100 } } });
 
-      fakeCurrencyFileServer.respond();
+      await Promise.resolve();
+      sinon.assert.calledOnce(ready);
       sinon.assert.notCalled(reject);
       sinon.assert.calledOnce(addBidResponse);
       expect(addBidResponse.args[0][1].cpm).to.equal(100);
       expect(addBidResponse.args[0][1].currency).to.equal('JPY');
+      fakeCurrencyFileServer.respond();
+      sinon.assert.calledOnce(addBidResponse);
+    });
+
+    it('settles pending responses on reset without passing old bids to the next configuration', async function () {
+      setConfig({ adServerCurrency: 'JPY' });
+      const addBidResponse = sinon.spy();
+      addBidResponseHook(addBidResponse, 'elementId', makeBid({ cpm: 1, currency: 'USD' }), reject);
+      const ready = responsesReady(Promise.resolve());
+      setConfig({});
+      sinon.assert.calledOnceWithExactly(reject, REJECTION_REASON.CANNOT_CONVERT_CURRENCY);
+      setConfig({ adServerCurrency: 'EUR' });
+      await ready;
+      server.requests[0].respond(200, {}, JSON.stringify(getCurrencyRates()));
+      server.requests[1].respond(200, {}, JSON.stringify(getCurrencyRates()));
+      sinon.assert.notCalled(addBidResponse);
+      sinon.assert.calledOnce(reject);
+    });
+
+    it('sets the target currency at parity without rounding the amounts', function () {
+      setConfig({ adServerCurrency: 'EUR', rates: { USD: { EUR: 1 } } });
+      const bid = makeBid({ cpm: 1.23456, currency: 'USD', meta: { deal: { cpm: 2.34567 } } });
+      const addBidResponse = sinon.spy();
+      addBidResponseHook(addBidResponse, 'elementId', bid, reject);
+      sinon.assert.calledOnce(addBidResponse);
+      expect(bid).to.include({ cpm: 1.23456, currency: 'EUR' });
+      expect(bid.meta.deal.cpm).to.equal(2.34567);
     });
 
     it('should not let a request from before a reset reject bids waiting on a newer request', function () {
@@ -732,6 +791,22 @@ describe('currency', function () {
       clock.tick(1000);
       expect(continueAuction.notCalled).to.be.true;
     });
+
+    for (const [action, nextConfig] of [
+      ['explicit rates arrive', { adServerCurrency: 'USD', rates: { USD: { EUR: 1 } } }],
+      ['currency is disabled', {}]
+    ]) {
+      it(`resumes a delayed auction exactly once when ${action}`, () => {
+        setConfig({ auctionDelay: 2000, adServerCurrency: 'USD' });
+        requestBidsHook(continueAuction, { auctionId: '128937' });
+        sinon.assert.notCalled(continueAuction);
+        setConfig(nextConfig);
+        sinon.assert.calledOnce(continueAuction);
+        server.requests[0].respond(200, {}, JSON.stringify(getCurrencyRates()));
+        clock.tick(2000);
+        sinon.assert.calledOnce(continueAuction);
+      });
+    }
 
     it('should start auction when auctionDelay time passed', () => {
       setConfig({ auctionDelay: 2000, adServerCurrency: 'USD' });
