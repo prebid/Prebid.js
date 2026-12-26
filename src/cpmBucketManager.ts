@@ -1,4 +1,3 @@
-/* eslint-disable array-callback-return */
 import { isEmpty, logWarn } from './utils.js';
 import { config } from './config.js';
 
@@ -67,9 +66,8 @@ function getPriceBucketString(cpm, customConfig, granularityMultiplier = 1) {
 }
 
 function getCpmStringValue(cpm, config, granularityMultiplier) {
-  let cpmStr = '';
   if (!isValidPriceConfig(config)) {
-    return cpmStr;
+    return '';
   }
   const cap = config.buckets.reduce((prev, curr) => {
     if (prev.max > curr.max) {
@@ -80,30 +78,23 @@ function getCpmStringValue(cpm, config, granularityMultiplier) {
     'max': 0,
   });
 
-  let bucketFloor = 0;
-  const bucket = config.buckets.find(bucket => {
-    if (cpm > cap.max * granularityMultiplier) {
-      // cpm exceeds cap, just return the cap.
-      let precision = bucket.precision;
-      if (typeof precision === 'undefined') {
-        precision = _defaultPrecision;
-      }
-      cpmStr = (bucket.max * granularityMultiplier).toFixed(precision);
-    } else if (cpm <= bucket.max * granularityMultiplier && cpm >= bucketFloor * granularityMultiplier) {
-      bucket.min = bucketFloor;
-      return bucket;
-    } else {
-      bucketFloor = bucket.max;
-    }
-  });
-  if (bucket) {
-    cpmStr = getCpmTarget(cpm, bucket, granularityMultiplier);
+  if (cpm > cap.max * granularityMultiplier) {
+    const { precision = _defaultPrecision } = cap;
+    return (cap.max * granularityMultiplier).toFixed(precision);
   }
-  return cpmStr;
+  let bucketMin = 0;
+  for (const bucket of config.buckets) {
+    const bucketMax = bucket.max * granularityMultiplier;
+    if (cpm <= bucketMax && cpm >= bucketMin) {
+      return getCpmTarget(cpm, bucket, bucketMin, granularityMultiplier);
+    }
+    bucketMin = bucketMax;
+  }
+  return '';
 }
 
 function isValidPriceConfig(config) {
-  if (isEmpty(config) || !config.buckets || !Array.isArray(config.buckets)) {
+  if (isEmpty(config) || !Array.isArray(config.buckets) || config.buckets.length === 0) {
     return false;
   }
   let isValid = true;
@@ -125,33 +116,32 @@ declare module './config' {
   }
 }
 
-function getCpmTarget(cpm, bucket, granularityMultiplier) {
+function getCpmTarget(cpm, bucket, bucketMin, granularityMultiplier) {
   const precision = typeof bucket.precision !== 'undefined' ? bucket.precision : _defaultPrecision;
   const increment = bucket.increment * granularityMultiplier;
-  const bucketMin = bucket.min * granularityMultiplier;
   let roundingFunction = Math.floor;
   const customRoundingFunction = config.getConfig('cpmRoundingFunction');
   if (typeof customRoundingFunction === 'function') {
     roundingFunction = customRoundingFunction;
   }
 
-  // start increments at the bucket min and then add bucket min back to arrive at the correct rounding
-  // drop binary division noise before rounding (4.01 / 0.01 = 400.99999999999994), or a price that is exactly on an
-  // increment lands in the wrong bucket
-  const cpmToRound = Number(((cpm - bucketMin) / increment).toFixed(8));
-  let cpmTarget;
-  let invalidRounding;
-  // It is likely that we will be passed {cpmRoundingFunction: roundingFunction()}
-  // rather than the expected {cpmRoundingFunction: roundingFunction}. Default back to floor in that case
+  // Floor and ceil change at whole steps, Math.round at half steps. Subtracting a nonzero
+  // bucket minimum can lose precision relative to the original CPM (e.g. 2.51 - 2.50).
+  const steps = (cpm - bucketMin) / increment;
+  const boundary = Math.round(steps * 2) / 2;
+  const tolerance = 2 * Number.EPSILON * Math.abs(cpm / increment);
+  const cpmToRound = Math.abs(steps - boundary) <= tolerance ? boundary : steps;
+  let rounded;
   try {
-    cpmTarget = (roundingFunction(cpmToRound) * increment) + bucketMin;
+    rounded = roundingFunction(cpmToRound);
   } catch (err) {
-    invalidRounding = true;
+    rounded = NaN;
   }
-  if (invalidRounding || typeof cpmTarget !== 'number') {
+  if (!Number.isFinite(rounded)) {
     logWarn('Invalid rounding function passed in config');
-    cpmTarget = (Math.floor(cpmToRound) * increment) + bucketMin;
+    rounded = Math.floor(cpmToRound);
   }
+  let cpmTarget = rounded * increment + bucketMin;
   // force to 10 decimal places to deal with imprecise decimal/binary conversions
   //    (for example 0.1 * 3 = 0.30000000000000004)
 
