@@ -1,4 +1,5 @@
-import { deepSetValue, logError, logInfo, logMessage, logWarn } from '../src/utils.js';
+import { deepSetValue, isEmpty, isPlainObject, logError, logInfo, logMessage, logWarn } from '../src/utils.js';
+import { parseUntrustedJSON } from '../src/utils/untrustedJson.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { EVENTS, REJECTION_REASON } from '../src/constants.js';
 import { qualifiedAjaxBuilder } from '../src/ajax.js';
@@ -34,7 +35,7 @@ let shouldUseDefaults = true;
 
 export let responseReady = defer<void>();
 
-const delayedAuctions = timeoutQueue();
+let delayedAuctions = timeoutQueue();
 let auctionDelay = 0;
 
 export interface CurrencyConfig {
@@ -94,7 +95,8 @@ declare module '../src/config' {
 export function setConfig(config: CurrencyConfig) {
   ratesURL = DEFAULT_CURRENCY_RATE_URL;
 
-  if (config.rates !== null && typeof config.rates === 'object') {
+  const hasRates = config.rates !== null && typeof config.rates === 'object';
+  if (hasRates) {
     currencyRates.conversions = config.rates;
     shouldUseDefaults = false;
     currencyRatesLoaded = true;
@@ -138,7 +140,7 @@ export function setConfig(config: CurrencyConfig) {
       ratesURL = `${ratesURL.substring(0, macroLocation)}${todaysDate}${ratesURL.substring(macroLocation + 9, ratesURL.length)}`;
     }
 
-    initCurrency();
+    initCurrency(hasRates);
   } else {
     // currency support is disabled, setting defaults
     auctionDelay = 0;
@@ -160,23 +162,34 @@ function errorSettingsRates(msg) {
   }
 }
 
-// a request superseded by explicitly configured rates (or a reset) must not change the rates or retry.
-// If configured rates are in place, let queued bids and delayed auctions continue with them; otherwise a newer
-// request is responsible for that
-function ratesRequestSuperseded() {
-  if (currencyRatesLoaded) {
-    processBidResponseQueue();
-    delayedAuctions.resume();
-  }
+function resumeWithRates() {
+  currencyRatesLoaded = true;
+  processBidResponseQueue();
+  delayedAuctions.resume();
+}
+
+function resumeAfterConfig() {
+  // Later subscribers (e.g. floors) must see this update before the auction starts.
+  // A subsequent configuration can queue new auctions before the microtask runs.
+  const pending = delayedAuctions;
+  delayedAuctions = timeoutQueue();
+  Promise.resolve().then(pending.resume);
 }
 
 // let queued bids and delayed auctions continue without fresh rates, and retry on the next auction
 function ratesLoadFailed(msg) {
   errorSettingsRates(msg);
-  currencyRatesLoaded = true;
-  processBidResponseQueue();
-  delayedAuctions.resume();
+  resumeWithRates();
   needToCallForCurrencyFile = true;
+}
+
+function hasValidConversions(conversions: unknown) {
+  return isPlainObject(conversions) && !isEmpty(conversions) && Object.values(conversions).every(rates =>
+    isPlainObject(rates) && !isEmpty(rates) && Object.values(rates).every(rate => {
+      const value = typeof rate === 'string' ? Number(rate) : rate;
+      return typeof value === 'number' && Number.isFinite(value) && value > 0;
+    })
+  );
 }
 
 function loadRates() {
@@ -188,27 +201,24 @@ function loadRates() {
     qualifiedAjaxBuilder(MODULE_TYPE_PREBID, 'currency')(ratesURL,
       {
         success: function (response) {
-          if (isSuperseded()) {
-            ratesRequestSuperseded();
-            return;
-          }
+          if (isSuperseded()) return;
+          let parsed;
           try {
-            currencyRates = JSON.parse(response);
-            logInfo('currencyRates set to ' + JSON.stringify(currencyRates));
-            conversionCache = {};
-            currencyRatesLoaded = true;
-            shouldUseDefaults = false;
-            processBidResponseQueue();
-            delayedAuctions.resume();
+            parsed = parseUntrustedJSON(response);
           } catch (e) {
-            ratesLoadFailed('Failed to parse currencyRates response: ' + response);
+            return ratesLoadFailed('Failed to parse currencyRates response: ' + response);
           }
+          if (!hasValidConversions(parsed?.conversions)) {
+            return ratesLoadFailed('Invalid conversions in currencyRates response');
+          }
+          currencyRates = parsed;
+          logInfo('currencyRates set to ' + JSON.stringify(currencyRates));
+          conversionCache = {};
+          shouldUseDefaults = false;
+          resumeWithRates();
         },
         error: function (err) {
-          if (isSuperseded()) {
-            ratesRequestSuperseded();
-            return;
-          }
+          if (isSuperseded()) return;
           ratesLoadFailed(err);
         }
       },
@@ -233,7 +243,7 @@ function convertCurrency(cpm, fromCurrency, toCurrency) {
   return parseFloat(cpm) * getCurrencyConversion(fromCurrency, toCurrency);
 }
 
-function initCurrency() {
+function initCurrency(hasRates: boolean) {
   conversionCache = {};
   if (!currencySupportEnabled) {
     currencySupportEnabled = true;
@@ -246,6 +256,9 @@ function initCurrency() {
     onEvent(EVENTS.AUCTION_TIMEOUT, rejectOnAuctionTimeout);
     onEvent(EVENTS.AUCTION_INIT, loadRates);
     loadRates();
+  } else if (hasRates) {
+    resumeAfterConfig();
+    processBidResponseQueue();
   }
 }
 
@@ -269,12 +282,19 @@ export function resetCurrency() {
     defaultRates = undefined;
     ratesRequestId++;
     bidderCurrencyDefault = {};
+    const pending = bidResponseQueue;
+    bidResponseQueue = [];
+    const ready = responseReady;
     responseReady = defer();
+    resumeAfterConfig();
+    pending.forEach(([, , , , reject]) => reject(REJECTION_REASON.CANNOT_CONVERT_CURRENCY));
+    ready.resolve();
   }
 }
 
 function responsesReadyHook(next, ready) {
-  next(ready.then(() => responseReady.promise));
+  const ratesReady = responseReady.promise;
+  next(ready.then(() => ratesReady));
 }
 
 declare module '../src/bidfactory' {
@@ -357,9 +377,9 @@ function processBidResponseQueue() {
         const conversion = getCurrencyConversion(fromCurrency);
         if (conversion !== 1) {
           bid.cpm = roundCpm(parseFloat(bid.cpm) * conversion);
-          bid.currency = adServerCurrency;
           convertDealMeta(bid.meta?.deal, conversion);
         }
+        bid.currency = adServerCurrency;
       } catch (e) {
         logWarn('getCurrencyConversion threw error: ', e);
         reject(REJECTION_REASON.CANNOT_CONVERT_CURRENCY);
