@@ -9,6 +9,7 @@ import {
 } from 'src/targeting.js';
 import { bidFilters } from 'src/targeting/filters.js';
 import { config } from 'src/config.js';
+import pbjs from 'src/prebid.js';
 import { createBidReceived } from 'test/fixtures/fixtures.js';
 import { DEFAULT_TARGETING_KEYS, EVENTS, JSON_MAPPING, NATIVE_KEYS, TARGETING_KEYS } from 'src/constants.js';
 import { auctionManager } from 'src/auctionManager.js';
@@ -343,31 +344,34 @@ describe('targeting tests', function () {
       bidExpiryStub.restore();
     });
 
+    function fakeAuction(auctionId, adUnits) {
+      const adUnitCodes = adUnits.map(adUnit => adUnit.code);
+      return {
+        getAuctionId: () => auctionId,
+        getAdUnits: () => adUnits,
+        getAdUnitCodes: () => adUnitCodes
+      };
+    }
+
+    function currentTargeting(adUnits) {
+      const auction = fakeAuction('current', adUnits);
+      const instance = newTargeting(auctionManager);
+      const codes = auction.getAdUnitCodes();
+      codes.forEach(code => instance.setLatestAuctionForAdUnit(code, auction.getAuctionId(), codes));
+      sandbox.stub(auctionManager, 'getAuctions').returns([auction]);
+      return instance;
+    }
+
     describe('when the ad unit has adserverTargeting', function () {
       const adUnitCode = '/123456/header-bid-tag-0';
       let adServerTargeting;
+      let instance;
 
-      let getAdUnitsStub;
-
-      before(function() {
+      beforeEach(function() {
         adServerTargeting = {};
-        getAdUnitsStub = sandbox.stub(auctionManager, 'getAdUnits').callsFake(function() {
-          return [
-            {
-              'code': adUnitCode,
-              [JSON_MAPPING.ADSERVER_TARGETING]: adServerTargeting
-            }
-          ];
-        });
+        instance = currentTargeting([{ code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: adServerTargeting }]);
       });
 
-      after(function() {
-        getAdUnitsStub.restore();
-      });
-
-      afterEach(function() {
-        delete adServerTargeting.test_type;
-      });
       describe('when handling different adunit targeting value types', () => {
         const pairs = [
           ['string', '2.3', '2.3'],
@@ -382,7 +386,7 @@ describe('targeting tests', function () {
           it(`accepts ${type}`, function() {
             adServerTargeting.test_type = value;
 
-            const targeting = targetingInstance.getAllTargeting([adUnitCode]);
+            const targeting = instance.getAllTargeting([adUnitCode]);
 
             expect(targeting[adUnitCode].test_type).is.equal(result);
           });
@@ -391,18 +395,178 @@ describe('targeting tests', function () {
       describe('when bidsReceived is empty', () => {
         it('includes ad unit targeting', () => {
           adServerTargeting.test = 'value';
-          const targeting = targetingInstance.getAllTargeting([adUnitCode], 0, []);
+          const targeting = instance.getAllTargeting([adUnitCode], 0, []);
           sinon.assert.match(targeting[adUnitCode], {
             test: 'value'
           });
         });
 
         it('does not look up bids received', () => {
-          targetingInstance.getAllTargeting([adUnitCode], 0, []);
+          instance.getAllTargeting([adUnitCode], 0, []);
           sinon.assert.notCalled(auctionManager.getBidsReceived);
         });
       });
     });
+    describe('when an ad unit code ran in more than one auction', function () {
+      const adUnitCode = '/123456/header-bid-tag-0';
+      const otherAdUnitCode = '/123456/header-bid-tag-1';
+      let instance;
+      let auctions;
+
+      function retain(...auctionList) {
+        auctions = auctionList;
+      }
+
+      beforeEach(function () {
+        instance = newTargeting(auctionManager);
+        auctions = [];
+        sandbox.stub(auctionManager, 'getAuctions').callsFake(() => auctions);
+      });
+
+      it('drops ad server targeting from an auction that is no longer the latest for its code', function () {
+        const first = fakeAuction('auction-1', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { encypher_verified: '1' } }
+        ]);
+        const second = fakeAuction('auction-2', [{ code: adUnitCode }]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'auction-2', second.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
+
+        expect(targeting[adUnitCode]).to.not.have.property('encypher_verified');
+      });
+
+      it('does not resurrect stale targeting when a same-id latest auction misses and expires', function () {
+        const first = fakeAuction('shared-publisher-id', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { encypher_verified: '1' } }
+        ]);
+        const second = fakeAuction('shared-publisher-id', [{ code: adUnitCode }]);
+        retain(first);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'shared-publisher-id', first.getAdUnitCodes());
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'shared-publisher-id', second.getAdUnitCodes());
+
+        expect(instance.getAllTargeting([adUnitCode], 0, [])[adUnitCode])
+          .to.not.have.property('encypher_verified');
+
+        retain(first);
+        expect(instance.getAllTargeting([adUnitCode], 0, [])[adUnitCode])
+          .to.not.have.property('encypher_verified');
+      });
+
+      it('keeps ad server targeting set by the latest auction', function () {
+        const first = fakeAuction('auction-1', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { encypher_verified: '1' } }
+        ]);
+        const second = fakeAuction('auction-2', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { encypher_verified: '1', encypher_att: 'epa_two' } }
+        ]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'auction-2', second.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
+
+        expect(targeting[adUnitCode].encypher_verified).to.equal('1');
+        expect(targeting[adUnitCode].encypher_att).to.equal('epa_two');
+      });
+
+      it('keeps every twin ad unit of the latest auction', function () {
+        const first = fakeAuction('auction-1', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { stale: 'yes' } }
+        ]);
+        const second = fakeAuction('auction-2', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { twin_banner: 'a' } },
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { twin_video: 'b' } }
+        ]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'auction-2', second.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
+
+        expect(targeting[adUnitCode].twin_banner).to.equal('a');
+        expect(targeting[adUnitCode].twin_video).to.equal('b');
+        expect(targeting[adUnitCode]).to.not.have.property('stale');
+      });
+
+      it('keeps an ad unit object that the latest auction reused from an earlier one', function () {
+        const shared = { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { reused: 'kept' } };
+        const first = fakeAuction('auction-1', [shared]);
+        const second = fakeAuction('auction-2', [shared]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'auction-2', second.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
+
+        expect(targeting[adUnitCode].reused).to.equal('kept');
+      });
+
+      it('leaves a code the latest auction did not include alone', function () {
+        const first = fakeAuction('auction-1', [
+          { code: otherAdUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { overlapping: 'kept' } }
+        ]);
+        const second = fakeAuction('auction-2', [{ code: adUnitCode }]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(otherAdUnitCode, 'auction-1', first.getAdUnitCodes());
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'auction-2', second.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode, otherAdUnitCode], 0, []);
+
+        expect(targeting[otherAdUnitCode].overlapping).to.equal('kept');
+      });
+
+      it('records the latest request for an ad unit named __proto__', function () {
+        const code = '__proto__';
+        const first = fakeAuction('auction-1', [
+          { code, [JSON_MAPPING.ADSERVER_TARGETING]: { stale: '1' } }
+        ]);
+        const second = fakeAuction('auction-2', [
+          { code, [JSON_MAPPING.ADSERVER_TARGETING]: { current: '2' } }
+        ]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(code, 'auction-2', second.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([code], 0, [])[code];
+
+        expect(targeting.current).to.equal('2');
+        expect(targeting).to.not.have.property('stale');
+      });
+
+      it('supersedes a same-id auction that the cache returns after the latest one', function () {
+        const stale = fakeAuction('shared-publisher-id', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { encypher_verified: '1' } }
+        ]);
+        const current = fakeAuction('shared-publisher-id', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { encypher_att: 'epa_two' } }
+        ]);
+        retain(current, stale);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'shared-publisher-id', current.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode], 0, []);
+
+        expect(targeting[adUnitCode].encypher_att).to.equal('epa_two');
+        expect(targeting[adUnitCode]).to.not.have.property('encypher_verified');
+      });
+
+      it('supersedes each code on its own when two auctions share an id', function () {
+        const first = fakeAuction('shared-publisher-id', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { from_first: '1' } },
+          { code: otherAdUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { other_first: '1' } }
+        ]);
+        const second = fakeAuction('shared-publisher-id', [
+          { code: adUnitCode, [JSON_MAPPING.ADSERVER_TARGETING]: { from_second: '2' } }
+        ]);
+        retain(first, second);
+        instance.setLatestAuctionForAdUnit(adUnitCode, 'shared-publisher-id', second.getAdUnitCodes());
+        instance.setLatestAuctionForAdUnit(otherAdUnitCode, 'shared-publisher-id', first.getAdUnitCodes());
+
+        const targeting = instance.getAllTargeting([adUnitCode, otherAdUnitCode], 0, []);
+
+        expect(targeting[adUnitCode].from_second).to.equal('2');
+        expect(targeting[adUnitCode]).to.not.have.property('from_first');
+        expect(targeting[otherAdUnitCode].other_first).to.equal('1');
+      });
+    });
+
     describe('when hb_deal is present in bid.adserverTargeting', function () {
       let bid4;
 
@@ -503,7 +667,7 @@ describe('targeting tests', function () {
     });
 
     it('does not include adunit targeting for ad units that are not requested', () => {
-      sandbox.stub(auctionManager, 'getAdUnits').callsFake(() => ([
+      const instance = currentTargeting([
         {
           code: 'au1',
           [JSON_MAPPING.ADSERVER_TARGETING]: { 'aut': 'v1' }
@@ -512,8 +676,10 @@ describe('targeting tests', function () {
           code: 'au2',
           [JSON_MAPPING.ADSERVER_TARGETING]: { 'aut': 'v2' }
         }
-      ]));
-      expect(targetingInstance.getAllTargeting('au1').au2).to.not.exist;
+      ]);
+      const targeting = instance.getAllTargeting('au1');
+      expect(targeting.au1.aut).to.equal('v1');
+      expect(targeting.au2).to.not.exist;
     });
 
     describe('when bidLimit is present in setConfig', function () {
@@ -1443,7 +1609,7 @@ describe('targeting tests', function () {
         ]);
 
         const adUnitCodes = ['code-0'];
-        targetingInstance.setLatestAuctionForAdUnit('code-0', 2);
+        targetingInstance.setLatestAuctionForAdUnit('code-0', 2, adUnitCodes);
 
         let bids = targetingInstance.getWinningBids(adUnitCodes);
 
@@ -1473,10 +1639,7 @@ describe('targeting tests', function () {
         ]);
 
         const adUnitCodes = ['code-0', 'code-1', 'code-2', 'code-3'];
-        targetingInstance.setLatestAuctionForAdUnit('code-0', 2);
-        targetingInstance.setLatestAuctionForAdUnit('code-1', 2);
-        targetingInstance.setLatestAuctionForAdUnit('code-2', 2);
-        targetingInstance.setLatestAuctionForAdUnit('code-3', 2);
+        adUnitCodes.forEach(code => targetingInstance.setLatestAuctionForAdUnit(code, 2, adUnitCodes));
 
         // Bid Caching On, No Filter Function
         useBidCache = true;
@@ -2527,5 +2690,66 @@ describe('targeting tests', function () {
         'div-1': [slots[0]]
       });
     });
+  });
+});
+
+describe('native current-auction ad unit targeting', () => {
+  let previousGPT;
+  beforeEach(() => {
+    previousGPT = window.googletag;
+    hook.ready();
+    config.resetConfig();
+    auctionManager.clearAllAuctions();
+  });
+
+  afterEach(() => {
+    window.googletag = previousGPT;
+    auctionManager.clearAllAuctions();
+    config.resetConfig();
+  });
+
+  it('clears the GPT slot key through real requests that reuse publisher codes and auction IDs', async () => {
+    const code = 'native-current-auction-slot';
+    const slotTargeting = {};
+    const slot = {
+      getAdUnitPath: () => code,
+      getSlotElementId: () => code,
+      getConfig: () => ({ targeting: { ...slotTargeting } }),
+      setConfig: ({ targeting }) => {
+        Object.entries(targeting).forEach(([key, value]) => {
+          if (value === null) {
+            delete slotTargeting[key];
+          } else {
+            slotTargeting[key] = Array.isArray(value) ? value : [value];
+          }
+        });
+      }
+    };
+    window.googletag = { pubads: () => ({ getSlots: () => [slot] }) };
+    const publisherCodes = [code];
+    const options = {
+      auctionId: 'same-publisher-auction',
+      adUnitCodes: publisherCodes,
+      timeout: 100,
+    };
+    await pbjs.requestBids({
+      ...options,
+      adUnits: [{
+        code,
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: [],
+        adserverTargeting: { encypher_verified: '1' },
+      }],
+    });
+    pbjs.setTargetingForGPTAsync([code]);
+    expect(slot.getConfig().targeting).to.have.property('encypher_verified')
+      .that.deep.equals(['1']);
+
+    await pbjs.requestBids({
+      ...options,
+      adUnits: [{ code, mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [] }],
+    });
+    pbjs.setTargetingForGPTAsync([code]);
+    expect(slot.getConfig().targeting).to.not.have.property('encypher_verified');
   });
 });

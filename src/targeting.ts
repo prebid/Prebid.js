@@ -215,7 +215,11 @@ declare module './config' {
 }
 
 export function newTargeting(auctionManager) {
-  const latestAuctionForAdUnit = {};
+  const latestAuctionForAdUnit = Object.create(null);
+  // An auction ID can be chosen by the publisher and reused across auctions, so it does not pick out
+  // one auction. The ad unit code array that `requestBids` builds once per request, and that the
+  // auction keeps as is, does: it is a fresh array for every request.
+  const latestRequestForAdUnit = Object.create(null);
 
   function getBidSlots(bid: Bid) {
     if (!isGptPubadsDefined() || bid?.adId == null) return [];
@@ -224,8 +228,18 @@ export function newTargeting(auctionManager) {
   }
 
   const targeting = {
-    setLatestAuctionForAdUnit(adUnitCode: AdUnitCode, auctionId: Identifier) {
+    /**
+     * Record the auction that is now the current one for `adUnitCode`.
+     *
+     * @param adUnitCode
+     * @param auctionId the auction's ID, used to pick its bids out of the bid cache.
+     * @param requestAdUnitCodes the ad unit codes of the request that started the auction, as
+     *   `auction.getAdUnitCodes()` returns them. This is what tells the auction apart from an
+     *   earlier one that carries the same ID.
+     */
+    setLatestAuctionForAdUnit(adUnitCode: AdUnitCode, auctionId: Identifier, requestAdUnitCodes: AdUnitCode[]) {
       latestAuctionForAdUnit[adUnitCode] = auctionId;
+      latestRequestForAdUnit[adUnitCode] = requestAdUnitCodes;
     },
 
     resetPresetTargetingAST(adUnitCode?: AdUnitCode | AdUnitCode[]) {
@@ -893,14 +907,18 @@ export function newTargeting(auctionManager) {
         });
     }
 
-    return auctionManager.getAdUnits()
-      .filter(adUnit => adUnitCodes.includes(adUnit.code) && getTargetingObj(adUnit))
-      .reduce((result, adUnit) => {
-        const targetingValues = getTargetingValues(adUnit);
+    const auctions = auctionManager.getAuctions();
 
-        if (targetingValues)result.push({ [adUnit.code]: targetingValues });
-        return result;
-      }, []);
+    return adUnitCodes.flatMap(code => {
+      const auctionId = latestAuctionForAdUnit[code];
+      // Publisher IDs can repeat. Match the request array too, and never fall back to
+      // an older auction if the latest request has already left the cache.
+      const latest = auctions.find(auction => auction.getAuctionId() === auctionId &&
+        auction.getAdUnitCodes() === latestRequestForAdUnit[code]);
+      return latest?.getAdUnits()
+        .filter(adUnit => adUnit.code === code && getTargetingObj(adUnit))
+        .map(adUnit => ({ [code]: getTargetingValues(adUnit) })) ?? [];
+    });
   }
 
   return targeting;
