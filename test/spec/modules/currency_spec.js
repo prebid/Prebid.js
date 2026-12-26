@@ -19,6 +19,8 @@ import { server } from '../../mocks/xhr.js';
 import * as events from 'src/events.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 import { responsesReady } from 'src/auction.js';
+import { config } from 'src/config.js';
+import { requestBidsHook as floorsHook, handleSetFloorsConfig } from 'modules/priceFloors.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
@@ -796,17 +798,50 @@ describe('currency', function () {
       ['explicit rates arrive', { adServerCurrency: 'USD', rates: { USD: { EUR: 1 } } }],
       ['currency is disabled', {}]
     ]) {
-      it(`resumes a delayed auction exactly once when ${action}`, () => {
+      it(`resumes a delayed auction exactly once when ${action}`, async () => {
         setConfig({ auctionDelay: 2000, adServerCurrency: 'USD' });
         requestBidsHook(continueAuction, { auctionId: '128937' });
         sinon.assert.notCalled(continueAuction);
         setConfig(nextConfig);
+        await Promise.resolve();
         sinon.assert.calledOnce(continueAuction);
         server.requests[0].respond(200, {}, JSON.stringify(getCurrencyRates()));
         clock.tick(2000);
         sinon.assert.calledOnce(continueAuction);
       });
     }
+
+    it('uses floor changes supplied in the same config update as explicit rates', async () => {
+      const bid = { bidder: 'test' };
+      const request = { auctionId: 'auction', adUnits: [{ code: 'slot', bids: [bid] }] };
+      const data = { currency: 'USD', schema: { fields: ['mediaType'] }, values: { banner: 1 } };
+      try {
+        config.setConfig({ currency: { auctionDelay: 2000, adServerCurrency: 'USD' }, floors: { floorMin: 1, data } });
+        requestBidsHook(options => floorsHook(continueAuction, options), request);
+        config.setConfig({ currency: { adServerCurrency: 'USD', rates: { USD: { EUR: 1 } } }, floors: { floorMin: 10, data } });
+        await Promise.resolve();
+        sinon.assert.calledOnce(continueAuction);
+        expect(bid.getFloor({ mediaType: 'banner', size: '*' }).floor).to.equal(10);
+      } finally {
+        config.resetConfig();
+        handleSetFloorsConfig({ enabled: false });
+      }
+    });
+
+    it('keeps an auction queued after a reset on its own rates request', async () => {
+      setConfig({ auctionDelay: 2000, adServerCurrency: 'USD' });
+      requestBidsHook(continueAuction, { auctionId: 'old' });
+      setConfig({});
+      setConfig({ auctionDelay: 2000, adServerCurrency: 'JPY' });
+      const nextAuction = sinon.spy();
+      requestBidsHook(nextAuction, { auctionId: 'new' });
+
+      await Promise.resolve();
+      sinon.assert.calledOnce(continueAuction);
+      sinon.assert.notCalled(nextAuction);
+      server.requests[1].respond(200, {}, JSON.stringify(getCurrencyRates()));
+      sinon.assert.calledOnce(nextAuction);
+    });
 
     it('should start auction when auctionDelay time passed', () => {
       setConfig({ auctionDelay: 2000, adServerCurrency: 'USD' });

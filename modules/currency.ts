@@ -35,7 +35,7 @@ let shouldUseDefaults = true;
 
 export let responseReady = defer<void>();
 
-const delayedAuctions = timeoutQueue();
+let delayedAuctions = timeoutQueue();
 let auctionDelay = 0;
 
 export interface CurrencyConfig {
@@ -168,6 +168,14 @@ function resumeWithRates() {
   delayedAuctions.resume();
 }
 
+function resumeAfterConfig() {
+  // Later subscribers (e.g. floors) must see this update before the auction starts.
+  // A subsequent configuration can queue new auctions before the microtask runs.
+  const pending = delayedAuctions;
+  delayedAuctions = timeoutQueue();
+  Promise.resolve().then(pending.resume);
+}
+
 // let queued bids and delayed auctions continue without fresh rates, and retry on the next auction
 function ratesLoadFailed(msg) {
   errorSettingsRates(msg);
@@ -249,7 +257,8 @@ function initCurrency(hasRates: boolean) {
     onEvent(EVENTS.AUCTION_INIT, loadRates);
     loadRates();
   } else if (hasRates) {
-    resumeWithRates();
+    processBidResponseQueue();
+    resumeAfterConfig();
   }
 }
 
@@ -279,7 +288,7 @@ export function resetCurrency() {
     responseReady = defer();
     pending.forEach(([, , , , reject]) => reject(REJECTION_REASON.CANNOT_CONVERT_CURRENCY));
     ready.resolve();
-    delayedAuctions.resume();
+    resumeAfterConfig();
   }
 }
 
