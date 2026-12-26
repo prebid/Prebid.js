@@ -66,8 +66,8 @@ const SHARED_ORTB_REQUEST = {
   }],
   site: { page: 'https://publisher.example/article', domain: 'publisher.example', cat: ['IAB1'], publisher: { id: 'pub1' } },
   device: { ua: 'Mozilla/5.0 (X11; Linux x86_64) header-bidding-fixture/1.0', js: 1 },
-  user: { consent: CONSENT },
-  regs: { gdpr: 1, us_privacy: '1YNN' },
+  user: { consent: CONSENT, ext: {} },
+  regs: { gdpr: 1, us_privacy: '1YNN', ext: {} },
   source: { schain: SCHAIN },
   tmax: 500,
   cur: ['USD'],
@@ -159,7 +159,7 @@ describe('riptideBidAdapter', function () {
       expect(spec.aliases).to.deep.equal([]);
       expect(spec.supportedMediaTypes).to.deep.equal(['banner', 'video', 'native']);
       expect(spec.disclosureURL).to.equal('local://modules/riptideBidAdapter.json');
-      expect(ALIASES.riptide).to.deep.equal({ host: 'serve.riptideads.com', syncHost: 'sync.riptideads.com', gvlid: undefined });
+      expect(ALIASES.riptide).to.deep.equal({ host: 'serve.riptideserve.com', gvlid: undefined });
     });
   });
 
@@ -201,7 +201,7 @@ describe('riptideBidAdapter', function () {
         const requests = spec.buildRequests(sharedBids(), sharedBidderRequest());
         expect(requests).to.have.lengthOf(1);
         expect(requests[0].method).to.equal('POST');
-        expect(requests[0].url).to.equal('https://serve.riptideads.com/ortb');
+        expect(requests[0].url).to.equal('https://serve.riptideserve.com/ortb');
         expect(requests[0].options).to.deep.equal({ contentType: 'text/plain', withCredentials: false });
         expect(requests[0].data).to.deep.equal(SHARED_ORTB_REQUEST);
       });
@@ -284,10 +284,10 @@ describe('riptideBidAdapter', function () {
       expect(data.regs.ext.dsa).to.deep.equal(dsa);
     });
 
-    it('keeps eids Prebid placed at user.ext.eids', function () {
+    it('moves eids Prebid placed at user.ext.eids to user.eids', function () {
       const eids = [{ source: 'pubcid.org', uids: [{ id: 'shared-1', atype: 1 }] }];
       const [{ data }] = build([banner()], bidderRequest({ ortb2: { user: { ext: { eids } } } }));
-      expect(data.user.ext.eids).to.deep.equal(eids);
+      expect(data.user).to.deep.equal({ eids, ext: {} });
     });
 
     it('prefers the price floors module floor in USD over params.bidfloor', function () {
@@ -321,22 +321,22 @@ describe('riptideBidAdapter', function () {
       expect(requests.map((r) => [r.data.site.publisher.id, r.data.imp.map((i) => i.id)])).to.deep.equal([['pub1', ['b1']], ['pub2', ['b2']]]);
     });
 
-    it('takes consent from the consent objects when first-party data carries none', function () {
+    it('sends every consent signal at its 2.6 location', function () {
       const gpp = 'DBACNY~CPXxRfAPXxRfAAfKABENB-CgAAAAAAAAAAYgAAAAAAAA~1YNN';
       const [{ data }] = build([banner()], bidderRequest({
-        gdprConsent: { gdprApplies: false, consentString: 'CONSENT' },
-        uspConsent: '1---',
-        gppConsent: { gppString: gpp, applicableSections: [2, 6] },
-        ortb2: { regs: { coppa: 1 } },
+        ortb2: {
+          regs: { coppa: 1, gpp, gpp_sid: [2, 6], ext: { gdpr: 0, us_privacy: '1---' } },
+          user: { ext: { consent: 'CONSENT' } },
+        },
       }));
-      expect(data.regs).to.deep.equal({ coppa: 1, gdpr: 0, us_privacy: '1---', gpp, gpp_sid: [2, 6] });
-      expect(data.user).to.deep.equal({ consent: 'CONSENT' });
+      expect(data.regs).to.deep.equal({ coppa: 1, gdpr: 0, us_privacy: '1---', gpp, gpp_sid: [2, 6], ext: {} });
+      expect(data.user).to.deep.equal({ consent: 'CONSENT', ext: {} });
     });
 
-    it('moves a 2.5 source.ext.schain to source.schain and leaves no empty objects', function () {
+    it('moves a 2.5 source.ext.schain to source.schain', function () {
       const [{ data }] = build([banner()], bidderRequest({ ortb2: { source: { tid: 't', ext: { schain: SCHAIN } } } }));
       expect(data.source.schain).to.deep.equal(SCHAIN);
-      expect(data.source.ext).to.equal(undefined);
+      expect(data.source.ext).to.deep.equal({});
       const [{ data: bare }] = build([banner()]);
       expect(bare.regs).to.equal(undefined);
       expect(bare.user).to.equal(undefined);
@@ -355,7 +355,7 @@ describe('riptideBidAdapter', function () {
       adapterManager.aliasRegistry.riptide_2 = 'riptide';
       try {
         const [request] = build([banner()], bidderRequest({ bidderCode: 'riptide_2' }));
-        expect(request.url).to.equal('https://serve.riptideads.com/ortb');
+        expect(request.url).to.equal('https://serve.riptideserve.com/ortb');
       } finally {
         delete adapterManager.aliasRegistry.riptide_2;
       }
@@ -500,7 +500,8 @@ describe('riptideBidAdapter', function () {
 
   describe('getUserSyncs', function () {
     const both = { iframeEnabled: true, pixelEnabled: true };
-    const sync = (query) => `https://sync.riptideads.com/usersync${query}`;
+    const sync = (query) => `https://sync.examplepartner.example/usersync${query}`;
+    const syncsOf = (code, ...args) => ({ ...spec, code }).getUserSyncs(...args);
     const purpose1 = (granted) => ({ gdprApplies: true, consentString: 'CO a/b', vendorData: { purpose: { consents: { 1: granted } } } });
 
     const consentCases = [
@@ -514,25 +515,28 @@ describe('riptideBidAdapter', function () {
     ];
     consentCases.forEach(([name, [gdpr, usp, gpp], query]) => {
       it(`returns one image sync with the page's consent: ${name}`, function () {
-        expect(spec.getUserSyncs(both, [], gdpr, usp, gpp)).to.deep.equal([{ type: 'image', url: sync(query) }]);
+        withPartner(() => {
+          expect(syncsOf('examplepartner', both, [], gdpr, usp, gpp)).to.deep.equal([{ type: 'image', url: sync(query) }]);
+        });
       });
     });
 
     it('returns an iframe sync when only iframes are allowed', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, [], { gdprApplies: true, consentString: 'C' }))
-        .to.deep.equal([{ type: 'iframe', url: sync('?gdpr=1&gdpr_consent=C') }]);
+      withPartner(() => {
+        expect(syncsOf('examplepartner', { iframeEnabled: true, pixelEnabled: false }, [], { gdprApplies: true, consentString: 'C' }))
+          .to.deep.equal([{ type: 'iframe', url: sync('?gdpr=1&gdpr_consent=C') }]);
+      });
     });
 
     it('syncs nothing when neither sync type is allowed', function () {
-      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: false }, [], purpose1(true))).to.deep.equal([]);
+      withPartner(() => {
+        expect(syncsOf('examplepartner', { iframeEnabled: false, pixelEnabled: false }, [], purpose1(true))).to.deep.equal([]);
+      });
     });
 
-    it("uses the syncing alias's host, and the parent's for a code it does not know", function () {
-      withPartner(() => {
-        const alias = { ...spec, code: 'examplepartner' };
-        expect(alias.getUserSyncs({ pixelEnabled: true }, [])[0].url).to.equal('https://sync.examplepartner.example/usersync');
-      });
-      expect({ ...spec, code: 'unlisted' }.getUserSyncs({ pixelEnabled: true }, [])[0].url).to.equal('https://sync.riptideads.com/usersync');
+    it('syncs nothing for the parent code, which has no sync host, or for a code it does not know (RIP-1019)', function () {
+      expect(spec.getUserSyncs(both, [], purpose1(true))).to.deep.equal([]);
+      expect(syncsOf('unlisted', both, [])).to.deep.equal([]);
     });
   });
 });

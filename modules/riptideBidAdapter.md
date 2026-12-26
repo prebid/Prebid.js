@@ -8,7 +8,7 @@ Maintainer: prebid@riptideads.com
 
 # Description
 
-Connects to Riptide over OpenRTB 2.6 (`POST https://serve.riptideads.com/ortb`) for banner, video
+Connects to Riptide over OpenRTB 2.6 (`POST https://serve.riptideserve.com/ortb`) for banner, video
 (instream and outstream) and native. A multi-format ad unit is sent as one imp carrying each
 format, and bids come back typed by `mtype`.
 
@@ -20,11 +20,11 @@ format, and bids come back typed by `mtype`.
   OpenRTB 2.6 locations. First-party data (`ortb2`, `ortb2Imp`, including `ext.gpid`, `instl`,
   `rwdd`, `user.eids` from the userId modules and `regs.ext.dsa`) is passed through.
 - Floors: the price floors module's USD floor, else the `bidfloor` param.
-- User sync: one image sync (an iframe only when image syncs are not allowed) to
-  `https://sync.riptideads.com/usersync`, carrying the page's consent signals.
+- User sync: none for `riptide`. A partner's own code (below) asks for one image sync (an iframe
+  only when image syncs are not allowed) to the partner's sync host, with the page's consent signals.
 - Storage: the adapter sets nothing in the browser. Bid requests carry cookies only when device
-  access is permitted (TCF purpose 1 where GDPR applies), so the id the user sync set
-  (`rt_uid`, on `.riptideads.com`) can reach the serving host.
+  access is permitted (TCF purpose 1 where GDPR applies). The id a partner's user sync
+  set (`rt_uid`) reaches the partner's serving host when its serving and sync hosts share a domain.
 
 The `riptide` code has no IAB TCF Global Vendor List id yet. Where Prebid's TCF enforcement
 applies, EU traffic that requires consent is not sent to the bidder until one is registered.

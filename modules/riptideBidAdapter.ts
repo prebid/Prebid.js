@@ -1,10 +1,11 @@
 import { registerBidder, type AdapterRequest, type BidderSpec, type ExtendedResponse, type ServerResponse } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
+import { toOrtb26 } from '../libraries/ortb2.5Translator/translator.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 import { triggerPixel } from '../src/utils.js';
 import adapterManager from '../src/adapterManager.js';
-import type { BidRequest, ClientBidderRequest } from '../src/adapterManager.js';
+import type { BidRequest } from '../src/adapterManager.js';
 import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
 
 /**
@@ -31,14 +32,15 @@ declare module '../src/adUnits' {
   }
 }
 
-type AliasRow = { host: string; syncHost: string; gvlid?: number };
+type AliasRow = { host: string; syncHost?: string; gvlid?: number };
 
 /**
  * Bidder code -> serving host, sync host and IAB TCF Global Vendor List id. A partner alias is
- * one more row. `gvlid` stays undefined until the code has a registered GVL id.
+ * one more row. The parent has no sync host, so it asks for no user sync. `gvlid` stays undefined
+ * until the code has a registered GVL id.
  */
 export const ALIASES: Record<string, AliasRow> = {
-  riptide: { host: 'serve.riptideads.com', syncHost: 'sync.riptideads.com', gvlid: undefined },
+  riptide: { host: 'serve.riptideserve.com', gvlid: undefined },
 };
 
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
@@ -77,35 +79,6 @@ function impMediaType(imp: ORTBImp | undefined): MediaType | undefined {
   return present.length === 1 ? present[0] : undefined;
 }
 
-// Moves a signal from its OpenRTB 2.5 `ext` location to the 2.6 field, or takes it from the
-// consent object Prebid hands the adapter.
-function lift(obj: Record<string, any>, key: string, fallback?: unknown) {
-  const value = obj[key] ?? obj.ext?.[key] ?? fallback;
-  if (obj.ext) {
-    delete obj.ext[key];
-    if (isEmpty(obj.ext)) delete obj.ext;
-  }
-  if (!isEmpty(value)) obj[key] = value;
-}
-
-function toOpenRTB26(request: Record<string, any>, bidderRequest: ClientBidderRequest<typeof BIDDER_CODE>) {
-  const { gdprConsent, uspConsent, gppConsent } = bidderRequest;
-  const regs = request.regs || {};
-  const gdprApplies = typeof gdprConsent?.gdprApplies === 'boolean' ? (gdprConsent.gdprApplies ? 1 : 0) : undefined;
-  lift(regs, 'gdpr', gdprApplies);
-  lift(regs, 'us_privacy', uspConsent);
-  lift(regs, 'gpp', gppConsent?.gppString);
-  lift(regs, 'gpp_sid', gppConsent?.applicableSections);
-  const user = request.user || {};
-  lift(user, 'consent', gdprConsent?.consentString);
-  const source = request.source || {};
-  lift(source, 'schain');
-  for (const [key, obj] of [['regs', regs], ['user', user], ['source', source]] as const) {
-    if (isEmpty(obj)) delete request[key];
-    else request[key] = obj;
-  }
-}
-
 const converter = ortbConverter({
   context: { netRevenue: true, ttl: 300, currency: CURRENCY },
   imp(buildImp, bidRequest: BidRequest<typeof BIDDER_CODE>, context) {
@@ -127,8 +100,8 @@ const converter = ortbConverter({
     const inventory = (['app', 'dooh'] as const).find((key) => request[key]) || 'site';
     const publisherId = publisherIdOf(context.bidRequests[0]);
     request[inventory] = { ...request[inventory], publisher: { ...request[inventory]?.publisher, id: publisherId } };
-    toOpenRTB26(request, bidderRequest as ClientBidderRequest<typeof BIDDER_CODE>);
-    return request;
+    // Prebid places consent, the supply chain and user ids at their 2.5 `ext` locations.
+    return toOrtb26(request);
   },
   bidResponse(buildBidResponse, bid, context) {
     // Riptide's nurl is a win notice, sent from onBidWon; kept from the converter so it is never
@@ -155,7 +128,7 @@ function syncQuery(gdprConsent, uspConsent, gppConsent) {
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
   code: BIDDER_CODE,
   gvlid: ALIASES[BIDDER_CODE].gvlid,
-  // The adapter stores nothing in the browser; the disclosure lists the sync host's cookie.
+  // The adapter stores nothing in the browser; the disclosure is empty.
   disclosureURL: 'local://modules/riptideBidAdapter.json',
   aliases: Object.entries(ALIASES)
     .filter(([code]) => code !== BIDDER_CODE)
@@ -192,14 +165,14 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     return (converter.fromORTB({ request: request.data as ORTBRequest, response: serverResponse.body }) as ExtendedResponse).bids;
   },
 
-  // `this.code` is the syncing code: the alias's (with `userSync.aliasSyncEnabled`) or the parent's.
-  // An image sync unless only iframes are allowed.
+  // `this.code` is the syncing code. Only an alias with a sync host syncs (with
+  // `userSync.aliasSyncEnabled`): an image sync unless only iframes are allowed.
   getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent) {
-    const row = aliasRow(this?.code) || ALIASES[BIDDER_CODE];
+    const syncHost = aliasRow(this?.code)?.syncHost;
     const type = syncOptions.pixelEnabled ? 'image' : (syncOptions.iframeEnabled ? 'iframe' : undefined);
-    if (!type) return [];
+    if (!type || !syncHost) return [];
     const query = syncQuery(gdprConsent, uspConsent, gppConsent);
-    return [{ type, url: `https://${row.syncHost}/usersync${query ? `?${query}` : ''}` }];
+    return [{ type, url: `https://${syncHost}/usersync${query ? `?${query}` : ''}` }];
   },
 
   // The win notice, once, after the bid wins; never on the rendering path.
