@@ -333,6 +333,28 @@ describe('riptideBidAdapter', function () {
       expect(data.user).to.deep.equal({ consent: 'CONSENT', ext: {} });
     });
 
+    it('takes consent from the consent objects when first-party data carries none', function () {
+      const gpp = 'DBACNY~CPXxRfAPXxRfAAfKABENB-CgAAAAAAAAAAYgAAAAAAAA~1YNN';
+      const [{ data }] = build([banner()], bidderRequest({
+        gdprConsent: { gdprApplies: false, consentString: 'CONSENT' },
+        uspConsent: '1---',
+        gppConsent: { gppString: gpp, applicableSections: [2, 6] },
+        ortb2: { regs: { coppa: 1 } },
+      }));
+      expect(data.regs).to.deep.equal({ coppa: 1, gdpr: 0, us_privacy: '1---', gpp, gpp_sid: [2, 6] });
+      expect(data.user).to.deep.equal({ consent: 'CONSENT' });
+    });
+
+    it('adds a late US privacy opt-out and keeps the consent first-party data carries', function () {
+      const [{ data }] = build([banner()], bidderRequest({
+        gdprConsent: { gdprApplies: true, consentString: 'LATER' },
+        uspConsent: '1YYN',
+        ortb2: { regs: { ext: { gdpr: 0 } }, user: { ext: { consent: 'FIRST' } } },
+      }));
+      expect(data.regs).to.deep.equal({ gdpr: 0, us_privacy: '1YYN', ext: {} });
+      expect(data.user).to.deep.equal({ consent: 'FIRST', ext: {} });
+    });
+
     it('moves a 2.5 source.ext.schain to source.schain', function () {
       const [{ data }] = build([banner()], bidderRequest({ ortb2: { source: { tid: 't', ext: { schain: SCHAIN } } } }));
       expect(data.source.schain).to.deep.equal(SCHAIN);

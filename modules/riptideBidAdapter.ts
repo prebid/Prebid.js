@@ -5,7 +5,7 @@ import { toOrtb26 } from '../libraries/ortb2.5Translator/translator.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 import { triggerPixel } from '../src/utils.js';
 import adapterManager from '../src/adapterManager.js';
-import type { BidRequest } from '../src/adapterManager.js';
+import type { BidRequest, ClientBidderRequest } from '../src/adapterManager.js';
 import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
 
 /**
@@ -79,6 +79,25 @@ function impMediaType(imp: ORTBImp | undefined): MediaType | undefined {
   return present.length === 1 ? present[0] : undefined;
 }
 
+// Fills the consent fields the request lacks. Prebid writes consent into first-party data once, so an
+// answer that arrives later (a slow lookup, then a user id delay) is only on the bidder request.
+function fillConsent(request: Record<string, any>, { gdprConsent, uspConsent, gppConsent }: ClientBidderRequest<typeof BIDDER_CODE>) {
+  const consent = {
+    regs: {
+      gdpr: typeof gdprConsent?.gdprApplies === 'boolean' ? Number(gdprConsent.gdprApplies) : undefined,
+      us_privacy: uspConsent,
+      gpp: gppConsent?.gppString,
+      gpp_sid: gppConsent?.applicableSections,
+    },
+    user: { consent: gdprConsent?.consentString },
+  };
+  for (const [section, fields] of Object.entries(consent)) {
+    for (const [key, value] of Object.entries(fields)) {
+      if (isEmpty(request[section]?.[key]) && !isEmpty(value)) request[section] = { ...request[section], [key]: value };
+    }
+  }
+}
+
 const converter = ortbConverter({
   context: { netRevenue: true, ttl: 300, currency: CURRENCY },
   imp(buildImp, bidRequest: BidRequest<typeof BIDDER_CODE>, context) {
@@ -101,7 +120,9 @@ const converter = ortbConverter({
     const publisherId = publisherIdOf(context.bidRequests[0]);
     request[inventory] = { ...request[inventory], publisher: { ...request[inventory]?.publisher, id: publisherId } };
     // Prebid places consent, the supply chain and user ids at their 2.5 `ext` locations.
-    return toOrtb26(request);
+    toOrtb26(request);
+    fillConsent(request, bidderRequest as ClientBidderRequest<typeof BIDDER_CODE>);
+    return request;
   },
   bidResponse(buildBidResponse, bid, context) {
     // Riptide's nurl is a win notice, sent from onBidWon; kept from the converter so it is never
