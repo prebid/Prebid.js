@@ -161,6 +161,76 @@ describe('msftBidAdapter', function () {
   });
 
   describe('buildRequests', function () {
+    it('groups inventory codes by member and leaves memberless placements unscoped', function () {
+      const bids = [
+        { member: 123, inv_code: 'first' },
+        { member: 456, inv_code: 'second', banner_frameworks: [7] },
+        { member: 123, inv_code: 'third' },
+        { placement_id: 789 }
+      ].map((params, i) => ({
+        ...baseBidRequests,
+        bidId: String(i),
+        params,
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      }));
+      const requests = spec.buildRequests(bids, { ...deepClone(baseBidderRequest), bids });
+
+      expect(requests.map(req => new URL(req.url).searchParams.getAll('member_id'))).to.deep.equal([['123'], ['456'], []]);
+      expect(requests[0].data.imp.map(imp => imp.tagid)).to.deep.equal(['first', 'third']);
+      expect(requests[1].data.imp.map(imp => imp.tagid)).to.deep.equal(['second']);
+      expect(requests[2].data.imp[0].ext.appnexus.placement_id).to.equal(789);
+      expect(requests[0].data.source?.ext?.omidpn).to.be.undefined;
+      expect(requests[1].data.source.ext.omidpn).to.equal('AppNexus');
+      const bid = { impid: '1', price: 1, adm: 'ad', ext: { appnexus: { bid_ad_type: 0 } } };
+      const [response] = spec.interpretResponse({ body: { seatbid: [{ bid: [bid] }] } }, requests[1]);
+      expect(response.requestId).to.equal('1');
+    });
+
+    it('uses only valid bids to select the member, even with a debug member ID', function () {
+      sandbox.stub(document, 'cookie').get(() => '');
+      sandbox.stub(utils, 'getParameterByName').returns('').withArgs('apn_debug_member_id').returns('999');
+      const bid = { ...baseBidRequests, params: { member: 123, inv_code: 'slot' }, mediaTypes: { banner: { sizes: [[300, 250]] } } };
+      const bids = [{ params: { member: 456 } }, bid];
+      const [request] = spec.buildRequests([bid], { ...deepClone(baseBidderRequest), bids });
+      const params = new URL(request.url).searchParams;
+      expect(params.getAll('member_id')).to.deep.equal(['123']);
+      expect(params.get('debug')).to.equal('true');
+    });
+
+    for (const [source, params, banner, ortb2Imp] of [
+      ['banner_frameworks', { banner_frameworks: [7] }],
+      ['mediaTypes.banner.api', {}, { api: [7] }],
+      ['ortb2Imp.banner.api', {}, {}, { banner: { api: [7] } }],
+      ['legacy frameworks', { frameworks: [6] }]
+    ]) {
+      it(`signals OMID for ${source}`, function () {
+        const bids = [{
+          ...baseBidRequests,
+          params: { placement_id: 12345, ...params },
+          mediaTypes: { banner: { sizes: [[300, 250]], ...banner } },
+          ortb2Imp
+        }];
+        const [request] = spec.buildRequests(bids, { ...deepClone(baseBidderRequest), bids });
+        if (!params.frameworks) {
+          expect(request.data.imp[0].banner.api).to.deep.equal([7]);
+        }
+        expect(request.data.source.ext.omidpn).to.equal('AppNexus');
+        expect(request.data.source.ext.omidpv).to.be.a('string').and.not.be.empty;
+      });
+    }
+
+    it('does not signal OMID when the effective banner API overrides the bidder parameter', function () {
+      const bids = [{
+        ...baseBidRequests,
+        params: { placement_id: 12345, banner_frameworks: [7] },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        ortb2Imp: { banner: { api: [6] } }
+      }];
+      const [request] = spec.buildRequests(bids, { ...deepClone(baseBidderRequest), bids });
+      expect(request.data.imp[0].banner.api).to.deep.equal([6]);
+      expect(request.data.source?.ext?.omidpn).to.be.undefined;
+    });
+
     it('should enable debug query parameters and the test header without enabling unrelated parameters', function () {
       sandbox.stub(document, 'cookie').get(() => '');
       const getParam = sandbox.stub(utils, 'getParameterByName').returns('');
@@ -358,6 +428,12 @@ describe('msftBidAdapter', function () {
     });
 
     if (FEATURES.VIDEO) {
+      it('continues to signal OMID for video API 7', function () {
+        const bids = [{ ...baseBidRequests, mediaTypes: { video: { api: [7], playerSize: [640, 480] } } }];
+        const [request] = spec.buildRequests(bids, { ...deepClone(baseBidderRequest), bids });
+        expect(request.data.source.ext.omidpn).to.equal('AppNexus');
+      });
+
       it('should build a video request', function () {
         const testBidRequests = deepClone(baseBidRequests);
         const testBidderRequest = deepClone(baseBidderRequest);
@@ -1616,6 +1692,27 @@ describe('msftBidAdapter', function () {
     }
 
     if (FEATURES.NATIVE) {
+      it('replaces the DOM placeholder in returned trackers with the same ad ID and ad unit', function () {
+        const request = spec.buildRequests(nativeBidderRequest.bids, nativeBidderRequest)[0];
+        const response = deepClone(nativeBidResponse);
+        const raw = response.body.seatbid[0].bid[0];
+        const adm = JSON.parse(raw.adm);
+        adm.eventtrackers = [
+          { event: 1, method: 1, url: 'https://example.com/pixel' },
+          { event: 1, method: 2 },
+          { event: 1, method: 2, url: 'https://example.com/trk.js?dom_id=%native_dom_id%' },
+          { event: 1, method: 2, url: 'https://example.com/other?dom_id=%native_dom_id%' }
+        ];
+        raw.adm = JSON.stringify(adm);
+
+        const [bid] = spec.interpretResponse(response, request);
+        expect(bid.adId).to.be.a('string').and.not.be.empty;
+        const params = `pbjs_adid=${bid.adId};pbjs_auc=${nativeBidderRequest.bids[0].adUnitCode}`;
+        expect(bid.native.ortb.eventtrackers.map(t => t.url)).to.deep.equal([
+          'https://example.com/pixel', undefined, `https://example.com/trk.js?${params}`, `https://example.com/other?${params}`
+        ]);
+      });
+
       it('should interpret a native response', function () {
         const request = spec.buildRequests(nativeBidderRequest.bids, nativeBidderRequest)[0];
         const bids = spec.interpretResponse(nativeBidResponse, request);
@@ -1635,6 +1732,21 @@ describe('msftBidAdapter', function () {
         expect(bid.native.ortb.eventtrackers[0].event).to.equal(1);
         expect(bid.native.ortb.eventtrackers[0].method).to.equal(1);
         expect(bid.native.ortb.eventtrackers[0].url).to.include('https://nym2-ib.adnxs.com/it');
+      });
+
+      it('handles a native object identified by mtype without the AppNexus extension', function () {
+        const request = spec.buildRequests(nativeBidderRequest.bids, nativeBidderRequest)[0];
+        const response = deepClone(nativeBidResponse);
+        const raw = response.body.seatbid[0].bid[0];
+        delete raw.ext;
+        raw.mtype = 4;
+        raw.adm = JSON.parse(raw.adm);
+        raw.adm.eventtrackers[0].url = 'https://example.com/trk.js?dom_id=%native_dom_id%';
+        const [bid] = spec.interpretResponse(response, request);
+        expect(bid.adId).to.be.a('string').and.not.be.empty;
+        expect(bid.native.ortb.eventtrackers[0].url).to.equal(
+          `https://example.com/trk.js?pbjs_adid=${bid.adId};pbjs_auc=${nativeBidderRequest.bids[0].adUnitCode}`
+        );
       });
     }
   });

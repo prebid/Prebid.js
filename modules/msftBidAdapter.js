@@ -19,9 +19,9 @@ import {
   hasPurpose1Consent
 } from "../src/utils/gdpr.js";
 import {
-  deepAccess,
   deepSetValue,
   getParameterByName,
+  getUniqueIdentifierStr,
   isArray,
   isArrayOfNums,
   isNumber,
@@ -97,7 +97,7 @@ const storage = getStorageManager({
  *
  * list of ut fields that weren't tied to bid params -> where they were read before -> where they go in the openRTB request
  * schain -> set in adapter from bidRequest.schain -> source.ext.schain DONE
- * iab_support -> set in adapter from mediaTypes.video.api and bid params.frameworks -> source.ext.omidpn and source.ext.omidpv DONE
+ * iab_support -> banner/video api or legacy params.frameworks -> source.ext.omidpn and source.ext.omidpv DONE
  * device -> was part of bid.params.app (read now from ortb.device) -> device DONE
  * keywords -> getConfig('appnexusAuctionKeywords') (read now from ortb.site/user) -> site/user DONE
  * gdpr_consent -> set in adapter from bidderRequest.gdprConsent -> regs.ext.gdpr and user.ext.consent DONE
@@ -134,7 +134,7 @@ const converter = ortbConverter({
     // video.mimes, video.protocols, video.w, video.h, video.startdelay are handled in processors/video.js
     // native request is handled in processors/native.js
     if (imp.banner && !imp.banner.w && !imp.banner.h) {
-      const primarySizeObj = deepAccess(imp, 'banner.format.0');
+      const primarySizeObj = imp.banner.format?.[0];
       if (primarySizeObj && isNumber(primarySizeObj.w) && isNumber(primarySizeObj.h)) {
         imp.banner.w = primarySizeObj.w;
         imp.banner.h = primarySizeObj.h;
@@ -142,14 +142,14 @@ const converter = ortbConverter({
     }
 
     if (imp?.banner && !imp.banner.api) {
-      const bannerFrameworks = bidderParams.banner_frameworks;
+      const bannerFrameworks = bidderParams.banner_frameworks ?? bidRequest.mediaTypes?.banner?.api;
       if (isArrayOfNums(bannerFrameworks)) {
         imp.banner.api = bannerFrameworks;
       }
     }
 
     if (FEATURES.VIDEO && imp?.video) {
-      if (deepAccess(bidRequest, 'mediaTypes.video.context') === 'instream') {
+      if (bidRequest.mediaTypes?.video?.context === 'instream') {
         extANData.require_asset_url = true;
       }
     }
@@ -201,6 +201,10 @@ const converter = ortbConverter({
   },
   request(buildRequest, imps, bidderRequest, context) {
     const request = buildRequest(imps, bidderRequest, context);
+    if (imps.some(imp => hasOmidApi(imp.banner) || hasOmidApi(imp.video)) ||
+      context.bidRequests.some(bid => isArray(bid.params.frameworks) && bid.params.frameworks.includes(6))) {
+      mergeDeep(request, { source: { ext: { omidpn: 'AppNexus', omidpv: '$prebid.version$' } } });
+    }
     if (request?.user?.ext?.eids?.length > 0) {
       request.user.ext.eids.forEach(eid => {
         if (eid.source === 'adserver.org') {
@@ -254,8 +258,8 @@ const converter = ortbConverter({
 
     // first derive the mediaType from bid data
     let mediaType;
-    const bidAdType = bid?.ext?.appnexus?.bid_ad_type;
-    const extANData = deepAccess(bid, 'ext.appnexus');
+    const extANData = bid?.ext?.appnexus;
+    const bidAdType = extANData?.bid_ad_type;
 
     if (isNumber(bidAdType) && RESPONSE_MEDIA_TYPE_MAP.hasOwnProperty(bidAdType)) {
       context.mediaType = mediaType = RESPONSE_MEDIA_TYPE_MAP[bidAdType];
@@ -280,26 +284,23 @@ const converter = ortbConverter({
       });
     }
 
-    if (extANData.advertiser_id) {
+    if (extANData?.advertiser_id) {
       bidResponse.meta = Object.assign({}, bidResponse.meta, {
         advertiser_id: extANData.advertiser_id
       });
     }
 
-    // replace the placeholder token for trk.js if it's present in eventtrackers
-    if (FEATURES.NATIVE && mediaType === NATIVE) {
-      try {
-        const nativeAdm = bid.adm ? JSON.parse(bid.adm) : {};
-        if (nativeAdm?.eventtrackers && isArray(nativeAdm.eventtrackers)) {
-          nativeAdm.eventtrackers.forEach(trackCfg => {
-            if (trackCfg.url.includes('dom_id=%native_dom_id%')) {
-              const prebidParams = 'pbjs_adid=' + bidResponse.adId + ';pbjs_auc=' + bidRequest.adUnitCode;
-              trackCfg.url = trackCfg.url.replace('dom_id=%native_dom_id%', prebidParams);
-            }
-          });
+    if (FEATURES.NATIVE && bidResponse.mediaType === NATIVE) {
+      const trackers = bidResponse.native?.ortb?.eventtrackers;
+      if (isArray(trackers)) {
+        for (const tracker of trackers) {
+          if (isStr(tracker?.url) && tracker.url.includes('dom_id=%native_dom_id%')) {
+            // Core normally generates the ad ID after interpretResponse.
+            bidResponse.adId ??= getUniqueIdentifierStr();
+            tracker.url = tracker.url.replace('dom_id=%native_dom_id%', () =>
+              `pbjs_adid=${bidResponse.adId};pbjs_auc=${bidRequest.adUnitCode}`);
+          }
         }
-      } catch (e) {
-        logError('MSFT Native adm parse error', e);
       }
     }
 
@@ -310,10 +311,7 @@ const converter = ortbConverter({
         if (isNotEmptyString(adUnitCode)) {
           // rendererOptions here should be treated as any publisher options for outstream ...
           // ...set within the adUnit.mediaTypes.video.renderer.options or in the adUnit.renderer.options
-          let rendererOptions = deepAccess(bidRequest, 'mediaTypes.video.renderer.options');
-          if (!rendererOptions) {
-            rendererOptions = deepAccess(bidRequest, 'renderer.options');
-          }
+          const rendererOptions = bidRequest.mediaTypes?.video?.renderer?.options || bidRequest.renderer?.options;
 
           // populate imbpus config options in the bidReponse.adResponse.ad object for our outstream renderer to use later
           // renderer_config should be treated as the old rtb.rendererOptions that came from the bidresponse.adResponse
@@ -370,26 +368,19 @@ export const spec = {
   },
 
   buildRequests(bidRequests, bidderRequest) {
-    const data = converter.toORTB({
-      bidRequests,
-      bidderRequest,
-    });
-
-    const omidSupport = ((bidRequests) || []).find(hasOmidSupport);
-    if (omidSupport) {
-      mergeDeep(
-        data, {
-          source: {
-            ext: {
-              omidpn: 'AppNexus',
-              omidpv: '$prebid.version$'
-            }
-          }
-        },
-        data);
+    // Inventory codes are scoped by the URL's member_id, not by the impression.
+    const groups = new Map();
+    for (const bid of bidRequests) {
+      const member = Number.isFinite(bid.params.member) ? bid.params.member : undefined;
+      if (!groups.has(member)) groups.set(member, []);
+      groups.get(member).push(bid);
     }
 
-    return formatRequest(data, bidderRequest);
+    return Array.from(groups, ([member, bids]) => {
+      const request = { ...bidderRequest, bids };
+      const data = converter.toORTB({ bidderRequest: request });
+      return formatRequest(data, request, member);
+    });
   },
 
   interpretResponse(response, request) {
@@ -445,8 +436,7 @@ function checkOptionalParams(bidRequest, fieldName, expectedType) {
   return false;
 }
 
-function formatRequest(payload, bidderRequest) {
-  let request = [];
+function formatRequest(payload, bidderRequest, member) {
   const options = {
     withCredentials: true,
   };
@@ -482,15 +472,13 @@ function formatRequest(payload, bidderRequest) {
 
   if (debugObj?.enabled) {
     endpointUrl += '?' + Object.keys(debugObj)
-      .filter(param => DEBUG_PARAMS.includes(param))
+      .filter(param => DEBUG_PARAMS.includes(param) && (member == null || param !== 'member_id'))
       .map(param => (param === 'enabled') ? `debug=${debugObj[param]}` : `${param}=${debugObj[param]}`)
       .join('&');
   }
 
-  // check if member is defined in the bid params
-  const matchingBid = ((bidderRequest?.bids) || []).find(bid => bid.params && bid.params.member && isNumber(bid.params.member));
-  if (matchingBid) {
-    endpointUrl += (endpointUrl.indexOf('?') === -1 ? '?' : '&') + 'member_id=' + matchingBid.params.member;
+  if (member != null) {
+    endpointUrl += (endpointUrl.indexOf('?') === -1 ? '?' : '&') + 'member_id=' + member;
   }
 
   if (getParameterByName("apn_test").toUpperCase() === "TRUE") {
@@ -499,15 +487,13 @@ function formatRequest(payload, bidderRequest) {
     };
   }
 
-  request.push({
+  return {
     method: "POST",
     url: endpointUrl,
     data: payload,
     bidderRequest,
     options,
-  });
-
-  return request;
+  };
 }
 
 function newRenderer(adUnitCode, rtbBid, rendererOptions = {}) {
@@ -591,20 +577,8 @@ function outstreamRender(bid, doc) {
   });
 }
 
-function hasOmidSupport(bid) {
-  // read from mediaTypes.video.api = 7
-  // read from bid.params.frameworks = 6 (for banner)
-  // change >> ignore bid.params.video.frameworks = 6 (prefer mediaTypes.video.api)
-  let hasOmid = false;
-  const bidderParams = bid?.params;
-  const videoParams = bid?.mediaTypes?.video?.api;
-  if (bidderParams?.frameworks && isArray(bidderParams.frameworks)) {
-    hasOmid = bid.params.frameworks.includes(6);
-  }
-  if (!hasOmid && isArray(videoParams) && videoParams.length > 0) {
-    hasOmid = videoParams.includes(7);
-  }
-  return hasOmid;
+function hasOmidApi(media) {
+  return isArray(media?.api) && media.api.includes(7);
 }
 
 registerBidder(spec);
