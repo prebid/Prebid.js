@@ -4,6 +4,7 @@ import { coppaDataHandler } from '../src/consentHandler.js';
 import { getDocumentTitle, getPageDocument } from '../src/activities/pageDetail.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { vastXmlToDataUri } from '../libraries/vastUtils/vastDataUri.js';
 export const BIDDER_CODE = 'bliink';
 const GVLID = 658;
 export const BLIINK_ENDPOINT_ENGINE = 'https://engine.bliink.io/prebid';
@@ -138,7 +139,7 @@ export const buildBid = (bidResponse) => {
       bid = {
         vastXml,
         mediaType: 'video',
-        vastUrl: 'data:text/xml;charset=utf-8;base64,' + btoa(vastXml.replace(/\\"/g, '"'))
+        vastUrl: vastXmlToDataUri(vastXml.replace(/\\"/g, '"'))
       };
       break;
     case BANNER:
