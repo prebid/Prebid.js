@@ -4,6 +4,7 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { deepAccess, generateUUID, logError, isArray, isInteger, isArrayOfNums, isPlainObject, deepSetValue, isFn, logWarn, getWinDimensions, mergeDeep } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { vastXmlToDataUri } from '../libraries/vastUtils/vastDataUri.js';
 
 /**
  * @typedef {import('./insticatorBidAdapter.d.ts').InsticatorBidParams} InsticatorBidParams
@@ -589,18 +590,6 @@ function buildRequest(validBidRequests, bidderRequest) {
   }
 
   return req;
-}
-
-const FROM_CHAR_CODE_CHUNK = 0x8000;
-const VAST_TEXT_ENCODER = new TextEncoder();
-
-function vastXmlToDataUri(vastXml) {
-  const utf8Bytes = VAST_TEXT_ENCODER.encode(vastXml);
-  let latin1 = '';
-  for (let offset = 0; offset < utf8Bytes.length; offset += FROM_CHAR_CODE_CHUNK) {
-    latin1 += String.fromCharCode.apply(null, utf8Bytes.subarray(offset, offset + FROM_CHAR_CODE_CHUNK));
-  }
-  return 'data:text/xml;charset=utf-8;base64,' + window.btoa(latin1);
 }
 
 function isNativeAdm(adM) {

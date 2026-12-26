@@ -110,8 +110,10 @@ export let _floorDataForAuction = {};
  * @summary Simple function to round up to a certain decimal degree
  */
 function roundUp(number, precision) {
-  return Math.ceil((parseFloat(number) * Math.pow(10, precision) as any).toFixed(1)) / Math.pow(10, precision);
+  return Math.ceil(Number((parseFloat(number) * Math.pow(10, precision)).toPrecision(14))) / Math.pow(10, precision);
 }
+
+const RELATIVE_FLOOR_TOLERANCE = 1e-10;
 
 const getHostname = (() => {
   let domain;
@@ -996,8 +998,22 @@ function shouldFloorBid(floorData, floorInfo, bid) {
   const bidderCode = bid?.adapterCode || bid?.bidderCode || bid?.bidder;
   const shouldEnforceBidder = enforceBidders.includes('*') || (bidderCode != null && enforceBidders.includes(bidderCode));
   const shouldFloorDeal = deepAccess(floorData, 'enforcement.floorDeals') === true || !bid.dealId;
-  const bidBelowFloor = bid.floorData.cpmAfterAdjustments < floorInfo.matchingFloor;
+  const bidBelowFloor = bid.floorData.cpmAfterAdjustments < floorInfo.matchingFloor * (1 - RELATIVE_FLOOR_TOLERANCE);
   return enforceJS && shouldEnforceBidder && (bidBelowFloor && shouldFloorDeal);
+}
+
+/**
+ * @summary Converts the CPM as the bidder sent it when known, since the currency module rounds `bid.cpm`
+ */
+function convertBidCpm(bid: Partial<Bid>, bidCurrency: string, floorCurrency: string) {
+  if (bid.originalCurrency) {
+    try {
+      return getGlobal().convertCurrency(bid.originalCpm, bid.originalCurrency.toUpperCase(), floorCurrency);
+    } catch (err) {
+      logInfo(`${MODULE_NAME}: no rate from ${bid.originalCurrency} to ${floorCurrency}, converting from ${bidCurrency} instead`);
+    }
+  }
+  return getGlobal().convertCurrency(bid.cpm, bidCurrency, floorCurrency);
 }
 
 /**
@@ -1036,7 +1052,7 @@ export const addBidResponseHook = timedBidResponseHook('priceFloors', function a
     adjustedCpm = bid.originalCpm;
   } else {
     try {
-      adjustedCpm = getGlobal().convertCurrency(bid.cpm, bidResponseCurrency.toUpperCase(), floorCurrency);
+      adjustedCpm = convertBidCpm(bid, bidResponseCurrency.toUpperCase(), floorCurrency);
     } catch (err) {
       logError(`${MODULE_NAME}: Unable to get currency conversion for bidResponse to Floor Currency. Do you have Currency module enabled?`, bid);
       return fn.call(this, adUnitCode, bid, reject);

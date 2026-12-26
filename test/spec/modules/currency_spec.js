@@ -651,6 +651,21 @@ describe('currency', function () {
       expect(innerBid.currency).to.equal('CNY');
     });
 
+    Object.entries({
+      reciprocal: { adServerCurrency: 'USD', cpm: 100000, expected: 5.4258 },
+      intermediate: { adServerCurrency: 'EUR', cpm: 100000, expected: 5.0756 }
+    }).forEach(([t, { adServerCurrency, cpm, expected }]) => {
+      it(`should not round a small ${t} conversion rate`, function () {
+        setConfig({ adServerCurrency, rates: { USD: { IDR: 18430.45, EUR: 0.935454 } } });
+        var bid = makeBid({ cpm, currency: 'IDR' });
+        var innerBid;
+        addBidResponseHook(function(adCodeId, bid) {
+          innerBid = bid;
+        }, 'elementId', bid);
+        expect(innerBid.cpm).to.equal(expected);
+      });
+    });
+
     it('should convert meta.deal amounts at the same rate as cpm', function () {
       fakeCurrencyFileServer.respondWith(JSON.stringify(getCurrencyRates()));
       setConfig({ 'adServerCurrency': 'GBP' });

@@ -15,7 +15,6 @@ import type { Currency, BidderCode } from "../src/types/common.d.ts";
 import { addApiMethod } from "../src/prebid.ts";
 
 const DEFAULT_CURRENCY_RATE_URL = 'https://cdn.jsdelivr.net/gh/prebid/currency-file@1/latest.json?date=$$TODAY$$';
-const CURRENCY_RATE_PRECISION = 4;
 const MODULE_NAME = 'currency';
 
 let ratesURL;
@@ -404,7 +403,7 @@ function getCurrencyConversion(fromCurrency, toCurrency = adServerCurrency) {
         // bid should fail, currency is not supported
         throw new Error('Specified fromCurrency \'' + fromCurrency + '\' not found in the currency rates file');
       }
-      conversionRate = roundFloat(1 / rates[fromCurrency], CURRENCY_RATE_PRECISION);
+      conversionRate = 1 / rates[fromCurrency];
       logInfo('getCurrencyConversion using reciprocal ' + fromCurrency + ' to ' + toCurrency + ' conversionRate ' + conversionRate);
     } else {
       // first defined currency base used as intermediary
@@ -422,7 +421,7 @@ function getCurrencyConversion(fromCurrency, toCurrency = adServerCurrency) {
       }
       var fromIntermediateConversionRate = currencyRates.conversions[anyBaseCurrency][toCurrency];
 
-      conversionRate = roundFloat(toIntermediateConversionRate * fromIntermediateConversionRate, CURRENCY_RATE_PRECISION);
+      conversionRate = toIntermediateConversionRate * fromIntermediateConversionRate;
       logInfo('getCurrencyConversion using intermediate ' + fromCurrency + ' thru ' + anyBaseCurrency + ' to ' + toCurrency + ' conversionRate ' + conversionRate);
     }
   }
@@ -431,14 +430,6 @@ function getCurrencyConversion(fromCurrency, toCurrency = adServerCurrency) {
     conversionCache[cacheKey] = conversionRate;
   }
   return conversionRate;
-}
-
-function roundFloat(num, dec) {
-  var d: any = 1;
-  for (let i = 0; i < dec; i++) {
-    d += '0';
-  }
-  return Math.round(num * d) / d;
 }
 
 export function setOrtbCurrency(ortbRequest, bidderRequest, context) {

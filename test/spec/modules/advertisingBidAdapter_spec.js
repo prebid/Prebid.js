@@ -1086,6 +1086,39 @@ describe('advertisingBidAdapter ', function () {
       });
     });
 
+    if (FEATURES.VIDEO) {
+      ['2624fabbb078e8', '3f0c2a4e-1b2c-4d5e-8f90-123456789012'].forEach((bidId) => {
+        it(`should return the bid ID of the video bid request for bid ID ${bidId}`, function () {
+          const videoRequest = spec.buildRequests([{
+            bidId,
+            adUnitCode: 'video1',
+            params: { seatId: 'prebid', tagId: '1234' },
+            mediaTypes: { video: { context: 'instream', playerSize: [[640, 480]] } },
+            sizes: [[640, 480]]
+          }], { bidderRequestId: 'xyz123', refererInfo: {} });
+          const videoResponse = {
+            body: {
+              id: 'abcd1234',
+              seatbid: [{
+                seat: '9999',
+                bid: [{
+                  impid: videoRequest.data.imp[0].id,
+                  price: 0.45,
+                  crid: 'bidder-crid',
+                  nurl: 'https://exchange.example/tags?ID=abc&AUCTION_PRICE=${AUCTION_PRICE}',
+                  adm: '<VAST version="3.0"></VAST>'
+                }]
+              }]
+            }
+          };
+
+          const [bid] = spec.interpretResponse(videoResponse, videoRequest);
+
+          expect(bid).to.include({ requestId: bidId, mediaType: 'video', width: 640, height: 480 });
+        });
+      });
+    }
+
     it('should return 1 bid when 1 bid is in the response', function () {
       serverResponse.body.seatbid[0].bid.push(bidResponse);
       const resp = spec.interpretResponse(serverResponse, bidRequest);

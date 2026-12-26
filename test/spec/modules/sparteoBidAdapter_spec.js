@@ -3,6 +3,8 @@ import { deepClone } from 'src/utils';
 import * as utils from 'src/utils';
 import { spec as adapter } from 'modules/sparteoBidAdapter';
 import { Renderer } from 'src/Renderer.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const CURRENCY = 'EUR';
 const TTL = 60;
@@ -763,10 +765,24 @@ describe('SparteoAdapter', function () {
         ];
 
         bids.forEach(function (bid) {
-          expect(adapter.onBidWon.bind(adapter, bid)).to.not.throw();
+          expect(adapter.onBidWon.bind(adapter, { ...bid, bidder: 'sparteo' })).to.not.throw();
         });
       });
+
+      it('sends the nurl with the default credentials', function () {
+        const sendPolitePixel = sinon.stub(pixels, 'sendPolitePixel');
+        try {
+          adapter.onBidWon({ bidder: 'sparteo', nurl: 'https://example.com/win' });
+          sinon.assert.calledOnceWithMatch(sendPolitePixel, 'https://example.com/win', { credentials: undefined });
+        } finally {
+          sendPolitePixel.restore();
+        }
+      });
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['sparteo'], { nurl: 'https://example.com/win' });
   });
 
   describe('onTimeout', function () {

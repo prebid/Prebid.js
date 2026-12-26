@@ -221,6 +221,7 @@ example, the guide's examples import `config`), follow this section: it reflects
 - **Batch and defer.** Send batches with `keepalive` or `sendBeacon`, not a request per event; opt in to
   `flushOnPageHide` only if `track` is cheap and synchronous.
 - **Collect only what the reporting needs**, and keep payload shapes stable once published.
+- **Analytics observes the auction; it must not supply inputs to it.** Analytics Rule 1 prohibits bidding or supplying auction parameters; RTD Rule 3 reserves privacy-sensitive user information (including IDs) supplied to the auction for User ID modules, and User ID Rule 2 reserves analytics reporting for analytics adapters. Check indirect paths as well as direct writes to bid requests: shared storage, globals, targeting and cross-module calls. Do not implement advertising identity establishment or persistence in analytics as an alternative to the User ID framework. Reading an already authorized ID for permitted reporting or using an event correlation ID confined to analytics is not the same as establishing an advertising identity.
 
 ## Worked examples
 

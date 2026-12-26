@@ -27,7 +27,7 @@ export const spec = {
   code: BIDDER_CODE,
   gvlid: GVL_ID,
   alwaysHasCapacity: true,
-  aliases: ['smart'], // short code
+  aliases: [{ code: 'smart', gvlid: GVL_ID }], // short code
   supportedMediaTypes: [BANNER, VIDEO],
 
   /**

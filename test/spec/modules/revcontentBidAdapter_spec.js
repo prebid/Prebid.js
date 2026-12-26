@@ -2,7 +2,8 @@
 import { assert, expect } from 'chai';
 import { spec } from 'modules/revcontentBidAdapter.js';
 
-import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('revcontent adapter', function () {
   describe('isBidRequestValid', function () {
@@ -152,6 +153,28 @@ describe('revcontent adapter', function () {
         page: 'page',
         publisher: { id: 673, domain: 'test.com' }
       });
+    });
+
+    it('should send every banner size and use the first one as the main size', function () {
+      const validBidRequests = [{
+        bidder: 'revcontent',
+        mediaTypes: {
+          banner: { sizes: [[300, 250], [728, 90]] }
+        },
+        params: {
+          apiKey: '8a33fa9cf220ae685dcc3544f847cdda858d3b1c',
+          userId: 673
+        }
+      }];
+      const [request] = spec.buildRequests(validBidRequests, { refererInfo: { page: 'page' } });
+      const [imp] = JSON.parse(request.data).imp;
+
+      assert.deepEqual(imp.banner, {
+        w: 300,
+        h: 250,
+        format: [{ w: 300, h: 250 }, { w: 728, h: 90 }]
+      });
+      assert.notProperty(imp, 'native');
     });
   });
 
@@ -311,6 +334,29 @@ describe('revcontent adapter', function () {
       assert.equal(result.creativeId, '4162547');
     });
 
+    it('should return a banner bid with the size and markup from the response', function () {
+      const adm = '<a href="https://example.com/click">ad</a>';
+      const serverResponse = {
+        body: {
+          seatbid: [{
+            bid: [{ impid: '1', price: 0.1, crid: '4162547', w: 728, h: 90, adm }]
+          }]
+        }
+      };
+      const bidRequest = {
+        data: JSON.stringify({ imp: [{ id: 1, banner: { w: 300, h: 250 } }] }),
+        bid: [{ bidId: '294a7f446202848' }]
+      };
+      const [result] = spec.interpretResponse(serverResponse, bidRequest);
+
+      assert.equal(result.requestId, '294a7f446202848');
+      assert.equal(result.mediaType, 'banner');
+      assert.equal(result.width, 728);
+      assert.equal(result.height, 90);
+      assert.isTrue(result.ad.endsWith(adm));
+      assert.notProperty(result, 'native');
+    });
+
     it('should return empty when there is no bids in response', function () {
       const serverResponse = {
         body: {
@@ -332,6 +378,7 @@ describe('revcontent adapter', function () {
   describe('onBidWon', function () {
     it('default bid won', function () {
       const bid = {
+        bidder: 'revcontent',
         nurl: 'https://trends-s0.revcontent.com/push/track/?p=${AUCTION_PRICE}&d=nTCdHIfsgKOLFuV7DS1LF%2FnTk5HiFduGU65BgKgB%2BvKyG9YV7ceQWN76HMbBE0C6gwQeXUjravv3Hq5x9TT8CM6r2oUNgkGC9mhgv2yroTH9i3cSoH%2BilxyY19fMXFirtBz%2BF%2FEXKi4bsNh%2BDMPfj0L4elo%2FJEZmx4nslvOneJJjsFjJJtUJc%2F3UPivOisSCa%2B36mAgFQqt%2FSWBriYB%2BVAufz70LaGspF6T6jDzuIyVFJUpLhZVDtLRSJEzh7Lyzzw1FmYarp%2FPg0gZDY48aDdjw5A3Tlj%2Bap0cPHLDprNOyF0dmHDn%2FOVJEDRTWvrQ2JNK1t%2Fg1bGHIih0ec6XBVIBNurqRpLFBuUY6LgXCt0wRZWTByTEZ8AEv8IoYVILJAL%2BXL%2F9IyS4eTcdOUfn5X7gT8QBghCrAFrsCg8ZXKgWddTEXbpN1lU%2FzHdI5eSHkxkJ6WcYxSkY9PyripaIbmKiyb98LQMgTD%2B20RJO5dAmXTQTAcauw6IUPTjgSPEU%2Bd6L5Txd3CM00Hbd%2Bw1bREIQcpKEmlMwrRSwe4bu1BCjlh5A9gvU9Xc2sf7ekS3qPPmtp059r5IfzdNFQJB5aH9HqeDEU%2FxbMHx4ggMgojLBBL1fKrCKLAteEDQxd7PVmFJv7GHU2733vt5TnjKiEhqxHVFyi%2B0MIYMGIziM5HfUqfq3KUf%2F%2FeiCtJKXjg7FS6hOambdimSt7BdGDIZq9QECWdXsXcQqqVLwli27HYDMFVU3TWWRyjkjbhnQID9gQJlcpwIi87jVAODb6qP%2FKGQ%3D%3D',
         cpm: '0.1'
       };
@@ -342,21 +389,26 @@ describe('revcontent adapter', function () {
 
   describe('onBidWon', function() {
     const bid = {
+      bidder: 'revcontent',
       nurl: 'https://trends-s0.revcontent.com/push/track/?p=${AUCTION_PRICE}&d=nTCdHIfsgKOLFuV7DS1LF%2FnTk5HiFduGU65BgKgB%2BvKyG9YV7ceQWN76HMbBE0C6gwQeXUjravv3Hq5x9TT8CM6r2oUNgkGC9mhgv2yroTH9i3cSoH%2BilxyY19fMXFirtBz%2BF%2FEXKi4bsNh%2BDMPfj0L4elo%2FJEZmx4nslvOneJJjsFjJJtUJc%2F3UPivOisSCa%2B36mAgFQqt%2FSWBriYB%2BVAufz70LaGspF6T6jDzuIyVFJUpLhZVDtLRSJEzh7Lyzzw1FmYarp%2FPg0gZDY48aDdjw5A3Tlj%2Bap0cPHLDprNOyF0dmHDn%2FOVJEDRTWvrQ2JNK1t%2Fg1bGHIih0ec6XBVIBNurqRpLFBuUY6LgXCt0wRZWTByTEZ8AEv8IoYVILJAL%2BXL%2F9IyS4eTcdOUfn5X7gT8QBghCrAFrsCg8ZXKgWddTEXbpN1lU%2FzHdI5eSHkxkJ6WcYxSkY9PyripaIbmKiyb98LQMgTD%2B20RJO5dAmXTQTAcauw6IUPTjgSPEU%2Bd6L5Txd3CM00Hbd%2Bw1bREIQcpKEmlMwrRSwe4bu1BCjlh5A9gvU9Xc2sf7ekS3qPPmtp059r5IfzdNFQJB5aH9HqeDEU%2FxbMHx4ggMgojLBBL1fKrCKLAteEDQxd7PVmFJv7GHU2733vt5TnjKiEhqxHVFyi%2B0MIYMGIziM5HfUqfq3KUf%2F%2FeiCtJKXjg7FS6hOambdimSt7BdGDIZq9QECWdXsXcQqqVLwli27HYDMFVU3TWWRyjkjbhnQID9gQJlcpwIi87jVAODb6qP%2FKGQ%3D%3D',
       cpm: '0.1'
     };
 
     beforeEach(function() {
-      sinon.stub(utils, 'triggerPixel');
+      sinon.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(function() {
-      utils.triggerPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
 
     it('make sure only 1 ajax call is happening', function() {
       spec.onBidWon(bid);
-      expect(utils.triggerPixel.calledOnce).to.equal(true);
+      expect(pixels.sendPolitePixel.calledOnce).to.equal(true);
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['revcontent'], { nurl: 'https://example.com/win' });
   });
 });

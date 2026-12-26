@@ -3,12 +3,13 @@ import {
   mergeDeep,
   logError,
   replaceMacros,
-  triggerPixel,
   deepSetValue,
   isStr,
   isArray,
   getWinDimensions,
 } from "../src/utils.js";
+import { qualifiedPoliteTriggerPixel } from "../src/pixels.js";
+import { MODULE_TYPE_BIDDER } from "../src/activities/modules.js";
 import { registerBidder } from "../src/adapters/bidderFactory.js";
 import { VIDEO, BANNER } from "../src/mediaTypes.js";
 import { getConnectionType } from "../libraries/connectionInfo/connectionUtils.js";
@@ -191,7 +192,7 @@ export const spec = {
         AUCTION_PRICE: bid.cpm,
         AUCTION_CURRENCY: bid.cur,
       });
-      triggerPixel(bid.nurl);
+      qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.nurl);
     }
   },
 };

@@ -219,6 +219,32 @@ describe('Yandex adapter', function () {
       expect(parsedRequestUrl.hostname).to.equal('yandex.tr');
     });
 
+    [
+      ['banner', { banner: { sizes: [[300, 250]] } }],
+      ['multi-format', { banner: { sizes: [[300, 250]] }, video: { context: 'instream', playerSize: [[640, 480]] } }]
+    ].forEach(([title, mediaTypes]) => {
+      it(`should send the price floor of a ${title} ad unit`, function () {
+        const bidRequest = getBidRequest({ mediaTypes });
+        bidRequest.getFloor = sinon.stub().returns({ currency: 'EUR', floor: 0.5 });
+
+        const [{ data }] = spec.buildRequests([bidRequest], bidderRequest);
+
+        sinon.assert.calledOnceWithExactly(bidRequest.getFloor, { currency: 'EUR', mediaType: '*', size: '*' });
+        expect(data.imp[0]).to.include({ bidfloor: 0.5, bidfloorcur: 'EUR' });
+      });
+    });
+
+    [{}, null].forEach((floorInfo) => {
+      it(`should not send a price floor when getFloor returns ${JSON.stringify(floorInfo)}`, function () {
+        const bidRequest = getBidRequest({ mediaTypes: { banner: { sizes: [[300, 250]] } } });
+        bidRequest.getFloor = () => floorInfo;
+
+        const [{ data }] = spec.buildRequests([bidRequest], bidderRequest);
+
+        expect(data.imp[0]).to.not.have.any.keys('bidfloor', 'bidfloorcur');
+      });
+    });
+
     it('creates a valid banner request', function () {
       const bannerRequest = getBidRequest();
       bannerRequest.getFloor = () => ({

@@ -7,9 +7,10 @@ import {
   isPlainObject,
   isStr,
   logError,
-  logWarn,
-  triggerPixel
+  logWarn
 } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
@@ -29,6 +30,7 @@ import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidderRequest} BidderRequest
  */
 const BIDDER_CODE = 'operaads';
+const GVLID = 1135;
 
 const ENDPOINT = 'https://s.oa.opera.com/ortb/v2/';
 const USER_SYNC_ENDPOINT = 'https://s.oa.opera.com/usersync/page';
@@ -80,9 +82,9 @@ const NATIVE_DEFAULTS = {
 
 export const spec = {
   code: BIDDER_CODE,
-  gvlid: 1135,
+  gvlid: GVLID,
   // short code
-  aliases: ['opera'],
+  aliases: [{ code: 'opera', gvlid: GVLID }],
 
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
@@ -212,7 +214,7 @@ export const spec = {
       winCurr = bid.currency;
     }
 
-    triggerPixel(
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(
       bid.nurl
         .replace(/\$\{AUCTION_PRICE\}/g, winCpm)
         .replace(/\$\{AUCTION_CURRENCY\}/g, winCurr)

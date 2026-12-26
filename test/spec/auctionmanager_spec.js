@@ -3197,39 +3197,35 @@ describe('auctionmanager.js', function () {
         expect(auctions.map(auction => auction.getAuctionStatus())).to.eql(Array(3).fill(AUCTION_COMPLETED));
       });
 
-      it('admits queued auctions once a dispatch that never completes times out', async () => {
-        await warmUp();
-        const yieldNow = window.scheduler.yield;
-        window.scheduler.yield = () => new Promise(() => {});
-        startAuction('never', true, 20);
-        window.scheduler.yield = yieldNow;
-        startAuction('a');
-        await flush();
-        expect(sentLabels()).to.eql(['warmup']);
-        await new Promise(resolve => setTimeout(resolve, 50));
-        await flush();
-        expect(sentLabels()).to.eql(['warmup', 'a']);
-      });
-
-      describe('when every bidder has alwaysHasCapacity', () => {
-        let stuck;
+      describe('when dispatch never completes', () => {
+        const DISPATCH_TIMEOUT = 20;
+        let clock;
 
         beforeEach(async () => {
           await warmUp();
+          clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           const yieldNow = window.scheduler.yield;
           window.scheduler.yield = () => new Promise(() => {});
-          stuck = startAuction('stuck', true, 20);
+          startAuction('stuck', true, DISPATCH_TIMEOUT);
           window.scheduler.yield = yieldNow;
         });
 
-        afterEach(async () => {
-          await stuck.end;
+        afterEach(() => {
+          clock.restore();
         });
 
-        it('starts an auction without waiting for another to finish dispatch', async () => {
+        it('admits queued auctions when dispatch times out', async () => {
+          startAuction('a');
+          await clock.tickAsync(DISPATCH_TIMEOUT - 1);
+          expect(sentLabels()).to.eql(['warmup']);
+          await clock.tickAsync(1);
+          expect(sentLabels()).to.eql(['warmup', 'a']);
+        });
+
+        it('starts an auction immediately when every bidder has alwaysHasCapacity', async () => {
           const auction = startAuction('exempt', true, 3000, EXEMPT_BIDDER);
           expect(auction.getAuctionStatus()).to.equal(AUCTION_IN_PROGRESS);
-          await flush();
+          await clock.tickAsync(0);
           expect(sentLabels()).to.eql(['warmup', 'exempt']);
         });
 
@@ -3237,10 +3233,9 @@ describe('auctionmanager.js', function () {
           config.setConfig({ forceMaxRequestsPerOrigin: true });
           const auction = startAuction('exempt', true, 3000, EXEMPT_BIDDER);
           expect(auction.getAuctionStatus()).to.equal(AUCTION_STARTED);
-          await flush();
+          await clock.tickAsync(DISPATCH_TIMEOUT - 1);
           expect(sentLabels()).to.eql(['warmup']);
-          await stuck.end;
-          await flush();
+          await clock.tickAsync(1);
           expect(sentLabels()).to.eql(['warmup', 'exempt']);
         });
       });
