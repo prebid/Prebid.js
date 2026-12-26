@@ -165,7 +165,14 @@ describe('cpmBucketManager', function () {
 
     it('does not round a cpm just below an increment up to it', function () {
       expect(getPriceBucketString(1.1399).high).to.equal('1.13');
+      expect(getPriceBucketString(1.13999999999).high).to.equal('1.13');
       expect(getPriceBucketString(4.9999).auto).to.equal('4.95');
+    });
+
+    it('uses the highest maximum and its precision above the cap', function () {
+      const buckets = [{ max: 20, increment: 0.5, precision: 3 }, { max: 5, increment: 0.1 }];
+      expect(getPriceBucketString(25, { buckets }).custom).to.equal('20.000');
+      expect(getPriceBucketString(50, { buckets }, 2).custom).to.equal('40.000');
     });
 
     it('gets custom bucket strings and it should honor 0', function () {
@@ -232,6 +239,42 @@ describe('cpmBucketManager', function () {
       expect(JSON.stringify(output)).to.deep.equal(expected);
     });
 
+    it('preserves exact increments and prices just above them with Math.ceil', function () {
+      const stub = sinon.stub(config, 'getConfig');
+      try {
+        stub.withArgs('cpmRoundingFunction').returns(Math.ceil);
+        expect(getPriceBucketString(0.07).high).to.equal('0.07');
+        expect(getPriceBucketString(0.07000000001).high).to.equal('0.08');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('distinguishes half steps from prices just below them with Math.round', function () {
+      const stub = sinon.stub(config, 'getConfig');
+      try {
+        stub.withArgs('cpmRoundingFunction').returns(Math.round);
+        expect(getPriceBucketString(0.145).high).to.equal('0.15');
+        expect(getPriceBucketString(0.14499999999).high).to.equal('0.14');
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('falls back to Math.floor when the callback returns an invalid value or throws', function () {
+      const stub = sinon.stub(config, 'getConfig');
+      try {
+        for (const result of [undefined, null, 'bad', '2', NaN, Infinity, -Infinity]) {
+          stub.withArgs('cpmRoundingFunction').returns(() => result);
+          expect(getPriceBucketString(6.516).dense).to.equal('6.50');
+        }
+        stub.withArgs('cpmRoundingFunction').returns(() => { throw new Error(); });
+        expect(getPriceBucketString(6.516).high).to.equal('6.51');
+      } finally {
+        stub.restore();
+      }
+    });
+
     it('will default to Math.floor if passed an invalid rounding function', function () {
       const cpm = 6.516;
       const customConfig = {
@@ -252,6 +295,10 @@ describe('cpmBucketManager', function () {
   });
 
   describe('isValidPriceConfig', function () {
+    it('requires at least one bucket', function () {
+      expect(isValidPriceConfig({ buckets: [] })).to.be.false;
+    });
+
     it('checks whether custom config is valid', function () {
       const badConfig = {
         'buckets': [{
