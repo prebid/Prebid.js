@@ -31,6 +31,60 @@ describe('BeachfrontAdapter', function () {
     ];
   });
 
+  [VIDEO_ENDPOINT, BANNER_ENDPOINT].forEach(endpoint => {
+    it(`uses request page information for ${endpoint}`, function () {
+      const bid = bidRequests[0];
+      bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+      const refererInfo = { domain: 'publisher.example:8443', page: 'https://publisher.example:8443/story?secret=1', frameLocation: 'https://frame.example:8080/ad.html' };
+      const data = spec.buildRequests([bid], { refererInfo })[0].data;
+      if (endpoint === VIDEO_ENDPOINT) {
+        expect(data.domain).to.equal('frame.example');
+        expect(data.site.domain).to.equal('publisher.example');
+        expect(data.site.page).to.equal(refererInfo.page);
+      } else {
+        expect(data.domain).to.equal('publisher.example');
+        expect(data.page).to.equal(refererInfo.page);
+      }
+    });
+
+    [null, '/relative/path'].forEach(page => {
+      it(`does not resolve an unavailable page against the browser for ${endpoint}`, function () {
+        const bid = bidRequests[0];
+        bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+        const data = spec.buildRequests([bid], { refererInfo: { domain: 'publisher.example', page, frameLocation: 'https://frame.example/ad.html' } })[0].data;
+        if (endpoint === VIDEO_ENDPOINT) {
+          expect(data.domain).to.equal('frame.example');
+          expect(data.site.domain).to.equal('');
+          expect(data.site.page).to.equal('');
+          expect(data.imp[0].secure).to.equal(1);
+        } else {
+          expect(data.domain).to.equal('');
+          expect(data.page).to.equal('');
+          expect(data.search).to.equal('');
+          expect(data.secure).to.equal(1);
+        }
+      });
+    });
+
+    it(`accepts a protocol-relative page for ${endpoint}`, function () {
+      const bid = bidRequests[0];
+      bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+      const refererInfo = { domain: 'publisher.example', page: '//publisher.example/story', frameLocation: 'https://frame.example/ad.html' };
+      const data = spec.buildRequests([bid], { refererInfo })[0].data;
+      const [domain, page] = endpoint === VIDEO_ENDPOINT ? [data.site.domain, data.site.page] : [data.domain, data.page];
+      expect(domain).to.equal('publisher.example');
+      expect(page).to.match(/^https?:\/\/publisher\.example\/story$/);
+    });
+
+    it(`uses topmostLocation when page is unavailable for ${endpoint}`, function () {
+      const bid = bidRequests[0];
+      bid.mediaTypes = endpoint === VIDEO_ENDPOINT ? { video: {} } : { banner: {} };
+      const refererInfo = { domain: 'publisher.example', page: null, topmostLocation: 'https://publisher.example/article?x=1' };
+      const data = spec.buildRequests([bid], { refererInfo })[0].data;
+      expect(endpoint === VIDEO_ENDPOINT ? data.site.page : data.page).to.equal(refererInfo.topmostLocation);
+    });
+  });
+
   describe('spec.isBidRequestValid', function () {
     it('should return true when the required params are passed', function () {
       const bidRequest = bidRequests[0];
@@ -154,14 +208,15 @@ describe('BeachfrontAdapter', function () {
         const topLocation = parseUrl('http://www.example.com?foo=bar', { decodeSearchAsString: true });
         const bidderRequest = {
           refererInfo: {
-            page: topLocation.href
+            page: topLocation.href,
+            frameLocation: 'https://frame.example:8080/ad.html'
           }
         };
         const requests = spec.buildRequests([bidRequest], bidderRequest);
         const data = requests[0].data;
         expect(data.isPrebid).to.equal(true);
         expect(data.appId).to.equal(bidRequest.params.appId);
-        expect(data.domain).to.equal(document.location.hostname);
+        expect(data.domain).to.equal('frame.example');
         expect(data.id).to.be.a('string');
         expect(data.imp[0].video).to.deep.contain({ w: width, h: height, mimes: DEFAULT_MIMES });
         expect(data.imp[0].bidfloor).to.equal(bidRequest.params.bidfloor);

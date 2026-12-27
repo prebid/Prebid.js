@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/engageyaBidAdapter.js';
 import * as utils from 'src/utils.js';
+import sinon from 'sinon';
 
 const ENDPOINT_URL = 'https://recs.engageya.com/rec-api/getrecs.json';
 
@@ -234,6 +235,34 @@ describe('Engageya adapter', function () {
       const request = spec.buildRequests(bidRequests)[0];
       const urlParams = new URL(request.url).searchParams;
       expect(urlParams.get('url')).to.exist.and.to.equal(pageUrl);
+    });
+
+    it('Request pageUrl - use refererInfo.page', function () {
+      const request = spec.buildRequests(bidRequests, {
+        refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top' }
+      })[0];
+      expect(new URL(request.url).searchParams.get('url')).to.equal('https://publisher.example/article');
+    });
+
+    it('Request pageUrl - fall back to refererInfo.topmostLocation in an iframe, else refererInfo.frameLocation', function () {
+      const getWindowTop = sinon.stub(utils, 'getWindowTop');
+      try {
+        const refererInfo = { page: null, topmostLocation: 'https://publisher.example/top?b=2', frameLocation: 'https://frame.example/ad?a=1', ref: 'https://search.example/' };
+        getWindowTop.returns({});
+        let request = spec.buildRequests(bidRequests, { refererInfo })[0];
+        expect(request.url).to.include('&url=' + encodeURIComponent('https://publisher.example/top?b=2') + '&');
+        getWindowTop.returns(window.self);
+        request = spec.buildRequests(bidRequests, { refererInfo })[0];
+        expect(request.url).to.include('&url=' + encodeURIComponent('https://frame.example/ad?a=1') + '&');
+      } finally {
+        getWindowTop.restore();
+      }
+    });
+
+    it('Request pageUrl - no fallback to the browser location', function () {
+      const request = spec.buildRequests(bidRequests, { refererInfo: { page: null, topmostLocation: null, frameLocation: null, ref: null } })[0];
+      expect(new URL(request.url).searchParams.get('url')).to.equal('');
+      expect(new URL(spec.buildRequests(bidRequests)[0].url).searchParams.get('url')).to.equal('');
     });
   });
 

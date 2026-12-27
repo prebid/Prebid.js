@@ -25,6 +25,15 @@ export interface ApsAdapterConfig {
   telemetry?: boolean;
 }
 
+/** APS takes no bid params; it is configured through `setConfig({ aps })`. */
+export type ApsBidParams = Record<string, never>;
+
+declare module '../src/adUnits' {
+  interface BidderParams {
+    aps: ApsBidParams;
+  }
+}
+
 declare module '../src/config.ts' {
   interface Config {
     aps?: ApsAdapterConfig;

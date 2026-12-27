@@ -122,6 +122,17 @@ describe('Adot Adapter', function () {
       }]);
     });
 
+    it('should read site page and domain from bidderRequest.refererInfo', function () {
+      const validBidRequests = [{ bidderRequestId: 'bidderRequestId', bidId: 'bidId', mediaTypes: { video: { playerSize: [[640, 480]], mimes: ['video/mp4'] } }, params: { placementId: 'placementId' } }];
+      const bidderRequest = { refererInfo: { page: 'https://video-publisher.example/watch/123', domain: 'video-publisher.example' } };
+
+      const request = spec.buildRequests(validBidRequests, bidderRequest);
+
+      expect(request[0].data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(request[0].data.site.domain).to.equal('video-publisher.example');
+      expect(request[0].data.site.name).to.equal('video-publisher.example');
+    });
+
     it('should build request (video)', function () {
       const bidderRequestId = 'bidderRequestId';
       const validBidRequests = [{ bidderRequestId, mediaTypes: {} }, { bidderRequestId, bidId: 'bidId', mediaTypes: { video: { playerSize: [[300, 250]], minduration: 1, maxduration: 2, api: 'api', linearity: 'linearity', mimes: [], plcmt: '1', playbackmethod: 'playbackmethod', protocols: 'protocol', startdelay: 'startdelay' } }, params: { placementId: 'placementId', adUnitCode: 200 } }];

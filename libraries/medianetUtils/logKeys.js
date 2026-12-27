@@ -2,7 +2,6 @@ import {
   calculateRoundTripTime,
   getBidResponseSize,
   getRequestedSizes,
-  getTopWindowReferrer,
   getWindowSize,
   pick,
 } from './utils.js';
@@ -158,7 +157,7 @@ export const KeysMap = {
       'uidValues as id_details', (uidValues) => safeJSONEncode(uidValues),
       'refererInfo.topmostLocation as requrl',
       'refererInfo.domain as dn',
-      'refererInfo.ref', getTopWindowReferrer,
+      'refererInfo.ref', (ref) => ref || '',
       'screen', getWindowSize,
       'timeout as tmax',
       'sts', (_, __, auctionObj) => auctionObj.auctionStartTime - auctionObj.timestamp,

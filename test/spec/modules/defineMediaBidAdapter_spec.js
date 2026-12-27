@@ -630,7 +630,7 @@ describe('interpretResponse', function () {
       {
         "id": "8566b4bbc519b58",
         "banner": {
-          "topframe": 0,
+          "topframe": 1,
           "format": [
             {
               "w": 1,
@@ -781,7 +781,7 @@ describe('interpretResponse', function () {
       "burl": "https://somewhere-in-the-internet.com",
       "ttl": 1000,
       "netRevenue": true,
-      "meta": { "advertiserDomains": ["definemedia.de"] }
+      "meta": { "seat": "definemedia", "advertiserDomains": ["definemedia.de"] }
     }
   ];
   it('should return null if body is missing or empty', function () {

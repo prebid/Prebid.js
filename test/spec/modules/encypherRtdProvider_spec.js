@@ -811,6 +811,45 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     }
   });
 
+  it('does not read the canonical link when transmitPageDetail is denied', () => {
+    const canonical = addCanonical(STORY_URL, cleanups);
+    assert.strictEqual(getCanonicalUrl(), STORY_URL);
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      assert.strictEqual(getCanonicalUrl(), window.location.origin + '/');
+      canonical.parentNode.removeChild(canonical);
+      assert.strictEqual(getCanonicalUrl(), window.location.origin + '/');
+    } finally {
+      config.resetConfig();
+    }
+  });
+
+  it('falls back to this frame\'s URL when there is no canonical link', () => {
+    const url = new URL(getCanonicalUrl());
+    assert.strictEqual(url.origin + url.pathname, window.location.origin + window.location.pathname);
+  });
+
+  it('keys the lookup on the home page when transmitPageDetail is denied and there is no canonical link', async () => {
+    digestStub.restore();
+    config.setConfig({ pageDetail: { reduce: true } });
+    try {
+      const homePage = window.location.origin + '/';
+      const run = beginAuction();
+      // the real digest runs off the main thread, so wait for it by time rather than by task turns
+      let lookup = pendingLookup();
+      for (const deadline = performance.now() + 2000; !lookup && performance.now() < deadline;) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        lookup = pendingLookup();
+      }
+      assertCanonicalLookup(lookup, base64url(await sha256(homePage)), homePage, window.location.hostname);
+      await respondDecision(miss('miss', 1));
+      await run.completion;
+      assertNoInjection(run.auction);
+    } finally {
+      config.resetConfig();
+    }
+  });
+
   it('does no work when RTD core supplies no auction budget', () => {
     const auction = prepareAuction(makeAuction());
     const original = structuredClone(auction);
@@ -1033,9 +1072,11 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
 
   it('does not let an invalid high-version ready poison any watermark or decision state', async () => {
     addCanonical(STORY_URL, cleanups);
-    const invalidRecord = Object.assign({}, STORY_SIGNAL, {
-      att: STORY_ATT.slice(0, -1) + (STORY_ATT.endsWith('A') ? 'B' : 'A'),
-    });
+    const segments = STORY_ATT.split('.');
+    const signature = decodeBase64url(segments[2]);
+    signature[0] ^= 0x01;
+    segments[2] = base64url(signature);
+    const invalidRecord = Object.assign({}, STORY_SIGNAL, { att: segments.join('.') });
     const invalid = beginAuction();
     await respondDecision(ready(invalidRecord, 100));
     await invalid.completion;
@@ -1979,6 +2020,8 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
   });
 
   it('rejects a carrier whose canonical JSON exceeds 1024 UTF-8 bytes', async () => {
+    sandbox.stub(window.crypto.subtle, 'importKey').resolves({});
+    sandbox.stub(window.crypto.subtle, 'verify').resolves(true);
     addCanonical(STORY_URL, cleanups);
     const oversized = carrierAtBytes(1025);
     assert.strictEqual(new TextEncoder().encode(JSON.stringify(oversized)).byteLength, 1025);

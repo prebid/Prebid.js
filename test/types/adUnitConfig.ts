@@ -1,6 +1,6 @@
 /** Compile-time checks for bidder-name inference in ad unit definitions. */
 import type { PrebidJS } from '../../src/prebidGlobal.ts';
-import type { AdUnitBidDefinition, AdUnitDefinition, BidderParams } from '../../src/adUnits.ts';
+import type { AdUnitBidDefinition, AdUnitBidderBid, AdUnitDefinition, BidderParams } from '../../src/adUnits.ts';
 
 type Assert<T extends true> = T;
 export type AdapexIsTyped = Assert<'adapex' extends keyof BidderParams ? true : false>;
@@ -14,6 +14,16 @@ export const invalidDefinition: AdUnitDefinition<'adapex'> = { code: 'slot', bid
 // @ts-expect-error - a union of bidder names keeps each bidder's own params
 export const invalidBid: AdUnitBidDefinition<'adapex' | 'custom'> = { bidder: 'adapex', params: { seat: 42 } };
 
+export const allOptionalParams: AdUnitBidderBid<'amx'> = { bidder: 'amx' };
+export const untypedParams: AdUnitBidderBid<'custom'> = { bidder: 'custom' };
+// @ts-expect-error - params are still checked when they can be omitted
+export const invalidOptionalParams: AdUnitBidderBid<'amx'> = { bidder: 'amx', params: { tagId: 42 } };
+// @ts-expect-error - params cannot be omitted when the bidder requires some
+export const missingParams: AdUnitBidderBid<'adapex'> = { bidder: 'adapex' };
+export const unionOptionalParams: AdUnitBidderBid<'adapex' | 'amx'> = { bidder: 'amx' };
+// @ts-expect-error - in a union, params are optional only for the bidders that do not require any
+export const unionMissingParams: AdUnitBidderBid<'adapex' | 'amx'> = { bidder: 'adapex' };
+
 export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: AdUnitDefinition[]) {
   pbjs.addAdUnits(definition);
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 'publisher' } }] });
@@ -23,6 +33,7 @@ export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: Ad
   ]);
   pbjs.addAdUnits({ code: 'dynamic', bids: [{ bidder: dynamicBidder, params: { anything: true } }] });
   pbjs.addAdUnits(existing);
+  pbjs.addAdUnits({ code: 'noParams', bids: [{ bidder: 'amx' }, { bidder: 'custom' }, { bidder: dynamicBidder }] });
   pbjs.addAdUnits({ code: 'unionParams', bids: [{ bidder: 'adf', params: { mid: 1 } }, { bidder: 'adf', params: { inv: 1, mname: 'tag' } }] });
   pbjs.requestBids({ adUnits: existing });
   pbjs.requestBids({ adUnits: [{ code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 'publisher' } }, { bidder: 'customAlias', params: { anything: true } }] }] });
@@ -34,7 +45,7 @@ export function checkAdUnits(pbjs: PrebidJS, dynamicBidder: string, existing: Ad
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'adapex', params: { seat: 42 } }] });
   // @ts-expect-error - a known bidder's required parameter must be present
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'adapex', params: {} }] });
-  // @ts-expect-error - known bidders still require a params object
+  // @ts-expect-error - known bidders with required parameters still need a params object
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'adapex' }] });
   // @ts-expect-error - excess parameters are checked alongside a custom bidder
   pbjs.addAdUnits({ code: 'slot', bids: [{ bidder: 'custom', params: { anything: true } }, { bidder: 'adapex', params: { seat: 'publisher', bogus: true } }] });

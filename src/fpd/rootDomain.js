@@ -1,5 +1,4 @@
-import { memoize } from '../utils.js';
-import { canSetCookie, getCoreStorageManager } from '../storageManager.js';
+import { canSetCookie, getCoreStorageManager, memoizeStorageCheck } from '../storageManager.js';
 
 export const coreStorage = getCoreStorageManager('fpdEnrichment');
 
@@ -7,7 +6,7 @@ export const coreStorage = getCoreStorageManager('fpdEnrichment');
  * Find the root domain by testing for the topmost domain that will allow setting cookies.
  */
 
-export const findRootDomain = memoize(function findRootDomain(fullDomain = window.location.host) {
+export const findRootDomain = memoizeStorageCheck(function findRootDomain(fullDomain = window.location.hostname) {
   if (!coreStorage.cookiesAreEnabled()) {
     return fullDomain;
   }

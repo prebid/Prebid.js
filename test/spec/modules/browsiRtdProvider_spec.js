@@ -5,6 +5,9 @@ import * as events from '../../../src/events.js';
 import * as sinon from 'sinon';
 import * as mockGpt from 'test/spec/integration/faker/googletag.js';
 import * as Global from '../../../src/prebidGlobal.js';
+import { config } from '../../../src/config.js';
+import { activityParams } from '../../../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../../../src/activities/modules.js';
 
 describe('browsi Real time data sub module', function () {
   const conf = {
@@ -514,6 +517,31 @@ describe('browsi Real time data sub module', function () {
         lahb: getExpected(bus).lahb,
         lbsa: getExpected(bus).lbsa
       });
+    });
+  });
+  describe('getPredictorData page title', function () {
+    const storage = { getDataFromLocalStorage: () => null };
+    let titleStub;
+
+    beforeEach(function () {
+      titleStub = sinon.stub(document, 'title').value('Browsi Title');
+    });
+
+    afterEach(function () {
+      titleStub.restore();
+      config.resetConfig();
+    });
+
+    it('sends the document title as at when transmitPageDetail is allowed', function () {
+      const data = browsiUtils.getPredictorData(storage, { siteKey: 'k', pubKey: 'p' }, 1, 'pv', activityParams(MODULE_TYPE_RTD, 'browsi'));
+      expect(data.at).to.equal('Browsi Title');
+    });
+
+    it('omits at when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const data = browsiUtils.getPredictorData(storage, { siteKey: 'k', pubKey: 'p' }, 1, 'pv', activityParams(MODULE_TYPE_RTD, 'browsi'));
+      expect(data).to.not.have.property('at');
+      expect(data.sk).to.equal('k');
     });
   });
 });

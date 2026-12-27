@@ -120,6 +120,7 @@ const converter = ortbConverter({
 export const spec = {
   code: BIDDER_CODE,
   gvlid: 28,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
   isBidRequestValid: function (bid) {
     const inventoryCode = bid?.params?.inventoryCode;
@@ -313,7 +314,7 @@ function buildRequestUrl(bidRequests, bidderRequest) {
     url = tryAppendQueryString(url, 'us_privacy', bidderRequest.uspConsent);
   }
 
-  if (config.getConfig('coppa') === true) {
+  if (bidderRequest?.ortb2?.regs?.coppa === 1) {
     url = tryAppendQueryString(url, 'coppa', true);
   }
 

@@ -11,6 +11,7 @@ import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -59,7 +60,7 @@ export function getLocalData() {
 
 export function getApiUrl(cid, url) {
   const baseUrl = url ? `${url}?cid=${cid}&` : `https://${apiDomain}/${cid}/pid?`;
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME));
   return baseUrl +
     `page=${encodeURIComponent(refererInfo.page || '')}` +
     `&ref=${encodeURIComponent(refererInfo.ref || '')}`;

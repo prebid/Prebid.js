@@ -463,6 +463,17 @@ describe('Aidem adapter', () => {
       });
     }
 
+    it('should send the bidder request refererInfo as environment.ri', () => {
+      const refererInfo = {
+        reachedTop: true,
+        page: 'https://video-publisher.example/watch/123',
+        domain: 'video-publisher.example',
+        ref: 'https://video-referrer.example/search?q=clip'
+      };
+      const { data } = spec.buildRequests(DEFAULT_VALID_VIDEO_REQUESTS, { ...VALID_BIDDER_REQUEST, refererInfo });
+      expect(data.environment.ri).to.deep.equal(refererInfo);
+    });
+
     it('should leave navigator environment data empty', () => {
       const { data } = spec.buildRequests(DEFAULT_VALID_BANNER_REQUESTS, VALID_BIDDER_REQUEST);
       expect(data.environment.nav).to.deep.equal({});

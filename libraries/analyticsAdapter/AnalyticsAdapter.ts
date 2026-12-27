@@ -1,11 +1,14 @@
 import { EVENTS } from '../../src/constants.js';
-import { noCredsAjax as ajax } from '../../src/ajax.js';
+import { type AjaxCallback, qualifiedAjaxBuilder } from '../../src/ajax.js';
+import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 import { logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
 
 export const _internal = {
-  ajax
+  ajax(provider: AnalyticsProvider, url: string, callback: AjaxCallback, data: string) {
+    qualifiedAjaxBuilder(MODULE_TYPE_ANALYTICS, provider)(url, callback, data, { withCredentials: false });
+  }
 };
 const ENDPOINT = 'endpoint';
 const BUNDLE = 'bundle';
@@ -235,7 +238,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
   }
 
   function _callEndpoint({ eventType, args, callback }) {
-    _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
+    _internal.ajax(provider, url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
   }
 
   function _enqueue({ eventType, args, sequence }) {

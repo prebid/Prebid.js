@@ -43,6 +43,7 @@ const converter = ortbConverter({
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
   aliases: [],
 

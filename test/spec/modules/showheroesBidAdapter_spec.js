@@ -187,6 +187,7 @@ describe('shBidAdapter', () => {
             requestId: '38b373e1e31c18',
             ttl: 300,
             meta: {
+              seat: 'showheroes',
               advertiserDomains: adomain
             },
             vastXml: vastXml,
@@ -299,6 +300,7 @@ describe('shBidAdapter', () => {
           requestId: '38b373e1e31c18',
           ttl: 300,
           meta: {
+            seat: 'showheroes',
             advertiserDomains: adomain,
           },
           ad: '<div>test banner</div>',
@@ -416,5 +418,12 @@ describe('shBidAdapter', () => {
       // Should fall back to default (true)
       expect(request.options.endpointCompression).to.be.true;
     });
+  });
+});
+
+describe('ShowHeroes alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(111);
+    expect(spec.aliases).to.deep.include({ code: 'showheroesBs', gvlid: 111 });
   });
 });

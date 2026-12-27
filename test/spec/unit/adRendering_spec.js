@@ -1,5 +1,6 @@
 import * as events from 'src/events.js';
 import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
 import {
   deferRendering,
   doRender,
@@ -78,7 +79,7 @@ describe('adRendering', () => {
     beforeEach(() => {
       bid = { adId: 'bid-click-' + Math.random(), adUnitCode: 'slot', bidder: 'test', mediaType: 'banner', clickUrl: 'https://click.example.com' };
       sandbox.stub(events, 'emit');
-      sandbox.stub(utils, 'politeTriggerPixel');
+      sandbox.stub(pixels, 'sendPolitePixel');
       sandbox.stub(userActivation, 'hasBeenActive').returns(true);
       config.setConfig({ bidClickTracking: { enabled: true, fireTrackers: true } });
     });
@@ -87,21 +88,21 @@ describe('adRendering', () => {
     it('emits and fires a tracker only once if observed click precedes inference', () => {
       expect(reportBidClick(bid, 'creativeClick')).to.equal(true);
       expect(reportBidClick(bid, 'iframeFocus')).to.equal(false);
-      sinon.assert.calledOnceWithExactly(utils.politeTriggerPixel, bid.clickUrl, 'include', true);
+      sinon.assert.calledOnceWithExactly(pixels.sendPolitePixel, bid.clickUrl, { credentials: 'include', immediate: true, referrerPolicy: undefined });
       sinon.assert.calledOnceWithExactly(events.emit, EVENTS.BID_CLICK, sinon.match({ adId: bid.adId, method: 'creativeClick' }));
     });
 
     it('emits and fires a tracker only once if inference precedes observed click', () => {
       expect(reportBidClick(bid, 'iframeFocus')).to.equal(true);
       expect(reportBidClick(bid, 'creativeClick')).to.equal(false);
-      sinon.assert.calledOnceWithExactly(utils.politeTriggerPixel, bid.clickUrl, 'include', true);
+      sinon.assert.calledOnceWithExactly(pixels.sendPolitePixel, bid.clickUrl, { credentials: 'include', immediate: true, referrerPolicy: undefined });
       sinon.assert.calledOnceWithExactly(events.emit, EVENTS.BID_CLICK_INFERRED, sinon.match({ adId: bid.adId, method: 'iframeFocus' }));
     });
 
     it('does not fire a second tracker or event for repeated clicks', () => {
       reportBidClick(bid, 'creativeClick');
       reportBidClick(bid, 'creativeClick');
-      sinon.assert.calledOnce(utils.politeTriggerPixel);
+      sinon.assert.calledOnce(pixels.sendPolitePixel);
       sinon.assert.calledOnce(events.emit);
     });
 
@@ -109,14 +110,14 @@ describe('adRendering', () => {
       config.setConfig({ bidClickTracking: { enabled: true, fireTrackers: false } });
       reportBidClick(bid, 'creativeClick');
       sinon.assert.calledOnce(events.emit);
-      sinon.assert.notCalled(utils.politeTriggerPixel);
+      sinon.assert.notCalled(pixels.sendPolitePixel);
     });
 
     it('does not report when disabled', () => {
       config.setConfig({ bidClickTracking: { enabled: false } });
       expect(reportBidClick(bid, 'creativeClick')).to.equal(false);
       sinon.assert.notCalled(events.emit);
-      sinon.assert.notCalled(utils.politeTriggerPixel);
+      sinon.assert.notCalled(pixels.sendPolitePixel);
     });
 
     it('ignores banner clicks before the user has interacted with the page, without using up the bid', () => {
@@ -124,25 +125,25 @@ describe('adRendering', () => {
       expect(reportBidClick(bid, 'creativeClick')).to.equal(false);
       expect(reportBidClick(bid, 'iframeFocus')).to.equal(false);
       sinon.assert.notCalled(events.emit);
-      sinon.assert.notCalled(utils.politeTriggerPixel);
+      sinon.assert.notCalled(pixels.sendPolitePixel);
       userActivation.hasBeenActive.returns(true);
       expect(reportBidClick(bid, 'creativeClick')).to.equal(true);
       sinon.assert.calledOnce(events.emit);
-      sinon.assert.calledOnce(utils.politeTriggerPixel);
+      sinon.assert.calledOnce(pixels.sendPolitePixel);
     });
 
     it('emits the event but does not fire a tracker when user activation is not supported', () => {
       userActivation.hasBeenActive.returns(undefined);
       expect(reportBidClick(bid, 'creativeClick')).to.equal(true);
       sinon.assert.calledOnce(events.emit);
-      sinon.assert.notCalled(utils.politeTriggerPixel);
+      sinon.assert.notCalled(pixels.sendPolitePixel);
     });
 
     it('does not fire click URL if creative has CLICKTHROUGH macro', () => {
       bid.ad = '<a href="${CLICKTHROUGH}">Ad</a>';
       reportBidClick(bid, 'creativeClick');
       sinon.assert.calledOnce(events.emit);
-      sinon.assert.notCalled(utils.politeTriggerPixel);
+      sinon.assert.notCalled(pixels.sendPolitePixel);
     });
   });
 
@@ -581,8 +582,8 @@ describe('adRendering', () => {
     describe('markWinningBid', () => {
       let bid;
       beforeEach(() => {
-        bid = { adId: '123' };
-        sandbox.stub(utils, 'politeTriggerPixel');
+        bid = { adId: '123', bidder: 'test' };
+        sandbox.stub(pixels, 'sendPolitePixel');
       });
       it('should fire BID_WON', () => {
         markWinningBid(bid);
@@ -591,7 +592,7 @@ describe('adRendering', () => {
       it('should fire win tracking pixels', () => {
         bid.eventtrackers = [{ event: EVENT_TYPE_WIN, method: TRACKER_METHOD_IMG, url: 'tracker' }];
         markWinningBid(bid);
-        sinon.assert.calledWith(utils.politeTriggerPixel, 'tracker');
+        sinon.assert.calledWith(pixels.sendPolitePixel, 'tracker');
       });
       it('should NOT fire non-win or non-pixel trackers', () => {
         bid.eventtrackers = [
@@ -599,7 +600,7 @@ describe('adRendering', () => {
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'ignored' }
         ];
         markWinningBid(bid);
-        sinon.assert.notCalled(utils.politeTriggerPixel);
+        sinon.assert.notCalled(pixels.sendPolitePixel);
       });
     });
 

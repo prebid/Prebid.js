@@ -20,6 +20,7 @@ import {
 import type { SyncType } from '../../src/userSync.ts';
 import type { BidderCode, Size } from '../../src/types/common.d.ts';
 import type { DeepPartial } from '../../src/types/objects.d.ts';
+import { getTimeZone } from '../timezone/timezone.js';
 
 const PROTOCOL_PATTERN = /^[a-z0-9.+-]+:/i;
 
@@ -239,6 +240,15 @@ const checkIfObjectHasKey = (keys: string[], obj: Record<string, unknown>, mode:
   }
 
   return mode === 'every';
+};
+
+export const getSubdomainFromTimezone = <T>(subdomainMap: Record<string, T>, defaultValue: T): T => {
+  try {
+    const timezone = getTimeZone().split('/')[0];
+    return subdomainMap[timezone] || defaultValue;
+  } catch (err) {
+    return defaultValue;
+  }
 };
 
 export const isBidRequestValid =

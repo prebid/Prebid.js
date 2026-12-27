@@ -11,6 +11,7 @@ import { auctionManager } from '../src/auctionManager.js';
 import { AUCTION_COMPLETED } from '../src/auction.js';
 import { EVENTS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import {
   getUniqueIdentifierStr,
   isFn,
@@ -59,7 +60,7 @@ MACRO['creatype'] = function(b, c) {
   return b.mediaType === 'video' ? ADLOOX_MEDIATYPE.VIDEO : ADLOOX_MEDIATYPE.DISPLAY;
 };
 MACRO['pageurl'] = function(b, c) {
-  const refererInfo = getRefererInfo();
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE));
   return (refererInfo.page || '').substr(0, 300).split(/[?#]/)[0];
 };
 MACRO['gpid'] = function(b, c) {

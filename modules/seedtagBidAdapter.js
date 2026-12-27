@@ -16,6 +16,7 @@ import { getAdUnitElement } from '../src/utils/adUnits.js';
  * @typedef {import('../src/adapters/bidderFactory.js').validBidRequests} validBidRequests
  * @typedef {import('../src/adapters/bidderFactory.js').bidderRequest} bidderRequest
  * @typedef {import('../src/adapters/bidderFactory.js').TimedOutBid} TimedOutBid
+ * @typedef {import('./seedtagBidAdapter.d.ts').SeedtagBidParams} SeedtagBidParams
  */
 
 const BIDDER_CODE = 'seedtag';
@@ -272,7 +273,8 @@ export function getTimeoutUrl(data) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
-  aliases: [SEEDTAG_ALIAS],
+  alwaysHasCapacity: true,
+  aliases: [{ code: SEEDTAG_ALIAS, gvlid: GVLID }],
   supportedMediaTypes: [BANNER, VIDEO],
   /**
    * Determines whether or not the given bid request is valid.

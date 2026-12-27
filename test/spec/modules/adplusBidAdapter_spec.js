@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 import { ADPLUS_ENDPOINT, BIDDER_CODE, spec, } from 'modules/adplusBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
+import * as utils from 'src/utils.js';
+import sinon from 'sinon';
 
 const TEST_UID = 'test-uid-value';
 
@@ -180,6 +182,30 @@ describe('AplusBidAdapter', function () {
 
       expect(request[0].data.referrer).to.not.equal(request[0].data.pageUrl);
     });
+
+    it('falls back to refererInfo.frameLocation, not the browser, when page details are missing', function () {
+      const request = spec.buildRequests(validRequest, {
+        refererInfo: {
+          page: null,
+          topmostLocation: 'https://topmost.example/article.html',
+          frameLocation: 'https://frame.example:8443/ad.html',
+          domain: null,
+          ref: null
+        }
+      });
+
+      expect(request[0].data.pageUrl).to.equal('https://frame.example:8443/ad.html');
+      expect(request[0].data.domain).to.equal('frame.example');
+      expect(request[0].data.referrer).to.equal('');
+    });
+
+    it('sends empty page details when refererInfo has none', function () {
+      const request = spec.buildRequests(validRequest, { refererInfo: {} });
+
+      expect(request[0].data.pageUrl).to.equal('');
+      expect(request[0].data.domain).to.equal('');
+      expect(request[0].data.referrer).to.equal('');
+    });
   });
 
   describe('interpretResponse', function () {
@@ -253,6 +279,55 @@ describe('AplusBidAdapter', function () {
       expect(result[0].ttl).to.equal(300);
       expect(result[0].meta.advertiserDomains).to.deep.equal(['advertiser.com']);
       expect(result[0].meta.secondaryCatIds).to.deep.equal(['IAB-111']);
+    });
+  });
+
+  describe('isBidRequestValid with valid params', function () {
+    const params = { inventoryId: '30', adUnitId: '1' };
+
+    it('rejects a missing bid', function () {
+      expect(spec.isBidRequestValid(undefined)).to.equal(false);
+    });
+
+    it('rejects a bid without params', function () {
+      expect(spec.isBidRequestValid({ mediaTypes: { banner: { sizes: [[300, 250]] } } })).to.equal(false);
+    });
+
+    it('rejects a bid without a banner media type', function () {
+      expect(spec.isBidRequestValid({ params, mediaTypes: { video: { playerSize: [640, 480] } } })).to.equal(false);
+    });
+
+    it('rejects a banner without sizes', function () {
+      expect(spec.isBidRequestValid({ params, mediaTypes: { banner: { sizes: [] } } })).to.equal(false);
+    });
+
+    it('rejects a banner whose first size is not a pair of numbers', function () {
+      expect(spec.isBidRequestValid({ params, mediaTypes: { banner: { sizes: [['300', '250']] } } })).to.equal(false);
+    });
+  });
+
+  describe('event handlers', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('logs an error with the timeout data on timeout', function () {
+      const logError = sandbox.stub(utils, 'logError');
+      const timeoutData = [{ bidId: 'b1', timeout: 1000 }];
+      spec.onTimeout(timeoutData);
+      expect(logError.calledWith('Adplus adapter timed out for the auction.', timeoutData)).to.equal(true);
+    });
+
+    it('logs the bid, ad unit and inventory ids when a bid wins', function () {
+      const logInfo = sandbox.stub(utils, 'logInfo');
+      spec.onBidWon({ bidId: 'b1', adUnitId: '1', inventoryId: '30' });
+      expect(logInfo.firstCall.args[0]).to.equal('Adplus adapter won the auction. Bid id: b1, Ad Unit Id: 1, Inventory Id: 30');
     });
   });
 });

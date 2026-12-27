@@ -1,6 +1,5 @@
 import { SYNC_URL } from './constants.js';
 import { VIDEO } from '../../src/mediaTypes.js';
-import { getRefererInfo } from '../../src/refererDetection.js';
 import { createTrackPixelHtml, getBidRequest, formatQS } from '../../src/utils.js';
 
 export function getSizes(request) {
@@ -204,8 +203,8 @@ export function getSyncResponse(syncOptions, gdprConsent, uspConsent, gppConsent
   return response;
 }
 
-export function getSiteObj() {
-  const refInfo = (getRefererInfo && getRefererInfo()) || {};
+export function getSiteObj(bidderRequest) {
+  const refInfo = bidderRequest?.refererInfo || {};
 
   return {
     page: refInfo.page,

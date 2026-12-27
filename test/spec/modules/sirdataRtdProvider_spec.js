@@ -16,6 +16,8 @@ import {
 import { expect } from 'chai';
 import { deepSetValue } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
+import * as ajax from 'src/ajax.js';
+import { config } from 'src/config.js';
 
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -95,6 +97,54 @@ describe('sirdataRtdProvider', function () {
       const resEmpty = postContentForSemanticAnalysis('1223456', '');
       expect(res).to.be.true;
       expect(resEmpty).to.be.false;
+    });
+
+    describe('when transmitPageDetail is allowed', function () {
+      let sendBeaconStub, marker;
+
+      beforeEach(function () {
+        sendBeaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+        marker = document.createElement('div');
+        marker.id = 'sirdata-page-content-marker';
+        marker.textContent = 'Sirdata page content marker '.repeat(30);
+        document.body.appendChild(marker);
+      });
+
+      afterEach(function () {
+        sendBeaconStub.restore();
+        marker.remove();
+      });
+
+      it('posts the page document content without altering the page', function () {
+        expect(postContentForSemanticAnalysis('1223456', 'https://www.sirdata.com/')).to.be.true;
+        sinon.assert.calledOnce(sendBeaconStub);
+        const [url, payload] = sendBeaconStub.firstCall.args;
+        expect(url).to.contain('post_content_token=1223456');
+        expect(payload).to.contain('sirdata-page-content-marker');
+        expect(document.getElementById('sirdata-page-content-marker')).to.equal(marker);
+        expect(marker.textContent).to.contain('Sirdata page content marker');
+      });
+    });
+
+    describe('when transmitPageDetail is denied', function () {
+      let sendBeaconStub;
+
+      beforeEach(function () {
+        sendBeaconStub = sinon.stub(ajax, 'sendBeacon').returns(true);
+        config.setConfig({ pageDetail: { reduce: true } });
+      });
+
+      afterEach(function () {
+        sendBeaconStub.restore();
+        config.resetConfig();
+      });
+
+      it('does not post the page content', function () {
+        const requests = server.requests.length;
+        expect(postContentForSemanticAnalysis('1223456', 'https://www.sirdata.com/')).to.be.false;
+        expect(sendBeaconStub.called).to.be.false;
+        expect(server.requests.length).to.equal(requests);
+      });
     });
   });
 
@@ -180,6 +230,131 @@ describe('sirdataRtdProvider', function () {
       };
       addSegmentData(firstReqBidsConfigObj, firstData, adUnits, function() { return true; });
       expect(firstReqBidsConfigObj.ortb2Fragments.global.user.data[0].ext.segtax).to.equal(4);
+    });
+
+    it('shares publisher data with every listed bidder, including the first one, and not with unlisted bidders', function () {
+      sirdataSubmodule.init({
+        params: {
+          partnerId: 1,
+          key: 1,
+          setGptKeyValues: false,
+          bidders: [{ bidder: 'smartadserver' }, { bidder: 'ix' }]
+        }
+      });
+
+      const adUnits = [{
+        bids: [{ bidder: 'smartadserver' }, { bidder: 'ix' }, { bidder: 'rubicon' }]
+      }];
+      const reqBidsConfigObj = {
+        adUnits: adUnits,
+        ortb2Fragments: { global: {}, bidder: {} }
+      };
+      const data = {
+        segments: [111111, 222222],
+        segtaxid: 4,
+        cattaxid: null,
+        contextual_categories: {}
+      };
+
+      addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+      const expectedSegments = [{ id: '111111' }, { id: '222222' }];
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.smartadserver.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.ix.user.data[0].segment).to.eql(expectedSegments);
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.rubicon).to.be.undefined;
+    });
+
+    it('sets the sd_rtd key-value on GPT slots, including the GPT curation segments', function () {
+      const originalGoogletag = window.googletag;
+      const targetingCalls = [];
+      const slot = { setConfig: (config) => targetingCalls.push(config) };
+      window.googletag = {
+        cmd: { push: (fn) => fn() },
+        pubads: () => ({ getSlots: () => [slot] })
+      };
+      try {
+        sirdataSubmodule.init({
+          params: {
+            partnerId: 1,
+            key: 1,
+            setGptKeyValues: true,
+            gptCurationId: 27449,
+            bidders: []
+          }
+        });
+        const adUnits = [{ bids: [{ bidder: 'appnexus' }] }];
+        const reqBidsConfigObj = { adUnits: adUnits, ortb2Fragments: { global: {} } };
+        const data = {
+          segments: [111111],
+          contextual_categories: { '333333': 100 },
+          shared_taxonomy: {
+            '27449': { segments: [444444], contextual_categories: { '666666': 100 } }
+          }
+        };
+
+        addSegmentData(reqBidsConfigObj, data, adUnits, function() { return true; });
+
+        expect(targetingCalls).to.have.length(1);
+        expect(targetingCalls[0].targeting.sd_rtd).to.include.members(['111111', '333333', '444444', '666666']);
+      } finally {
+        window.googletag = originalGoogletag;
+      }
+    });
+
+    it('routes the Xandr 27446 taxonomy to msft through the standard SDA OpenRTB path', function () {
+      const config = {
+        params: {
+          partnerId: 1,
+          key: 1,
+          bidders: []
+        }
+      };
+      sirdataSubmodule.init(config);
+
+      const adUnits = [
+        {
+          bids: [{
+            bidder: 'msft'
+          }, {
+            bidder: 'appnexus'
+          }]
+        }
+      ];
+
+      const req = {
+        adUnits: adUnits,
+        ortb2Fragments: {
+          global: {},
+          bidder: {}
+        }
+      };
+
+      const data = {
+        segments: [],
+        contextual_categories: {},
+        segtaxid: null,
+        cattaxid: null,
+        shared_taxonomy: {
+          '27446': {
+            segments: [777777],
+            segtaxid: 552,
+            cattaxid: 553,
+            contextual_categories: { '999999': 100 }
+          }
+        }
+      };
+
+      addSegmentData(req, data, adUnits, function() { return true; });
+
+      const msft = req.ortb2Fragments.bidder.msft;
+      expect(msft.user.data[0].name).to.equal('sirdata.com');
+      expect(msft.user.data[0].segment).to.deep.include({ id: '777777' });
+      expect(msft.user.data[0].ext.segtax).to.equal(552);
+      expect(msft.site.content.data[0].segment).to.deep.include({ id: '999999' });
+      expect(msft.user.keywords).to.be.undefined;
+      expect(msft.site.content.keywords).to.be.undefined;
+
+      expect(req.ortb2Fragments.bidder.appnexus.user.keywords).to.be.a('string').that.includes('777777');
     });
   });
 
@@ -330,6 +505,75 @@ describe('sirdataRtdProvider', function () {
         { id: '234' }
       ]);
       expect(reqBidsConfigObj.ortb2Fragments.global.user.data[0].ext.segtax).to.equal(4);
+    });
+  });
+
+  describe('actualUrl', function () {
+    function requestUrl(actualUrl) {
+      sirdataSubmodule.init({ params: { partnerId: 1, key: 1, actualUrl } });
+      const before = server.requests.length;
+      getSegmentsAndCategories({ adUnits: [], ortb2Fragments: { global: {} } }, () => {}, {}, {});
+      return server.requests[before].url;
+    }
+
+    it('sends no page URL when actualUrl is an empty string', function () {
+      expect(requestUrl('')).to.not.include('&url=');
+    });
+
+    it('sends the configured actualUrl', function () {
+      expect(requestUrl('https://www.sirdata.com/page')).to.include('&url=' + encodeURIComponent('https://www.sirdata.com/page'));
+    });
+
+    it('falls back to the page URL when actualUrl is not set', function () {
+      expect(requestUrl(undefined)).to.include('&url=');
+    });
+  });
+
+  describe('Sirdata response handling', function () {
+    function requestSegments() {
+      sirdataSubmodule.init({ params: { partnerId: 1, key: 1 } });
+      let done = 0;
+      const before = server.requests.length;
+      getSegmentsAndCategories({ adUnits: [], ortb2Fragments: { global: {} } }, () => { done++; }, {}, {});
+      return { request: server.requests[before], doneCalls: () => done };
+    }
+
+    it('finishes without segments when the response has no content (204)', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(204, responseHeader, null);
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the response has no segments', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(200, responseHeader, JSON.stringify({ categories: [] }));
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the response is not valid JSON', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(200, responseHeader, '{not json');
+      expect(doneCalls()).to.equal(1);
+    });
+
+    it('finishes when the request fails', function () {
+      const { request, doneCalls } = requestSegments();
+      request.respond(500, responseHeader, '');
+      expect(doneCalls()).to.equal(1);
+    });
+  });
+
+  describe('authorizedEids', function () {
+    it('maps user ID module names to their EID sources and drops duplicates', function () {
+      const moduleConfig = { params: { partnerId: 1, key: 1, authorizedEids: ['ID5', 'id5-sync.com', 'SharedId', 'PPID', 'liveramp.com'] } };
+      expect(sirdataSubmodule.init(moduleConfig)).to.equal(true);
+      expect(moduleConfig.params.authorizedEids).to.deep.equal(['id5-sync.com', 'pubcid.org', 'pubProvidedId', 'liveramp.com']);
+    });
+
+    it('ignores authorizedEids that are not an array', function () {
+      const moduleConfig = { params: { partnerId: 1, key: 1, authorizedEids: 'id5' } };
+      sirdataSubmodule.init(moduleConfig);
+      expect(moduleConfig.params).to.not.have.property('authorizedEids');
     });
   });
 

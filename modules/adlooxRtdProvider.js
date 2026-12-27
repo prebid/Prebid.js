@@ -17,6 +17,8 @@ import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import {
   _each,
   _map,
@@ -115,7 +117,7 @@ function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
       'imp': config.params.imps,
       'fc_ip': config.params.freqcap_ip,
       'fc_ipua': config.params.freqcap_ipua,
-      'pn': (getRefererInfo().page || '').substr(0, 300).split(/[?#]/)[0],
+      'pn': (getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).page || '').substr(0, 300).split(/[?#]/)[0],
       's': _map(adUnits, function(unit) {
       // gptPreAuction runs *after* RTD so pbadslot may not be populated... (╯°□°)╯ ┻━┻
         const gpid = deepAccess(unit, 'ortb2Imp.ext.gpid') ||

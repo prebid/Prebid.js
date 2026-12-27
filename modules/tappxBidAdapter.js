@@ -6,6 +6,9 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { parseDomain } from '../src/refererDetection.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -278,27 +281,24 @@ function buildOneRequest(validBidRequests, bidderRequest) {
     const bundle = _extractPageUrl(validBidRequests, bidderRequest);
     const site = deepAccess(validBidRequests, 'params.site') || {};
     site.name = bundle;
-    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || window.location.href || bundle;
+    site.page = bidderRequest?.refererInfo?.page || deepAccess(validBidRequests, 'params.site.page') || bidderRequest?.refererInfo?.topmostLocation || bundle;
     site.domain = bundle;
-    try {
-      site.ref = bidderRequest?.refererInfo?.ref || window.top.document.referrer || '';
-    } catch (e) {
-      site.ref = bidderRequest?.refererInfo?.ref || window.document.referrer || '';
-    }
+    site.ref = bidderRequest?.refererInfo?.ref || '';
     site.ext = {};
     site.ext.is_amp = bidderRequest?.refererInfo?.isAmp || 0;
     site.ext.page_da = deepAccess(validBidRequests, 'params.site.page') || '-';
     site.ext.page_rip = bidderRequest?.refererInfo?.page || '-';
     site.ext.page_rit = bidderRequest?.refererInfo?.topmostLocation || '-';
-    site.ext.page_wlh = window.location.href || '-';
+    site.ext.page_wlh = bidderRequest?.refererInfo?.frameLocation || '-';
     publisher.name = bundle;
     publisher.domain = bundle;
-    const sitename = document.getElementsByTagName('meta')['title'];
+    const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+    const sitename = doc?.getElementsByTagName('meta')['title'];
     if (sitename && sitename.content) {
       site.name = sitename.content;
     }
     tagid = `${site.name}_typeAdBanVid_${getOs()}`;
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+    const keywords = doc?.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       site.keywords = keywords.content;
     }

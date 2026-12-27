@@ -117,6 +117,8 @@ describe('mediaforce bid adapter', function () {
     };
 
     const refererInfo = {
+      page: 'https://video-publisher.example/watch/123',
+      frameLocation: 'https://video-frame.example/player?id=1',
       ref: 'https://www.prebid.org',
       reachedTop: true,
       stack: [
@@ -127,7 +129,7 @@ describe('mediaforce bid adapter', function () {
 
     const dnt = 0; // DNT deprecated by W3C; Prebid no longer supports DNT
     const secure = window.location.protocol === 'https:' ? 1 : 0;
-    const pageUrl = window.location.href;
+    const pageUrl = refererInfo.frameLocation;
     const timeout = 1500;
     const auctionId = '210a474e-88f0-4646-837f-4253b7cf14fb';
 

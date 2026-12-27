@@ -118,7 +118,7 @@ export const gemiusIdSubmodule: IdProviderSpec<typeof MODULE_NAME> = {
   eids: {
     [MODULE_NAME]: {
       source: 'gemius.com',
-      atype: '1',
+      atype: 1,
     },
   }
 };

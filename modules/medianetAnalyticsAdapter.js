@@ -14,6 +14,7 @@ import adapterManager from '../src/adapterManager.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { BID_STATUS, EVENTS, REJECTION_REASON, S2S, TARGETING_KEYS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { ajax } from '../src/ajax.js';
 import { getPriceByGranularity } from '../src/auction.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
@@ -138,7 +139,7 @@ function initConfiguration(eventType, configuration) {
   if (mnetGlobals.initialized) {
     return;
   }
-  mnetGlobals.refererInfo = getRefererInfo();
+  mnetGlobals.refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
   // Holds configuration details
   mnetGlobals.configuration = {
     ...mnetGlobals.configuration,

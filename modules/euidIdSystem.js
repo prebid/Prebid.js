@@ -105,6 +105,7 @@ export const euidIdSubmodule = {
       serverCookieName: config?.params?.euidCookie,
       storage: config?.params?.storage ?? 'localStorage',
       clientId: EUID_CLIENT_ID,
+      moduleName: MODULE_NAME,
       internalStorage: ADVERTISING_COOKIE
     };
 

@@ -489,6 +489,10 @@ describe('the rubicon adapter', function () {
     delete getGlobal().installedModules;
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('MAS mapping / ordering', function () {
     it('should sort values without any MAS priority sizes in regular ascending order', function () {
       const ordering = masSizeOrdering([126, 43, 65, 16]);

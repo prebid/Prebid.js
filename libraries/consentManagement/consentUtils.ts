@@ -149,3 +149,11 @@ export function hasVendorPurposeConsent(
   const { purpose, vendor } = getConsent(consentData, 'purpose', purposeNo, gvlId);
   return purpose && vendor;
 }
+
+/**
+ * The Google Consent Mode v2 signals Prebid reads (`gtag('consent', ...)` keys), shared by consentManagementGcm,
+ * gcmControl and the modules that pass the state on.
+ */
+export const GCM_SIGNALS = ['ad_storage', 'analytics_storage', 'ad_user_data', 'ad_personalization'] as const;
+
+export type GCMSignal = typeof GCM_SIGNALS[number];

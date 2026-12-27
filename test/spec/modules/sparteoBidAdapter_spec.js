@@ -3,6 +3,8 @@ import { deepClone } from 'src/utils';
 import * as utils from 'src/utils';
 import { spec as adapter } from 'modules/sparteoBidAdapter';
 import { Renderer } from 'src/Renderer.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 const CURRENCY = 'EUR';
 const TTL = 60;
@@ -68,7 +70,7 @@ const VALID_REQUEST_BANNER = {
           'h': 1,
           'w': 1
         }],
-        'topframe': 0
+        'topframe': 1
       },
       'ext': {
         'sparteo': {
@@ -152,7 +154,7 @@ const VALID_REQUEST = {
           'h': 1,
           'w': 1
         }],
-        'topframe': 0
+        'topframe': 1
       },
       'ext': {
         'sparteo': {
@@ -394,7 +396,7 @@ describe('SparteoAdapter', function () {
             netRevenue: true,
             ttl: TTL,
             mediaType: 'banner',
-            meta: {},
+            meta: { seat: 'sparteo' },
             ad: '<div style=\"position:absolute;left:0px;top:0px;visibility:hidden;\"><img src=\"https://t.bidder.sparteo.com/img\"></div>script'
           }
         ];
@@ -414,7 +416,7 @@ describe('SparteoAdapter', function () {
             netRevenue: true,
             ttl: TTL,
             mediaType: 'video',
-            meta: {},
+            meta: { seat: 'sparteo' },
             nurl: 'https://t.bidder.sparteo.com/img',
             vastUrl: 'https://pbs.tet.com/cache?uuid=1234',
             vastXml: 'tag'
@@ -763,10 +765,24 @@ describe('SparteoAdapter', function () {
         ];
 
         bids.forEach(function (bid) {
-          expect(adapter.onBidWon.bind(adapter, bid)).to.not.throw();
+          expect(adapter.onBidWon.bind(adapter, { ...bid, bidder: 'sparteo' })).to.not.throw();
         });
       });
+
+      it('sends the nurl with the default credentials', function () {
+        const sendPolitePixel = sinon.stub(pixels, 'sendPolitePixel');
+        try {
+          adapter.onBidWon({ bidder: 'sparteo', nurl: 'https://example.com/win' });
+          sinon.assert.calledOnceWithMatch(sendPolitePixel, 'https://example.com/win', { credentials: undefined });
+        } finally {
+          sendPolitePixel.restore();
+        }
+      });
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['sparteo'], { nurl: 'https://example.com/win' });
   });
 
   describe('onTimeout', function () {

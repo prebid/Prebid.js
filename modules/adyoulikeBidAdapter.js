@@ -8,6 +8,7 @@ import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  * @typedef {import('../src/adapters/bidderFactory.js').BidderRequest} BidderRequest
  * @typedef {import('../src/adapters/bidderFactory.js').UserSync} UserSync
+ * @typedef {import('./adyoulikeBidAdapter.d.ts').AdyoulikeBidParams} AdyoulikeBidParams
  */
 
 const VERSION = '1.0';
@@ -44,7 +45,7 @@ export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
   supportedMediaTypes: [BANNER, NATIVE, VIDEO],
-  aliases: ['ayl'], // short code
+  aliases: [{ code: 'ayl', gvlid: GVLID }], // short code
   /**
    * Determines whether or not the given bid request is valid.
    *

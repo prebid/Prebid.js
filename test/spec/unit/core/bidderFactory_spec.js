@@ -226,6 +226,13 @@ describe('bidderFactory', () => {
             expect(spec.getUserSyncs.firstCall.args[5]).to.equal(coppa);
           });
         });
+
+        it('should pass coppa=true to getUserSyncs when the bidder request has regs.coppa = 1', () => {
+          config.setConfig({ coppa: false });
+          const bidder = newBidder(spec);
+          bidder.callBids({ bids: [], ortb2: { regs: { coppa: 1 } } }, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+          expect(spec.getUserSyncs.firstCall.args[5]).to.equal(true);
+        });
       });
 
       describe('transaction IDs', () => {
@@ -1611,6 +1618,35 @@ describe('bidderFactory', () => {
         expect(checkValid(mkResponse({ width: 3, height: 4 }))).to.be.true;
       });
 
+      it('should accept a 0x0 size', () => {
+        const bid = mkResponse({ width: 0, height: '0' });
+        expect(checkValid(bid)).to.be.true;
+        expect(bid).to.include({ width: 0, height: 0 });
+      });
+
+      it('should parse numeric strings', () => {
+        const bid = mkResponse({ width: '300', height: '250' });
+        expect(checkValid(bid)).to.be.true;
+        expect(bid).to.include({ width: 300, height: 250 });
+      });
+
+      [
+        ['non-numeric', { width: 'abc', height: 250 }],
+        ['negative', { width: -300, height: 250 }],
+        ['missing', { width: 300 }],
+      ].forEach(([t, size]) => {
+        it(`should reject a ${t} size when the request has several sizes`, () => {
+          expect(checkValid(mkResponse(size))).to.be.false;
+        });
+
+        it(`should use the only size in the request in place of a ${t} size`, () => {
+          req.mediaTypes.banner.sizes = [[3, 4]];
+          const bid = mkResponse(size);
+          expect(checkValid(bid)).to.be.true;
+          expect(bid).to.include({ width: 3, height: 4 });
+        });
+      });
+
       describe('using w/hratio', () => {
         beforeEach(() => {
           req.ortb2Imp = {
@@ -1621,6 +1657,23 @@ describe('bidderFactory', () => {
         });
         it('should accept wratio/hratio', () => {
           expect(checkValid(mkResponse({ wratio: 1, hratio: 2 }))).to.be.true;
+        });
+
+        [
+          ['negative', -300],
+          ['non-numeric', 'abc'],
+        ].forEach(([t, width]) => {
+          it(`should accept a bid with a ${t} size on its ratio, with a 0x0 size`, () => {
+            const bid = mkResponse({ width, height: 250, wratio: 6, hratio: 5 });
+            expect(checkValid(bid)).to.be.true;
+            expect(bid).to.include({ width: 0, height: 0, wratio: 6, hratio: 5 });
+          });
+        });
+
+        it('should keep a valid size on a bid that also has a ratio', () => {
+          const bid = mkResponse({ width: 300, height: 250, wratio: 6, hratio: 5 });
+          expect(checkValid(bid)).to.be.true;
+          expect(bid).to.include({ width: 300, height: 250, wratio: 6, hratio: 5 });
         });
       });
     });

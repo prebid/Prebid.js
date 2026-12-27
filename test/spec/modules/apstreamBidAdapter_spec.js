@@ -80,6 +80,20 @@ describe('AP Stream adapter', function() {
       assert.ok(request.data);
     });
 
+    it('should take med from refererInfo.frameLocation and ref from refererInfo.ref', function() {
+      const data = spec.buildRequests(validBidRequests, {
+        refererInfo: { page: 'https://publisher.example/a?b=1', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad?b=1', ref: 'https://search.example/' }
+      })[0].data;
+      assert.equal(data.med, encodeURIComponent('https://frame.example/ad?b=1'));
+      assert.equal(data.ref, 'https://search.example/');
+    });
+
+    it('should not fall back to the browser location or referrer', function() {
+      const data = spec.buildRequests(validBidRequests, { refererInfo: { page: null, topmostLocation: null, frameLocation: null, ref: null } })[0].data;
+      assert.equal(data.med, '');
+      assert.equal(data.ref, '');
+    });
+
     it('should send request with different endpoints', function() {
       const validTwoBidRequests = [
         ...validBidRequests,

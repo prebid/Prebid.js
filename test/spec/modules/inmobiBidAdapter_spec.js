@@ -14,6 +14,7 @@ import 'modules/consentManagementUsp.js';
 import 'modules/consentManagementGpp.js';
 import 'modules/priceFloors.js';
 import sinon from 'sinon';
+import * as refererDetection from 'src/refererDetection.js';
 
 // constants
 
@@ -41,6 +42,15 @@ describe('The inmobi bidding adapter', function () {
     // existence test
     it('onBidWon function should be defined', function () {
       expect(spec.onBidWon).to.exist.and.to.be.a('function');
+    });
+
+    it('reports the frame hostname from refererInfo, read for the bid\'s bidder code', function () {
+      const getRefererInfo = sandbox.stub(refererDetection, 'getRefererInfo').returns({
+        domain: 'publisher.example', frameLocation: 'https://frame.example:8443/ad'
+      });
+      spec.onBidWon({ bidder: 'inmobiAlias', meta: { loggingPercentage: 100 } });
+      expect(JSON.parse(server.requests[0].requestBody).domain).to.equal('frame.example');
+      expect(getRefererInfo.firstCall.args[0]).to.include({ componentType: 'bidder', componentName: 'inmobiAlias' });
     });
 
     it('It should invoke onBidWon, resolving the eventType and domain', function () {
@@ -850,7 +860,7 @@ describe('The inmobi bidding adapter', function () {
       expect(ortbRequest.imp[0].banner.format[0].w).to.equal(320);
       expect(ortbRequest.imp[0].banner.format[0].h).to.equal(50);
       expect(ortbRequest.imp[0].banner.pos).to.equal(1);
-      expect(ortbRequest.imp[0].banner.topframe).to.equal(0);
+      expect(ortbRequest.imp[0].banner.topframe).to.equal(1);
       expect(ortbRequest.imp[0].banner.api).to.deep.equal([1, 2]);
       expect(ortbRequest.imp[0].banner.mimes).to.deep.equal(['image/jpg', 'image/gif']);
     });

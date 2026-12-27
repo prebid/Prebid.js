@@ -5,6 +5,7 @@ import * as utils from '../src/utils.js';
 import { EVENTS } from '../src/constants.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 
@@ -34,7 +35,9 @@ var pageView = {
   timezoneOffset: new Date().getTimezoneOffset(),
   language: window.navigator.language,
   vendor: window.navigator.vendor,
-  pageUrl: getRefererInfo().page,
+  get pageUrl() {
+    return getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE)).page;
+  },
   screenWidth: x,
   screenHeight: y
 };

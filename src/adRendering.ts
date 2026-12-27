@@ -6,9 +6,10 @@ import {
   isFn,
   logError,
   logWarn,
-  politeTriggerPixel,
   replaceMacros,
 } from './utils.js';
+import { qualifiedPoliteTriggerPixel } from './pixels.js';
+import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import * as events from './events.js';
 import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, MESSAGES, PB_LOCATOR } from './constants.js';
 import { config } from './config.js';
@@ -156,7 +157,7 @@ function replaceExpiredBid(expiredBid: Bid) {
 
 export const markWinningBid = hook('sync', function (bid) {
   (parseEventTrackers(bid.eventtrackers)[EVENT_TYPE_WIN]?.[TRACKER_METHOD_IMG] || [])
-    .forEach(url => politeTriggerPixel(url));
+    .forEach(url => qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(url));
   events.emit(BID_WON, bid);
   auctionManager.addWinningBid(bid);
 });
@@ -358,7 +359,7 @@ export function reportBidClick(bid: Bid, method: BidClickData['method'], assetId
   if (method !== 'nativeClick' && bid.mediaType === 'banner' && settings.fireTrackers === true && activation === true &&
     !hasClickthroughMacro(bid) && validClickUrl(bid.clickUrl)) {
     // Start the keepalive GET before the click can navigate away.
-    politeTriggerPixel(bid.clickUrl, 'include', true);
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.clickUrl, 'include', true);
   }
   return true;
 }

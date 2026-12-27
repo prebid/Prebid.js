@@ -42,3 +42,9 @@ module.exports = function (options = {}) {
     })(),
   }
 }
+
+/**
+ * Whether the plugins enabled by `options` accumulate across files, and so need to be run on every
+ * one of them: output cannot come from the cache, and unchanged files cannot be skipped.
+ */
+module.exports.needsAllFiles = (options = {}) => !!options.polyfills;

@@ -1,4 +1,4 @@
-import { PARTITIONS, partitionBidders, filterBidsForAdUnit, getS2SBidderSet } from '../src/adapterManager.js';
+import { PARTITIONS, partitionBidders, filterBidsForAdUnit, getS2SBidderSet, getS2SBidderOwners } from '../src/adapterManager.js';
 import { getBidderCodes, logWarn } from '../src/utils.js';
 
 const { CLIENT, SERVER } = PARTITIONS;
@@ -44,12 +44,15 @@ s2sTesting.getSourceBidderMap = function(adUnits = [], allS2SBidders = []) {
 /**
  * @function calculateBidSources determines the source for each s2s bidder based on bidderControl weightings.  these can be overridden at the adUnit level
  * @param s2sConfig server-to-server configuration
+ * @param owners optional map from bidder code to the s2sConfig that owns it (see getS2SBidderOwners);
+ *   when given, a bidder's source is decided only by its owning config
  */
-s2sTesting.calculateBidSources = function(s2sConfig = {}) {
+s2sTesting.calculateBidSources = function(s2sConfig = {}, owners) {
   // calculate bid source (server/client) for each s2s bidder
 
   var bidderControl = s2sConfig.bidderControl || {};
   (s2sConfig.bidders || []).forEach((bidder) => {
+    if (owners && owners.get(bidder) !== s2sConfig) return;
     s2sTesting.bidSource[bidder] = s2sTesting.getSource(bidderControl[bidder] && bidderControl[bidder].bidSource) || SERVER; // default to server
   });
 };
@@ -94,11 +97,12 @@ const adUnitsContainServerRequests = (adUnits, s2sConfig) => Boolean(
 
 partitionBidders.before(function (next, adUnits, s2sConfigs) {
   const serverBidders = getS2SBidderSet(s2sConfigs);
+  const owners = getS2SBidderOwners(s2sConfigs);
   let serverOnly = false;
 
   s2sConfigs.forEach((s2sConfig) => {
     if (doingS2STesting(s2sConfig)) {
-      s2sTesting.calculateBidSources(s2sConfig);
+      s2sTesting.calculateBidSources(s2sConfig, owners);
       const bidderMap = s2sTesting.getSourceBidderMap(adUnits, [...serverBidders]);
       // get all adapters doing client testing
       bidderMap[CLIENT].forEach((bidder) => s2sTesting.clientTestBidders.add(bidder));

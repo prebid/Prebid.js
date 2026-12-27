@@ -16,6 +16,8 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 /**
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
@@ -101,6 +103,202 @@ describe('The DFP video support module', function () {
         sandbox.stub(dep, 'ri').callsFake(() => ({ page: 'https://example.com?iu=/99999999/news&cust_params=current_hour%3D12%26newscat%3Dtravel&pbjs_debug=true' }));
         const prm = getQueryParams(options);
         expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%3Fiu%3D%2F99999999%2Fnews%26cust_params%3Dcurrent_hour%253D12%2526newscat%253Dtravel%26pbjs_debug%3Dtrue');
+      });
+    });
+  });
+
+  describe('pageDetail.gamVideo', () => {
+    const PAGE = 'https://example.com/news/story?id=1';
+    const HOME = encodeURIComponent('https://example.com/');
+
+    function expectFull(prm) {
+      expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      expect(prm.url).to.eql(encodeURIComponent(location.href));
+    }
+
+    function expectHome(prm) {
+      expect(prm.description_url).to.eql(HOME);
+      expect(prm.url).to.eql(HOME);
+    }
+
+    beforeEach(() => {
+      sandbox.stub(dep, 'ri').callsFake(() => ({ page: PAGE }));
+    });
+
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    [
+      [undefined, undefined, false],
+      [undefined, true, true],
+      [undefined, false, false],
+      [false, undefined, false],
+      [false, true, true],
+      [false, false, false],
+      [true, undefined, true],
+      [true, true, true],
+      [true, false, false],
+    ].forEach(([reduce, gamVideo, reduced]) => {
+      it(`${reduced ? 'uses the home page' : 'keeps the page'} with reduce: ${reduce}, gamVideo: ${gamVideo}`, () => {
+        config.setConfig({ pageDetail: { reduce, gamVideo } });
+        (reduced ? expectHome : expectFull)(getQueryParams());
+      });
+    });
+
+    it('uses the home page for ad units that are not video-only too', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      adUnit.mediaTypes.banner = { sizes: [[300, 250]] };
+      expectHome(getQueryParams());
+    });
+
+    describe('when given an ad server url', () => {
+      const url = 'https://some-example-url.com';
+
+      it('uses the home page for description_url with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url });
+        expect(prm.description_url).to.eql(HOME);
+      });
+
+      it('keeps the page for description_url with reduce and gamVideo: false', () => {
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        const prm = getQueryParams({ params: undefined, url });
+        expect(prm.description_url).to.eql(encodeURIComponent(PAGE));
+      });
+
+      it('keeps a description_url given in the url', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url: `${url}?description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
+        expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
+      });
+
+      const macroUrl = `${url}?iu=my/adUnit&url=__page-url__&description_url=__page-url__&vid=v__page-url__`;
+
+      it('uses the home page in place of the __page-url__ macro given in the url with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url: macroUrl });
+        expectHome(prm);
+        expect(prm.vid).to.eql(`v${HOME}`);
+        expect(prm.iu).to.eql('my/adUnit');
+      });
+
+      it('uses the home page in place of the __page-url__ macro given in the url alongside params with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ url: macroUrl });
+        expectHome(prm);
+        expect(prm.vid).to.eql(`v${HOME}`);
+      });
+
+      it('keeps the __page-url__ macro given in the url with reduce and gamVideo: false', () => {
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        const prm = getQueryParams({ params: undefined, url: macroUrl });
+        expect(prm.url).to.eql('__page-url__');
+        expect(prm.description_url).to.eql('__page-url__');
+        expect(prm.vid).to.eql('v__page-url__');
+      });
+
+      it('keeps explicit url and description_url given in the url with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params: undefined, url: `${url}?url=https%3A%2F%2Fexample.com%2Fnews%2Fstory&description_url=https%3A%2F%2Fexample.com%2Fvideo-page` });
+        expect(prm.url).to.eql('https%3A%2F%2Fexample.com%2Fnews%2Fstory');
+        expect(prm.description_url).to.eql('https%3A%2F%2Fexample.com%2Fvideo-page');
+      });
+    });
+
+    it('keeps publisher-supplied description_url and url params', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const prm = getQueryParams({ params: { iu: 'my/adUnit', description_url: 'https://example.com/video-page', url: 'https://example.com/player' } });
+      expect(prm.description_url).to.eql('https://example.com/video-page');
+      expect(prm.url).to.eql('https://example.com/player');
+    });
+
+    describe('with the __page-url__ macro in publisher-supplied params', () => {
+      const params = {
+        iu: 'my/adUnit',
+        url: '__page-url__',
+        description_url: '__page-url__',
+        vid: 'v__page-url__',
+      };
+
+      it('uses the home page in place of the macro in url, description_url and other params with reduce', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const prm = getQueryParams({ params });
+        expectHome(prm);
+        expect(prm.vid).to.eql(`v${HOME}`);
+        expect(prm.iu).to.eql('my/adUnit');
+      });
+
+      [
+        ['an explicit page url', 'https://example.com/news/story'],
+        ['an encoded page url', encodeURIComponent('https://example.com/news/story?id=1')],
+      ].forEach(([t, url]) => {
+        it(`keeps url given as ${t} with reduce`, () => {
+          config.setConfig({ pageDetail: { reduce: true } });
+          expect(getQueryParams({ params: { ...params, url } }).url).to.eql(url);
+        });
+      });
+
+      it('keeps the macro with reduce and gamVideo: false', () => {
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        const prm = getQueryParams({ params });
+        expect(prm.url).to.eql('__page-url__');
+        expect(prm.description_url).to.eql('__page-url__');
+        expect(prm.vid).to.eql('v__page-url__');
+      });
+
+      it('keeps the macro when page detail is allowed', () => {
+        const prm = getQueryParams({ params });
+        expect(prm.url).to.eql('__page-url__');
+        expect(prm.description_url).to.eql('__page-url__');
+        expect(prm.vid).to.eql('v__page-url__');
+      });
+    });
+
+    describe('with activity rules for the GAM video module', () => {
+      let unreg;
+      afterEach(() => {
+        unreg();
+      });
+
+      it('uses the home page when a rule denies transmitPageDetail to prebid.gamAdServerVideo', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        expectHome(getQueryParams());
+      });
+
+      it('uses the home page when a rule denies it, even with gamVideo: false', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        }, 1);
+        config.setConfig({ pageDetail: { reduce: true, gamVideo: false } });
+        expectHome(getQueryParams());
+      });
+
+      it('uses the home page in place of the __page-url__ macro when a rule denies transmitPageDetail', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        expectHome(getQueryParams({ params: { iu: 'my/adUnit', url: '__page-url__', description_url: '__page-url__' } }));
+        expectHome(getQueryParams({ params: undefined, url: 'https://some-example-url.com?url=__page-url__&description_url=__page-url__' }));
+      });
+
+      it('keeps explicit publisher-supplied url and description_url when a rule denies transmitPageDetail', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: false };
+        });
+        const prm = getQueryParams({ params: { iu: 'my/adUnit', url: 'https://example.com/player', description_url: 'https://example.com/video-page' } });
+        expect(prm.url).to.eql('https://example.com/player');
+        expect(prm.description_url).to.eql('https://example.com/video-page');
+      });
+
+      it('keeps the page when a higher-priority rule allows it with reduce', () => {
+        unreg = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (component === 'prebid.gamAdServerVideo') return { allow: true };
+        }, 1);
+        config.setConfig({ pageDetail: { reduce: true } });
+        expectFull(getQueryParams());
       });
     });
   });
@@ -740,6 +938,50 @@ describe('The DFP video support module', function () {
     expect(customParams).to.have.property('hb_rand', 'random');
   });
 
+  [false, true].forEach(deny => {
+    it(`should request the GAM wrapper without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+        if (deny && component === 'prebid.gamAdServerVideo') return { allow: false };
+      });
+      try {
+        getVastXml({}).catch(() => null);
+        const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+        expect(credentials).to.equal('same-origin');
+        expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+      } finally {
+        unregister();
+      }
+    });
+  });
+
+  [true, false].forEach(reduce => {
+    it(`should request the GAM wrapper with ${reduce ? 'the home page in place of' : 'the unreplaced'} __page-url__ macro when pageDetail is { reduce: ${reduce} }`, () => {
+      sandbox.stub(dep, 'ri').callsFake(() => ({ page: 'https://example.com/news/story?id=1' }));
+      config.setConfig({ pageDetail: { reduce } });
+      try {
+        getVastXml({ adUnit, bid, params: { iu: 'my/adUnit', url: '__page-url__', description_url: 'https://example.com/video-page' } }).catch(() => null);
+        const home = encodeURIComponent('https://example.com/');
+        const prm = utils.parseQS(parse(server.requests[0].url).query);
+        expect(prm.url).to.eql(reduce ? home : '__page-url__');
+        expect(prm.description_url).to.eql('https://example.com/video-page');
+      } finally {
+        config.resetConfig();
+      }
+    });
+  });
+
+  [[undefined, 'no-referrer'], [true, 'no-referrer'], [false, '']].forEach(([gamVideo, expected]) => {
+    it(`should request the GAM wrapper with referrer policy '${expected}' when pageDetail is { reduce: true, gamVideo: ${gamVideo} }`, () => {
+      config.setConfig({ pageDetail: { reduce: true, gamVideo } });
+      try {
+        getVastXml({}).catch(() => null);
+        expect(server.requests[0].fetch.request.referrerPolicy).to.equal(expected);
+      } finally {
+        config.resetConfig();
+      }
+    });
+  });
+
   it('should return unmodified fetched gam vast wrapper if local cache is not used', (done) => {
     const gamWrapper = (
       `<VAST version="3.0">` +
@@ -782,7 +1024,7 @@ describe('The DFP video support module', function () {
       `</VAST>`
     );
 
-    const dataUrl = `data://text/xml;base64,${btoa(blobContent)}`;
+    const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(blobContent)}`;
     const expectedOutput = (
       `<VAST version="3.0">` +
         `<Ad>` +
@@ -800,6 +1042,42 @@ describe('The DFP video support module', function () {
     getVastXml({ url, adUnit: {}, bid: {} }, localMap)
       .then((vastXml) => {
         expect(vastXml).to.deep.eql(expectedOutput);
+        done();
+      })
+      .finally(config.resetConfig);
+
+    respondToAdServerThenBlob();
+  });
+
+  it('should substitue vast ad tag uri with utf-8 blob content when the vast contains non latin-1 characters', (done) => {
+    config.setConfig({ cache: { useLocal: true } });
+    const url = 'https://pubads.g.doubleclick.net/gampad/ads';
+    const blobContent = '<VAST version="3.0"><Ad><InLine><AdTitle>It’s café — 広告</AdTitle></InLine></Ad></VAST>';
+    const blobUrl = URL.createObjectURL(new Blob([blobContent], { type: 'text/xml' }));
+    const uuid = generateUUID();
+    const localMap = new Map([[uuid, blobUrl]]);
+
+    const bidCacheUrl = 'https://prebid-test-cache-server.org/cache?uuid=' + uuid;
+    const gamWrapper = (
+      `<VAST version="3.0">` +
+        `<Ad>` +
+          `<Wrapper>` +
+           `<AdSystem>prebid.org wrapper</AdSystem>` +
+            `<VASTAdTagURI><![CDATA[${bidCacheUrl}]]></VASTAdTagURI>` +
+          `</Wrapper>` +
+       `</Ad>` +
+      `</VAST>`
+    );
+
+    server.respondWith(/^https:\/\/pubads.*/, gamWrapper);
+    server.respondWith(/^blob:http:*/, blobContent);
+
+    getVastXml({ url, adUnit: {}, bid: {} }, localMap)
+      .then((vastXml) => {
+        const match = vastXml.match(/data:\/\/text\/xml;charset=utf-8;base64,([A-Za-z0-9+/=]+)/);
+        expect(match, 'data url').to.not.equal(null);
+        const bytes = Uint8Array.from(atob(match[1]), c => c.charCodeAt(0));
+        expect(new TextDecoder().decode(bytes)).to.equal(blobContent);
         done();
       })
       .finally(config.resetConfig);

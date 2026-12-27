@@ -608,7 +608,7 @@ describe('splashBidAdapter', () => {
         ad: '<div>standard creative</div>',
       });
       expect(bid.meta).to.deep.equal({
-        advertiserDomains: ['advertiser.example'], dsa, primaryCatId: 'IAB1-1', secondaryCatIds: ['IAB1-2'], attr: [1],
+        seat: 'splash', advertiserDomains: ['advertiser.example'], dsa, primaryCatId: 'IAB1-1', secondaryCatIds: ['IAB1-2'], attr: [1],
       });
       expect(bid).not.to.have.any.keys('renderer', 'adUrl', 'eventtrackers');
     });
@@ -2485,7 +2485,7 @@ describe('splashBidAdapter', () => {
           'if (event.data.command === "inspect") {' +
           'var enter = new KeyboardEvent("keydown", {key: "Enter", cancelable: true}); document.dispatchEvent(enter);' +
           'parent.postMessage({source: "splash-spec", bridgeReady: window.__splashPrebidInterstitialBridge === true,' +
-          'enterPrevented: enter.defaultPrevented}, "*");}' +
+          ' enterPrevented: enter.defaultPrevented}, "*");}' +
           'if (event.data.command === "escape") document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", cancelable: true}));'
         );
         let inspected = false;

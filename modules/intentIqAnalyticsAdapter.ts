@@ -11,13 +11,17 @@ import { getUnitPosition } from '../libraries/intentIqUtils/getUnitPosition.ts';
 import {
   VERSION,
   PREBID,
-  WITH_IIQ
+  WITH_IIQ,
+  GVLID
 } from '../libraries/intentIqConstants/intentIqConstants.ts';
 import { reportingServerAddress } from '../libraries/intentIqUtils/intentIqConfig.ts';
 import { handleAdditionalParams } from '../libraries/intentIqUtils/handleAdditionalParams.ts';
 import { gamPredictionReport } from '../libraries/intentIqUtils/gamPredictionReport.ts';
 import { defineABTestingGroup, IntentIqABConfigSource } from '../libraries/intentIqUtils/defineABTestingGroupUtils.ts';
 import { getGlobal } from '../src/prebidGlobal.js';
+import { auctionManager } from '../src/auctionManager.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * Payload passed to `window.intentIqAnalyticsAdapter_<partnerId>.reportExternalWin()`.
@@ -339,7 +343,23 @@ function initAdapterConfig(config: any): void {
 
 function receivePartnerData(): boolean | void {
   try {
-    iiqAnalyticsAnalyticsAdapter.initOptions.dataInLs = null;
+    // identity-derived fields; reset so a missing identity global doesn't report stale values
+    Object.assign(iiqAnalyticsAnalyticsAdapter.initOptions, {
+      dataIdsInitialized: false,
+      dataInLs: null,
+      fpid: null,
+      clientHints: '',
+      eidl: null,
+      terminationCause: undefined,
+      abTestUuid: null,
+      clientType: null,
+      siteId: null,
+      wsrvcll: false,
+      rrtt: undefined,
+      eidt: undefined,
+      abPercentage: null,
+      userPercentage: null
+    });
     const FPD = (window as any)[identityGlobalName as string]?.firstPartyData;
     if (!(window as any)[identityGlobalName as string] || !FPD) {
       return false;
@@ -352,11 +372,12 @@ function receivePartnerData(): boolean | void {
       iiqAnalyticsAnalyticsAdapter.initOptions.terminationCause = partnerData.terminationCause;
       iiqAnalyticsAnalyticsAdapter.initOptions.abTestUuid = partnerData.abTestUuid;
       iiqAnalyticsAnalyticsAdapter.initOptions.dataInLs = partnerData.data;
-      iiqAnalyticsAnalyticsAdapter.initOptions.eidl = partnerData.eidl || -1;
+      iiqAnalyticsAnalyticsAdapter.initOptions.eidl = (window as any)[identityGlobalName as string].eidl || -1;
       iiqAnalyticsAnalyticsAdapter.initOptions.clientType = partnerData.clientType || null;
       iiqAnalyticsAnalyticsAdapter.initOptions.siteId = partnerData.siteId || null;
-      iiqAnalyticsAnalyticsAdapter.initOptions.wsrvcll = partnerData.wsrvcll || false;
-      iiqAnalyticsAnalyticsAdapter.initOptions.rrtt = partnerData.rrtt || null;
+      iiqAnalyticsAnalyticsAdapter.initOptions.wsrvcll = (window as any)[identityGlobalName as string].wsrvcll === true;
+      iiqAnalyticsAnalyticsAdapter.initOptions.rrtt = (window as any)[identityGlobalName as string].rrtt;
+      iiqAnalyticsAnalyticsAdapter.initOptions.eidt = (window as any)[identityGlobalName as string].eidt;
     }
 
     if (actualABGroup) {
@@ -464,7 +485,7 @@ function getRandom(start: number, end: number): number {
 
 export function preparePayload(data: any): Record<string, any> | void {
   const result = getDefaultDataObject();
-  const fullUrl = getCurrentUrl();
+  const fullUrl = getCurrentUrl(activityParams(MODULE_TYPE_ANALYTICS, MODULE_NAME));
   result[PARAMS_NAMES.partnerId] = iiqAnalyticsAnalyticsAdapter.initOptions.partner;
   result[PARAMS_NAMES.prebidVersion] = prebidVersion;
   result[PARAMS_NAMES.referrer] = getRelevantRefferer(iiqAnalyticsAnalyticsAdapter.initOptions.domainName, fullUrl);
@@ -472,7 +493,8 @@ export function preparePayload(data: any): Record<string, any> | void {
   result[PARAMS_NAMES.clientType] = iiqAnalyticsAnalyticsAdapter.initOptions.clientType;
   result[PARAMS_NAMES.siteId] = iiqAnalyticsAnalyticsAdapter.initOptions.siteId;
   result[PARAMS_NAMES.wasServerCalled] = iiqAnalyticsAnalyticsAdapter.initOptions.wsrvcll;
-  result[PARAMS_NAMES.requestRtt] = iiqAnalyticsAnalyticsAdapter.initOptions.rrtt;
+  result[PARAMS_NAMES.requestRtt] = iiqAnalyticsAnalyticsAdapter.initOptions.rrtt || 0;
+  result[PARAMS_NAMES.eidsReadTime] = iiqAnalyticsAnalyticsAdapter.initOptions.eidt ?? null;
   result[PARAMS_NAMES.isInTestGroup] = iiqAnalyticsAnalyticsAdapter.initOptions.currentGroup === WITH_IIQ;
 
   if (iiqAnalyticsAnalyticsAdapter.initOptions.currentGroup) {
@@ -498,6 +520,13 @@ export function preparePayload(data: any): Record<string, any> | void {
     result[PARAMS_NAMES.userPercentage] = iiqAnalyticsAnalyticsAdapter.initOptions.userPercentage;
   }
   prepareData(data, result);
+  const auctionStart = auctionManager.index
+    .getAuction({ auctionId: result.prebidAuctionId })?.getAuctionStart();
+  result[PARAMS_NAMES.auctionStartTime] = auctionStart || 0;
+  if (auctionStart) {
+    const eidt = result[PARAMS_NAMES.eidsReadTime];
+    result[PARAMS_NAMES.hadEids] = eidt !== null && eidt <= auctionStart;
+  }
 
   if (shouldSubscribeOnGAM()) {
     if (!reportList[result.placementId] || !reportList[result.placementId][result.prebidAuctionId]) {
@@ -607,7 +636,6 @@ function getDefaultDataObject(): Record<string, any> {
     partnerId: -1,
     biddingPlatformId: 1,
     idls: false,
-    ast: -1,
     aeidln: -1
   };
 }
@@ -654,7 +682,7 @@ function constructFullUrl(data: Record<string, any>): any {
         (cmpData.gdprApplies && isValidValue(cmpData.tcfApiVersion) ? '&tcfv=' + encodeURIComponent(cmpData.tcfApiVersion as string) : '');
 
   url = appendSPData(url, partnerData);
-  url = appendVrrefAndFui(url, iiqAnalyticsAnalyticsAdapter.initOptions.domainName);
+  url = appendVrrefAndFui(url, iiqAnalyticsAnalyticsAdapter.initOptions.domainName, activityParams(MODULE_TYPE_ANALYTICS, MODULE_NAME));
 
   if (reportMethod !== 'POST') {
     url += '&payload=' + encodeURIComponent(JSON.stringify(report));
@@ -693,7 +721,8 @@ iiqAnalyticsAnalyticsAdapter.disableAnalytics = function(): void {
 };
 adapterManager.registerAnalyticsAdapter({
   adapter: iiqAnalyticsAnalyticsAdapter,
-  code: MODULE_NAME
+  code: MODULE_NAME,
+  gvlid: GVLID
 });
 
 export default iiqAnalyticsAnalyticsAdapter;

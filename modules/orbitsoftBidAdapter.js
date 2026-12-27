@@ -23,6 +23,18 @@ const styleParamsMap = {
   'colors.border': 'c1', // borderColor
   'colors.link': 'c6', // lnkColor
 };
+
+// the URL of the frame Prebid runs in, in the shape of a JSON-serialized Location;
+// you may prefer refererInfo.page (the page)
+function getPageLocation(refererInfo) {
+  try {
+    const { href, origin, protocol, host, hostname, port, pathname, search, hash } = new URL(refererInfo?.frameLocation);
+    return { href, origin, protocol, host, hostname, port, pathname, search, hash };
+  } catch (e) {
+    return '';
+  }
+}
+
 export const spec = {
   code: BIDDER_CODE,
   aliases: ['oas', '152media', 'paradocs'], // short code and customer aliases
@@ -40,7 +52,7 @@ export const spec = {
     }
     return true;
   },
-  buildRequests: function (validBidRequests) {
+  buildRequests: function (validBidRequests, bidderRequest) {
     let bidRequest;
     const serverRequests = [];
     for (let i = 0; i < validBidRequests.length; i++) {
@@ -52,7 +64,7 @@ export const spec = {
       let location = getBidIdParameter('loc', bidRequestParams);
       // Append location & referrer
       if (location === '') {
-        location = utils.getWindowLocation();
+        location = getPageLocation(bidderRequest?.refererInfo);
       }
       if (referrer === '' && bidRequest && bidRequest.refererInfo) {
         referrer = bidRequest.refererInfo.referer;

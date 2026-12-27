@@ -69,6 +69,10 @@ describe('Seedtag Adapter', function () {
     mockGpt.enable();
     sandbox.restore();
   });
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid method', function () {
     describe('returns true', function () {
       describe('when banner slot config has all mandatory params', () => {
@@ -303,6 +307,9 @@ describe('Seedtag Adapter', function () {
         });
         it('should expose gvlid', function () {
           expect(spec.gvlid).to.equal(157);
+        });
+        it('should give the st alias the same gvlid', function () {
+          expect(spec.aliases).to.deep.include({ code: 'st', gvlid: 157 });
         });
         it('should handle uspConsent', function () {
           const uspConsent = '1---';

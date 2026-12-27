@@ -39,7 +39,7 @@ FEATURE: Analytics Adapters API
 
   it('should track enable status in `enabled`', () => {
     expect(adapter.enabled).to.equal(false);
-    adapter.enableAnalytics();
+    adapter.enableAnalytics({ provider: 'test' });
     expect(adapter.enabled).to.equal(true);
     adapter.disableAnalytics();
     expect(adapter.enabled).to.equal(false);
@@ -49,6 +49,7 @@ FEATURE: Analytics Adapters API
     const eventType = BID_WON;
     const args = { some: 'data' };
 
+    adapter.enableAnalytics({ provider: 'test' });
     adapter.track({ eventType, args });
 
     const result = JSON.parse(server.requests[0].requestBody);
@@ -60,7 +61,7 @@ FEATURE: Analytics Adapters API
     const args = { wat: 'wot' };
 
     events.emit(eventType, args);
-    adapter.enableAnalytics();
+    adapter.enableAnalytics({ provider: 'test' });
 
     // As now AUCTION_DEBUG is triggered for WARNINGS too, the BID_RESPONSE goes last in the array
     const index = server.requests.length - 1;
@@ -70,10 +71,10 @@ FEATURE: Analytics Adapters API
 
   it('should not fire twice for the same event', () => {
     events.emit(BID_WON, { n: 1 });
-    adapter.enableAnalytics();
+    adapter.enableAnalytics({ provider: 'test' });
     adapter.disableAnalytics();
     events.emit(BID_WON, { n: 2 });
-    adapter.enableAnalytics();
+    adapter.enableAnalytics({ provider: 'test' });
     const sent = server.requests.map(req => JSON.parse(req.requestBody)).filter(({ eventType }) => eventType === BID_WON).map(({ args }) => args.n);
     expect(sent).to.eql([1, 2]);
   });
@@ -92,7 +93,7 @@ FEATURE: Analytics Adapters API
 
     it('should be attached to payloads (type: endpoint)', () => {
       events.emit(BID_WON, { foo: 'bar' });
-      adapter.enableAnalytics();
+      adapter.enableAnalytics({ provider: 'test' });
       server.requests
         .map(req => JSON.parse(req.requestBody))
         .forEach(payload => sinon.assert.match(payload, { labels: analyticsLabels, args: sinon.match({ analyticsLabels }) }));
@@ -106,7 +107,7 @@ FEATURE: Analytics Adapters API
       window.analytics = sinon.stub();
       try {
         events.emit(BID_WON, { foo: 'bar' });
-        adapter.enableAnalytics();
+        adapter.enableAnalytics({ provider: 'test' });
         sinon.assert.calledWith(window.analytics, sinon.match.any, BID_WON, sinon.match({ analyticsLabels }));
       } finally {
         delete window.analytics;
@@ -118,7 +119,7 @@ FEATURE: Analytics Adapters API
         track: sinon.stub()
       });
       events.emit(BID_WON, { foo: 'bar' });
-      adapter.enableAnalytics();
+      adapter.enableAnalytics({ provider: 'test' });
       sinon.assert.calledWith(adapter.track, sinon.match({
         eventType: BID_WON,
         args: sinon.match({ analyticsLabels }),
@@ -129,7 +130,7 @@ FEATURE: Analytics Adapters API
     it('should not override the "analyticsLabels" property an event payload may have', () => {
       adapter.track = sinon.stub();
       events.emit(BID_WON, { analyticsLabels: 'not these ones' });
-      adapter.enableAnalytics();
+      adapter.enableAnalytics({ provider: 'test' });
       sinon.assert.calledWith(adapter.track, sinon.match({
         args: { analyticsLabels: 'not these ones' }
       }));
@@ -139,7 +140,7 @@ FEATURE: Analytics Adapters API
       config.resetConfig();
       adapter.track = sinon.stub();
       events.emit(BID_WON, { 'foo': 'bar' });
-      adapter.enableAnalytics();
+      adapter.enableAnalytics({ provider: 'test' });
       sinon.assert.calledWith(adapter.track, {
         labels: {},
         args: { foo: 'bar' },
@@ -173,7 +174,7 @@ FEATURE: Analytics Adapters API
     }).forEach(([t, config]) => {
       it(`should ${t}`, () => {
         fireEvents();
-        adapter.enableAnalytics(config);
+        adapter.enableAnalytics({ provider: 'test', ...config });
         expect(getEvents(BID_WON).length).to.eql(1);
         expect(getEvents(NO_BID).length).to.eql(0);
         fireEvents();
@@ -192,7 +193,7 @@ FEATURE: Analytics Adapters API
         events.emit(BID_WON, {});
       };
     })(adapter.track);
-    adapter.enableAnalytics(adapterConfig);
+    adapter.enableAnalytics({ provider: 'test', ...adapterConfig });
     events.emit(BID_WON, {});
     expect(i >= 100).to.eql(false);
   });
@@ -210,7 +211,7 @@ FEATURE: Analytics Adapters API
       it(`SHOULD call global when a ${eventType} event occurs`, () => {
         const args = { more: 'info' };
 
-        adapter.enableAnalytics();
+        adapter.enableAnalytics({ provider: 'test' });
         events.emit(eventType, args);
 
         const result = JSON.parse(server.requests[server.requests.length - 1].requestBody);
@@ -228,7 +229,7 @@ FEATURE: Analytics Adapters API
       const args = { call: 'timeout' };
 
       events.emit(eventType, args);
-      adapter.enableAnalytics();
+      adapter.enableAnalytics({ provider: 'test' });
       events.emit(eventType, args);
 
       expect(server.requests.length).to.equal(1);
@@ -248,6 +249,7 @@ FEATURE: Analytics Adapters API
 
       it(`THEN should enable analytics when random number is in sample range`, function () {
         adapter.enableAnalytics({
+          provider: 'test',
           options: {
             sampling: 0.75
           }
@@ -261,6 +263,7 @@ FEATURE: Analytics Adapters API
 
       it(`THEN should disable analytics when random number is outside sample range`, function () {
         adapter.enableAnalytics({
+          provider: 'test',
           options: {
             sampling: 0.25
           }

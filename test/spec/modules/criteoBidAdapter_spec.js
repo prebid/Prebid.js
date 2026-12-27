@@ -44,6 +44,10 @@ describe('The Criteo bidding adapter', function () {
     }
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('getUserSyncs in pixel mode', function () {
     const syncOptions = {
       pixelEnabled: true
@@ -2217,8 +2221,38 @@ describe('The Criteo bidding adapter', function () {
         expect(bids[0].renderer.url).to.equal('https://static.criteo.net/js/ld/publishertag.renderer.js');
         expect(typeof bids[0].renderer.config.documentResolver).to.equal('function');
         expect(typeof bids[0].renderer._render).to.equal('function');
-        const render = bids[0].renderer._render;
-        expect(() => render(bids[0])).to.not.throw();
+        const topWindowPlay = sandbox.stub();
+        const renderWindowPlay = sandbox.stub();
+        sandbox.define(window, 'CriteoOutStream', {
+          RadiantMediaPlayer: {
+            play: topWindowPlay
+          }
+        });
+        const renderDocument = {
+          defaultView: {
+            CriteoOutStream: {
+              RadiantMediaPlayer: {
+                play: renderWindowPlay
+              }
+            }
+          }
+        };
+
+        bids[0].renderer.loaded = true;
+        bids[0].renderer._render(bids[0], renderDocument);
+
+        expect(renderWindowPlay.calledOnce).to.equal(true);
+        expect(topWindowPlay.called).to.equal(false);
+        expect(renderWindowPlay.calledWithMatch({
+          slotid: 'test-bidderId',
+          vastUrl: 'http://test-ad',
+          vastXml: 'test-ad',
+          documentContext: renderDocument
+        }, {})).to.equal(true);
+
+        bids[0].renderer._render(bids[0]);
+
+        expect(topWindowPlay.calledOnce).to.equal(true);
       });
     }
 
@@ -2459,6 +2493,7 @@ describe('The Criteo bidding adapter', function () {
         expect(bids).to.have.lengthOf(1);
 
         const expectedBidMetaPafData = {
+          seat: 'criteo',
           paf: {
             content_id: bidPafContentId,
             transmission: pafTransmission

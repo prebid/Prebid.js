@@ -40,7 +40,7 @@ The adapter tracks the following Prebid.js events:
 
 - **auctionInit** - When an auction starts
 - **bidRequested** - When bid requests are sent to bidders
-- **bidResponse** - When bid responses are received
+- **bidResponse** - When bid responses are received (flagged `late: true` when Prebid adds the bid after its auction completed, e.g. with `disableAjaxTimeout`)
 - **bidWon** - When a bid wins the auction
 - **bidTimeout** - When bidders timeout
 - **bidderDone** - When a bidder has answered; carries the Nexx360 server-side auction, so keep it if you restrict events with `includeEvents`

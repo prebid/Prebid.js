@@ -1,4 +1,17 @@
-import { cacheWithLocation, detectReferer, ensureProtocol, parseDomain } from 'src/refererDetection.js';
+/* eslint-disable prebid/no-window-top -- fake window trees */
+import {
+  cacheWithLocation,
+  detectReferer,
+  ensureProtocol,
+  getRefererInfo,
+  getUnredactedRefererInfo,
+  parseDomain
+} from 'src/refererDetection.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
+import { activityParams } from 'src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from 'src/activities/modules.js';
+import { getHomePage, redactor } from 'src/activities/redactor.js';
 import { config } from 'src/config.js';
 import { expect } from 'chai';
 
@@ -244,6 +257,57 @@ describe('Referer detection', () => {
         domain: 'example.com'
       });
     });
+
+    describe('when a cross-origin frame has navigated itself', () => {
+      // its referrer is then its own previous page, not the window above it
+      function selfNavigatedFrame(ancestorOrigins) {
+        const testWindow = buildWindowTree(['https://news.example.com/some/page', 'https://ads.example.com/slot-b'], 'https://othersite.com/', null, ancestorOrigins);
+        testWindow.document.referrer = 'https://ads.example.com/slot-a';
+        return testWindow;
+      }
+
+      it('Should use the origin the browser lists for the window above it, not the referrer', () => {
+        const result = detectReferer(selfNavigatedFrame(true))();
+
+        sinon.assert.match(result, {
+          topmostLocation: 'https://news.example.com/',
+          location: 'https://news.example.com/',
+          reachedTop: false,
+          numIframes: 1,
+          stack: [
+            'https://news.example.com/',
+            'https://ads.example.com/slot-b'
+          ],
+          page: 'https://news.example.com/',
+        });
+      });
+
+      it('Should still use the referrer when it is on the origin the browser lists', () => {
+        const testWindow = buildWindowTree(['https://news.example.com/some/page', 'https://ads.example.com/slot-b'], 'https://othersite.com/', null, true);
+        const result = detectReferer(testWindow)();
+
+        sinon.assert.match(result, {
+          topmostLocation: 'https://news.example.com/some/page',
+          location: 'https://news.example.com/some/page',
+          reachedTop: true,
+          stack: [
+            'https://news.example.com/some/page',
+            'https://ads.example.com/slot-b'
+          ],
+          page: 'https://news.example.com/some/page',
+        });
+      });
+
+      it('Should use the referrer when the browser lists no origin to check it against', () => {
+        const unlisted = selfNavigatedFrame(false);
+        const opaque = selfNavigatedFrame(true);
+        opaque.location.ancestorOrigins = ['null'];
+
+        [unlisted, opaque].forEach(testWindow => {
+          expect(detectReferer(testWindow)().topmostLocation).to.equal('https://ads.example.com/slot-a');
+        });
+      });
+    });
   });
 
   describe('Cross-origin AMP page scenarios', () => {
@@ -310,6 +374,80 @@ describe('Referer detection', () => {
         canonicalUrl: 'should-be-overridden'
       };
       expect(detectReferer(w)().canonicalUrl).to.equal('pub-defined');
+    });
+
+    describe('ref', () => {
+      function ampAdWindow(referrer) {
+        const testWindow = buildWindowTree(['https://example.com/some/page/amp/', 'https://ad-iframe.ampproject.org/ad']);
+        testWindow.context = {
+          sourceUrl: 'https://example.com/some/page/amp/',
+          canonicalUrl: 'https://example.com/some/page/',
+          ...(referrer === undefined ? {} : { referrer })
+        };
+        return testWindow;
+      }
+
+      it('should be the AMP context referrer when the top document cannot be read', () => {
+        expect(detectReferer(ampAdWindow('https://news.example/'))().ref).to.equal('https://news.example/');
+      });
+
+      [undefined, ''].forEach(referrer => {
+        it(`should be null when the AMP context referrer is ${JSON.stringify(referrer)}`, () => {
+          expect(detectReferer(ampAdWindow(referrer))().ref).to.equal(null);
+        });
+      });
+
+      it('should be the AMP context referrer in a cached AMP page in an iframed search result', () => {
+        const testWindow = buildWindowTree(['https://google.com/amp/example-com/some/page/amp/', 'https://example-com.amp-cache.example.com/some/page/amp/', 'https://ad-iframe.ampproject.org/ad']);
+        testWindow.context = {
+          sourceUrl: 'https://example.com/some/page/amp/',
+          referrer: 'https://google.com/'
+        };
+        expect(detectReferer(testWindow)().ref).to.equal('https://google.com/');
+      });
+
+      it('should be the top document referrer when it can be read', () => {
+        const top = {
+          get location() {
+            throw new Error('cross-origin access');
+          },
+          document: { referrer: 'https://search.example/' }
+        };
+        top.top = top;
+        top.parent = top;
+        const testWindow = buildWindowTree(['https://ad-iframe.ampproject.org/ad']);
+        testWindow.top = top;
+        testWindow.parent = top;
+        testWindow.context = {
+          sourceUrl: 'https://example.com/some/page/amp/',
+          referrer: 'https://news.example/'
+        };
+        sinon.assert.match(detectReferer(testWindow)(), {
+          isAmp: true,
+          page: 'https://example.com/some/page/amp/',
+          ref: 'https://search.example/'
+        });
+      });
+
+      it('should not be the AMP context referrer outside of an AMP frame', () => {
+        const testWindow = buildWindowTree(['https://example.com/some/page', 'https://safe.frame/ad'], 'https://othersite.com/');
+        testWindow.context = { referrer: 'https://news.example/' };
+        expect(detectReferer(testWindow)().ref).to.equal(null);
+      });
+
+      it('should be hidden when transmitPageDetail is denied', () => {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', () => ({ allow: false }));
+        try {
+          const refererInfo = redactor(activityParams(MODULE_TYPE_ANALYTICS, 'someAnalytics'))
+            .refererInfo(detectReferer(ampAdWindow('https://news.example/'))());
+          sinon.assert.match(refererInfo, {
+            ref: null,
+            page: 'https://example.com/'
+          });
+        } finally {
+          unregister();
+        }
+      });
     });
 
     describe('Cached AMP page in iframed search result', () => {
@@ -397,6 +535,27 @@ describe('Referer detection', () => {
           domain: 'example.com',
         });
       });
+    });
+  });
+
+  describe('frameLocation', () => {
+    Object.entries({
+      'on the top window': [['https://example.com/some/page'], 'https://example.com/some/page'],
+      'in a friendly iframe': [['https://example.com/some/page', 'https://example.com/other/page'], 'https://example.com/other/page'],
+      'in a cross-origin iframe': [['https://example.com/some/page', 'https://safe.frame/ad?x=1'], 'https://safe.frame/ad?x=1'],
+    }).forEach(([t, [urls, frameLocation]]) => {
+      it(`should be the own window's location, regardless of pageUrl, ${t}`, () => {
+        config.setConfig({ pageUrl: 'https://configured.example/page' });
+        const result = detectReferer(buildWindowTree(urls, 'https://othersite.com/'))();
+        expect(result.page).to.equal('https://configured.example/page');
+        expect(result.frameLocation).to.equal(frameLocation);
+      });
+    });
+
+    it('should be null when the own window location cannot be read', () => {
+      const win = buildWindowTree(['https://example.com/some/page']);
+      Object.defineProperty(win, 'location', { get() { throw new Error('denied'); } });
+      expect(detectReferer(win)().frameLocation).to.be.null;
     });
   });
 });
@@ -546,5 +705,52 @@ describe('cacheWithLocation', () => {
       expect(cached()).to.eql(RESULT);
       expect(fn.callCount).to.eql(2);
     });
+  });
+});
+
+describe('getRefererInfo', () => {
+  let params, unregister;
+  beforeEach(() => {
+    params = activityParams(MODULE_TYPE_ANALYTICS, 'someAnalytics');
+  });
+  afterEach(() => {
+    unregister?.();
+    unregister = undefined;
+  });
+
+  function denyPageDetail(componentName) {
+    unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', (p) => {
+      if (p.componentName === componentName) return { allow: false };
+    });
+  }
+
+  it('throws without activity params', () => {
+    // eslint-disable-next-line prebid/referer-info-params
+    expect(() => getRefererInfo()).to.throw(/activity params/);
+  });
+
+  it('returns the referer info as is when transmitPageDetail is allowed', () => {
+    expect(getRefererInfo(params)).to.eql(getUnredactedRefererInfo());
+  });
+
+  it('returns a copy', () => {
+    const refererInfo = getRefererInfo(params);
+    expect(refererInfo).to.not.equal(getUnredactedRefererInfo());
+    refererInfo.page = 'https://changed.example/';
+    expect(getUnredactedRefererInfo().page).to.not.equal('https://changed.example/');
+  });
+
+  it('reduces the page when transmitPageDetail is denied for the component', () => {
+    denyPageDetail('someAnalytics');
+    const unredacted = getUnredactedRefererInfo();
+    const refererInfo = getRefererInfo(params);
+    expect(refererInfo.page).to.equal(getHomePage(unredacted.page));
+    expect(refererInfo.ref).to.equal(null);
+    expect(refererInfo.domain).to.equal(unredacted.domain);
+  });
+
+  it('does not reduce the page for other components', () => {
+    denyPageDetail('otherAnalytics');
+    expect(getRefererInfo(params)).to.eql(getUnredactedRefererInfo());
   });
 });

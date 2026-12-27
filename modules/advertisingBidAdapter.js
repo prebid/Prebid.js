@@ -131,7 +131,6 @@ export const spec = {
         url: `${BID_SCHEME}${seatId}.${BID_DOMAIN}/openrtb/bids/${seatId}?src=pbjs%2F$prebid.version$`,
         data: openRtbBidRequest,
         options: {
-          contentType: 'application/json',
           withCredentials: true
         }
       };
@@ -236,7 +235,7 @@ export const spec = {
         seatbid.bid.forEach(bid => {
           const creative = updateMacros(bid, bid.adm);
           const nurl = updateMacros(bid, bid.nurl);
-          const [, impType, impid] = bid.impid.match(/^([vb])(.*)$/);
+          const [, impType, impid] = bid.impid.match(/^([vb])(.*?)(?:-\d+x\d+)?$/);
           let height = bid.h;
           let width = bid.w;
           const isVideo = impType === 'v';

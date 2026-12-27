@@ -59,6 +59,13 @@ describe('urgentDelay', () => {
     sinon.assert.called(postTask);
   });
 
+  it('resolves through a timer when the scheduled task runs late', async () => {
+    const postTask = sinon.stub().returns(new Promise(() => {}));
+    window.scheduler = { postTask };
+    await urgentDelay(1);
+    sinon.assert.calledOnce(postTask);
+  });
+
   it('resolves, rather than rejecting, when the scheduled task is aborted', async () => {
     window.scheduler = { postTask: sinon.stub().rejects(new Error()) };
     await urgentDelay(1);

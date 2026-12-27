@@ -96,6 +96,22 @@ describe('ceeIdSystem', () => {
         done();
       }, 0);
     });
+
+    it('should call the callback once with undefined if the request fails', async () => {
+      const config = {
+        params: {
+          publisherId: 'testPublisher',
+          type: 'testType',
+          value: 'testValue'
+        }
+      };
+      const callbackSpy = sinon.spy();
+      ceeIdSubmodule.getId(config, consentData).callback(callbackSpy);
+      server.requests[0].respond(500, {}, 'Internal Server Error');
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(callbackSpy.calledOnceWithExactly()).to.be.true;
+    });
   });
 
   describe('fetchCeeIdToken', () => {

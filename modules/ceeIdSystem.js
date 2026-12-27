@@ -111,7 +111,7 @@ export const ceeIdSubmodule = {
       };
       const resp = function (callback) {
         fetchCeeIdToken(requestData)
-          .then((id) => callback(id));
+          .then((id) => callback(id), () => callback());
       };
 
       return { callback: resp };

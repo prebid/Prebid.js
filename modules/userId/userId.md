@@ -41,9 +41,6 @@ pbjs.setConfig({
                 refreshInSeconds: 86400
             }
         }, {
-            // the Anonymised Marketing Tag owns this ID; it must be configured without `storage`
-            name: "anonymisedId"
-        }, {
             name: "pubCommonId",
             storage: {
                 type: "cookie",
@@ -370,6 +367,27 @@ pbjs.setConfig({
             }
         }],
         syncDelay: 5000
+    }
+});
+```
+
+Example showing `storage.serverSet`, for an ID cookie that a first-party server also sets or renews (for example to give it a longer expiry than browsers allow cookies written from script). When `getId` or `extendId` returns the ID the cookie already holds, the User ID module doesn't write the cookie again, so the server's expiry stands; it still writes the `_cst` and `_last` cookies. Renewing the cookie is left to the server. A new or changed ID is written as usual. It applies to cookie storage only.
+
+```
+pbjs.setConfig({
+    userSync: {
+        userIds: [{
+            name: "unifiedId",
+            params: {
+                partner: "myTtdPid"
+            },
+            storage: {
+                type: "cookie",
+                name: "pbjs-unifiedid",
+                expires: 60,
+                serverSet: true
+            }
+        }]
     }
 });
 ```

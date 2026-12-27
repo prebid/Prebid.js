@@ -6,6 +6,8 @@ import { ajax } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { config } from '../src/config.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 
 const MODULE_CODE = 'adkernelAdn';
 const GVLID = 14;
@@ -383,19 +385,17 @@ export function ExpiringQueue(callback, ttl) {
   }
 }
 
-// TODO: this should reuse logic from refererDetection
 function getNavigationInfo() {
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, MODULE_CODE));
+  let loc;
   try {
-    return getLocationAndReferrer(self.top);
+    loc = new URL(refererInfo.topmostLocation);
   } catch (e) {
-    return getLocationAndReferrer(self);
+    loc = { href: '', hostname: '', pathname: '' };
   }
-}
-
-function getLocationAndReferrer(win) {
   return {
-    ref: win.document.referrer,
-    loc: win.location
+    ref: refererInfo.ref || '',
+    loc
   };
 }
 

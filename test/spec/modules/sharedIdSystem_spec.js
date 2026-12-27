@@ -430,6 +430,30 @@ describe('SharedId System', function () {
           });
         });
 
+        it('should carry the Google Consent Mode signals the page set', function () {
+          const gcm = { ad_storage: 'denied', analytics_storage: 'granted', ad_user_data: 'denied', ad_personalization: 'granted' };
+          expect(queryOf(firePixel({ pixelConsent: true }, { ...FULL_CONSENT, gcm }))).to.include({
+            us_privacy: '1YNN',
+            gcm_ad_storage: 'denied',
+            gcm_analytics_storage: 'granted',
+            gcm_ad_user_data: 'denied',
+            gcm_ad_personalization: 'granted'
+          });
+        });
+
+        it('should leave out Google Consent Mode signals the page never set, and other values', function () {
+          expect(queryOf(firePixel({ pixelConsent: true }, { gcm: { ad_storage: 'denied', functionality_storage: 'denied', ad_user_data: 'maybe' } }))).to.eql({
+            id: `pubcid:${id}`,
+            gcm_ad_storage: 'denied'
+          });
+          utils.triggerPixel.resetHistory();
+          expect(firePixel({ pixelConsent: true }, { gcm: null })).to.equal(PLAIN_URL + id);
+        });
+
+        it('should not send Google Consent Mode without pixelConsent', function () {
+          expect(firePixel({}, { gcm: { ad_storage: 'denied' } })).to.equal(PLAIN_URL + id);
+        });
+
         it('should send gdpr=0 when GDPR does not apply', function () {
           expect(queryOf(firePixel({ pixelConsent: true }, { gdpr: { gdprApplies: false, consentString: TC_STRING } }))).to.eql({
             id: `pubcid:${id}`,

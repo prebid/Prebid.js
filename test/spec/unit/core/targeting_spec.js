@@ -791,6 +791,29 @@ describe('targeting tests', function () {
       });
     });
 
+    describe('hb_seat', function () {
+      beforeEach(function () {
+        const bid = utils.deepClone(bid1);
+        bid.adserverTargeting[TARGETING_KEYS.SEAT] = 'buyerSeat';
+        bidsReceived = [bid];
+      });
+
+      it('is not included by default', function () {
+        const targeting = targetingInstance.getAllTargeting(['/123456/header-bid-tag-0']);
+        expect(targeting['/123456/header-bid-tag-0']).to.not.have.property(TARGETING_KEYS.SEAT);
+      });
+
+      it('is included when allowed by allowTargetingKeys', function () {
+        config.setConfig({
+          targetingControls: {
+            allowTargetingKeys: ['BIDDER', 'AD_ID', 'PRICE_BUCKET', 'SEAT']
+          }
+        });
+        const targeting = targetingInstance.getAllTargeting(['/123456/header-bid-tag-0']);
+        expect(targeting['/123456/header-bid-tag-0'][TARGETING_KEYS.SEAT]).to.equal('buyerSeat');
+      });
+    });
+
     describe('targetingControls.addTargetingKeys', function () {
       let winningBid = null;
 

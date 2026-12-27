@@ -3,6 +3,9 @@ import { BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
 import { generateUUID, getWindowTop, getWindowSelf } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { getDocumentTitle } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const BIDDER_CODE = 'aseal';
 export const SUPPORTED_AD_TYPES = [BANNER];
@@ -55,7 +58,10 @@ export const spec = {
     const windowTop = getWindowTop();
     const windowSelf = getWindowSelf();
 
-    const w = canAccessTopWindow() ? windowTop : windowSelf;
+    const topAccessible = canAccessTopWindow();
+    const w = topAccessible ? windowTop : windowSelf;
+    const refererInfo = bidderRequest.refererInfo || {};
+    const ref = refererInfo.ref || '';
 
     const data = {
       bids: validBidRequests,
@@ -66,11 +72,12 @@ export const spec = {
       },
       payload: {
         meta: {
-          dr: w.document.referrer,
-          drs: windowSelf.document.referrer,
-          drt: (canAccessTopWindow() && windowTop.document.referrer) || '',
-          dt: w.document.title,
-          dl: w.location.href,
+          dr: ref,
+          drs: ref,
+          drt: (topAccessible && ref) || '',
+          dt: getDocumentTitle(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE), w),
+          // the location of `w` (the top window if accessible, else this frame)
+          dl: (topAccessible ? refererInfo.topmostLocation : refererInfo.frameLocation) || '',
         },
       },
     };

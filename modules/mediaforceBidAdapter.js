@@ -109,8 +109,8 @@ export const spec = {
         request = {
           id: Math.round(Math.random() * 1e16).toString(16),
           site: {
-            // TODO: this should probably look at refererInfo
-            page: window.location.href,
+            // the URL of the frame Prebid runs in
+            page: bidderRequest?.refererInfo?.frameLocation || '',
             ref: referer,
             id: bid.params.publisher_id,
             publisher: {

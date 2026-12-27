@@ -4,6 +4,7 @@ import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
 import * as events from 'src/events';
 import { config } from 'src/config';
+import * as refererDetection from 'src/refererDetection.js';
 
 const auctionId = '0ea14159-2058-4b87-a966-9d7652176a56';
 const auctionStart = 1598513385415;
@@ -230,6 +231,39 @@ describe('oolo Prebid Analytic', () => {
       expect(pageData).to.have.property('pbModuleVersion');
       expect(pageData).to.have.property('domContentLoadTime');
       expect(pageData).to.have.property('pageLoadTime');
+    });
+
+    describe('page URL', () => {
+      function sendPageData() {
+        ooloAnalytics.enableAnalytics({ provider: 'oolo', options: { pid: 123 } });
+        clock.next();
+        return JSON.parse(server.requests[2].requestBody);
+      }
+
+      it('should read url and referrer from refererInfo', () => {
+        const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({
+          frameLocation: 'https://frame.example/path?q=1',
+          ref: 'https://referrer.example/'
+        });
+        try {
+          const pageData = sendPageData();
+          expect(pageData.url).to.equal('https://frame.example/path?q=1');
+          expect(pageData.referrer).to.equal('https://referrer.example/');
+        } finally {
+          stub.restore();
+        }
+      });
+
+      it('should send only the origin when transmitPageDetail is denied', () => {
+        config.setConfig({ pageDetail: { reduce: true } });
+        try {
+          const pageData = sendPageData();
+          expect(pageData.url).to.equal(window.location.origin + '/');
+          expect(pageData.referrer).to.equal('');
+        } finally {
+          config.resetConfig();
+        }
+      });
     });
   });
 

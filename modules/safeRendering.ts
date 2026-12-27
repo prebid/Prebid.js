@@ -3,7 +3,7 @@
 import { RENDERER } from '../creative-renderers/creative.js';
 import { addApiMethod, type RenderAdOptions } from "../src/prebid.ts";
 import type { Bid } from "../src/bidfactory.ts";
-import { createIframe, generateUUID, logWarn, memoize } from "../src/utils.js";
+import { createIframe, generateUUID, getParentWindow, logWarn, memoize } from "../src/utils.js";
 import { getAdUnitElement } from "../src/utils/adUnits.ts";
 import type { Identifier } from "../src/types/common.d.ts";
 import { getBidForMessage, isMessageAllowed, isRenderRequest, parseMessage, processMessage } from "../src/secureCreatives.js";
@@ -68,8 +68,8 @@ export function validateToken(bid: Bid, token: Identifier): boolean {
 
 function findDepth(win) {
   let depth = 1;
-  while (win !== window && win.parent !== win) {
-    win = win.parent;
+  while (win !== window && getParentWindow(win) !== win) {
+    win = getParentWindow(win);
     depth++;
   }
   return win === window ? depth : null;
@@ -178,8 +178,9 @@ function attach(port, bid) {
       if (data.adId !== bid.adId) {
         logRejection('for the wrong adId', event, bid, data);
       } else {
+        const replyPort = event.ports[0] ?? port;
         getBidToRender(bid, isRenderRequest(data), (bidToRender) => {
-          processMessage(data, bidToRender, (message) => port.postMessage(JSON.stringify(message)));
+          processMessage(data, bidToRender, (message) => replyPort.postMessage(JSON.stringify(message)));
         });
       }
     }

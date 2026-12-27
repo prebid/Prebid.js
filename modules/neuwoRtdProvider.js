@@ -21,6 +21,8 @@
 import { ajax } from "../src/ajax.js";
 import { submodule } from "../src/hook.js";
 import { getRefererInfo } from "../src/refererDetection.js";
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import {
   deepSetValue,
   logError,
@@ -136,7 +138,7 @@ export function getBidRequestData(
     iabTaxonomyFilters,
   } = config.params;
 
-  const rawUrl = websiteToAnalyseUrl || getRefererInfo().page;
+  const rawUrl = websiteToAnalyseUrl || getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).page;
   if (!rawUrl) {
     logError(MODULE_NAME, "getBidRequestData():", "No URL available to analyse");
     callback();

@@ -70,7 +70,6 @@ declare module '../src/adUnits' {
     featureforward: AppnexusBidderParams;
     adasta: AppnexusBidderParams;
     beintoo: AppnexusBidderParams;
-    projectagora: AppnexusBidderParams;
     stailamedia: AppnexusBidderParams;
     uol: AppnexusBidderParams;
     adzymic: AppnexusBidderParams;

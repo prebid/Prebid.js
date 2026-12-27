@@ -5,11 +5,6 @@ const { spec, getSDKVersion, formatAdHTML, getBidFloor, extractTransactionIds } 
 const pbjsVersion = getGlobal().version;
 
 describe('fwsspBidAdapter', () => {
-  // the adapter keeps this on the top window, which every later spec file shares (test/vitest/stateGuard.mjs)
-  after(() => {
-    delete window.top.fwssp_cache;
-  });
-
   describe('isBidRequestValid', () => {
     it('should return true when all required params are present', () => {
       const bid = {
@@ -1678,5 +1673,12 @@ describe('fwsspBidAdapter', () => {
       const payload = request[0].data;
       expect(payload).to.include('_fw_programmatic_tidt=2');
     });
+  });
+});
+
+describe('fwssp alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(285);
+    expect(spec.aliases).to.deep.include({ code: 'freewheel-mrm', gvlid: 285 });
   });
 });

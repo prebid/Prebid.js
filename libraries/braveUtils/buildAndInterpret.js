@@ -3,16 +3,21 @@ import { config } from '../../src/config.js';
 import { createNativeRequest, createBannerRequest, createVideoRequest, getFloor, prepareSite, prepareConsents, prepareEids } from './index.js';
 import { convertOrtbRequestToProprietaryNative } from '../../src/native.js';
 
+const IMP_FORMAT_BUILDERS = {
+  banner: createBannerRequest,
+  video: createVideoRequest,
+  native: (br) => ({ id: br.transactionId, ver: '1.2', request: createNativeRequest(br) })
+};
+
 export const buildRequests = (validBidRequests, bidderRequest, endpointURL, defaultCur) => {
   if (!validBidRequests.length || !bidderRequest) return [];
   validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
 
   const endpoint = endpointURL.replace('hash', validBidRequests[0].params.placementId);
   const imp = validBidRequests.map((br) => {
-    const impObject = { id: br.bidId, secure: 1, bidfloor: getFloor(br, Object.keys(br.mediaTypes)[0]), defaultCur };
-    if (br.mediaTypes.banner) impObject.banner = createBannerRequest(br);
-    else if (br.mediaTypes.video) impObject.video = createVideoRequest(br);
-    else if (br.mediaTypes.native) impObject.native = { id: br.transactionId, ver: '1.2', request: createNativeRequest(br) };
+    const mediaType = Object.keys(IMP_FORMAT_BUILDERS).find((type) => br.mediaTypes?.[type]);
+    const impObject = { id: br.bidId, secure: 1, bidfloor: getFloor(br, mediaType, defaultCur), defaultCur };
+    if (mediaType) impObject[mediaType] = IMP_FORMAT_BUILDERS[mediaType](br);
     return impObject;
   });
 

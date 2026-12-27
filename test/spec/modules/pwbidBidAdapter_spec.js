@@ -499,6 +499,20 @@ describe('PubWiseAdapter', function () {
       expect(result.url).to.equal(referenceEndpoint);
     });
 
+    it('reads site.page and site.domain from bidderRequest.refererInfo', function () {
+      const result = spec.buildRequests(utils.deepClone(sampleValidBidRequests), {
+        auctionId: 'placeholder',
+        refererInfo: { page: 'https://video-publisher.example/watch/123' }
+      });
+      expect(result.data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(result.data.site.domain).to.equal('video-publisher.example');
+    });
+
+    it('sends an empty site.domain without a page URL', function () {
+      const result = spec.buildRequests(utils.deepClone(sampleValidBidRequests), { auctionId: 'placeholder' });
+      expect(result.data.site.domain).to.equal('');
+    });
+
     it('allows endpoint to be reset', function () {
       const newEndpoint = 'http://www.pubwise.io/endpointtest';
       const endpointBidRequest = utils.deepClone(sampleValidBidRequests);

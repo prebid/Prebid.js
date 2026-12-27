@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import { spec } from 'modules/betweenBidAdapter.js';
+import * as utils from 'src/utils.js';
 
 describe('betweenBidAdapterTests', function () {
   it('validate_pub_params', function () {
@@ -207,6 +208,44 @@ describe('betweenBidAdapterTests', function () {
 
     expect(req_data['pubside_macro[param]']).to.equal('%26test%3Dtset');
   });
+  describe('rr (referrer)', function () {
+    const bidRequestData = [{
+      bidId: 'bid1234',
+      bidder: 'between',
+      params: { w: 240, h: 400, s: 1112 },
+      sizes: [[240, 400]]
+    }];
+    function getRr(refererInfo) {
+      const request = spec.buildRequests(bidRequestData, { refererInfo });
+      return JSON.parse(request.data)[0].data.rr;
+    }
+
+    it('should send the encoded referrer from bidderRequest.refererInfo', function () {
+      expect(getRr({ reachedTop: true, ref: 'https://video-referrer.example/search?q=clip' }))
+        .to.equal(encodeURIComponent('https://video-referrer.example/search?q=clip'));
+    });
+
+    describe('without a referrer', function () {
+      let sandbox;
+      beforeEach(function () {
+        sandbox = sinon.createSandbox();
+      });
+      afterEach(function () {
+        sandbox.restore();
+      });
+
+      it('should send "direct" when the top window is accessible', function () {
+        sandbox.stub(utils, 'canAccessWindowTop').returns(true);
+        expect(getRr({ reachedTop: true, ref: null })).to.equal('direct');
+      });
+
+      it('should send false when the top window is not accessible, even if the top URL was found', function () {
+        sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+        expect(getRr({ reachedTop: true, ref: null })).to.equal(false);
+      });
+    });
+  });
+
   it('validate gdprConsent', function() {
     const bidRequestData = [{
       bidId: 'bid1234',

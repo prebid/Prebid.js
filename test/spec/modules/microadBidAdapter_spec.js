@@ -75,6 +75,7 @@ describe('microadBidAdapter', () => {
       referrer: 'https://example.com/from',
       bid_id: 'bid-id',
       transaction_id: 'transaction-id',
+      ver: JSON.stringify(['prebid.js.v$prebid.version$']),
       media_types: 1
     };
 
@@ -128,18 +129,39 @@ describe('microadBidAdapter', () => {
       ]);
     });
 
-    it('should use window.location.href if there is no page', () => {
-      const bidderRequestWithoutCanonicalUrl = {
-        refererInfo: {
-          ref: 'https://example.com/from'
+    const bidsWithoutTransactionId = {
+      'ortb2Imp is missing': undefined,
+      'tid is missing': {},
+      'tid is empty': {
+        ext: {
+          tid: ''
         }
-      };
-      const requests = spec.buildRequests([bidRequestTemplate], bidderRequestWithoutCanonicalUrl);
-      requests.forEach(request => {
-        expect(request.data).to.deep.equal(
-          Object.assign({}, expectedResultTemplate, {
+      }
+    };
+
+    Object.entries(bidsWithoutTransactionId).forEach(([description, ortb2Imp]) => {
+      it(`should use 0 as transaction_id when ${description}`, () => {
+        const bidRequest = { ...bidRequestTemplate, ortb2Imp };
+        const requests = spec.buildRequests([bidRequest], bidderRequest);
+
+        requests.forEach((request) => {
+          expect(request.data).to.deep.equal({
+            ...expectedResultTemplate,
             cbt: request.data.cbt,
-            url: window.location.href
+            transaction_id: 0
+          });
+        });
+      });
+    });
+
+    it('should omit unavailable refererInfo values without window.location fallbacks', () => {
+      const bidderRequestWithoutRefererInfoValues = { refererInfo: {} };
+      const requests = spec.buildRequests([bidRequestTemplate], bidderRequestWithoutRefererInfoValues);
+      requests.forEach(request => {
+        const { url, referrer, ...expectedResult } = expectedResultTemplate;
+        expect(request.data).to.deep.equal(
+          Object.assign({}, expectedResult, {
+            cbt: request.data.cbt
           })
         );
       });
@@ -270,31 +292,122 @@ describe('microadBidAdapter', () => {
       });
     });
 
-    it('should not add Liveramp identity link and Audience ID if it is not available in request parameters', () => {
-      const bidRequestWithOutLiveramp = Object.assign({}, bidRequestTemplate, {
-        userId: {}
-      });
-      const requests = spec.buildRequests([bidRequestWithOutLiveramp], bidderRequest);
-      requests.forEach(request => {
-        expect(request.data).to.deep.equal(
-          Object.assign({}, expectedResultTemplate, {
-            cbt: request.data.cbt
-          })
-        );
-      });
-    });
-
-    it('should not send aids or idl_env from a raw bid.userId', () => {
+    it('should not send audience IDs from raw bid.userId', () => {
       const bidRequestWithUserId = {
         ...bidRequestTemplate,
-        userId: { imuid: 'imuid-sample', idl_env: 'idl-env-sample', pubcid: 'shared-id-sample' },
-        userIdAsEids: [{ source: 'id5-sync.com', uids: [{ id: 'id5id-sample', atype: 1 }] }]
+        userId: {
+          imuid: 'imuid-sample',
+          id5id: { uid: 'id5id-sample' },
+          tdid: 'tdid-sample',
+          idl_env: 'idl-env-sample',
+          pubcid: 'shared-id-sample'
+        }
       };
       const requests = spec.buildRequests([bidRequestWithUserId], bidderRequest);
       requests.forEach((request) => {
         expect(request.data).to.deep.equal({
           ...expectedResultTemplate,
           cbt: request.data.cbt
+        });
+      });
+    });
+
+    it('should send audience IDs from supported EID sources', () => {
+      const id5Ext = {
+        linkType: 2,
+        pba: 'pba-sample',
+        abTestingControlGroup: false
+      };
+      const bidRequestWithEids = {
+        ...bidRequestTemplate,
+        userIdAsEids: [
+          {
+            source: 'id5-sync.com',
+            uids: [{ id: 'id5id-sample', atype: 1, ext: id5Ext }]
+          },
+          {
+            source: 'intimatemerger.com',
+            uids: [{ id: 'imuid-sample', atype: 1 }]
+          },
+          {
+            source: 'novatiq.com',
+            uids: [{ id: 'novatiq-sample', atype: 1 }]
+          },
+          {
+            source: 'impact-ad.jp',
+            uids: [{ id: 'dac-sample', atype: 1 }]
+          },
+          {
+            source: 'liveramp.com',
+            uids: [{ id: 'idl-env-sample', atype: 1 }]
+          },
+          {
+            source: 'criteo.com',
+            uids: [{ id: 'criteo-sample', atype: 1 }]
+          },
+          {
+            source: 'pubcid.org',
+            uids: [{ id: 'pubcid-sample', atype: 1 }]
+          },
+          {
+            source: 'uidapi.com',
+            uids: [{ id: 'uid2-sample', atype: 1 }]
+          },
+          {
+            source: 'ppid.intimatemerger.com',
+            uids: [{ id: 'ppid-sample', atype: 1 }]
+          },
+          {
+            source: 'adserver.org',
+            uids: [{ id: 'tdid-sample', atype: 1, ext: { rtiPartner: 'TDID' } }],
+            inserter: 'adserver.org',
+            matcher: 'adserver.org',
+            mm: 4
+          }
+        ]
+      };
+      const requests = spec.buildRequests([bidRequestWithEids], bidderRequest);
+
+      requests.forEach((request) => {
+        expect(request.data).to.deep.equal({
+          ...expectedResultTemplate,
+          cbt: request.data.cbt,
+          aids: JSON.stringify([
+            { type: 6, id: 'imuid-sample' },
+            { type: 8, id: 'id5id-sample', ext: id5Ext },
+            { type: 9, id: 'tdid-sample', ext: { rtiPartner: 'TDID' } },
+            { type: 10, id: 'novatiq-sample' },
+            { type: 12, id: 'dac-sample' },
+            { type: 13, id: 'idl-env-sample' },
+            { type: 14, id: 'criteo-sample' },
+            { type: 15, id: 'pubcid-sample' },
+            { type: 17, id: 'uid2-sample' }
+          ]),
+          idl_env: 'idl-env-sample'
+        });
+      });
+    });
+
+    const invalidAudienceEids = {
+      'a non-array EID value': {},
+      'unsupported or invalid EIDs': [
+        { source: 'unsupported.example', uids: [{ id: 'unsupported-sample', atype: 1 }] },
+        { source: 'intimatemerger.com', uids: [] },
+        { source: 'id5-sync.com', uids: [{ id: '', atype: 1 }] },
+        { source: 'adserver.org', uids: [{ id: 123, atype: 1 }] },
+        { source: 'pubcid.org' }
+      ]
+    };
+
+    Object.entries(invalidAudienceEids).forEach(([description, userIdAsEids]) => {
+      it(`should ignore ${description}`, () => {
+        const requests = spec.buildRequests([{ ...bidRequestTemplate, userIdAsEids }], bidderRequest);
+
+        requests.forEach((request) => {
+          expect(request.data).to.deep.equal({
+            ...expectedResultTemplate,
+            cbt: request.data.cbt
+          });
         });
       });
     });

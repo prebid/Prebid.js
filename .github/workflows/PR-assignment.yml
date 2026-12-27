@@ -87,3 +87,18 @@ jobs:
               issue_number: prData.pr,
               labels: ['core'],
             });
+      - name: Auto-label new bid adapter PR
+        if: ${{ steps.download.outputs.exists == 'true' && fromJSON(steps.get-props.outputs.result).addsBidAdapter }}
+        uses: actions/github-script@v9
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: |
+            const ghRequester = require('.github/workflows/scripts/ghRequest.js');
+            const request = ghRequester(github);
+            const prData = ${{ steps.get-props.outputs.result }};
+            await request('POST /repos/{owner}/{repo}/issues/{issue_number}/labels', {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prData.pr,
+              labels: ['feature'],
+            });

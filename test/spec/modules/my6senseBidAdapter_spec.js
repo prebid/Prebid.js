@@ -1,5 +1,14 @@
 import { expect } from 'chai';
 import { spec } from 'modules/my6senseBidAdapter.js';
+import { config } from 'src/config.js';
+
+function addOgUrl(content) {
+  const meta = document.createElement('meta');
+  meta.setAttribute('property', 'og:url');
+  meta.setAttribute('content', content);
+  document.head.appendChild(meta);
+  return meta;
+}
 
 describe('My6sense Bid adapter test', function () {
   let bidRequests, serverResponses;
@@ -101,6 +110,38 @@ describe('My6sense Bid adapter test', function () {
     it('normal', function () {
       var requests = spec.buildRequests([bidRequests[0]]);
       expect(requests).to.be.lengthOf(1);
+    });
+
+    describe('default pageUrl', function () {
+      let meta;
+      function pageUrl(bidderRequest) {
+        const bid = { ...bidRequests[0], params: { ...bidRequests[0].params, pageUrl: '[PAGE_URL]' } };
+        return JSON.parse(spec.buildRequests([bid], bidderRequest)[0].data).params.pageUrl;
+      }
+      afterEach(function () {
+        meta?.remove();
+        meta = undefined;
+        config.resetConfig();
+      });
+
+      it('should use the og:url meta tag first', function () {
+        meta = addOgUrl('https://liran.com/og');
+        expect(pageUrl({ refererInfo: { canonicalUrl: 'https://liran.com/canonical' } })).to.equal(encodeURIComponent('https://liran.com/og'));
+      });
+
+      it('should then use refererInfo.canonicalUrl', function () {
+        expect(pageUrl({ refererInfo: { canonicalUrl: 'https://liran.com/canonical' } })).to.equal(encodeURIComponent('https://liran.com/canonical'));
+      });
+
+      it('should then use refererInfo.frameLocation', function () {
+        expect(pageUrl({ refererInfo: { frameLocation: 'https://liran.com/frame' } })).to.equal(encodeURIComponent('https://liran.com/frame'));
+      });
+
+      it('should not use the og:url meta tag when transmitPageDetail is denied', function () {
+        meta = addOgUrl('https://liran.com/og');
+        config.setConfig({ pageDetail: { reduce: true } });
+        expect(pageUrl({ refererInfo: { canonicalUrl: 'https://liran.com/' } })).to.equal(encodeURIComponent('https://liran.com/'));
+      });
     });
   });
   describe('test bid responses', function () {

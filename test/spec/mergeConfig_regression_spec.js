@@ -8,7 +8,7 @@ describe('mergeConfig priceGranularity regression', function () {
 
   beforeEach(function () {
     config = newConfig();
-    getConfig = config.getAnyConfig;
+    getConfig = config.getConfig;
     mergeConfig = config.mergeConfig;
   });
 

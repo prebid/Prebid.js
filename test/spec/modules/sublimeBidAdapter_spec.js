@@ -159,11 +159,6 @@ const USER_AGENT = {
 };
 
 describe('Sublime Adapter', function () {
-  // the adapter keeps this on the top window, which every later spec file shares (test/vitest/stateGuard.mjs)
-  after(() => {
-    delete window.top.sublime;
-  });
-
   describe('detectDevice', function () {
     it('should correctly detect device', function () {
       const uaStub = sinon.stub(window.navigator, 'userAgent');
@@ -371,6 +366,14 @@ describe('Sublime Adapter', function () {
     });
   });
 
+  describe('buildRequests: timeout', function () {
+    it('should send the timeout of this auction and keep it in state', function () {
+      const request = spec.buildRequests([{ bidder: 'sublime', adUnitCode: 'sublime_code', bidId: 'abc1234', sizes: [[1800, 1000]], params: { zoneId: 123 } }], { timeout: 1500 });
+      expect(JSON.parse(request[0].data).timeout).to.equal(1500);
+      expect(spec.state).to.deep.include({ timeout: 1500 });
+    });
+  });
+
   describe('buildRequests: default arguments', function () {
     const bidRequests = [{
       bidder: 'sublime',
@@ -398,13 +401,6 @@ describe('Sublime Adapter', function () {
     };
 
     it('should get correct bid response', function () {
-      // Mock the fire method
-      top.window.sublime = {
-        analytics: {
-          fire: function () { }
-        }
-      };
-
       const expectedResponse = [
         {
           requestId: '',

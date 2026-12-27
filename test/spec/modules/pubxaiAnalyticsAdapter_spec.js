@@ -10,6 +10,8 @@ import adapterManager from 'src/adapterManager.js';
 import { getWindowLocation } from 'src/utils.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import * as events from 'src/events.js';
+import * as refererDetection from 'src/refererDetection.js';
+import { config } from 'src/config.js';
 import 'modules/userId/index.js';
 
 const readBlobSafariCompat = (blob) => {
@@ -1154,6 +1156,37 @@ describe('pubxai analytics adapter', () => {
           ]),
         ]);
       }
+    });
+  });
+
+  describe('pageDetail', () => {
+    const auctionId = 'page-detail-auction';
+
+    afterEach(() => {
+      delete auctionCache[auctionId];
+      config.resetConfig();
+    });
+
+    it('reads host, path and search from refererInfo', () => {
+      const stub = sinon.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example:8080/some/path?q=1#h' });
+      try {
+        expect(auctionCache[auctionId].pageDetail).to.deep.equal({
+          host: 'frame.example:8080',
+          path: '/some/path',
+          search: '?q=1',
+        });
+      } finally {
+        stub.restore();
+      }
+    });
+
+    it('sends only the origin when transmitPageDetail is denied', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      expect(auctionCache[auctionId].pageDetail).to.deep.equal({
+        host: window.location.host,
+        path: '/',
+        search: '',
+      });
     });
   });
 });
