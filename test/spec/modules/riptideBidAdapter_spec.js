@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
-import * as utils from 'src/utils.js';
+import * as pixels from 'src/utils/pixels.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
+import { registerActivityControl } from 'src/activities/rules.js';
 import adapterManager from 'src/adapterManager.js';
 import { ALIASES, BIDDER_CODE, spec } from 'modules/riptideBidAdapter.js';
 
@@ -61,7 +63,7 @@ const SHARED_ORTB_REQUEST = {
     secure: 1,
     bidfloor: 0.25,
     bidfloorcur: 'USD',
-    banner: { topframe: 0, format: [{ w: 728, h: 90 }, { w: 970, h: 250 }] },
+    banner: { topframe: 1, format: [{ w: 728, h: 90 }, { w: 970, h: 250 }] },
     ext: { gpid: '/1234/home/leaderboard' },
   }],
   site: { page: 'https://publisher.example/article', domain: 'publisher.example', cat: ['IAB1'], publisher: { id: 'pub1' } },
@@ -497,25 +499,40 @@ describe('riptideBidAdapter', function () {
   describe('win and billing notices', function () {
     let pixel;
     beforeEach(function () {
-      pixel = sinon.stub(utils, 'triggerPixel');
+      pixel = sinon.stub(pixels, 'sendPolitePixel');
     });
     afterEach(function () {
       pixel.restore();
     });
 
     it('sends nurl once when the bid wins', function () {
-      spec.onBidWon({ nurl: 'https://n.example/w' });
-      expect(pixel.args).to.deep.equal([['https://n.example/w']]);
+      spec.onBidWon({ bidder: 'riptide', nurl: 'https://n.example/w' });
+      expect(pixel.args.map(([url]) => url)).to.deep.equal(['https://n.example/w']);
     });
 
     it('sends burl once when Prebid bills the bid', function () {
-      spec.onBidBillable({ burl: 'https://n.example/b' });
-      expect(pixel.args).to.deep.equal([['https://n.example/b']]);
+      spec.onBidBillable({ bidder: 'riptide', burl: 'https://n.example/b' });
+      expect(pixel.args.map(([url]) => url)).to.deep.equal(['https://n.example/b']);
+    });
+
+    it('sends each notice under the bidder code the adapter runs as', function () {
+      const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test',
+        ({ component }) => ({ allow: component !== 'bidder.examplepartner' }));
+      try {
+        ['examplepartner', 'riptide'].forEach((bidder) => {
+          spec.onBidWon({ bidder, nurl: 'https://n.example/w' });
+          spec.onBidBillable({ bidder, burl: 'https://n.example/b' });
+        });
+      } finally {
+        unregister();
+      }
+      expect(pixel.args.map(([, { referrerPolicy }]) => referrerPolicy))
+        .to.deep.equal(['no-referrer', 'no-referrer', undefined, undefined]);
     });
 
     it('sends nothing for a bid without the URL', function () {
-      spec.onBidWon({});
-      spec.onBidBillable({});
+      spec.onBidWon({ bidder: 'riptide' });
+      spec.onBidBillable({ bidder: 'riptide' });
       expect(pixel.called).to.equal(false);
     });
   });

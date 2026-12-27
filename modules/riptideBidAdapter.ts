@@ -3,7 +3,8 @@ import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { toOrtb26 } from '../libraries/ortb2.5Translator/translator.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
-import { triggerPixel } from '../src/utils.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
 import adapterManager from '../src/adapterManager.js';
 import type { BidRequest, ClientBidderRequest } from '../src/adapterManager.js';
 import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
@@ -199,12 +200,12 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
   // The win notice, once, after the bid wins; never on the rendering path.
   onBidWon(bid) {
     const { nurl } = (bid || {}) as { nurl?: unknown };
-    if (isNonEmptyString(nurl)) triggerPixel(nurl);
+    if (isNonEmptyString(nurl)) qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(nurl);
   },
 
   // The billing notice, when Prebid bills the bid.
   onBidBillable(bid) {
-    if (isNonEmptyString(bid?.burl)) triggerPixel(bid.burl);
+    if (isNonEmptyString(bid?.burl)) qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(bid.burl);
   },
 };
 
