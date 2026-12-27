@@ -43,8 +43,8 @@
       "componentType": "bidder",
       "componentName": "digitalmatter",
       "aliasOf": "digitalMatter",
-      "gvlid": null,
-      "disclosureURL": null
+      "gvlid": 1345,
+      "disclosureURL": "https://digitalmatter.ai/disclosures.json"
     }
   ]
 }
