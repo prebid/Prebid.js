@@ -125,7 +125,7 @@ export function resetWinDimensions() {
 
 export function getScreenOrientation(win?: Window | null): 'portrait' | 'landscape' | undefined {
   const fallbackWin = win ?? (canAccessWindowTop() ? getWindowTop() : getWindowSelf());
-  const screenData = fallbackWin?.screen ?? getWindowSelf()?.screen ?? window?.screen;
+  const screenData = fallbackWin?.screen ?? getWindowSelf()?.screen;
   const width = Number(screenData?.width);
   const height = Number(screenData?.height);
 

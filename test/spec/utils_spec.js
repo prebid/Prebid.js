@@ -1815,6 +1815,22 @@ describe('getWinDimensions', () => {
   });
 });
 
+describe('getScreenOrientation', () => {
+  it('uses the screen of the given window', () => {
+    expect(utils.getScreenOrientation({ screen: { width: 300, height: 600 } })).to.equal('portrait');
+    expect(utils.getScreenOrientation({ screen: { width: 600, height: 300 } })).to.equal('landscape');
+  });
+
+  it('falls back to the current window\'s screen when the given window has none', () => {
+    const { width, height } = window.screen;
+    expect(utils.getScreenOrientation({})).to.equal(height >= width ? 'portrait' : 'landscape');
+  });
+
+  it('returns undefined when the screen dimensions are not numbers', () => {
+    expect(utils.getScreenOrientation({ screen: { width: 'wide', height: 600 } })).to.equal(undefined);
+  });
+});
+
 describe('polite sync helpers', () => {
   let originalScheduler;
   let originalRequestIdleCallback;
