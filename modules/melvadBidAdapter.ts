@@ -6,6 +6,7 @@ import { BANNER, NATIVE, VIDEO, type MediaType } from '../src/mediaTypes.js';
 import { parseUntrustedJSON } from '../src/utils/untrustedJson.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import type { ORTBImp, ORTBRequest } from '../src/prebid.public.js';
+import type { ORTBResponse } from '../src/types/ortb/response.d.ts';
 
 /**
  * Melvad bid adapter: the browser contract of the Melvad SSP.
@@ -314,7 +315,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       logWarn(`${BIDDER_CODE}: the response has no currency, its bids are dropped`);
       return [];
     }
-    const result = converter.fromORTB({ response: body, request: request.data }) as ExtendedResponse;
+    const result = converter.fromORTB({ response: body as ORTBResponse, request: request.data }) as ExtendedResponse;
     return result.bids ?? [];
   },
 

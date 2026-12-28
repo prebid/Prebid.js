@@ -174,7 +174,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
       coop_sync: 0
     };
     const qs = Object.entries(params)
-      .filter(([, v]) => ![null, undefined, ''].includes(v))
+      .filter(([, v]) => !([null, undefined, ''] as unknown[]).includes(v))
       .map(([k, v]) => `${k}=${encodeURIComponent(v.toString())}`)
       .join('&');
     return [{ type: 'iframe', url: `${COOKIE_SYNC_IFRAME}?${qs}` }];

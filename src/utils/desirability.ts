@@ -3,7 +3,7 @@ import { bidderSettings } from '../bidderSettings.js';
 import type { Bid } from '../bidfactory.ts';
 import type { BidderCode } from '../types/common';
 import { logError } from '../utils.js';
-import { adjustCpm, getBidAdjustmentFn } from './cpm.js';
+import { adjustCpm, type BidAdjustmentFn, getBidAdjustmentFn } from './cpm.js';
 
 export const DEFAULT_PRIORITY = 12;
 export const PRIORITY_INCREMENT = -1; // lower number is higher priority
@@ -66,12 +66,6 @@ export function getPriority(bid: Bid, bidderRequest: BidderRequest<any>) {
 export function isCpmEligible(bid: Bid, { bs = bidderSettings }: { bs?: typeof bidderSettings } = {}): boolean {
   return (bs.get(bid.bidderCode, 'allowZeroCpmBids') === true || bid.houseBid === true) ? bid.cpm >= 0 : bid.cpm > 0;
 }
-
-type BidAdjustmentFn = (
-  cpm: number,
-  bid: Bid,
-  bidRequest: BidRequest<BidderCode> | undefined | null
-) => number;
 
 export function adjustDesirability(
   bid: Bid,

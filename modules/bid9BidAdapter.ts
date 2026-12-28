@@ -7,6 +7,7 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import type { MediaType } from '../src/mediaTypes.ts';
 import type { BidResponse } from '../src/bidfactory.ts';
 import type { ORTBImp, ORTBRequest } from '../src/types/ortb/request.d.ts';
+import type { ORTBResponse } from '../src/types/ortb/response.d.ts';
 import {
   debugTurnedOn,
   deepAccess,
@@ -291,7 +292,7 @@ const interpretResponse: BidderSpec<typeof BIDDER_CODE>['interpretResponse'] = (
   }
 
   try {
-    const { bids } = converter.fromORTB({ response: { ...body, seatbid }, request: (request as any).data }) as { bids: BidResponse[] };
+    const { bids } = converter.fromORTB({ response: { ...body, seatbid } as ORTBResponse, request: (request as any).data }) as { bids: BidResponse[] };
     return bids;
   } catch (e) {
     logWarn(`${BIDDER_CODE}: could not interpret response, treating as no-bid`, e);

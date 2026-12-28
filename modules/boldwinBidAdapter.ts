@@ -10,6 +10,7 @@ import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_WIN, TRACKER_METHOD_IMG } from '../sr
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { isPlainObject, isStr, replaceAuctionPrice } from '../src/utils.js';
 import { insertVastTrackers } from '../src/utils/vast.js';
+import type { ORTBResponse } from '../src/types/ortb/response.d.ts';
 
 /**
  * Boldwin bid parameters.
@@ -170,7 +171,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
     if (!isPlainObject(serverResponse?.body)) {
       return [];
     }
-    const { bids } = converter.fromORTB({ request: request.data, response: serverResponse.body }) as ExtendedResponse;
+    const { bids } = converter.fromORTB({ request: request.data, response: serverResponse.body as ORTBResponse }) as ExtendedResponse;
     return bids;
   },
 
