@@ -1790,19 +1790,23 @@ describe('User ID', function () {
       let mockIdSystem;
 
       // In WebKit, document.cookie can briefly show what an earlier write left (see test/vitest/cookies.mjs), such as
-      // this block's beforeEach deleting MOCKID: read it until `matches` accepts the value, for up to a second
-      function readMockIdCookie(matches) {
-        const deadline = Date.now() + 1000;
-        return new Promise((resolve) => {
-          (function poll() {
-            const value = coreStorage.getCookie('MOCKID');
-            if (matches(value) || Date.now() >= deadline) {
-              resolve(value);
-            } else {
-              setTimeout(poll, 5);
-            }
-          })();
-        });
+      // this block's beforeEach deleting MOCKID. Read MOCKID once it has stopped changing: the same value for 100ms,
+      // after a round trip to the network process where the browser has cookieStore (as setup.mjs does between tests).
+      // Gives up after a second and returns the latest value.
+      async function readMockIdCookie() {
+        await globalThis.cookieStore?.get('MOCKID').catch(() => {});
+        const start = Date.now();
+        let value = coreStorage.getCookie('MOCKID');
+        let since = start;
+        while (Date.now() - since < 100 && Date.now() - start < 1000) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          const next = coreStorage.getCookie('MOCKID');
+          if (next !== value) {
+            value = next;
+            since = Date.now();
+          }
+        }
+        return value;
       }
 
       beforeEach(() => {
@@ -1849,7 +1853,7 @@ describe('User ID', function () {
           return clearStack();
         }).then(() => {
           expect(getGlobal().getUserIds().mid).to.equal('fresh');
-          return readMockIdCookie(value => value?.includes('fresh'));
+          return readMockIdCookie();
         }).then((value) => {
           expect(value).to.include('fresh');
         });
@@ -1868,7 +1872,7 @@ describe('User ID', function () {
           return clearStack();
         }).then(() => {
           expect(getGlobal().getUserIds().mid).to.equal('fresh');
-          return readMockIdCookie(value => value?.includes('fresh'));
+          return readMockIdCookie();
         }).then((value) => {
           expect(value).to.include('fresh');
         });
@@ -1890,7 +1894,7 @@ describe('User ID', function () {
           return clearStack();
         }).then(() => {
           expect(getGlobal().getUserIds().mid).to.equal('kept');
-          return readMockIdCookie(value => value?.includes('kept'));
+          return readMockIdCookie();
         }).then((value) => {
           expect(value).to.include('kept');
         });
@@ -1916,7 +1920,7 @@ describe('User ID', function () {
           return clearStack();
         }).then(() => {
           expect(getGlobal().getUserIds().mid).to.equal('fresh');
-          return readMockIdCookie(value => value?.includes('fresh'));
+          return readMockIdCookie();
         }).then((value) => {
           expect(value).to.include('fresh');
         });
@@ -1950,7 +1954,7 @@ describe('User ID', function () {
           lateCallback.callArg(0, { MOCKID: 'stale' });
           return clearStack();
         }).then(() => {
-          return readMockIdCookie(value => !value);
+          return readMockIdCookie();
         }).then((value) => {
           expect(value).to.not.be.ok;
         });
@@ -2068,7 +2072,7 @@ describe('User ID', function () {
           sinon.assert.calledOnce(mockIdSystem.getId);
           expect(mockIdSystem.getId.getCall(0).args[0].enabledStorageTypes).to.eql(['cookie']);
           expect(getGlobal().getUserIds()).to.eql({ mid: '1111' });
-          expect(await readMockIdCookie(value => value?.includes('1111'))).to.include('1111');
+          expect(await readMockIdCookie()).to.include('1111');
         }
 
         it('should fetch IDs on refreshUserIds once access is granted', async () => {
@@ -2106,7 +2110,7 @@ describe('User ID', function () {
           sinon.assert.calledOnce(mockIdSystem.getId);
           expect(getGlobal().getUserIds()).to.eql({});
           allowStorage = true;
-          expect(await readMockIdCookie(value => value?.includes('1111'))).to.include('1111');
+          expect(await readMockIdCookie()).to.include('1111');
         });
 
         it('should still delete stored IDs on requestDataDeletion after access is revoked', async () => {
@@ -2117,7 +2121,7 @@ describe('User ID', function () {
           allowStorage = false;
           await getGlobal().refreshUserIds();
           requestDataDeletion(sinon.stub());
-          expect(await readMockIdCookie(value => value == null)).to.not.exist;
+          expect(await readMockIdCookie()).to.not.exist;
         });
 
         it('should ignore a callback that completes after access is revoked', async () => {
