@@ -5,9 +5,6 @@ export type CachedApiProps<Target = any> = {
   [K in keyof Target]?: boolean | (NonNullable<Target[K]> extends object ? CachedApiProps<NonNullable<Target[K]>> : never);
 };
 
-/**
- * A value that has a subset of the properties of `Target`, recursively.
- */
 type Subset<Target> = { [K in keyof Target]?: Subset<NonNullable<Target[K]>> };
 
 /**
