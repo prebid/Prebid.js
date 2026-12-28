@@ -98,9 +98,16 @@ const AUCTION_STATE_TTL = 300000; // 5 minutes
 let storage: ReturnType<typeof getStorageManager> | null = null;
 let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
+interface AuctionCacheKey {
+  cacheKey: string;
+  // the request's adUnitCodes array, which the auction keeps and reports on AUCTION_END
+  adUnitCodes: unknown;
+  timestamp: number;
+}
+
 // Cache key of each auction's request, read back when GAM targeting is set. Keyed by auction ID,
-// with one entry per request in start order, since publishers may run concurrent auctions under one ID.
-const auctionCacheKeys: Map<string, { cacheKey: string, timestamp: number }[]> = new Map();
+// with one entry per request, since publishers may run concurrent auctions under one ID.
+const auctionCacheKeys: Map<string, AuctionCacheKey[]> = new Map();
 
 /**
  * Initialize the Scope3 RTD Provider
@@ -201,7 +208,7 @@ function generateCacheKey(ortb2Data: any, bidders: string[]): string {
  * Remember the cache key of an auction's request until the auction ends. Entries of auctions
  * that never end (for example when no ad unit is left to auction) are dropped after AUCTION_STATE_TTL.
  */
-function trackAuctionCacheKey(auctionId: string, cacheKey: string): void {
+function trackAuctionCacheKey(reqBidsConfigObj: StartAuctionOptions, cacheKey: string): void {
   const now = Date.now();
   auctionCacheKeys.forEach((entries, id) => {
     const live = entries.filter(entry => now - entry.timestamp <= AUCTION_STATE_TTL);
@@ -211,18 +218,34 @@ function trackAuctionCacheKey(auctionId: string, cacheKey: string): void {
       auctionCacheKeys.delete(id);
     }
   });
-  auctionCacheKeys.set(auctionId, [...(auctionCacheKeys.get(auctionId) || []), { cacheKey, timestamp: now }]);
+  const entry = { cacheKey, adUnitCodes: reqBidsConfigObj.adUnitCodes, timestamp: now };
+  auctionCacheKeys.set(reqBidsConfigObj.auctionId, [...(auctionCacheKeys.get(reqBidsConfigObj.auctionId) || []), entry]);
 }
 
 /**
- * Forget the earliest-started auction with this ID
+ * Find the entry of the request that started this auction: among requests with its ID, the one
+ * whose adUnitCodes array the auction holds, or the only one when there is no array to compare
  */
-function endAuction(auctionId: string): void {
-  const entries = auctionCacheKeys.get(auctionId);
-  if (!entries) return;
-  entries.shift();
-  if (!entries.length) {
-    auctionCacheKeys.delete(auctionId);
+function findAuctionCacheKey(auction): AuctionCacheKey | undefined {
+  const entries = auctionCacheKeys.get(auction?.auctionId);
+  if (!entries) return undefined;
+  const match = entries.find(entry => entry.adUnitCodes != null && entry.adUnitCodes === auction.adUnitCodes);
+  if (match) return match;
+  if (entries.length === 1 && (entries[0].adUnitCodes == null || auction.adUnitCodes == null)) return entries[0];
+  return undefined;
+}
+
+/**
+ * Forget the request that started this auction
+ */
+function endAuction(auction): void {
+  const entry = findAuctionCacheKey(auction);
+  if (!entry) return;
+  const remaining = auctionCacheKeys.get(auction.auctionId).filter(other => other !== entry);
+  if (remaining.length) {
+    auctionCacheKeys.set(auction.auctionId, remaining);
+  } else {
+    auctionCacheKeys.delete(auction.auctionId);
   }
 }
 
@@ -443,7 +466,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
 
       // Check cache first
       const cacheKey = generateCacheKey(ortb2Data, bidders);
-      trackAuctionCacheKey(reqBidsConfigObj.auctionId, cacheKey);
+      trackAuctionCacheKey(reqBidsConfigObj, cacheKey);
       const cachedData = getCachedData(cacheKey);
 
       if (cachedData) {
@@ -499,8 +522,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    // the earliest-started, not yet ended auction with this ID
-    const cacheKey = auctionCacheKeys.get(auction?.auctionId)?.[0]?.cacheKey;
+    const cacheKey = findAuctionCacheKey(auction)?.cacheKey;
     const cachedData = cacheKey == null ? null : getCachedData(cacheKey);
 
     if (!cachedData) {
@@ -542,7 +564,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   },
 
   onAuctionEndEvent(auction) {
-    endAuction(auction?.auctionId);
+    endAuction(auction);
   },
 };
 

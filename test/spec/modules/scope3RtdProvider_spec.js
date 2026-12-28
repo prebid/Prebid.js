@@ -482,18 +482,28 @@ describe('Scope3 RTD Module', function() {
         const first = makeRequest(page);
         const second = makeRequest(page);
         second.adUnits[0].code = 'slot-2';
-        first.auctionId = second.auctionId = 'shared-auction';
+        // a request whose auction never starts, e.g. because no ad unit passes validation
+        const abandoned = makeRequest(page);
+        abandoned.adUnits[0].code = 'slot-0';
+        for (const req of [abandoned, first, second]) {
+          req.auctionId = 'shared-auction';
+          req.adUnitCodes = req.adUnits.map(adUnit => adUnit.code);
+        }
+        scope3SubModule.getBidRequestData(abandoned, sinon.spy(), cacheConfig);
+        server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['abandoned'] } }));
         scope3SubModule.getBidRequestData(first, sinon.spy(), cacheConfig);
         server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['first'] } }));
         scope3SubModule.getBidRequestData(second, sinon.spy(), cacheConfig);
         server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['second'] } }));
 
-        const auction = { auctionId: 'shared-auction' };
-        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, auction)).to.deep.equal({ 'slot-1': { axei: ['first'] } });
-        scope3SubModule.onAuctionEndEvent(auction, cacheConfig, {});
-        expect(scope3SubModule.getTargetingData(['slot-2'], cacheConfig, {}, auction)).to.deep.equal({ 'slot-2': { axei: ['second'] } });
-        scope3SubModule.onAuctionEndEvent(auction, cacheConfig, {});
-        expect(scope3SubModule.getTargetingData(['slot-2'], cacheConfig, {}, auction)).to.deep.equal({});
+        // the auctions hold their request's adUnitCodes array, and end in reverse order
+        const firstAuction = { auctionId: 'shared-auction', adUnitCodes: first.adUnitCodes };
+        const secondAuction = { auctionId: 'shared-auction', adUnitCodes: second.adUnitCodes };
+        expect(scope3SubModule.getTargetingData(['slot-2'], cacheConfig, {}, secondAuction)).to.deep.equal({ 'slot-2': { axei: ['second'] } });
+        scope3SubModule.onAuctionEndEvent(secondAuction, cacheConfig, {});
+        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, firstAuction)).to.deep.equal({ 'slot-1': { axei: ['first'] } });
+        scope3SubModule.onAuctionEndEvent(firstAuction, cacheConfig, {});
+        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, firstAuction)).to.deep.equal({});
       });
 
       it('drops the state of an auction that never ends once it is stale', function() {
