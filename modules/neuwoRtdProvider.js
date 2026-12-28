@@ -69,7 +69,7 @@ const ORTB2_PATHS = [
 ];
 
 const MAX_CACHE_ENTRIES = 10;
-const MAX_SERVED_AUCTIONS = 50;
+const MAX_SERVED_AUCTIONS = 1000;
 const SNIPPET_TIMEOUT = 3000;
 let answerRequests = {};
 const groupByAuction = new Map();
@@ -193,7 +193,8 @@ export function getBidRequestData(
 
 /**
  * Returns the enrichment share group of the answer that served the auction as ad server targeting, or `none` when no
- * answer served it, so that the ad units do not keep the group of an earlier auction.
+ * answer served it, so that the ad units do not keep the group of an earlier auction. The RTD core asks once, at the
+ * auction's end, so the auction's group is forgotten here.
  *
  * @param {string[]} adUnitCodes The ad unit codes of the auction.
  * @param {Object} moduleConfig The module configuration.
@@ -203,7 +204,9 @@ export function getBidRequestData(
  */
 export function getTargetingData(adUnitCodes, moduleConfig, userConsent, auction) {
   const targeting = {};
-  const group = groupByAuction.get(auction?.auctionId) || NO_GROUP;
+  const auctionId = auction?.auctionId;
+  const group = groupByAuction.get(auctionId) || NO_GROUP;
+  groupByAuction.delete(auctionId);
   adUnitCodes.forEach((code) => {
     targeting[code] = { [ENRICHMENT_GROUP_KEY]: group };
   });
@@ -428,7 +431,8 @@ function startRequest(apiUrl, page, params) {
 }
 
 /**
- * Keeps the group of the answer that served an auction, for the latest `MAX_SERVED_AUCTIONS` auctions.
+ * Keeps the group of the answer that served an auction until its targeting is collected. At most
+ * `MAX_SERVED_AUCTIONS` groups are kept, so the groups of auctions that never end are dropped, oldest first.
  *
  * @param {string} auctionId The auction id.
  * @param {string} group The group of the answer.

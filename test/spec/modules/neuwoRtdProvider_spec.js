@@ -1330,20 +1330,44 @@ describe("neuwoRtdModule", function () {
       expect(groupOf(bidsConfig)).to.equal("baseline");
     });
 
-    it("should keep the groups of the latest 50 auctions", async function () {
+    it("should keep the group of a live auction while many later auctions get theirs", async function () {
       const conf = pageConfig("many");
       const { bidsConfig: first } = auction(conf);
       respondOk(server.requests[0]);
       await flushPromises();
       const later = [];
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < 60; i++) {
+        later.push(auction(conf).bidsConfig);
+      }
+      await flushPromises();
+
+      expect(groupOf(first)).to.equal("enriched");
+      expect(groupOf(later[59])).to.equal("enriched");
+    });
+
+    it("should forget an auction's group once its targeting is collected", async function () {
+      const { bidsConfig } = auction(pageConfig("targeting"));
+      respondOk(server.requests[0]);
+      await flushPromises();
+
+      expect(groupOf(bidsConfig)).to.equal("enriched");
+      expect(groupOf(bidsConfig), "the RTD core collects the targeting once, at the auction's end").to.equal("none");
+    });
+
+    it("should keep the groups of at most 1000 auctions whose targeting is never collected", async function () {
+      const conf = pageConfig("many");
+      const { bidsConfig: first } = auction(conf);
+      respondOk(server.requests[0]);
+      await flushPromises();
+      const later = [];
+      for (let i = 0; i < 1000; i++) {
         later.push(auction(conf).bidsConfig);
       }
       await flushPromises();
 
       expect(groupOf(first), "the oldest auction is dropped").to.equal("none");
       expect(groupOf(later[0])).to.equal("enriched");
-      expect(groupOf(later[49])).to.equal("enriched");
+      expect(groupOf(later[999])).to.equal("enriched");
     });
 
     it("should replace an earlier auction's group with none in the ad server targeting when a later auction has no answer", async function () {
