@@ -21,6 +21,9 @@ import {
   uniques,
 } from './utils.js';
 import {
+  type CompareFunction,
+  type WithAdserverTargetingHbDeal,
+  type WithOptionalPriority,
   dealsFirst,
   getHighestCpm,
   getHighestDesirability,
@@ -108,8 +111,8 @@ export const getHighestCpmBidsFromBidPool = hook('sync', function(bidsReceived, 
  *    "hb_pb": "2"
  *  }]
  */
-export function sortByDealAndPriceBucketOrDesirability(fallback = sortByHighestCpm) {
-  return tiebreakCompare(reverseCompare(priorityCompare), dealsFirst, fallback);
+export function sortByDealAndPriceBucketOrDesirability<T extends WithOptionalPriority & WithAdserverTargetingHbDeal>(fallback: CompareFunction<any> = sortByHighestCpm): CompareFunction<T> {
+  return tiebreakCompare<T>(reverseCompare(priorityCompare), dealsFirst, fallback);
 }
 
 /**
