@@ -671,23 +671,32 @@ describe('Scope3 RTD Module', function() {
     it('keeps the signals of a concurrent auction that shares a publisher-set auction ID', function() {
       const noCacheConfig = { params: { ...config.params, cacheEnabled: false } };
       scope3SubModule.init(noCacheConfig);
+      // a request whose auction never starts, e.g. because no ad unit passes validation
+      const abandoned = newRequest('https://example1.com/shared-id');
       const first = newRequest('https://example1.com/shared-id');
       const second = newRequest('https://example1.com/shared-id');
-      first.auctionId = second.auctionId = 'shared-auction';
+      for (const req of [abandoned, first, second]) {
+        req.auctionId = 'shared-auction';
+        req.adUnitCodes = req.adUnits.map(adUnit => adUnit.code);
+      }
+      scope3SubModule.getBidRequestData(abandoned, sinon.spy(), noCacheConfig);
+      respondWith(server.requests[server.requests.length - 1], { include: ['abandoned'] });
       scope3SubModule.getBidRequestData(first, sinon.spy(), noCacheConfig);
       const firstRequest = server.requests[server.requests.length - 1];
       scope3SubModule.getBidRequestData(second, sinon.spy(), noCacheConfig);
       respondWith(server.requests[server.requests.length - 1], { include: ['second'] });
       respondWith(firstRequest, { include: ['first'] });
 
-      const auction = { auctionId: 'shared-auction' };
-      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, auction))
-        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['first'] } });
-      scope3SubModule.onAuctionEndEvent(auction, noCacheConfig, {});
-      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, auction))
+      // the auctions hold their request's adUnitCodes array, and end in reverse order
+      const firstAuction = { auctionId: 'shared-auction', adUnitCodes: first.adUnitCodes };
+      const secondAuction = { auctionId: 'shared-auction', adUnitCodes: second.adUnitCodes };
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, secondAuction))
         .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['second'] } });
-      scope3SubModule.onAuctionEndEvent(auction, noCacheConfig, {});
-      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, auction)).to.deep.equal({});
+      scope3SubModule.onAuctionEndEvent(secondAuction, noCacheConfig, {});
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, firstAuction))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['first'] } });
+      scope3SubModule.onAuctionEndEvent(firstAuction, noCacheConfig, {});
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, firstAuction)).to.deep.equal({});
     });
 
     it('keeps the signals of every auction that has not ended, however many overlap', function() {

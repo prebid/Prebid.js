@@ -97,6 +97,8 @@ const AUCTION_STATE_TTL = 300000; // 5 minutes
 
 interface AuctionState {
   signals: AEESignals | null;
+  // the request's adUnitCodes array, which the auction keeps and reports on AUCTION_END
+  adUnitCodes: unknown;
   timestamp: number;
 }
 
@@ -105,7 +107,7 @@ let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
 // Signals applied to each auction, read back when GAM targeting is set; kept apart from the
 // optional response cache, which only serves reuse across requests. Keyed by auction ID, with
-// one entry per request in start order, since publishers may run concurrent auctions under one ID.
+// one entry per request, since publishers may run concurrent auctions under one ID.
 const auctionStates: Map<string, AuctionState[]> = new Map();
 
 /**
@@ -228,7 +230,7 @@ function setCachedData(cacheKey: string, data: AEESignals): void {
  * auctions that never end (for example when no ad unit is left to auction) are dropped after
  * AUCTION_STATE_TTL.
  */
-function trackAuction(auctionId: string): AuctionState {
+function trackAuction(reqBidsConfigObj: StartAuctionOptions): AuctionState {
   const now = Date.now();
   auctionStates.forEach((states, id) => {
     const live = states.filter(state => now - state.timestamp <= AUCTION_STATE_TTL);
@@ -238,27 +240,35 @@ function trackAuction(auctionId: string): AuctionState {
       auctionStates.delete(id);
     }
   });
-  const state: AuctionState = { signals: null, timestamp: now };
-  auctionStates.set(auctionId, [...(auctionStates.get(auctionId) || []), state]);
+  const state: AuctionState = { signals: null, adUnitCodes: reqBidsConfigObj.adUnitCodes, timestamp: now };
+  auctionStates.set(reqBidsConfigObj.auctionId, [...(auctionStates.get(reqBidsConfigObj.auctionId) || []), state]);
   return state;
 }
 
 /**
- * State of the earliest-started, not yet ended auction with this ID
+ * State of the request that started this auction: among requests with its ID, the one whose
+ * adUnitCodes array the auction holds, or the only one when there is no array to compare
  */
-function getAuctionState(auctionId: string): AuctionState | undefined {
-  return auctionStates.get(auctionId)?.[0];
+function getAuctionState(auction): AuctionState | undefined {
+  const states = auctionStates.get(auction?.auctionId);
+  if (!states) return undefined;
+  const match = states.find(state => state.adUnitCodes != null && state.adUnitCodes === auction.adUnitCodes);
+  if (match) return match;
+  if (states.length === 1 && (states[0].adUnitCodes == null || auction.adUnitCodes == null)) return states[0];
+  return undefined;
 }
 
 /**
- * Forget the earliest-started auction with this ID
+ * Forget the request that started this auction
  */
-function endAuction(auctionId: string): void {
-  const states = auctionStates.get(auctionId);
-  if (!states) return;
-  states.shift();
-  if (!states.length) {
-    auctionStates.delete(auctionId);
+function endAuction(auction): void {
+  const state = getAuctionState(auction);
+  if (!state) return;
+  const remaining = auctionStates.get(auction.auctionId).filter(other => other !== state);
+  if (remaining.length) {
+    auctionStates.set(auction.auctionId, remaining);
+  } else {
+    auctionStates.delete(auction.auctionId);
   }
 }
 
@@ -428,7 +438,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
 
       // The auction runs under this ID, which getTargetingData uses to find this auction's signals
       reqBidsConfigObj.auctionId = reqBidsConfigObj.auctionId || generateUUID();
-      const auctionState = trackAuction(reqBidsConfigObj.auctionId);
+      const auctionState = trackAuction(reqBidsConfigObj);
 
       // Check cache first
       const cacheKey = generateCacheKey(ortb2Data);
@@ -489,7 +499,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const signals = getAuctionState(auction?.auctionId)?.signals;
+    const signals = getAuctionState(auction)?.signals;
 
     if (!signals) {
       return targetingData;
@@ -530,7 +540,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   },
 
   onAuctionEndEvent(auction) {
-    endAuction(auction?.auctionId);
+    endAuction(auction);
   },
 };
 
