@@ -7,11 +7,35 @@ export type WinDimensions = {
   innerWidth: number;
   scrollX: number;
   scrollY: number;
-  screen: { width: number; height: number };
-  visualViewport: { width: number; height: number };
+  screen: {
+    width: number;
+    height: number;
+  };
+  visualViewport: {
+    width: number;
+    height: number;
+  };
   document: {
-    documentElement: { clientWidth: number; clientHeight: number; scrollTop: number; scrollLeft: number };
-    body: { scrollTop: number; scrollLeft: number; clientWidth: number; clientHeight: number };
+    documentElement: {
+      offsetWidth: number;
+      offsetHeight: number;
+      scrollWidth: number;
+      scrollHeight: number;
+      clientWidth: number;
+      clientHeight: number;
+      scrollTop: number;
+      scrollLeft: number;
+    };
+    body: {
+      offsetWidth: number;
+      offsetHeight: number;
+      scrollWidth: number;
+      scrollHeight: number;
+      clientWidth: number;
+      clientHeight: number;
+      scrollTop: number;
+      scrollLeft: number;
+    };
   };
 };
 
