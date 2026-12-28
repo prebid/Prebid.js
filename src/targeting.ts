@@ -146,7 +146,7 @@ export function getAdUnitBidLimitMap(adUnitCodes: AdUnitCode[], bidLimit: number
   const result: ByAdUnit<number> = {};
   for (const au of auctionManager.getAdUnits()) {
     if (adUnitCodesSet.has(au.code)) {
-      result[au.code] = (au as { bidLimit?: number })?.bidLimit || bidLimit || bidLimitConfigValue as number;
+      result[au.code] = au?.bidLimit || bidLimit || bidLimitConfigValue;
     }
   }
 
