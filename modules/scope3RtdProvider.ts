@@ -92,14 +92,21 @@ const MODULE_VERSION = '1.0.0';
 const DEFAULT_ENDPOINT = 'https://prebid.scope3.com/prebid';
 const DEFAULT_TIMEOUT = 1000;
 const DEFAULT_CACHE_TTL = 300000; // 5 minutes
-const MAX_TRACKED_AUCTIONS = 50;
+// Auctions that have not ended this long after their request are considered abandoned
+const AUCTION_STATE_TTL = 300000; // 5 minutes
+
+interface AuctionState {
+  signals: AEESignals | null;
+  timestamp: number;
+}
 
 let storage: ReturnType<typeof getStorageManager> | null = null;
 let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
-// Signals applied to each auction, by auction ID, read back when GAM targeting is set.
-// Kept apart from the optional response cache, which only serves reuse across requests.
-const auctionSignals: Map<string, AEESignals> = new Map();
+// Signals applied to each auction, read back when GAM targeting is set; kept apart from the
+// optional response cache, which only serves reuse across requests. Keyed by auction ID, with
+// one entry per request in start order, since publishers may run concurrent auctions under one ID.
+const auctionStates: Map<string, AuctionState[]> = new Map();
 
 /**
  * Initialize the Scope3 RTD Provider
@@ -217,13 +224,41 @@ function setCachedData(cacheKey: string, data: AEESignals): void {
 }
 
 /**
- * Remember the signals applied to an auction, keeping at most MAX_TRACKED_AUCTIONS entries
+ * Start tracking the state of an auction's request. It is kept until the auction ends; states of
+ * auctions that never end (for example when no ad unit is left to auction) are dropped after
+ * AUCTION_STATE_TTL.
  */
-function setAuctionSignals(auctionId: string, signals: AEESignals): void {
-  auctionSignals.delete(auctionId);
-  auctionSignals.set(auctionId, signals);
-  while (auctionSignals.size > MAX_TRACKED_AUCTIONS) {
-    auctionSignals.delete(auctionSignals.keys().next().value);
+function trackAuction(auctionId: string): AuctionState {
+  const now = Date.now();
+  auctionStates.forEach((states, id) => {
+    const live = states.filter(state => now - state.timestamp <= AUCTION_STATE_TTL);
+    if (live.length) {
+      auctionStates.set(id, live);
+    } else {
+      auctionStates.delete(id);
+    }
+  });
+  const state: AuctionState = { signals: null, timestamp: now };
+  auctionStates.set(auctionId, [...(auctionStates.get(auctionId) || []), state]);
+  return state;
+}
+
+/**
+ * State of the earliest-started, not yet ended auction with this ID
+ */
+function getAuctionState(auctionId: string): AuctionState | undefined {
+  return auctionStates.get(auctionId)?.[0];
+}
+
+/**
+ * Forget the earliest-started auction with this ID
+ */
+function endAuction(auctionId: string): void {
+  const states = auctionStates.get(auctionId);
+  if (!states) return;
+  states.shift();
+  if (!states.length) {
+    auctionStates.delete(auctionId);
   }
 }
 
@@ -392,14 +427,15 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
       const ortb2Data = extractOrtb2Data(reqBidsConfigObj);
 
       // The auction runs under this ID, which getTargetingData uses to find this auction's signals
-      const auctionId = reqBidsConfigObj.auctionId = reqBidsConfigObj.auctionId || generateUUID();
+      reqBidsConfigObj.auctionId = reqBidsConfigObj.auctionId || generateUUID();
+      const auctionState = trackAuction(reqBidsConfigObj.auctionId);
 
       // Check cache first
       const cacheKey = generateCacheKey(ortb2Data);
       const cachedData = getCachedData(cacheKey);
 
       if (cachedData) {
-        setAuctionSignals(auctionId, cachedData);
+        auctionState.signals = cachedData;
         applyAgentDecisions(reqBidsConfigObj, cachedData);
         callback();
         return;
@@ -420,7 +456,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
               if (data.aee_signals) {
                 // Cache the response
                 setCachedData(cacheKey, data.aee_signals);
-                setAuctionSignals(auctionId, data.aee_signals);
+                auctionState.signals = data.aee_signals;
 
                 // Apply the signals
                 applyAgentDecisions(reqBidsConfigObj, data.aee_signals);
@@ -453,7 +489,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const signals = auctionSignals.get(auction?.auctionId);
+    const signals = getAuctionState(auction?.auctionId)?.signals;
 
     if (!signals) {
       return targetingData;
@@ -494,7 +530,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   },
 
   onAuctionEndEvent(auction) {
-    auctionSignals.delete(auction?.auctionId);
+    endAuction(auction?.auctionId);
   },
 };
 
