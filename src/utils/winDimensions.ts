@@ -12,8 +12,8 @@ export type WinDimensions = {
     height: number;
   };
   visualViewport: {
-    width: number;
-    height: number;
+    width: number | undefined;
+    height: number | undefined;
   };
   document: {
     documentElement: {
