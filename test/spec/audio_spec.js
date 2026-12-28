@@ -106,49 +106,53 @@ describe('audio.js', () => {
         expect(validate({}, { context: OUTSTREAM, renderer })).to.equal(true);
       });
 
-      const safeRenderer = { url: 'https://example.com/safe-renderer.js' };
+      if (FEATURES.AUDIO) {
+        describe('safeRenderer and renderer-allow rules', () => {
+          const safeRenderer = { url: 'https://example.com/safe-renderer.js' };
 
-      it('accepts a safeRenderer supplied on the bid', () => {
-        expect(validate({ safeRenderer }, { context: OUTSTREAM })).to.equal(true);
-      });
+          it('accepts a safeRenderer supplied on the bid', () => {
+            expect(validate({ safeRenderer }, { context: OUTSTREAM })).to.equal(true);
+          });
 
-      it('accepts a safeRenderer supplied on the ad unit', () => {
-        expect(validate({}, { context: OUTSTREAM }, { safeRenderer })).to.equal(true);
-      });
+          it('accepts a safeRenderer supplied on the ad unit', () => {
+            expect(validate({}, { context: OUTSTREAM }, { safeRenderer })).to.equal(true);
+          });
 
-      it('accepts a safeRenderer supplied in the audio media type', () => {
-        expect(validate({}, { context: OUTSTREAM, safeRenderer })).to.equal(true);
-      });
+          it('accepts a safeRenderer supplied in the audio media type', () => {
+            expect(validate({}, { context: OUTSTREAM, safeRenderer })).to.equal(true);
+          });
 
-      it('accepts a safeRenderer supplied on the bid request', () => {
-        const bidRequests = [{ bidId: 'audio-request', adUnitId: 'audio-unit', mediaTypes: { audio: { context: OUTSTREAM } }, safeRenderer }];
-        const adUnits = [{ adUnitId: 'audio-unit', mediaTypes: { audio: { context: OUTSTREAM } } }];
-        expect(isValidAudioBid({ adUnitId: 'audio-unit', requestId: 'audio-request' }, {
-          index: stubAuctionIndex({ adUnits, bidRequests })
-        })).to.equal(true);
-      });
+          it('accepts a safeRenderer supplied on the bid request', () => {
+            const bidRequests = [{ bidId: 'audio-request', adUnitId: 'audio-unit', mediaTypes: { audio: { context: OUTSTREAM } }, safeRenderer }];
+            const adUnits = [{ adUnitId: 'audio-unit', mediaTypes: { audio: { context: OUTSTREAM } } }];
+            expect(isValidAudioBid({ adUnitId: 'audio-unit', requestId: 'audio-request' }, {
+              index: stubAuctionIndex({ adUnits, bidRequests })
+            })).to.equal(true);
+          });
 
-      it('rejects renderer definitions that cannot render', () => {
-        expect(validate({}, { context: OUTSTREAM }, { renderer: { url: 'https://example.com/renderer.js' } })).to.equal(false);
-        expect(validate({}, { context: OUTSTREAM }, { safeRenderer: {} })).to.equal(false);
-      });
+          it('rejects renderer definitions that cannot render', () => {
+            expect(validate({}, { context: OUTSTREAM }, { renderer: { url: 'https://example.com/renderer.js' } })).to.equal(false);
+            expect(validate({}, { context: OUTSTREAM }, { safeRenderer: {} })).to.equal(false);
+          });
 
-      describe('when allowTopWindowRenderers is false', () => {
-        beforeEach(() => {
-          config.setConfig({ allowTopWindowRenderers: false });
+          describe('when allowTopWindowRenderers is false', () => {
+            beforeEach(() => {
+              config.setConfig({ allowTopWindowRenderers: false });
+            });
+
+            it('rejects a renderer', () => {
+              expect(validate({ renderer }, { context: OUTSTREAM })).to.equal(false);
+              expect(validate({}, { context: OUTSTREAM }, { renderer })).to.equal(false);
+              expect(validate({}, { context: OUTSTREAM, renderer })).to.equal(false);
+            });
+
+            it('still accepts a safeRenderer', () => {
+              expect(validate({ safeRenderer }, { context: OUTSTREAM })).to.equal(true);
+              expect(validate({ renderer }, { context: OUTSTREAM, safeRenderer })).to.equal(true);
+            });
+          });
         });
-
-        it('rejects a renderer', () => {
-          expect(validate({ renderer }, { context: OUTSTREAM })).to.equal(false);
-          expect(validate({}, { context: OUTSTREAM }, { renderer })).to.equal(false);
-          expect(validate({}, { context: OUTSTREAM, renderer })).to.equal(false);
-        });
-
-        it('still accepts a safeRenderer', () => {
-          expect(validate({ safeRenderer }, { context: OUTSTREAM })).to.equal(true);
-          expect(validate({ renderer }, { context: OUTSTREAM, safeRenderer })).to.equal(true);
-        });
-      });
+      }
 
       it('rejects a bid without a renderer even when it has a VAST URL', () => {
         expect(validate({ vastUrl: 'https://example.com/ad.xml' }, { context: OUTSTREAM })).to.equal(false);
