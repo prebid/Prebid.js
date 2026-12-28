@@ -140,7 +140,7 @@ export function getGPTSlotsForAdUnits(adUnitCodes: AdUnitCode[], getSlots = () =
   */
 export function getAdUnitBidLimitMap(adUnitCodes: AdUnitCode[], bidLimit: number): ByAdUnit<number> | number {
   if (!config.getConfig('enableSendAllBids')) return 0;
-  const bidLimitConfigValue = config.getConfig('sendBidsControl.bidLimit');
+  const bidLimitConfigValue = config.getConfig('sendBidsControl.bidLimit') as number | undefined;
   const adUnitCodesSet = new Set(adUnitCodes);
 
   const result: ByAdUnit<number> = {};

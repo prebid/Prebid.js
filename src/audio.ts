@@ -38,10 +38,11 @@ const ORTB_PARAMS = [
  */
 export const ORTB_AUDIO_PARAMS = new Map(ORTB_PARAMS);
 
-export type AudioContext = typeof INSTREAM;
+export type AudioContext = typeof INSTREAM | typeof OUTSTREAM;
 
 export interface AudioMediaType extends BaseMediaType, Pick<NonNullable<ORTBImp['audio']>, (typeof ORTB_PARAMS)[number][0]> {
   context?: AudioContext;
+  useCacheKey?: boolean;
 }
 
 export function fillAudioDefaults(adUnit: AdUnitDefinition) {}

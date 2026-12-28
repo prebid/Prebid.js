@@ -154,8 +154,8 @@ export function resolveTierUserIds(tiers, bidRequest) {
 
 function getGptSlotFromAdUnit(adUnitId, { index = auctionManager.index } = {}) {
   const adUnit = index.getAdUnit({ adUnitId });
-  const isGam = deepAccess(adUnit, 'ortb2Imp.ext.data.adserver.name') === 'gam';
-  return isGam && adUnit.ortb2Imp.ext.data.adserver.adslot;
+  const adserver = (adUnit?.ortb2Imp?.ext?.data as { adserver?: { name?: string; adslot?: string } })?.adserver;
+  return adserver?.name === 'gam' && adserver.adslot;
 }
 
 function getAdUnitCode(request, response, { index = auctionManager.index } = {}) {

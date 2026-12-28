@@ -448,8 +448,8 @@ function extractFloorData(floorData?: BidFloorData): FloorDataPayload | undefine
 /** Bids carry no ortb2Imp: read the gpid from the bid's request, else from its ad unit. */
 function getBidGpid(requestId?: string, adUnitId?: string): string | undefined {
   const { index } = auctionManager;
-  return index.getBidRequest({ requestId })?.ortb2Imp?.ext?.gpid ??
-    index.getAdUnit({ adUnitId })?.ortb2Imp?.ext?.gpid;
+  return (index.getBidRequest({ requestId })?.ortb2Imp?.ext?.gpid ??
+    index.getAdUnit({ adUnitId })?.ortb2Imp?.ext?.gpid) as string | undefined;
 }
 
 function createBaseEvent(

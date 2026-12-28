@@ -4,45 +4,61 @@
  * It stores all created instances of auction and can be used to get consolidated values from auction.
  */
 
-/**
- * @typedef {Object} AuctionManager
- *
- * @property {function(): Array} getBidsRequested - returns consolidated bid requests
- * @property {function(): Array} getBidsReceived - returns consolidated bid received
- * @property {function(string): Array} getAllBidsForAdUnitCode - returns consolidated bid received for a given adUnit
- * @property {function(): Array} getAllWinningBids - returns all winning bids
- * @property {function(): Array} getAdUnits - returns consolidated adUnits
- * @property {function(): Array} getAdUnitCodes - returns consolidated adUnitCodes
- * @property {function(): Array} getNoBids - returns consolidated adUnitCodes
- * @property {function(string, string): void} setStatusForBids - set status for bids
- * @property {function(): string} getLastAuctionId - returns last auctionId
- * @property {function(Object): Object} createAuction - creates auction instance and stores it for future reference
- * @property {function(string): Object} findBidByAdId - find bid received by adId. This function will be called by $$PREBID_GLOBAL$$.renderAd
- * @property {function(): Object} getStandardBidderAdServerTargeting - returns standard bidder targeting for all the adapters. Refer http://prebid.org/dev-docs/publisher-api-reference.html#module_pbjs.bidderSettings for more details
- * @property {function(Object): void} addWinningBid - add a winning bid to an auction based on auctionId
- * @property {function(): void} clearAllAuctions - clear all auctions for testing
- * @property {function(): Array} getAuctions - returns tracked auction instances
- * @property {function(*): *} onExpiry
- * @property {AuctionIndex} index
- */
-
 import { uniques, logWarn } from './utils.js';
 import { newAuction, getStandardBidderSettings, AUCTION_COMPLETED } from './auction.js';
 import { AuctionIndex } from './auctionIndex.js';
 import { BID_STATUS, EVENTS, JSON_MAPPING } from './constants.js';
 import * as events from './events.js';
 import { useMetrics } from './utils/perfMetrics.js';
-import { ttlCollection } from './utils/ttlCollection.js';
+import { ttlCollection, type TTLCollection } from './utils/ttlCollection.js';
 import { getEffectiveMinBidCacheTTL, getMinBidCacheTTL, onMinBidCacheTTLChange } from './bidTTL.js';
+import type { AdUnitCode, Identifier } from './types/common.d.ts';
+
+type Auction = ReturnType<typeof newAuction>;
+type AuctionOptions = Parameters<typeof newAuction>[0];
+type BidStatus = (typeof BID_STATUS)[keyof typeof BID_STATUS];
+
+export interface AuctionManager {
+  /** Returns consolidated bid requests. */
+  getBidsRequested(): ReturnType<Auction['getBidRequests']>;
+  /** Returns consolidated bids received, for completed auctions. */
+  getBidsReceived(): ReturnType<Auction['getBidsReceived']>;
+  /** Returns consolidated bids received for a given ad unit code. */
+  getAllBidsForAdUnitCode(adUnitCode: AdUnitCode): ReturnType<Auction['getBidsReceived']>;
+  /** Returns all winning bids. */
+  getAllWinningBids(): ReturnType<Auction['getWinningBids']>;
+  /** Returns consolidated ad units. */
+  getAdUnits(): ReturnType<Auction['getAdUnits']>;
+  /** Returns consolidated ad unit codes. */
+  getAdUnitCodes(): AdUnitCode[];
+  /** Returns consolidated no-bids. */
+  getNoBids(): ReturnType<Auction['getNoBids']>;
+  /** Sets the status of the bid with the given adId. */
+  setStatusForBids(adId: Identifier, status: BidStatus): void;
+  /** Returns the id of the last created auction. */
+  getLastAuctionId(): Identifier | undefined;
+  /** Creates an auction instance and stores it for future reference. */
+  createAuction(opts: AuctionOptions): Auction;
+  /** Finds a received bid by adId. Called by `pbjs.renderAd`. */
+  findBidByAdId(adId: Identifier): ReturnType<Auction['getBidsReceived']>[number] | undefined;
+  /** Returns the standard bidder ad server targeting settings. See http://prebid.org/dev-docs/publisher-api-reference.html#module_pbjs.bidderSettings */
+  getStandardBidderAdServerTargeting(): any;
+  /** Adds a winning bid to the auction it belongs to. */
+  addWinningBid(bid: ReturnType<Auction['getBidsReceived']>[number]): void;
+  /** Clears all auctions; for testing. */
+  clearAllAuctions(): void;
+  /** Returns tracked auction instances. */
+  getAuctions(): Auction[];
+  onExpiry: TTLCollection<Auction>['onExpiry'];
+  index: AuctionIndex;
+}
 
 /**
  * Creates new instance of auctionManager. There will only be one instance of auctionManager but
  * a factory is created to assist in testing.
- *
- * @returns {AuctionManager} auctionManagerInstance
  */
-export function newAuctionManager() {
-  const _auctions = ttlCollection({
+export function newAuctionManager(): AuctionManager {
+  const _auctions = ttlCollection<Auction>({
     startTime: (au) => au.end.then(() => au.getAuctionEnd()),
     ttl: (au) => au.end.then(() => {
       const bids = au.getBidsReceived();
@@ -69,9 +85,9 @@ export function newAuctionManager() {
 
   const auctionManager = {
     onExpiry: _auctions.onExpiry
-  };
+  } as AuctionManager;
 
-  function getAuction(auctionId) {
+  function getAuction(auctionId: Identifier): Auction | undefined {
     for (const auction of _auctions) {
       if (auction.getAuctionId() === auctionId) return auction;
     }
@@ -87,7 +103,7 @@ export function newAuctionManager() {
   // does not clear it, because mid-flight routing (below) depends on entries
   // surviving that call. This is bounded to those error paths: entries are not
   // retained per normal auction, and do not accumulate with auction count.
-  const _inFlightAuctions = new Map();
+  const _inFlightAuctions = new Map<Identifier, Set<Auction>>();
 
   // Single listener routing PBS analytics nonbids to the auction(s) they
   // belong to. Delivery targets the union of the in-flight set for the
@@ -202,7 +218,7 @@ export function newAuctionManager() {
 
   auctionManager.getLastAuctionId = function() {
     const auctions = _auctions.toArray();
-    return auctions.length && auctions[auctions.length - 1].getAuctionId();
+    return auctions[auctions.length - 1]?.getAuctionId();
   };
 
   auctionManager.clearAllAuctions = function() {
