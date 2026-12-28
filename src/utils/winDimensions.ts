@@ -99,7 +99,7 @@ export function resetWinDimensions() {
   endLayoutEpoch();
 }
 
-export function getScreenOrientation(win: Window): 'portrait' | 'landscape' | undefined {
+export function getScreenOrientation(win?: Window | null): 'portrait' | 'landscape' | undefined {
   const fallbackWin = win ?? (canAccessWindowTop() ? getWindowTop() : getWindowSelf());
   const screenData = fallbackWin?.screen ?? getWindowSelf()?.screen ?? window?.screen;
   const width = Number(screenData?.width);
