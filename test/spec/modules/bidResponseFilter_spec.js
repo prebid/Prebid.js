@@ -352,37 +352,39 @@ describe('bidResponseFilter', () => {
       sinon.assert.notCalled(call);
     });
 
-    it('should reject in the request pass when only the request video battr matches', () => {
-      const reject = sinon.stub();
-      const call = sinon.stub();
-      const bid = {
-        mediaType: 'video',
-        meta: {
-          advertiserDomains: ['domain1.com'],
-          primaryCatId: 'VALID_CAT',
-          attr: ['REQUEST_BANNED_ATTR'],
+    if (FEATURES.VIDEO) {
+      it('should reject in the request pass when only the request video battr matches', () => {
+        const reject = sinon.stub();
+        const call = sinon.stub();
+        const bid = {
           mediaType: 'video',
-          cattax: 1
-        }
-      };
-      mockAuctionIndex.getOrtb2 = () => ({
-        badv: [], bcat: [], cattax: 1
-      });
-      mockAuctionIndex.getBidRequest = () => ({
-        mediaTypes: { video: {} },
-        ortb2Imp: { video: { battr: ['REQUEST_BANNED_ATTR'] } }
-      });
-      config.setConfig({
-        [MODULE_NAME]: {
-          attr: { battr: ['CONFIG_BANNED_ATTR'] }
-        }
-      });
+          meta: {
+            advertiserDomains: ['domain1.com'],
+            primaryCatId: 'VALID_CAT',
+            attr: ['REQUEST_BANNED_ATTR'],
+            mediaType: 'video',
+            cattax: 1
+          }
+        };
+        mockAuctionIndex.getOrtb2 = () => ({
+          badv: [], bcat: [], cattax: 1
+        });
+        mockAuctionIndex.getBidRequest = () => ({
+          mediaTypes: { video: {} },
+          ortb2Imp: { video: { battr: ['REQUEST_BANNED_ATTR'] } }
+        });
+        config.setConfig({
+          [MODULE_NAME]: {
+            attr: { battr: ['CONFIG_BANNED_ATTR'] }
+          }
+        });
 
-      addBidResponseHook(call, 'adcode', bid, reject, mockAuctionIndex);
+        addBidResponseHook(call, 'adcode', bid, reject, mockAuctionIndex);
 
-      sinon.assert.calledWith(reject, BID_ATTR_REJECTION_REASON);
-      sinon.assert.notCalled(call);
-    });
+        sinon.assert.calledWith(reject, BID_ATTR_REJECTION_REASON);
+        sinon.assert.notCalled(call);
+      });
+    }
 
     it('should pass when bid satisfies both module config and request blocklists', () => {
       const reject = sinon.stub();
