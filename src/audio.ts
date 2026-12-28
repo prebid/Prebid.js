@@ -3,10 +3,11 @@ import { config } from './config.js';
 import { hook } from './hook.js';
 import { auctionManager } from './auctionManager.js';
 import type { AudioBid } from "./bidfactory.ts";
-import { type BaseMediaType } from "./mediaTypes.ts";
+import { AUDIO, type BaseMediaType } from "./mediaTypes.ts";
 import type { ORTBImp } from "./types/ortb/request";
 import type { AdUnitDefinition } from "./adUnits.ts";
 import { getGlobalVarName } from "./buildOptions.ts";
+import { getRendererDef, isRendererAllowed } from "./utils/renderers.ts";
 
 export const OUTSTREAM = 'outstream';
 export const INSTREAM = 'instream';
@@ -56,9 +57,11 @@ export function isValidAudioBid(bid: AudioBid, { index = auctionManager.index } 
   const useCacheKey = audioMediaType && audioMediaType?.useCacheKey;
   const adUnit = index.getAdUnit(bid);
 
+  const bidRequest = context === OUTSTREAM && !useCacheKey ? index.getBidRequest(bid) : undefined;
+
   // if context not defined assume default 'instream' for audio bids
   // instream bids require a vast url or vast xml content
-  return checkAudioBidSetup(bid, adUnit, audioMediaType, context, useCacheKey);
+  return checkAudioBidSetup(bid, adUnit, audioMediaType, context, useCacheKey, bidRequest);
 }
 
 declare module './bidfactory' {
@@ -74,7 +77,7 @@ declare module './hook' {
   }
 }
 
-export const checkAudioBidSetup = hook('sync', function(bid: AudioBid, adUnit, audioMediaType, context, useCacheKey) {
+export const checkAudioBidSetup = hook('sync', function(bid: AudioBid, adUnit, audioMediaType, context, useCacheKey, bidRequest?) {
   if (audioMediaType && (useCacheKey || context !== OUTSTREAM)) {
     // xml-only audio bids require a prebid cache url
     const { url, useLocal } = config.getConfig('cache') || {};
@@ -90,9 +93,17 @@ export const checkAudioBidSetup = hook('sync', function(bid: AudioBid, adUnit, a
     return !!(bid.vastUrl || bid.vastXml);
   }
 
-  // outstream bids require a renderer on the bid or pub-defined on adunit
+  // outstream bids require an allowed renderer or safeRenderer, on the bid or pub-defined
   if (context === OUTSTREAM && !useCacheKey) {
-    return !!(bid.renderer || (adUnit && adUnit.renderer) || audioMediaType.renderer);
+    return (
+      isRendererAllowed('safeRenderer', bid.bidderCode, AUDIO, adUnit, bid) && (
+        bid.safeRenderer != null || getRendererDef('safeRenderer', true, bidRequest, audioMediaType, adUnit) != null
+      )
+    ) || (
+      isRendererAllowed('renderer', bid.bidderCode, AUDIO, adUnit, bid) && (
+        bid.renderer != null || getRendererDef('renderer', true, bidRequest, audioMediaType, adUnit) != null
+      )
+    );
   }
 
   return true;
