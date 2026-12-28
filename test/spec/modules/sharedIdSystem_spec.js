@@ -577,7 +577,7 @@ describe('SharedId System', function () {
     const OPTOUT = '_pubcid_optout';
     const EXPIRED = 'Thu, 01 Jan 1970 00:00:01 GMT';
     const pixelConfig = {
-      params: { pixelUrl: '/wp-json/pubcid/v1/extend/', extend: true },
+      params: { pixelUrl: '/wp-json/pubcid/v1/extend/', extend: true, copyOptOutToCookie: true },
       storage: { type: 'cookie', name: '_pubcid', expires: 10 }
     };
     let sandbox, unregister;
@@ -612,10 +612,21 @@ describe('SharedId System', function () {
     });
 
     Object.entries({
-      getId: (handle, storedId) => sharedIdSystemSubmodule.getId(pixelConfig, undefined, storedId, handle),
-      extendId: (handle, storedId) => sharedIdSystemSubmodule.extendId(pixelConfig, undefined, storedId, handle)
+      getId: (handle, storedId, options = pixelConfig) => sharedIdSystemSubmodule.getId(options, undefined, storedId, handle),
+      extendId: (handle, storedId, options = pixelConfig) => sharedIdSystemSubmodule.extendId(options, undefined, storedId, handle)
     }).forEach(([method, invoke]) => {
       describe(method, function () {
+        it('honors a localStorage opt-out without persisting it in a cookie by default', function () {
+          const handle = mockHandle();
+          const options = { ...pixelConfig, params: { pixelUrl: '/extend', extend: true } };
+          invoke(handle, 'stored-id', options);
+          sinon.assert.calledOnce(handle.remove);
+          sinon.assert.notCalled(utils.triggerPixel);
+          expect(storage.getCookie(OPTOUT)).to.not.be.ok;
+          localStorage.removeItem(OPTOUT);
+          expect(sharedIdSystemSubmodule.decode('new-id', options)).to.deep.equal({ pubcid: 'new-id' });
+        });
+
         it('should copy a localStorage-only opt-out into the cookie', function () {
           invoke(mockHandle(), 'stored-id');
           expect(storage.getCookie(OPTOUT)).to.equal('1');
@@ -697,7 +708,7 @@ describe('SharedId System', function () {
           userSync: {
             // with no auction in this test, a zero auctionDelay would hold the first initialization until one ends
             auctionDelay: 50,
-            userIds: [{ name: 'sharedId', params: { pixelUrl: '/wp-json/pubcid/v1/extend/', extend: true }, storage: { type, name: NAME, expires: 10 } }]
+            userIds: [{ name: 'sharedId', params: { pixelUrl: '/wp-json/pubcid/v1/extend/', extend: true, copyOptOutToCookie: true }, storage: { type, name: NAME, expires: 10 } }]
           }
         });
       }
