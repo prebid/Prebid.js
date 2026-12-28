@@ -1,3 +1,6 @@
+// the augmentation in this file only applies where the spec is part of the program
+import type {} from './userId/spec.js';
+
 export type Id5IdSystemModuleName = 'id5Id';
 
 export interface Id5AbTestingConfig {
@@ -49,6 +52,11 @@ export interface Id5SubmoduleParams {
    * When this parameter is set the ID5 module will execute `window.id5tags.cmd` callbacks for custom targeting tags
    */
   exposeTargeting?: boolean;
+  /**
+   * URL of the endpoint serving the ID5 module configuration.
+   * Defaults to https://prebid.id5-tech.io/v1/config. Intended for debugging and testing.
+   */
+  configUrl?: string;
   /**
    * Allows publishers to easily run an A/B Test. If enabled and the user is in the Control Group, the ID5 ID will NOT be exposed to bid adapters for that request
    */

@@ -1,5 +1,7 @@
 import { expect } from 'chai';
 import { spec } from 'modules/adhashBidAdapter.js';
+import * as winDimensions from 'src/utils/winDimensions.js';
+import { deepClone, getWindowTop } from 'src/utils.js';
 
 describe('adhashBidAdapter', function () {
   describe('isBidRequestValid', function () {
@@ -26,43 +28,43 @@ describe('adhashBidAdapter', function () {
     });
 
     it('should return false when there are no params', function () {
-      const bid = { ...validBid };
+      const bid = deepClone(validBid);
       delete bid.params;
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
 
     it('should return false when unsupported media type is requested', function () {
-      const bid = { ...validBid };
+      const bid = deepClone(validBid);
       bid.mediaTypes = { native: { sizes: [[300, 250]] } };
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
 
     it('should return false when publisherId is not a string', function () {
-      const bid = { ...validBid };
+      const bid = deepClone(validBid);
       bid.params.publisherId = 123;
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
 
     it('should return false when publisherId is not valid', function () {
-      const bid = { ...validBid };
+      const bid = deepClone(validBid);
       bid.params.publisherId = 'short string';
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
 
-    it('should return false when publisherId is not a string', function () {
-      const bid = { ...validBid };
+    it('should return false when platformURL is not a string', function () {
+      const bid = deepClone(validBid);
       bid.params.platformURL = 123;
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
 
-    it('should return false when publisherId is not valid', function () {
-      const bid = { ...validBid };
+    it('should return false when platformURL is not valid', function () {
+      const bid = deepClone(validBid);
       bid.params.platformURL = 'https://';
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
 
     it('should return false when bidderURL is present but not https://', function () {
-      const bid = { ...validBid };
+      const bid = deepClone(validBid);
       bid.params.bidderURL = 'http://example.com/';
       expect(spec.isBidRequestValid(bid)).to.equal(false);
     });
@@ -81,6 +83,23 @@ describe('adhashBidAdapter', function () {
         }
       }
     };
+    it('preserves page dimensions used for ad density, including offset measurements', function () {
+      const dimensions = sinon.stub(winDimensions, 'getWinDimensions').returns({
+        document: {
+          body: { scrollHeight: 100, offsetHeight: 500, scrollWidth: 200, offsetWidth: 600 },
+          documentElement: { clientHeight: 200, scrollHeight: 300, offsetHeight: 400, clientWidth: 300, scrollWidth: 400, offsetWidth: 500 }
+        }
+      });
+      try {
+        const [request] = spec.buildRequests([bidRequest], { gdprConsent: {} });
+        expect(request.data.pageHeight).to.equal(500);
+        expect(request.data.pageWidth).to.equal(600);
+        sinon.assert.calledWithExactly(dimensions, window);
+      } finally {
+        dimensions.restore();
+      }
+    });
+
     it('should build the request correctly', function () {
       const result = spec.buildRequests(
         [bidRequest],
@@ -180,105 +199,105 @@ describe('adhashBidAdapter', function () {
     });
 
     it('should return empty array when there are bad words (full)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text badword badword example badword text' + ' word'.repeat(993);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (full cyrillic)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text дума дума example дума text' + ' текст'.repeat(993);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (partial)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text partialbadwordb badwordb example badwordbtext' + ' word'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (partial, compound phrase)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text partialbad wordb bad wordb example bad wordbtext' + ' word'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (starts)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text startsWith starts text startsAgain' + ' word'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (starts cyrillic)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text стартТекст старт text стартТекст' + ' дума'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (ends)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text wordEnds ends text anotherends' + ' word'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (ends cyrillic)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text ДругКрай край text ощеединкрай' + ' дума'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (combo)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'queen of england dies, the queen dies' + ' word'.repeat(993);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return empty array when there are bad words (regexp)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text xxxayyy zzxxxAyyyzz text xxxbyyy' + ' word'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(0);
     });
 
     it('should return non-empty array when there are not enough bad words (full)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text badword badword example text' + ' word'.repeat(994);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(1);
     });
 
     it('should return non-empty array when there are not enough bad words (partial)', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text partialbadwordb example' + ' word'.repeat(996);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(1);
     });
 
     it('should return non-empty array when there are no-bad word matches', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text partialbadword example text' + ' word'.repeat(995);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(1);
     });
 
     it('should return non-empty array when there are bad words and good words', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return 'example text badword badword example badword goodWord goodWord ' + ' word'.repeat(992);
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(1);
     });
 
     it('should return non-empty array when there is a problem with the brand-safety', function () {
-      bodyStub = sinon.stub(window.top.document.body, 'textContent').get(function() {
+      bodyStub = sinon.stub(getWindowTop().document.body, 'textContent').get(function() {
         return null;
       });
       expect(spec.interpretResponse(serverResponse, request).length).to.equal(1);

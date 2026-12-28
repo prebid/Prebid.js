@@ -1,3 +1,6 @@
+import * as refererDetection from 'src/refererDetection.js';
+import { config as pbConfig } from 'src/config.js';
+import sinon from 'sinon';
 import { arcspanSubmodule } from 'modules/arcspanRtdProvider.js';
 import { expect } from 'chai';
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
@@ -185,3 +188,32 @@ function setIAB(vjson) {
     window.arcobj1.page_iab_newcodes = vjson.newcodes;
   }
 }
+
+describe('arcspanRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    pbConfig.resetConfig();
+  });
+
+  const CORE_SITE = { page: 'https://core.example/page?x=1', domain: 'core.example', ref: 'https://core-ref.example/' };
+
+  function run() {
+    window.arcobj1 = { page_iab: { images: ['Medical Health'] }, page_iab_codes: { images: ['IAB7'] }, page_iab_newcodes: { images: ['286'] } };
+    const req = { ortb2Fragments: { global: { site: { ...CORE_SITE } } } };
+    arcspanSubmodule.getBidRequestData(req, () => {});
+    window.arcobj1 = undefined;
+    return req.ortb2Fragments.global.site;
+  }
+
+  it('leaves the page fields already in global FPD alone', function () {
+    const getRefererInfo = sandbox.spy(refererDetection, 'getRefererInfo');
+    const site = run();
+    expect(site).to.include(CORE_SITE);
+    expect(site.name).to.equal('arcspan');
+    expect(getRefererInfo.called).to.be.false;
+  });
+});

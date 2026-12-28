@@ -17,11 +17,13 @@ import { VIDEO, BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getBidFromResponse } from '../libraries/processResponse/index.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  * @typedef {import('../src/adapters/bidderFactory.js').ServerRequest} ServerRequest
+ * @typedef {import('./gridBidAdapter.d.ts').GridBidParams} GridBidParams
  */
 
 const BIDDER_CODE = 'grid';
@@ -59,7 +61,7 @@ let hasSynced = false;
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
-  aliases: ['playwire', 'adlivetech', 'gridNM'],
+  aliases: ['playwire', 'adlivetech', { code: 'gridNM', gvlid: GVLID }],
   supportedMediaTypes: [BANNER, VIDEO],
   /**
    * Determines whether or not the given bid request is valid.
@@ -356,7 +358,7 @@ export const spec = {
         request.regs.ext.us_privacy = uspConsent;
       }
 
-      if (config.getConfig('coppa') === true) {
+      if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
         if (!request.regs) {
           request.regs = {};
         }

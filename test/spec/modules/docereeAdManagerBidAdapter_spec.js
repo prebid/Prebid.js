@@ -1,7 +1,6 @@
 import { expect } from 'chai';
 import { spec, getPayload, getPageUrl } from '../../../modules/docereeAdManagerBidAdapter.js';
 import { config } from '../../../src/config.js';
-import * as utils from '../../../src/utils.js';
 
 describe('docereeadmanager', function () {
   config.setConfig({
@@ -73,6 +72,10 @@ describe('docereeadmanager', function () {
     it('Returns valid URL', function () {
       expect(serverRequest.url).to.equal('https://dai.doceree.com/drs/quest');
     });
+    it('does not set a contentType, so no CORS preflight is triggered', function () {
+      expect(serverRequest.options?.contentType).to.be.undefined;
+      expect(serverRequest.options.withCredentials).to.equal(true);
+    });
   });
   describe('interpretResponse', function () {
     it('Should interpret banner response', function () {
@@ -123,12 +126,71 @@ describe('docereeadmanager', function () {
       expect(dataItem.meta.advertiserDomains).to.be.an('array').that.is.not
         .empty;
     });
+
+    it('should return no bids for a no-bid response (cpm 0)', function () {
+      const noBid = {
+        body: {
+          requestId: '5f67c326-b056-4f32-9498-8a760dcba439',
+          cpm: 0.0,
+          width: 0,
+          height: 0,
+          ttl: 30,
+          netRevenue: false,
+          meta: {},
+          isDisplay: 0,
+        },
+      };
+      expect(spec.interpretResponse(noBid)).to.be.an('array').that.is.empty;
+    });
+
+    it('should return no bids when the creative is missing, even with a price', function () {
+      const noCreative = {
+        body: {
+          requestId: '123',
+          cpm: 2.5,
+          currency: 'USD',
+          width: 300,
+          height: 250,
+          ttl: 30,
+          creativeId: 'c-1',
+          meta: {},
+        },
+      };
+      expect(spec.interpretResponse(noCreative)).to.be.an('array').that.is.empty;
+    });
+
+    it('should return no bids for an empty response body', function () {
+      expect(spec.interpretResponse({ body: '' })).to.be.an('array').that.is.empty;
+      expect(spec.interpretResponse({})).to.be.an('array').that.is.empty;
+    });
+
+    it('should not throw when meta is missing on a valid bid', function () {
+      const bid = {
+        body: {
+          cpm: 1.5,
+          currency: 'USD',
+          width: 300,
+          height: 250,
+          ad: '<div>ad</div>',
+          creativeId: 'c-1',
+          requestId: '123',
+        },
+      };
+      const responses = spec.interpretResponse(bid);
+      expect(responses).to.have.lengthOf(1);
+      expect(responses[0].meta.advertiserDomains).to.deep.equal([]);
+    });
   });
 
   describe('getPageUrl', function () {
-    it('should return an url string', function () {
-      const result = getPageUrl();
-      expect(result).to.equal(utils.getWindowSelf().location.href);
+    it('should return refererInfo.frameLocation', function () {
+      const result = getPageUrl({ refererInfo: { page: 'https://publisher.example/article', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad' } });
+      expect(result).to.equal('https://frame.example/ad');
+    });
+
+    it('should not fall back to the browser location', function () {
+      expect(getPageUrl({ refererInfo: { page: 'https://publisher.example/article', frameLocation: null } })).to.equal('');
+      expect(getPageUrl()).to.equal('');
     });
   });
 
@@ -163,6 +225,7 @@ describe('docereeadmanager', function () {
         }
       };
       const payload = getPayload(bid, data, buildRequests);
+      expect(getPayload(bid, data, { ...buildRequests, refererInfo: { page: 'https://publisher.example/article', frameLocation: 'https://frame.example/ad' } }).data.pageurl).to.equal('https://frame.example/ad');
 
       const payloadData = payload.data;
       expect(payloadData).to.have.all.keys(
@@ -211,7 +274,7 @@ describe('docereeadmanager', function () {
       expect(payloadData.requestId).to.equal('testing');
       expect(payloadData.mobile).to.equal('XXXXXXXXXX');
       expect(payloadData.adunit).to.equal('DOC-19-1');
-      expect(payloadData.pageurl).to.equal('http://localhost:9876/context.html');
+      expect(payloadData.pageurl).to.equal('xxxxxx.com/xxxx');
       expect(payloadData.consent.gdprstr).to.equal('COwK6gaOwK6gaFmAAAENAPCAAAAAAAAAAAAAAAAAAAAA.IFoEUQQgAIQwgIwQABAEAAAAOIAACAIAAAAQAIAgEAACEAAAAAgAQBAAAAAAAGBAAgAAAAAAAFAAECAAAgAAQARAEQAAAAAJAAIAAgAAAYQEAAAQmAgBC3ZAYzUw');
       expect(payloadData.consent.gdpr).to.equal(0);
     });

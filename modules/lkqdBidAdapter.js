@@ -1,7 +1,7 @@
 import { logError, _each, generateUUID, buildUrl } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { VIDEO } from '../src/mediaTypes.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
 
 const BIDDER_CODE = 'lkqd';
 const BID_TTL_DEFAULT = 300;
@@ -37,8 +37,7 @@ export const spec = {
     const UTC_OFFSET = new Date().getTimezoneOffset();
     const UA = navigator.userAgent;
     const USP = BIDDER_REQUEST.uspConsent || null;
-    // TODO: does the fallback make sense here?
-    const REFERER = BIDDER_REQUEST?.refererInfo?.domain || window.location.host;
+    const REFERER = BIDDER_REQUEST?.refererInfo?.domain || '';
     const BIDDER_GDPR = BIDDER_REQUEST.gdprConsent && BIDDER_REQUEST.gdprConsent.gdprApplies ? 1 : null;
     const BIDDER_GDPRS = BIDDER_REQUEST.gdprConsent && BIDDER_REQUEST.gdprConsent.consentString ? BIDDER_REQUEST.gdprConsent.consentString : null;
 
@@ -75,8 +74,9 @@ export const spec = {
         }
       };
 
-      if (isSet(config.getConfig('coppa'))) {
-        requestData.regs.coppa = config.getConfig('coppa') === true ? 1 : 0;
+      const coppa = bidderRequest?.ortb2?.regs?.coppa ?? (coppaDataHandler.getCoppa() ? 1 : undefined);
+      if (isSet(coppa)) {
+        requestData.regs.coppa = coppa;
       }
 
       if (isSet(GDPR)) {

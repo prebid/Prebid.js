@@ -2,6 +2,8 @@ import {
   getKeyValueTargetingPairs,
   auctionCallbacks,
   AUCTION_COMPLETED,
+  AUCTION_IN_PROGRESS,
+  AUCTION_STARTED,
   adjustBids,
   getMediaTypeGranularity,
   getPriceByGranularity,
@@ -12,7 +14,8 @@ import * as auctionModule from 'src/auction.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { createBid } from 'src/bidfactory.js';
 import { config } from 'src/config.js';
-import { _internal as store, updateVast } from 'src/videoCache.js';
+import { Renderer } from 'src/Renderer.js';
+import { _internal as store, updateVast, vastLocalCache } from 'src/videoCache.js';
 import * as ajaxLib from 'src/ajax.js';
 import { server } from 'test/mocks/xhr.js';
 import { hook } from '../../src/hook.js';
@@ -21,6 +24,7 @@ import 'modules/debugging/index.js'; // some tests look for debugging side effec
 import { AuctionIndex } from '../../src/auctionIndex.js';
 import { expect } from 'chai';
 import { deepClone } from '../../src/utils.js';
+import { DEFAULT_PRIORITY, PRIORITY_INCREMENT } from '../../src/utils/desirability.js';
 import { IMAGE as ortbNativeRequest } from 'src/native.js';
 import { PrebidServer } from '../../modules/prebidServerBidAdapter/index.js';
 
@@ -106,7 +110,7 @@ function mockBidRequest(bid, opts) {
     },
     video: {
       context: 'outstream',
-      renderer: {}
+      renderer: { render() {} }
     }
   };
   const mediaType = (opts && opts.mediaType) ? opts.mediaType : defaultMediaType;
@@ -157,8 +161,6 @@ function mockBidder(bidderCode, bids) {
 
   return spec;
 }
-
-const TEST_BIDS = [mockBid()];
 
 function mockAjaxBuilder() {
   return function(url, callback) {
@@ -269,6 +271,20 @@ describe('auctionmanager.js', function () {
       delete expected.hb_acat;
       const response = getKeyValueTargetingPairs(noAcatBid.bidderCode, noAcatBid);
       assert.deepEqual(response, expected);
+    });
+
+    it('sets hb_seat from meta.seat', function () {
+      getGlobal().bidderSettings = {};
+      const seatBid = deepClone(DEFAULT_BID);
+      seatBid.meta.seat = 'buyerSeat';
+      const response = getKeyValueTargetingPairs(seatBid.bidderCode, seatBid);
+      expect(response[TARGETING_KEYS.SEAT]).to.equal('buyerSeat');
+    });
+
+    it('should suppress hb_seat if meta.seat is not set', function () {
+      getGlobal().bidderSettings = {};
+      const response = getKeyValueTargetingPairs(DEFAULT_BID.bidderCode, deepClone(DEFAULT_BID));
+      expect(response).to.not.have.property(TARGETING_KEYS.SEAT);
     });
 
     if (FEATURES.VIDEO) {
@@ -739,6 +755,38 @@ describe('auctionmanager.js', function () {
       var response = getKeyValueTargetingPairs(bid.bidderCode, bid);
       assert.deepEqual(response, expected);
     });
+
+    describe('when a value function throws', () => {
+      function throwingVal() {
+        throw new Error('targeting value error');
+      }
+
+      it('does not set the key', function () {
+        getGlobal().bidderSettings = {
+          standard: {
+            adserverTargeting: [
+              { key: 'aKey', val: 'aValue' },
+              { key: 'aThrowingKey', val: throwingVal }
+            ]
+          }
+        };
+        const response = getKeyValueTargetingPairs(bid.bidderCode, bid);
+        assert.deepEqual(response, { aKey: 'aValue' });
+      });
+
+      it('keeps the standard value when a bidder override throws', function () {
+        getGlobal().bidderSettings = {
+          standard: {
+            adserverTargeting: [{ key: 'aKey', val: 'aValue' }]
+          },
+          [bid.bidderCode]: {
+            adserverTargeting: [{ key: 'aKey', val: throwingVal }]
+          }
+        };
+        const response = getKeyValueTargetingPairs(bid.bidderCode, bid);
+        assert.equal(response.aKey, 'aValue');
+      });
+    });
   });
 
   describe('adjustBids', function () {
@@ -787,6 +835,162 @@ describe('auctionmanager.js', function () {
 
       // reset bidderSettings so we don't mess up further tests
       getGlobal().bidderSettings = {};
+    });
+
+    it('should rank bids answering a request with allowPriorityBids on meta.deal.priorityAdjustedCpm', function () {
+      const bid = Object.assign({}, createBid(), fixtures.getBidResponses()[5], {
+        meta: { deal: { type: 2, priorityAdjustedCpm: 4 } }
+      });
+      const index = (bidderRequest) => ({ getBidRequest: () => undefined, getBidderRequest: () => bidderRequest });
+
+      adjustBids(bid, { index: index({ src: 's2s', bidderCode: bid.bidderCode, allowPriorityBids: true }) });
+      assert.equal(bid.cpm, 0.5);
+      assert.equal(bid.desirability, 4);
+
+      adjustBids(bid, { index: index({ src: 's2s', bidderCode: bid.bidderCode, allowPriorityBids: false }) });
+      assert.equal(bid.desirability, 0.5);
+    });
+
+    describe('sets .priority', () => {
+      const index = (bidderRequest) => ({ getBidRequest: () => undefined, getBidderRequest: () => bidderRequest });
+      const HIGH_PRIORITY = DEFAULT_PRIORITY + PRIORITY_INCREMENT;
+
+      function mkBid(meta) {
+        return Object.assign({}, createBid(), fixtures.getBidResponses()[5], { meta });
+      }
+
+      afterEach(() => {
+        getGlobal().bidderSettings = {};
+      });
+
+      Object.entries({
+        'there is no bidder request': undefined,
+        'the bidder request does not set allowPriorityBids': { bidderCode: 'brealtime' },
+        'the bidder request sets allowPriorityBids = false': { bidderCode: 'brealtime', allowPriorityBids: false },
+      }).forEach(([t, bidderRequest]) => {
+        describe(`when ${t}`, () => {
+          Object.entries({
+            'no meta': undefined,
+            'no meta.deal.priority': { deal: {} },
+            'meta.deal.priority': { deal: { priority: HIGH_PRIORITY } },
+          }).forEach(([t, meta]) => {
+            it(`to the default on bids with ${t}`, () => {
+              const bid = mkBid(meta);
+              adjustBids(bid, { index: index(bidderRequest) });
+              expect(bid.priority).to.equal(DEFAULT_PRIORITY);
+            });
+          });
+        });
+      });
+
+      describe('when the bidder request sets allowPriorityBids = true', () => {
+        const bidderRequest = { src: 's2s', bidderCode: 'brealtime', allowPriorityBids: true };
+
+        Object.entries({
+          'no meta': undefined,
+          'no meta.deal.priority': { deal: {} },
+          'non-numeric meta.deal.priority': { deal: { priority: 'high' } },
+        }).forEach(([t, meta]) => {
+          it(`to the default on bids with ${t}`, () => {
+            const bid = mkBid(meta);
+            adjustBids(bid, { index: index(bidderRequest) });
+            expect(bid.priority).to.equal(DEFAULT_PRIORITY);
+          });
+        });
+
+        it('to meta.deal.priority', () => {
+          const bid = mkBid({ deal: { priority: HIGH_PRIORITY } });
+          adjustBids(bid, { index: index(bidderRequest) });
+          expect(bid.priority).to.equal(HIGH_PRIORITY);
+        });
+
+        it('replacing any .priority the adapter set', () => {
+          const bid = Object.assign(mkBid({ deal: { priority: HIGH_PRIORITY } }), { priority: 0 });
+          adjustBids(bid, { index: index(bidderRequest) });
+          expect(bid.priority).to.equal(HIGH_PRIORITY);
+        });
+      });
+
+      it('to the default, replacing any .priority the adapter set, when priority bids are not allowed', () => {
+        const bid = Object.assign(mkBid(), { priority: 0 });
+        adjustBids(bid, { index: index({ bidderCode: 'brealtime' }) });
+        expect(bid.priority).to.equal(DEFAULT_PRIORITY);
+      });
+
+      Object.entries({
+        'discarded for being negative': (cpm) => cpm * -1,
+        'zero': () => 0,
+        'positive': (cpm) => cpm * 2,
+      }).forEach(([t, bidCpmAdjustment]) => {
+        it(`even when the cpm adjustment is ${t}`, () => {
+          getGlobal().bidderSettings = { brealtime: { bidCpmAdjustment } };
+          const bid = mkBid({ deal: { priority: HIGH_PRIORITY } });
+          adjustBids(bid, { index: index({ bidderCode: 'brealtime', allowPriorityBids: true }) });
+          expect(bid.priority).to.equal(HIGH_PRIORITY);
+        });
+      });
+
+      it('even when bidDesirabilityAdjustment throws', () => {
+        const logError = sinon.stub(utils, 'logError');
+        try {
+          getGlobal().bidderSettings = { brealtime: { bidDesirabilityAdjustment: () => { throw new Error(); } } };
+          const bid = mkBid({ deal: { priority: HIGH_PRIORITY } });
+          adjustBids(bid, { index: index({ bidderCode: 'brealtime', allowPriorityBids: true }) });
+          expect(bid.priority).to.equal(HIGH_PRIORITY);
+        } finally {
+          logError.restore();
+        }
+      });
+    });
+
+    describe('house bids', () => {
+      const index = (bidderRequest) => ({ getBidRequest: () => undefined, getBidderRequest: () => bidderRequest });
+      function mkHouseBid(deal = {}) {
+        return Object.assign({}, createBid(), fixtures.getBidResponses()[5], { cpm: 0, meta: { deal: { priority: 14, ...deal } } });
+      }
+      function allowHouseBids(bid) {
+        getGlobal().bidderSettings = { [bid.bidderCode]: { allowHouseBids: true } };
+      }
+
+      afterEach(() => {
+        getGlobal().bidderSettings = {};
+      });
+
+      it('are flagged when the adapter is allowed house and priority bids and the trusted priority is above the default', () => {
+        const bid = mkHouseBid();
+        allowHouseBids(bid);
+        adjustBids(bid, { index: index({ bidderCode: bid.bidderCode, allowPriorityBids: true }) });
+        expect(bid.houseBid).to.be.true;
+        expect(bid.priority).to.equal(14);
+      });
+
+      it('are not flagged when the adapter is not allowed house bids', () => {
+        const bid = mkHouseBid();
+        adjustBids(bid, { index: index({ bidderCode: bid.bidderCode, allowPriorityBids: true }) });
+        expect(bid.houseBid).to.be.false;
+      });
+
+      it('are not flagged when the bidder request does not allow priority bids', () => {
+        const bid = mkHouseBid();
+        allowHouseBids(bid);
+        adjustBids(bid, { index: index({ bidderCode: bid.bidderCode }) });
+        expect(bid.houseBid).to.be.false;
+      });
+
+      it('are not flagged for declaring the house deal type without a low priority', () => {
+        const bid = mkHouseBid({ type: 4, priority: undefined });
+        allowHouseBids(bid);
+        adjustBids(bid, { index: index({ bidderCode: bid.bidderCode, allowPriorityBids: true }) });
+        expect(bid.houseBid).to.be.false;
+        expect(bid.priority).to.equal(DEFAULT_PRIORITY);
+      });
+
+      it('overwrite a houseBid flag set by the adapter', () => {
+        const bid = Object.assign(mkHouseBid({ priority: DEFAULT_PRIORITY }), { houseBid: true });
+        allowHouseBids(bid);
+        adjustBids(bid, { index: index({ bidderCode: bid.bidderCode, allowPriorityBids: true }) });
+        expect(bid.houseBid).to.be.false;
+      });
     });
   });
 
@@ -846,11 +1050,124 @@ describe('auctionmanager.js', function () {
       expect(auction.getNonBids()[0]).to.equal('test');
     });
 
+    it('does not register a listener per auction', () => {
+      const q = () => (events.get()[EVENTS.PBS_ANALYTICS]?.que ?? []).length;
+      const before = q();
+      auctionManager.createAuction({ adUnits });
+      auctionManager.createAuction({ adUnits });
+      expect(q()).to.equal(before);
+    });
+
+    it('adds nonbids emitted after the auction cache is cleared mid-flight', () => {
+      const auction = auctionManager.createAuction({ adUnits });
+      auctionManager.clearAllAuctions();
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: auction.getAuctionId(),
+        seatnonbid: ['test']
+      });
+      expect(auction.getNonBids()).to.eql(['test']);
+    });
+
+    it('adds nonbids emitted after the auction ends while it is still retained', async () => {
+      const auction = auctionManager.createAuction({ adUnits });
+      auction.callBids();
+      await auction.end;
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: auction.getAuctionId(),
+        seatnonbid: ['late']
+      });
+      expect(auction.getNonBids()).to.eql(['late']);
+    });
+
+    it('ignores PBS_ANALYTICS events naming an unknown auction, without throwing', () => {
+      const auction = auctionManager.createAuction({ adUnits });
+      expect(() => {
+        events.emit(EVENTS.PBS_ANALYTICS, {
+          auctionId: 'no-such-auction',
+          seatnonbid: ['test']
+        });
+      }).to.not.throw();
+      expect(auction.getNonBids()).to.eql([]);
+    });
+
+    it('does not add nonbids when seatnonbid is null or absent', () => {
+      const auction = auctionManager.createAuction({ adUnits });
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: auction.getAuctionId()
+      });
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: auction.getAuctionId(),
+        seatnonbid: null
+      });
+      expect(auction.getNonBids()).to.eql([]);
+    });
+
+    it('routes nonbids to the auction they belong to when multiple auctions are live', () => {
+      const auction1 = auctionManager.createAuction({ adUnits });
+      const auction2 = auctionManager.createAuction({ adUnits });
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: auction2.getAuctionId(),
+        seatnonbid: ['nonbid2']
+      });
+      expect(auction1.getNonBids()).to.eql([]);
+      expect(auction2.getNonBids()).to.eql(['nonbid2']);
+    });
+
+    it('routes nonbids to every live auction sharing the same auctionId', () => {
+      const auction1 = auctionManager.createAuction({ adUnits, auctionId: 'shared-auction-id' });
+      const auction2 = auctionManager.createAuction({ adUnits, auctionId: 'shared-auction-id' });
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: 'shared-auction-id',
+        seatnonbid: ['nonbid']
+      });
+      expect(auction1.getNonBids()).to.eql(['nonbid']);
+      expect(auction2.getNonBids()).to.eql(['nonbid']);
+    });
+
+    it('routes nonbids to every ended-but-retained auction sharing an auctionId', async () => {
+      const auction1 = auctionManager.createAuction({ adUnits, auctionId: 'shared-auction-id' });
+      const auction2 = auctionManager.createAuction({ adUnits, auctionId: 'shared-auction-id' });
+      auction1.callBids();
+      auction2.callBids();
+      await auction1.end;
+      await auction2.end;
+      events.emit(EVENTS.PBS_ANALYTICS, {
+        auctionId: 'shared-auction-id',
+        seatnonbid: ['late']
+      });
+      expect(auction1.getNonBids()).to.eql(['late']);
+      expect(auction2.getNonBids()).to.eql(['late']);
+    });
+
     it('resolves .requestsDone', async () => {
       const auction = auctionManager.createAuction({ adUnits });
       stubCallAdapters.resetHistory();
       auction.callBids();
       await auction.requestsDone;
+    });
+
+    [true, false].forEach(noAdUnits => {
+      it(`resolves .requestsDone and .end when ${noAdUnits ? 'there are no ad units' : 'no valid bidder requests remain'}`, async () => {
+        stubMakeBidRequests.returns([]);
+        const callback = sinon.spy();
+        const units = noAdUnits ? [] : adUnits;
+        const auction = auctionManager.createAuction({
+          adUnits: units,
+          adUnitCodes: units.map(unit => unit.code),
+          callback
+        });
+        const requestsDone = sinon.spy();
+        auction.requestsDone.then(requestsDone);
+        auction.callBids();
+
+        await auction.end;
+
+        sinon.assert.calledOnce(requestsDone);
+        sinon.assert.notCalled(stubCallAdapters);
+        sinon.assert.calledOnceWithExactly(callback, {}, false, auction.getAuctionId());
+        expect(auction.getAuctionStatus()).to.equal(AUCTION_COMPLETED);
+        expect(auction.getProperties().timedOutRequests).to.eql([]);
+      });
     });
 
     describe('setConfig(minBidCacheTTL)', () => {
@@ -940,6 +1257,37 @@ describe('auctionmanager.js', function () {
           await clock.tick(0);
           await clock.tick(20 * 1000);
           expect(auctionManager.getBidsReceived().length).to.equal(1);
+        });
+
+        it('pick up updates to minBidCacheTTL on every live auction', async () => {
+          const auction2 = auctionManager.createAuction({ adUnits });
+          indexAuctions.push(auction2);
+          auction.callBids();
+          auction2.callBids();
+          await auction.end;
+          await auction2.end;
+          clock.tick(10 * 1000);
+          expect(auctionManager.getBidsReceived().length).to.equal(4);
+          config.setConfig({
+            minBidCacheTTL: 20
+          });
+          await clock.tick(0);
+          await clock.tick(20 * 1000);
+          // each auction had one ttl=10 bid (now stale) and one ttl=100 bid
+          expect(auctionManager.getBidsReceived().length).to.equal(2);
+        });
+
+        it('exposes refreshBidTTLs on the auction, and repeated calls retain the same bids as one', async () => {
+          config.setConfig({
+            minBidCacheTTL: 30
+          });
+          auction.callBids();
+          await auction.end;
+          expect(auction.refreshBidTTLs).to.be.a('function');
+          auction.refreshBidTTLs();
+          expect(auctionManager.getBidsReceived().length).to.equal(2);
+          auction.refreshBidTTLs();
+          expect(auctionManager.getBidsReceived().length).to.equal(2);
         });
 
         it('do not expire targeted bids when minTargetedBidCacheTTL is set', async () => {
@@ -1098,7 +1446,7 @@ describe('auctionmanager.js', function () {
         }];
         adUnitCodes = [ADUNIT_CODE];
         auction = auctionModule.newAuction({ adUnits, adUnitCodes, callback: function() {}, cbTimeout: 3000 });
-        bids = TEST_BIDS.slice();
+        bids = [mockBid()];
         bidderRequests = bids.map(b => mockBidRequest(b, { auctionId: auction.getAuctionId() }));
         makeRequestsStub.returns(bidderRequests);
         indexAuctions = [auction];
@@ -1238,9 +1586,22 @@ describe('auctionmanager.js', function () {
             expect(getBid().renderer.url).to.eql('renderer.js');
           });
 
+          it(`preserves requiresVastUrl ${t}`, () => {
+            renderer.requiresVastUrl = true;
+            expect(getBid().renderer.requiresVastUrl).to.be.true;
+          });
+
           it('allows renderers without URL', () => {
             delete renderer.url;
             expect(getBid().renderer.renderNow).to.be.true;
+          });
+
+          it(`renders through the publisher's render function ${t}`, () => {
+            delete renderer.url;
+            renderer.render = sinon.stub();
+            const bid = getBid();
+            bid.renderer.render(bid);
+            sinon.assert.calledWith(renderer.render, bid);
           });
         });
 
@@ -1266,6 +1627,109 @@ describe('auctionmanager.js', function () {
           }).to.not.throw();
           expect(prepared.renderer).to.not.exist;
         });
+
+        describe('bid-level configuration', () => {
+          function makeBidRequest(adUnitProps, bidProps) {
+            const adUnit = {
+              code: 'precedence',
+              mediaTypes: { banner: { sizes: [[300, 250]] } },
+              bids: [{ bidder: BIDDER_CODE, params: {}, ...bidProps }],
+              ...adUnitProps,
+            };
+            const auctionStart = Date.now();
+            const [bidderRequest] = adapterManager.makeBidRequests.wrappedMethod([adUnit], auctionStart, 'precedence-auction', 1000);
+            expect(bidderRequest.auctionStart).to.equal(auctionStart);
+            expect(bidderRequest.auctionId).to.equal('precedence-auction');
+            return { bidderRequest, adUnit };
+          }
+
+          function prepareResponse({ adUnit, bidderRequest }) {
+            const index = {
+              getAdUnit: () => adUnit,
+              getBidRequest: () => bidderRequest.bids[0],
+              getMediaTypes: () => bidderRequest.bids[0].mediaTypes,
+            };
+            return auctionModule.getPreparedBidForAuction({ cpm: 1, bidderCode: BIDDER_CODE, mediaType: 'banner' }, { index });
+          }
+
+          ['renderer', 'safeRenderer'].forEach(prop => {
+            describe(`for ${prop}`, () => {
+              Object.entries({
+                'defined only on adUnit': {
+                  adUnitProps: {
+                    [prop]: {
+                      url: 'target.js',
+                      render() {}
+                    }
+                  }
+                },
+                'defined on adUnit bid': {
+                  adUnitProps: {
+                    [prop]: {
+                      url: 'noise.js',
+                      render() {}
+                    }
+                  },
+                  bidProps: {
+                    [prop]: {
+                      url: 'target.js',
+                      render() {}
+                    }
+                  }
+                }
+              }).forEach(([desc, { adUnitProps, bidProps }]) => {
+                describe(desc, () => {
+                  let adUnit, bidderRequest, bidResponse;
+                  beforeEach(() => {
+                    ({ adUnit, bidderRequest } = makeBidRequest(adUnitProps, bidProps));
+                    bidResponse = prepareResponse({ adUnit, bidderRequest });
+                  });
+                  it('should be set on the request', () => {
+                    expect(bidderRequest.bids[0][prop].url).to.eql('target.js');
+                  });
+                  it('should be set on the response', () => {
+                    expect(bidResponse[prop].url).to.eql('target.js');
+                  });
+                });
+              });
+            });
+          });
+
+          describe('allowTopWindowRenderers', () => {
+            afterEach(() => {
+              config.resetConfig();
+            });
+
+            function prepareOutsideBidderContext() {
+              const { adUnit, bidderRequest } = makeBidRequest();
+              const index = {
+                getAdUnit: () => adUnit,
+                getBidRequest: () => bidderRequest.bids[0],
+                getMediaTypes: () => bidderRequest.bids[0].mediaTypes,
+              };
+              const bidderRenderer = Renderer.install({ renderNow: true });
+              const bidResponse = config.runWithBidder(null, () => auctionModule.getPreparedBidForAuction({
+                cpm: 1, bidderCode: BIDDER_CODE, mediaType: 'banner', renderer: bidderRenderer
+              }, { index }));
+              return { support: bidderRequest.bids[0].rendererSupport.banner, bidResponse, bidderRenderer };
+            }
+
+            it('keeps bidder renderers when allowed only by bidder config', () => {
+              config.setConfig({ allowTopWindowRenderers: false });
+              config.setBidderConfig({ bidders: [BIDDER_CODE], config: { allowTopWindowRenderers: true } });
+              const { support, bidResponse, bidderRenderer } = prepareOutsideBidderContext();
+              expect(support.renderer).to.be.true;
+              expect(bidResponse.renderer).to.equal(bidderRenderer);
+            });
+
+            it('drops bidder renderers when disallowed only by bidder config', () => {
+              config.setBidderConfig({ bidders: [BIDDER_CODE], config: { allowTopWindowRenderers: false } });
+              const { support, bidResponse } = prepareOutsideBidderContext();
+              expect(support.renderer).to.be.false;
+              expect(bidResponse.renderer).to.be.null;
+            });
+          });
+        });
       });
 
       it('installs publisher-defined backup renderers on bids', function () {
@@ -1275,6 +1739,7 @@ describe('auctionmanager.js', function () {
           render: (bid) => bid
         };
         Object.assign(adUnits[0], { renderer });
+        delete bidderRequests[0].bids[0].mediaTypes.video.renderer;
 
         const bids1 = Object.assign({},
           bids[0],
@@ -1323,6 +1788,7 @@ describe('auctionmanager.js', function () {
         const renderer = {
           url: 'videoRenderer.js',
           backupOnly: true,
+          requiresVastUrl: true,
           render: (bid) => bid
         };
         const myBid = mockBid();
@@ -1342,6 +1808,7 @@ describe('auctionmanager.js', function () {
         myBid.mediaType = 'video';
         myBid.renderer = {
           url: 'renderer.js',
+          requiresVastUrl: false,
           render: sinon.spy()
         };
         spec.interpretResponse.returns(myBid);
@@ -1349,6 +1816,7 @@ describe('auctionmanager.js', function () {
 
         const addedBid = auction.getBidsReceived().pop();
         assert.strictEqual(addedBid.renderer.url, myBid.renderer.url);
+        assert.strictEqual(addedBid.renderer.requiresVastUrl, false);
       });
 
       describe('bid for a regular unit and a video unit', () => {
@@ -1363,18 +1831,22 @@ describe('auctionmanager.js', function () {
           const bid = mockBid();
           const bidRequests = [mockBidRequest(bid, { auctionId: auction.getAuctionId() })];
 
-          bidRequests[0].bids[1] = Object.assign({
-            bidId: utils.getUniqueIdentifierStr()
-          }, bidRequests[0].bids[0]);
+          bidRequests[0].bids[1] = {
+            ...bidRequests[0].bids[0],
+            bidId: utils.getUniqueIdentifierStr(),
+            mediaTypes: { video: { context: 'outstream' } }
+          };
+          bid.requestId = bidRequests[0].bids[1].bidId;
           Object.assign(bidRequests[0].bids[0], {
             adUnitCode: ADUNIT_CODE1,
             adUnitId: ADUNIT_CODE1,
+            mediaTypes: { banner: { sizes: [[300, 250]] } }
           });
 
           makeRequestsStub.returns(bidRequests);
 
           // this should correspond with the second bid in the bidReq because of the ad unit code
-          bid.mediaType = 'video-outstream';
+          bid.mediaType = 'video';
           spec.interpretResponse.returns(bid);
         });
 
@@ -1382,6 +1854,8 @@ describe('auctionmanager.js', function () {
           auction.callBids();
 
           const addedBid = auction.getBidsReceived().find(bid => bid.adUnitCode === ADUNIT_CODE);
+          const matchedRequest = auctionManager.index.getBidRequest(addedBid);
+          expect(matchedRequest).to.equal(auction.getBidRequests()[0].bids[1]);
           assert.equal(addedBid.renderer.url, 'renderer.js');
         });
 
@@ -1490,7 +1964,7 @@ describe('auctionmanager.js', function () {
       describe('AUCTION_TIMEOUT event', () => {
         let handler;
         beforeEach(() => {
-          handler = sinon.spy();
+          handler = sinon.stub();
           events.on(EVENTS.AUCTION_TIMEOUT, handler);
         });
         afterEach(() => {
@@ -1513,6 +1987,28 @@ describe('auctionmanager.js', function () {
             return pm;
           });
         });
+
+        [
+          { desc: 'all unresponsive requests', respond: [], missing: [0, 1] },
+          { desc: 'only unresponsive requests', respond: [0], missing: [1] }
+        ].forEach(({ desc, respond, missing }) => {
+          it(`includes ${desc} when the timeout event is dispatched`, () => {
+            let timedOutAtDispatch;
+            handler.callsFake(({ timedOutRequests }) => {
+              timedOutAtDispatch = timedOutRequests.map(request => request.bidId);
+            });
+            const completed = runAuction().then(() => {
+              sinon.assert.calledOnce(handler);
+              const expected = missing.map(index => bids[index].requestId);
+              expect(timedOutAtDispatch).to.eql(expected);
+              const bidTimeout = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).firstCall.args[1];
+              expect(bidTimeout.map(request => request.bidId)).to.eql(expected);
+              expect(auction.getProperties().timedOutRequests.map(request => request.bidId)).to.eql(expected);
+            });
+            respond.forEach(respondToRequest);
+            return completed;
+          });
+        });
       });
 
       it('should emit BID_TIMEOUT and AUCTION_END for timed out bids', function () {
@@ -1529,6 +2025,9 @@ describe('auctionmanager.js', function () {
           assert.equal(auctionProps.adUnits, adUnits);
           assert.equal(auctionProps.timeout, 20);
           assert.equal(auctionProps.auctionStatus, AUCTION_COMPLETED);
+          assert.equal(auctionProps.timedOutRequests.length, 1);
+          assert.equal(auctionProps.timedOutRequests[0].bidder, BIDDER_CODE1);
+          assert.equal(auctionProps.timedOutRequests[0].bidId, timedOutBids[0].bidId);
         });
         respondToRequest(0);
         return pm;
@@ -1537,6 +2036,7 @@ describe('auctionmanager.js', function () {
       it('should NOT emit BID_TIMEOUT when all bidders responded in time', function () {
         const pm = runAuction().then(() => {
           assert.ok(eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).notCalled, 'did not emit event BID_TIMEOUT');
+          expect(auction.getProperties().timedOutRequests).to.eql([]);
         });
         respondToRequest(0);
         respondToRequest(1);
@@ -1589,33 +2089,16 @@ describe('auctionmanager.js', function () {
             },
           }]
         });
+        adUnits[0].mediaTypes = { banner: { sizes: [[300, 250], [300, 600]] } };
         adUnits[0].bids.push({ bidder: 'mock-s2s-1' }, { bidder: 'mock-s2s-2' });
-        const s2sAdUnits = deepClone(adUnits);
-        bids.unshift(
-          mockBid({ bidderCode: 'mock-s2s-1', src: S2S.SRC, adUnits: s2sAdUnits, uniquePbsTid: '1' }),
-          mockBid({ bidderCode: 'mock-s2s-2', src: S2S.SRC, adUnits: s2sAdUnits, uniquePbsTid: '2' })
-        );
-        Object.assign(s2sAdUnits[0], {
-          mediaTypes: {
-            banner: {
-              sizes: [[300, 250], [300, 600]]
-            }
-          },
-          bids: [
-            {
-              bidder: 'mock-s2s-1',
-              bid_id: bids[0].requestId
-            },
-            {
-              bidder: 'mock-s2s-2',
-              bid_id: bids[1].requestId
-            }
-          ]
-        });
+        makeRequestsStub.callThrough();
 
-        const pm = runAuction().then(() => {
+        const pm = new Promise((resolve) => {
+          auctionDone = resolve;
+          auction.callBids();
+        }).then(() => {
           const toBids = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).getCalls()[0].args[1];
-          expect(toBids.map(bid => bid.bidder)).to.eql([
+          expect(toBids.map(bid => bid.bidder)).to.have.members([
             'mock-s2s-2',
             BIDDER_CODE,
             BIDDER_CODE1,
@@ -1652,10 +2135,11 @@ describe('auctionmanager.js', function () {
     let auction;
     let ajaxStub;
 
-    const bids = TEST_BIDS;
-    const bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
+    let bids, bids1;
 
     beforeEach(function () {
+      bids = [mockBid()];
+      bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
       adUnits = [{
         code: ADUNIT_CODE,
         transactionId: ADUNIT_CODE,
@@ -1788,8 +2272,7 @@ describe('auctionmanager.js', function () {
     let logWarnStub;
     let logErrorStub;
 
-    const bids = TEST_BIDS;
-    const bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
+    let bids, bids1;
 
     before(function () {
       logMessageStub = sinon.stub(utils, 'logMessage');
@@ -1806,6 +2289,8 @@ describe('auctionmanager.js', function () {
     });
 
     beforeEach(function () {
+      bids = [mockBid()];
+      bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
       config.setConfig({
         debugging: {
           enabled: true,
@@ -2112,12 +2597,13 @@ describe('auctionmanager.js', function () {
     });
 
     describe('auctionCallbacks', function() {
-      const bids = TEST_BIDS;
+      let bids;
       let bidRequests;
       let doneSpy;
       let auction;
 
       beforeEach(() => {
+        bids = [mockBid()];
         const start = Date.now();
         auction = mockAuction(() => bidRequests, start);
         indexAuctions = [auction];
@@ -2193,7 +2679,84 @@ describe('auctionmanager.js', function () {
           server.requests[0].respond(200, { 'Content-Type': 'application/json' }, responseBody);
           assert.equal(doneSpy.callCount, 1);
         });
+
+        it('preserves a supplied video cache URL and key when opting out despite ignoreBidderCacheKey', async () => {
+          config.setConfig({ cache: { url: 'https://test.cache.url/endpoint', ignoreBidderCacheKey: true } });
+          const vastUrl = 'https://bidder.example/cache?uuid=supplied-key';
+          const videoCacheKey = 'supplied-key';
+          const bid = { ...mockBid(), mediaType: 'video', vastUrl, videoCacheKey };
+          bidRequests = [mockBidRequest(bid, {
+            mediaType: { video: { context: 'instream', cache: false } }
+          })];
+          auction.addBidReceived = sinon.spy();
+          const cbs = auctionCallbacks(doneSpy, auction);
+
+          cbs.addBidResponse(ADUNIT_CODE, bid);
+          cbs.adapterDone.call(bidRequests[0]);
+          await ready;
+
+          expect(server.requests).to.have.lengthOf(0);
+          sinon.assert.calledOnce(auction.addBidReceived);
+          sinon.assert.calledOnce(doneSpy);
+          const accepted = auction.addBidReceived.firstCall.args[0];
+          expect(accepted.vastUrl).to.equal(vastUrl);
+          expect(accepted.videoCacheKey).to.equal(videoCacheKey);
+        });
       }
+
+      Object.entries({ audio: FEATURES.AUDIO, video: FEATURES.VIDEO }).forEach(([mediaType, enabled]) => {
+        if (!enabled) return;
+        [false, true].forEach(useLocal => {
+          it(`keeps ${mediaType} caching independent of the video opt-out with ${useLocal ? 'local' : 'remote'} cache`, async () => {
+            config.setConfig({ cache: useLocal ? { useLocal: true } : { url: 'https://test.cache.url/endpoint' } });
+            const bid = {
+              ...mockBid(),
+              mediaType,
+              vastXml: '<VAST version="3.0"></VAST>'
+            };
+            bidRequests = [mockBidRequest(bid, {
+              mediaType: {
+                audio: {},
+                video: { context: 'instream', cache: false }
+              }
+            })];
+            auction.addBidReceived = sinon.spy();
+            const cbs = auctionCallbacks(doneSpy, auction);
+            try {
+              cbs.addBidResponse(ADUNIT_CODE, bid);
+              cbs.adapterDone.call(bidRequests[0]);
+              await ready;
+
+              if (mediaType === 'audio' && !useLocal) {
+                expect(server.requests).to.have.lengthOf(1);
+                sinon.assert.notCalled(auction.addBidReceived);
+                sinon.assert.notCalled(doneSpy);
+                server.requests[0].respond(200, { 'Content-Type': 'application/json' },
+                  JSON.stringify({ responses: [{ uuid: 'audio-cache-key' }] }));
+              } else {
+                expect(server.requests).to.have.lengthOf(0);
+              }
+              sinon.assert.calledOnce(auction.addBidReceived);
+              sinon.assert.calledOnce(doneSpy);
+              const accepted = auction.addBidReceived.firstCall.args[0];
+              if (mediaType === 'audio') {
+                expect(accepted.videoCacheKey).to.be.a('string').and.not.be.empty;
+                expect(accepted.vastUrl).to.include(useLocal ? 'blob:' : 'https://test.cache.url/endpoint');
+              } else {
+                expect(accepted.videoCacheKey).to.not.exist;
+                expect(accepted.vastUrl).to.not.exist;
+              }
+            } finally {
+              const accepted = auction.addBidReceived.firstCall?.args[0];
+              const localUrl = vastLocalCache.get(accepted?.videoCacheKey);
+              if (localUrl) {
+                URL.revokeObjectURL(localUrl);
+                vastLocalCache.delete(accepted.videoCacheKey);
+              }
+            }
+          });
+        });
+      });
 
       it('should convert cpm to number', () => {
         auction.addBidReceived = sinon.spy();
@@ -2202,6 +2765,47 @@ describe('auctionmanager.js', function () {
         bidRequests = [mockBidRequest(bid)];
         cbs.addBidResponse.call(bidRequests[0], ADUNIT_CODE, bid);
         sinon.assert.calledWith(auction.addBidReceived, sinon.match({ cpm: 1.23 }));
+      });
+
+      describe('with an index passed in', () => {
+        function indexWith(adUnitProps) {
+          return new AuctionIndex(() => [{
+            ...auction,
+            getAdUnits: () => auction.getAdUnits().map(au => ({ ...au, ...adUnitProps }))
+          }]);
+        }
+
+        beforeEach(() => {
+          // the global index finds nothing, so only the index passed in can supply the ad unit
+          indexAuctions = [];
+          auction.addBidReceived = sinon.spy();
+        });
+
+        it('uses it to prepare the bid', () => {
+          const bid = mockBid();
+          bidRequests = [mockBidRequest(bid)];
+          const cbs = auctionCallbacks(doneSpy, auction, { index: indexWith({ ttlBuffer: 7, ortb2Imp: { instl: 1 } }) });
+          cbs.addBidResponse.call(bidRequests[0], ADUNIT_CODE, bid);
+          sinon.assert.calledWith(auction.addBidReceived, sinon.match({ ttlBuffer: 7, instl: true }));
+        });
+
+        if (FEATURES.VIDEO) {
+          it('uses it to look up the video media type', async () => {
+            config.setConfig({ cache: { url: 'https://test.cache.url/endpoint', ignoreBidderCacheKey: true } });
+            const vastUrl = 'https://bidder.example/cache?uuid=supplied-key';
+            const bid = { ...mockBid(), mediaType: 'video', vastUrl, videoCacheKey: 'supplied-key' };
+            bidRequests = [mockBidRequest(bid, {
+              mediaType: { video: { context: 'instream', cache: false } }
+            })];
+            const cbs = auctionCallbacks(doneSpy, auction, { index: indexWith({}) });
+            cbs.addBidResponse(ADUNIT_CODE, bid);
+            cbs.adapterDone.call(bidRequests[0]);
+            await ready;
+            // video.cache: false comes from the index passed in; without it, ignoreBidderCacheKey would send the bid to the cache
+            expect(server.requests).to.have.lengthOf(0);
+            sinon.assert.calledWith(auction.addBidReceived, sinon.match({ vastUrl }));
+          });
+        }
       });
 
       describe('when responsesReady defers', () => {
@@ -2429,6 +3033,347 @@ describe('auctionmanager.js', function () {
         cbs.adapterDone.call(bidRequests[0]);
         await ready;
         assert.equal(doneSpy.callCount, 1);
+      });
+    });
+  });
+  describe('maxRequestsPerOrigin', () => {
+    const ORIGIN_BIDDER = 'originBidder';
+    const ENDPOINT = 'https://origin.example/bid';
+    const OTHER_ORIGIN_BIDDER = 'otherOriginBidder';
+    const OTHER_ENDPOINT = 'https://other-origin.example/bid';
+    const EXEMPT_BIDDER = 'exemptBidder';
+    let windowScheduler, makeBidRequestsStub;
+
+    function flush() {
+      return new Promise(resolve => setTimeout(resolve));
+    }
+
+    function startAuction(label, send = true, cbTimeout = 3000, bidder = ORIGIN_BIDDER) {
+      const adUnits = [{
+        code: ADUNIT_CODE,
+        adUnitId: ADUNIT_CODE,
+        bids: [{ bidder, params: { label, send } }]
+      }];
+      const auction = auctionManager.createAuction({ adUnits, adUnitCodes: [ADUNIT_CODE], cbTimeout });
+      auction.callBids();
+      return auction;
+    }
+
+    function sentLabels() {
+      return server.requests.map(req => new URL(req.url).searchParams.get('label'));
+    }
+
+    function respond(label) {
+      server.requests.find(req => req.readyState !== XMLHttpRequest.DONE && new URL(req.url).searchParams.get('label') === label)
+        .respond(200, {}, '{}');
+    }
+
+    async function warmUp(bidder = ORIGIN_BIDDER, label = 'warmup') {
+      // the auction module learns the bidder's origin from its first request
+      startAuction(label, true, 3000, bidder);
+      await flush();
+      respond(label);
+      await flush();
+    }
+
+    function bidderSending(endpoint) {
+      return {
+        callBids(bidderRequest, addBidResponse, done, ajax) {
+          const { label, send } = bidderRequest.bids[0].params;
+          if (send) {
+            ajax(`${endpoint}?label=${label}`, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+          } else {
+            done();
+          }
+        }
+      };
+    }
+
+    beforeEach(() => {
+      windowScheduler = window.scheduler;
+      window.scheduler = { yield: () => Promise.resolve() };
+      adapterManager.bidderRegistry[ORIGIN_BIDDER] = bidderSending(ENDPOINT);
+      adapterManager.bidderRegistry[OTHER_ORIGIN_BIDDER] = bidderSending(OTHER_ENDPOINT);
+      adapterManager.bidderRegistry[EXEMPT_BIDDER] = bidderSending(ENDPOINT);
+      makeBidRequestsStub = sinon.stub(adapterManager, 'makeBidRequests').callsFake((adUnits, auctionStart, auctionId) => adUnits[0].bids.map(bid => ({
+        bidderCode: bid.bidder,
+        auctionId,
+        bidderRequestId: utils.getUniqueIdentifierStr(),
+        alwaysHasCapacity: bid.bidder === EXEMPT_BIDDER,
+        bids: [{
+          bidder: bid.bidder,
+          adUnitCode: ADUNIT_CODE,
+          auctionId,
+          bidId: utils.getUniqueIdentifierStr(),
+          params: bid.params
+        }]
+      })));
+    });
+
+    afterEach(async () => {
+      server.requests.filter(req => req.readyState !== XMLHttpRequest.DONE).forEach(req => req.respond(200, {}, '{}'));
+      await flush();
+      makeBidRequestsStub.restore();
+      delete adapterManager.bidderRegistry[ORIGIN_BIDDER];
+      delete adapterManager.bidderRegistry[OTHER_ORIGIN_BIDDER];
+      delete adapterManager.bidderRegistry[EXEMPT_BIDDER];
+      if (windowScheduler == null) {
+        delete window.scheduler;
+      } else {
+        window.scheduler = windowScheduler;
+      }
+      config.resetConfig();
+      auctionManager.clearAllAuctions();
+    });
+
+    Object.entries({
+      'with auctionOptions.yield': true,
+      'without auctionOptions.yield': false
+    }).forEach(([t, yieldEnabled]) => {
+      describe(t, () => {
+        beforeEach(() => {
+          config.setConfig({ maxRequestsPerOrigin: 1, auctionOptions: { yield: yieldEnabled } });
+        });
+
+        it('queues an auction started right after another until the first request completes', async () => {
+          await warmUp();
+          startAuction('a');
+          startAuction('b');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a']);
+          respond('a');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+        });
+
+        it('does not hold an auction for another origin behind one waiting for capacity', async () => {
+          await warmUp();
+          await warmUp(OTHER_ORIGIN_BIDDER, 'other-warmup');
+          startAuction('a');
+          startAuction('b');
+          startAuction('c', true, 3000, OTHER_ORIGIN_BIDDER);
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'other-warmup', 'a', 'c']);
+          respond('a');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'other-warmup', 'a', 'c', 'b']);
+        });
+
+        it('does not hold capacity for an adapter that makes no request', async () => {
+          await warmUp();
+          startAuction('none', false);
+          startAuction('a');
+          startAuction('b');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a']);
+          respond('a');
+          await flush();
+          expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+        });
+      });
+    });
+
+    describe('with auctionOptions.yield', () => {
+      beforeEach(() => {
+        config.setConfig({ maxRequestsPerOrigin: 2, auctionOptions: { yield: true } });
+      });
+
+      it('admits every queued auction that fits once dispatch completes', async () => {
+        await warmUp();
+        startAuction('a');
+        startAuction('b');
+        startAuction('c');
+        await flush();
+        expect(sentLabels()).to.eql(['warmup', 'a', 'b']);
+        respond('a');
+        await flush();
+        expect(sentLabels()).to.eql(['warmup', 'a', 'b', 'c']);
+      });
+
+      it('runs queued auctions one after another when they send nothing', async () => {
+        await warmUp();
+        const auctions = ['x', 'y', 'z'].map(label => startAuction(label, false));
+        await flush();
+        expect(auctions.map(auction => auction.getAuctionStatus())).to.eql(Array(3).fill(AUCTION_COMPLETED));
+      });
+
+      describe('when dispatch never completes', () => {
+        const DISPATCH_TIMEOUT = 20;
+        let clock;
+
+        beforeEach(async () => {
+          await warmUp();
+          clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          const yieldNow = window.scheduler.yield;
+          window.scheduler.yield = () => new Promise(() => {});
+          startAuction('stuck', true, DISPATCH_TIMEOUT);
+          window.scheduler.yield = yieldNow;
+        });
+
+        afterEach(() => {
+          clock.restore();
+        });
+
+        it('admits queued auctions when dispatch times out', async () => {
+          startAuction('a');
+          await clock.tickAsync(DISPATCH_TIMEOUT - 1);
+          expect(sentLabels()).to.eql(['warmup']);
+          await clock.tickAsync(1);
+          expect(sentLabels()).to.eql(['warmup', 'a']);
+        });
+
+        it('starts an auction immediately when every bidder has alwaysHasCapacity', async () => {
+          const auction = startAuction('exempt', true, 3000, EXEMPT_BIDDER);
+          expect(auction.getAuctionStatus()).to.equal(AUCTION_IN_PROGRESS);
+          await clock.tickAsync(0);
+          expect(sentLabels()).to.eql(['warmup', 'exempt']);
+        });
+
+        it('waits for dispatch when forceMaxRequestsPerOrigin is set', async () => {
+          config.setConfig({ forceMaxRequestsPerOrigin: true });
+          const auction = startAuction('exempt', true, 3000, EXEMPT_BIDDER);
+          expect(auction.getAuctionStatus()).to.equal(AUCTION_STARTED);
+          await clock.tickAsync(DISPATCH_TIMEOUT - 1);
+          expect(sentLabels()).to.eql(['warmup']);
+          await clock.tickAsync(1);
+          expect(sentLabels()).to.eql(['warmup', 'exempt']);
+        });
+      });
+    });
+  });
+  describe('maxRequestsPerOrigin with several Prebid Server instances', () => {
+    const SERVERS = {
+      a: { name: 'pbsA', bidder: 'bidderA', endpoint: 'https://pbs-a.example/auction' },
+      b: { name: 'pbsB', bidder: 'bidderB', endpoint: 'https://pbs-b.example/auction' },
+    };
+    let windowScheduler;
+
+    function s2sConfig(id) {
+      const { name, bidder, endpoint } = SERVERS[id];
+      return { name, accountId: name, enabled: true, adapter: 'fakePbs', bidders: [bidder], endpoint, timeout: 1000 };
+    }
+
+    function flush() {
+      return new Promise(resolve => setTimeout(resolve));
+    }
+
+    function startAuction(serverIds, adUnitCount = 1) {
+      const adUnits = Array.from({ length: adUnitCount }, (_, i) => ({
+        code: `${ADUNIT_CODE}-${i}`,
+        adUnitId: `${ADUNIT_CODE}-${i}`,
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bids: serverIds.map(id => ({ bidder: SERVERS[id].bidder }))
+      }));
+      const auction = auctionManager.createAuction({ adUnits, adUnitCodes: adUnits.map(au => au.code), cbTimeout: 3000 });
+      auction.callBids();
+      return auction;
+    }
+
+    function pending() {
+      return server.requests
+        .filter(req => req.readyState !== XMLHttpRequest.DONE)
+        .map(req => new URL(req.url).hostname.split('.')[0]);
+    }
+
+    function respond(id) {
+      server.requests
+        .filter(req => req.readyState !== XMLHttpRequest.DONE && new URL(req.url).hostname === `pbs-${id}.example`)
+        .forEach(req => req.respond(200, {}, '{}'));
+    }
+
+    async function warmUp(serverIds, adUnitCount) {
+      // the first auction teaches the auction module which origin each server uses
+      startAuction(serverIds, adUnitCount);
+      await flush();
+      serverIds.forEach(respond);
+      await flush();
+    }
+
+    beforeEach(() => {
+      windowScheduler = window.scheduler;
+      window.scheduler = { yield: () => Promise.resolve() };
+      adapterManager.bidderRegistry.fakePbs = {
+        callBids(s2sBidRequest, bidRequests, addBidResponse, done, ajax) {
+          ajax(s2sBidRequest.s2sConfig.endpoint.p1Consent, { success: () => done(), error: () => done() }, '{}', { method: 'POST' });
+        }
+      };
+    });
+
+    afterEach(async () => {
+      server.requests.filter(req => req.readyState !== XMLHttpRequest.DONE).forEach(req => req.respond(200, {}, '{}'));
+      await flush();
+      delete adapterManager.bidderRegistry.fakePbs;
+      if (windowScheduler == null) {
+        delete window.scheduler;
+      } else {
+        window.scheduler = windowScheduler;
+      }
+      config.resetConfig();
+      auctionManager.clearAllAuctions();
+    });
+
+    Object.entries({
+      'with auctionOptions.yield': true,
+      'without auctionOptions.yield': false
+    }).forEach(([t, yieldEnabled]) => {
+      describe(t, () => {
+        function setConfig(maxRequestsPerOrigin, serverIds) {
+          config.setConfig({
+            maxRequestsPerOrigin,
+            auctionOptions: { yield: yieldEnabled },
+            s2sConfig: serverIds.map(s2sConfig)
+          });
+        }
+
+        it('checks each server against its own origin', async () => {
+          setConfig(1, ['a', 'b']);
+          await warmUp(['a', 'b']);
+          // server A at capacity does not hold back server B
+          startAuction(['a']);
+          startAuction(['b']);
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-b']);
+        });
+
+        it('admits each queued auction when its own server has capacity', async () => {
+          setConfig(1, ['a', 'b']);
+          await warmUp(['a', 'b']);
+          startAuction(['a', 'b']);
+          startAuction(['b']);
+          startAuction(['a']);
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-b']);
+          respond('b');
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-b']);
+          respond('a');
+          await flush();
+          expect(pending()).to.eql(['pbs-b', 'pbs-a']);
+        });
+
+        it('tracks single-request auctions for each server', async () => {
+          setConfig(2, ['a', 'b']);
+          // one auction calling both servers sends each of them one request
+          await warmUp(['a', 'b'], 2);
+          startAuction(['a'], 2);
+          startAuction(['a'], 2);
+          await flush();
+          expect(pending()).to.eql(['pbs-a', 'pbs-a']);
+        });
+
+        it('queues auctions for a single server at capacity', async () => {
+          setConfig(1, ['a']);
+          await warmUp(['a']);
+          const sent = server.requests.length;
+          startAuction(['a']);
+          startAuction(['a']);
+          await flush();
+          expect(pending()).to.eql(['pbs-a']);
+          respond('a');
+          await flush();
+          expect(pending()).to.eql(['pbs-a']);
+          expect(server.requests.length - sent).to.equal(2);
+        });
       });
     });
   });

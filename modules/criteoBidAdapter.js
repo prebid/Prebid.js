@@ -1,8 +1,10 @@
-import { deepAccess, deepSetValue, logError, logInfo, logWarn, parseUrl, triggerPixel } from '../src/utils.js';
+import { deepSetValue, logError, logInfo, logWarn, parseUrl, triggerPixel } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 import { Renderer } from '../src/Renderer.js';
 import { OUTSTREAM } from '../src/video.js';
@@ -17,6 +19,8 @@ import { config } from '../src/config.js';
  * @typedef {import('../src/adapters/bidderFactory.js').ServerRequest} ServerRequest
  * @typedef {import('../src/adapters/bidderFactory.js').BidderSpec} BidderSpec
  * @typedef {import('../src/adapters/bidderFactory.js').TimedOutBid} TimedOutBid
+ * @typedef {import('./criteoBidAdapter.d.ts').CriteoBidderParams} CriteoBidderParams
+ * @typedef {BidRequest & {params: CriteoBidderParams}} CriteoBidRequest
  */
 
 const GVLID = 91;
@@ -216,12 +220,13 @@ function response(buildResponse, bidResponses, ortbResponse, context) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   getUserSyncs: function (syncOptions, _, gdprConsent, uspConsent, gppConsent = {}) {
     const { gppString = '', applicableSections = [] } = gppConsent;
 
-    const refererInfo = getRefererInfo();
+    const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, BIDDER_CODE));
     const origin = 'criteoPrebidAdapter';
 
     if (syncOptions.iframeEnabled && hasPurpose1Consent(gdprConsent)) {
@@ -260,6 +265,10 @@ export const spec = {
         version: '$prebid.version$'.replace(/\./g, '_'),
       };
 
+      function cleanupGumMessageHandler() {
+        window.removeEventListener('message', handleGumMessage, true);
+      }
+
       function handleGumMessage(event) {
         if (!event.data || event.origin !== 'https://gum.criteo.com') {
           return;
@@ -269,7 +278,7 @@ export const spec = {
           return;
         }
 
-        window.removeEventListener('message', handleGumMessage, true);
+        cleanupGumMessageHandler();
 
         event.stopImmediatePropagation();
 
@@ -288,14 +297,15 @@ export const spec = {
         }
       }
 
-      window.removeEventListener('message', handleGumMessage, true);
+      cleanupGumMessageHandler();
       window.addEventListener('message', handleGumMessage, true);
 
       const jsonHashSerialized = JSON.stringify(jsonHash).replace(/"/g, '%22');
 
       return [{
         type: 'iframe',
-        url: `https://gum.criteo.com/syncframe?${queryParams.join('&')}#${jsonHashSerialized}`
+        url: `https://gum.criteo.com/syncframe?${queryParams.join('&')}#${jsonHashSerialized}`,
+        onCleanup: cleanupGumMessageHandler
       }];
     } else if (syncOptions.pixelEnabled && hasPurpose1Consent(gdprConsent)) {
       const queryParams = [];
@@ -328,8 +338,8 @@ export const spec = {
   },
 
   /**
-   * f
-   * @param {object} bid
+   * Parameter typing added by the Codex bot as a follow-up to #15428.
+   * @param {CriteoBidRequest} bid
    * @return {boolean}
    */
   isBidRequestValid: (bid) => {
@@ -421,7 +431,7 @@ export const spec = {
 
 function getGzipSetting() {
   try {
-    const gzipSetting = deepAccess(config.getBidderConfig(), 'criteo.gzipEnabled');
+    const gzipSetting = config.getBidderConfig()?.criteo?.gzipEnabled;
 
     if (gzipSetting !== undefined) {
       const gzipValue = String(gzipSetting).toLowerCase().trim();
@@ -669,7 +679,8 @@ function createOutstreamVideoRenderer(bid) {
     };
 
     const outstreamConfig = bid.ext.videoPlayerConfig;
-    window.CriteoOutStream[bid.ext.videoPlayerType].play(payload, outstreamConfig);
+    const renderWindow = renderDocument?.defaultView ?? window;
+    renderWindow.CriteoOutStream[bid.ext.videoPlayerType].play(payload, outstreamConfig);
   };
 
   const renderer = Renderer.install({ url: PUBLISHER_TAG_OUTSTREAM_SRC, config: config });

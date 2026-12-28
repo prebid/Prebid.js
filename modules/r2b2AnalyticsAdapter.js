@@ -5,6 +5,8 @@ import adapterManager from '../src/adapterManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { isNumber, isPlainObject, isStr, logError, logWarn } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { config } from '../src/config.js';
 
 export const dep = {
@@ -26,7 +28,10 @@ const ERROR_MAX = 10;
 const BATCH_SIZE = 50;
 const BATCH_DELAY = 500;
 const MAX_CALL_DEPTH = 20;
-const REPORTED_URL = getRefererInfo().page || getRefererInfo().topmostLocation || '';
+function getReportedUrl() {
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ADAPTER_CODE));
+  return refererInfo.page || refererInfo.topmostLocation || '';
+}
 
 const START_TIME = Date.now();
 
@@ -158,7 +163,7 @@ function reportError (message, params) {
     (params ? `&pr=${encodeURIComponent(params)}` : '') +
     (CONFIG_ID ? `&conf=${encodeURIComponent(CONFIG_ID)}` : '') +
     (CONFIG_VERSION ? `&conf_ver=${encodeURIComponent(CONFIG_VERSION)}` : '') +
-    `&u=${encodeURIComponent(REPORTED_URL)}`;
+    `&u=${encodeURIComponent(getReportedUrl())}`;
   dep.ajax(url, null, null, {});
 }
 function reportEvents (events) {
@@ -169,7 +174,7 @@ function reportEvents (events) {
       `&hbDomain=${encodeURIComponent(WEBSITE)}` +
       (CONFIG_ID ? `&conf=${encodeURIComponent(CONFIG_ID)}` : '') +
       (CONFIG_VERSION ? `&conf_ver=${encodeURIComponent(CONFIG_VERSION)}` : '') +
-      `&u=${encodeURIComponent(REPORTED_URL)}`;
+      `&u=${encodeURIComponent(getReportedUrl())}`;
     const headers = {
       contentType: 'application/x-www-form-urlencoded'
     };

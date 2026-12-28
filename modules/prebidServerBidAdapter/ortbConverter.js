@@ -75,6 +75,12 @@ const PBS_CONVERTER = ortbConverter({
         deepSetValue(request, 'ext.prebid.createtids', false);
       }
 
+      const priorityBidders = getPriorityBidders(context.actualBidderRequests, context.requestedBidders);
+      if (priorityBidders.length > 0) {
+        // ext.prebid.as: ad server signals. ap: priority bids are allowed; apb: the bidders allowed to send them
+        deepSetValue(request, 'ext.prebid.as', { ap: true, apb: priorityBidders });
+      }
+
       return request;
     }
   },
@@ -87,7 +93,7 @@ const PBS_CONVERTER = ortbConverter({
     if (bidRequest == null) {
       // for stored impressions, a request was made with bidder code `null`. Pick it up here so that NO_BID, BID_WON, etc events
       // can work as expected (otherwise, the original request will always result in NO_BID).
-      bidRequest = context.actualBidRequests.get(null);
+      bidRequest = context.actualBidRequests.get(null) ?? context.storedBidRequest;
     }
 
     if (bidRequest) {
@@ -200,7 +206,8 @@ const PBS_CONVERTER = ortbConverter({
         }).map(([bidder, ortb2]) => ({
           // ... but for bidder specific FPD we can use the actual bidder
           bidders: [bidder],
-          config: { ortb2: context.getRedactor(bidder).ortb2(ortb2) }
+          // the bidder's FPD goes through PBS too, so apply both the PBS and the bidder's decisions
+          config: { ortb2: context.getRedactor(bidder).ortb2(context.getRedactor().ortb2(ortb2)) }
         }));
         if (fpdConfigs.length) {
           deepSetValue(ortbRequest, 'ext.prebid.bidderconfig', fpdConfigs);
@@ -252,6 +259,14 @@ const PBS_CONVERTER = ortbConverter({
   },
 });
 
+/**
+ * The bidders in this request whose deal metadata the publisher trusts, i.e. those whose bidder request has `allowPriorityBids`.
+ */
+export function getPriorityBidders(bidderRequests = [], requestedBidders = []) {
+  return requestedBidders.filter(bidder => bidder != null &&
+    bidderRequests.some(req => req.bidderCode === bidder && req.allowPriorityBids === true));
+}
+
 export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requestedBidders) {
   const requestTimestamp = timestamp();
   const impIds = new Set();
@@ -274,7 +289,8 @@ export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requeste
 
   adUnits.forEach(adUnit => {
     const actualBidRequests = new Map();
-    adUnits.bids = adUnit.bids.map(br => getRedactor(br.bidder).bidRequest(br));
+    // the bids go through PBS to their bidder, so apply both the PBS and the bidder's decisions
+    adUnit.bids = adUnit.bids.map(br => getRedactor(br.bidder).bidRequest(getRedactor().bidRequest(br)));
     adUnit.bids.forEach((bid) => {
       if (bid.mediaTypes != null) {
         // TODO: support labels / conditional bids
@@ -294,7 +310,13 @@ export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requeste
     proxyBidRequests.push({
       ...adUnit,
       adUnitCode: adUnit.code,
-      pbsData: { impId, actualBidRequests, adUnit },
+      pbsData: {
+        impId,
+        actualBidRequests,
+        adUnit,
+        // null-bidder request for a 'module' stored impression; kept out of actualBidRequests so it adds no params or floors
+        storedBidRequest: adUnit.s2sBid?.bid_id == null ? undefined : getBidRequest(adUnit.s2sBid.bid_id, bidderRequests)
+      },
     });
   });
 
@@ -307,7 +329,7 @@ export function buildPBSRequest(s2sBidRequest, bidderRequests, adUnits, requeste
     bidRequests: proxyBidRequests,
     context: {
       currency: config.getConfig('currency.adServerCurrency') || DEFAULT_S2S_CURRENCY,
-      ttl: s2sBidRequest.s2sConfig.defaultTtl || DEFAULT_S2S_TTL,
+      ttl: s2sBidRequest.s2sConfig.defaultTtl || s2sBidRequest.s2sConfig.defaultTTL || DEFAULT_S2S_TTL,
       requestTimestamp,
       s2sBidRequest: {
         ...s2sBidRequest,

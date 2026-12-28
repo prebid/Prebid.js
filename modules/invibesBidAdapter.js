@@ -1,10 +1,14 @@
-import { getWinDimensions, logInfo } from '../src/utils.js';
+import { getWinDimensions, logInfo, getParentWindow, getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
+ * @typedef {import('./invibesBidAdapter.d.ts').InvibesBidParams} InvibesBidParams
  */
 
 const CONSTANTS = {
@@ -14,10 +18,11 @@ const CONSTANTS = {
   SYNC_ENDPOINT: 'https://k.r66net.com/GetUserSync',
   TIME_TO_LIVE: 300,
   DEFAULT_CURRENCY: 'EUR',
-  PREBID_VERSION: 13,
+  PREBID_VERSION: 14,
   METHOD: 'GET',
   INVIBES_VENDOR_ID: 436,
-  USERID_PROVIDERS: ['pubcid', 'pubProvidedId', 'uid2', 'zeotapIdPlus', 'id5id'],
+  MAX_EIDS: 10,
+  MAX_UIDS_PER_EID: 3,
   META_TAXONOMY: ['networkId', 'networkName', 'agencyId', 'agencyName', 'advertiserId', 'advertiserName', 'advertiserDomains', 'brandId', 'brandName', 'primaryCatId', 'secondaryCatIds', 'mediaType'],
   DISABLE_USER_SYNC: true
 };
@@ -65,7 +70,7 @@ let _customUserSync;
 let _disableUserSyncs;
 
 function updateInfiniteScrollFlag() {
-  const { scrollHeight } = document.documentElement;
+  const { scrollHeight } = getWinDimensions(window).document.documentElement;
 
   if (invibes.originalURL === undefined) {
     invibes.originalURL = window.location.href;
@@ -97,6 +102,15 @@ function isBidRequestValid(bid) {
   return true;
 }
 
+function getEids(bidderRequest) {
+  return bidderRequest.ortb2?.user?.ext?.eids
+    ?.slice(0, CONSTANTS.MAX_EIDS)
+    .map(({ source, uids }) => ({
+      source,
+      uids: uids.slice(0, CONSTANTS.MAX_UIDS_PER_EID).map(({ id, atype }) => ({ id, atype }))
+    }));
+}
+
 function getUserSync(syncOptions) {
   if (syncOptions.iframeEnabled) {
     if (!(_disableUserSyncs ?? CONSTANTS.DISABLE_USER_SYNC)) {
@@ -113,7 +127,7 @@ function buildRequest(bidRequests, bidderRequest) {
   bidderRequest = bidderRequest || {};
   const _placementIds = [];
   const _adUnitCodes = [];
-  let _customEndpoint, _userId, _domainId;
+  let _customEndpoint, _domainId;
   const _ivAuctionStart = Date.now();
   window.invibes = window.invibes || {};
   window.invibes.placementIds = window.invibes.placementIds || [];
@@ -137,7 +151,6 @@ function buildRequest(bidRequests, bidderRequest) {
     _customEndpoint = _customEndpoint || bidRequest.params.customEndpoint;
     _customUserSync = _customUserSync || bidRequest.params.customUserSync;
     _disableUserSyncs = bidRequest?.params?.disableUserSyncs;
-    _userId = _userId || bidRequest.userId;
   });
 
   invibes.optIn = invibes.optIn || readGdprConsent(bidderRequest.gdprConsent, bidderRequest.uspConsent);
@@ -145,16 +158,13 @@ function buildRequest(bidRequests, bidderRequest) {
   invibes.visitId = invibes.visitId || generateRandomId();
 
   const currentQueryStringParams = parseQueryStringParams();
-  const userIdModel = getUserIds(_userId);
   const bidParamsJson = {
     placementIds: _placementIds,
     adUnitCodes: _adUnitCodes,
     auctionStartTime: _ivAuctionStart,
-    bidVersion: CONSTANTS.PREBID_VERSION
+    bidVersion: CONSTANTS.PREBID_VERSION,
+    eids: getEids(bidderRequest)
   };
-  if (userIdModel) {
-    bidParamsJson.userId = userIdModel;
-  }
   const data = {
     location: getDocumentLocation(bidderRequest),
     videoAdHtmlId: generateRandomId(),
@@ -171,7 +181,7 @@ function buildRequest(bidRequests, bidderRequest) {
 
     oi: invibes.optIn,
 
-    kw: keywords,
+    kw: getKeywords(getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest.bidderCode || CONSTANTS.BIDDER_CODE))),
     purposes: invibes.purposes.toString(),
     li: invibes.legitimateInterests.toString(),
 
@@ -429,20 +439,6 @@ function getDocumentLocation(bidderRequest) {
   return bidderRequest.refererInfo.page.substring(0, 300);
 }
 
-function getUserIds(bidUserId) {
-  let userId;
-  if (bidUserId) {
-    CONSTANTS.USERID_PROVIDERS.forEach(provider => {
-      if (bidUserId[provider]) {
-        userId = userId || {};
-        userId[provider] = bidUserId[provider];
-      }
-    });
-  }
-
-  return userId;
-}
-
 function parseQueryStringParams() {
   let params = {};
   try {
@@ -477,9 +473,9 @@ function getTopMostWindow() {
   let res = window;
 
   try {
-    while (top !== res) {
-      if (res.parent.location.href.length) {
-        res = res.parent;
+    while (getWindowTop() !== res) {
+      if (getParentWindow(res).location.href.length) {
+        res = getParentWindow(res);
       }
     }
   } catch (e) {
@@ -771,9 +767,10 @@ invibes.getCookie = function (name) {
   return storage.getCookie(name);
 };
 
-const keywords = (function () {
+function getKeywords(doc) {
+  if (!doc) return '';
   const cap = 300;
-  const headTag = document.getElementsByTagName('head')[0];
+  const headTag = doc.getElementsByTagName('head')[0];
   const metaTag = headTag ? headTag.getElementsByTagName('meta') : [];
 
   function parse(str, cap) {
@@ -798,7 +795,7 @@ const keywords = (function () {
   function gt(cap, prefix) {
     cap = cap || 300;
     prefix = prefix || '';
-    const title = document.title || headTag
+    const title = doc.title || headTag
       ? headTag.getElementsByTagName('title')[0]
         ? headTag.getElementsByTagName('title')[0].innerHTML
         : ''
@@ -833,7 +830,7 @@ const keywords = (function () {
     }
   }
   return kw;
-}());
+}
 
 // ======================
 

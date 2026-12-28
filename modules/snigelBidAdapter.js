@@ -56,7 +56,7 @@ export const spec = {
         gdprConsentString: gdprApplies === true ? deepAccess(bidderRequest, 'gdprConsent.consentString') : undefined,
         gdprConsentProv: gdprApplies === true ? deepAccess(bidderRequest, 'gdprConsent.addtlConsent') : undefined,
         uspConsent: deepAccess(bidderRequest, 'uspConsent'),
-        coppa: getConfig('coppa'),
+        coppa: bidderRequest.ortb2?.regs?.coppa,
         eids: deepAccess(bidRequests, '0.userIdAsEids'),
         schain: deepAccess(bidRequests, '0.ortb2.source.ext.schain'),
         page: getPage(bidderRequest),
@@ -117,7 +117,8 @@ export const spec = {
 registerBidder(spec);
 
 function getPage(bidderRequest) {
-  return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || window.location.href;
+  // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+  return getConfig(`${BIDDER_CODE}.page`) || deepAccess(bidderRequest, 'refererInfo.page') || bidderRequest?.refererInfo?.frameLocation;
 }
 
 function getEndpoint() {

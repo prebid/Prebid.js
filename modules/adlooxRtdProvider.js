@@ -17,6 +17,8 @@ import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import {
   _each,
   _map,
@@ -36,7 +38,7 @@ import {
   safeJSONParse
 } from '../src/utils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
-import { viewportIntersections } from '../libraries/percentInView/percentInView.js';
+import { percentInView } from '../libraries/percentInView/percentInView.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
 
 const MODULE_NAME = 'adloox';
@@ -115,7 +117,7 @@ function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
       'imp': config.params.imps,
       'fc_ip': config.params.freqcap_ip,
       'fc_ipua': config.params.freqcap_ipua,
-      'pn': (getRefererInfo().page || '').substr(0, 300).split(/[?#]/)[0],
+      'pn': (getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).page || '').substr(0, 300).split(/[?#]/)[0],
       's': _map(adUnits, function(unit) {
       // gptPreAuction runs *after* RTD so pbadslot may not be populated... (╯°□°)╯ ┻━┻
         const gpid = deepAccess(unit, 'ortb2Imp.ext.gpid') ||
@@ -190,9 +192,11 @@ function getTargetingData(adUnitArray, config, userConsent, auction) {
       if (v) targeting[unit.code][`${ADSERVER_TARGETING_PREFIX}_${k}`] = v;
     });
 
-    const intersection = viewportIntersections.getIntersection(getAdUnitElement(unit));
-    if (intersection) {
-      const v = val(config.params.thresholds.filter(t => t <= (intersection.intersectionRatio * 100)));
+    // taken through percentInView rather than from the intersection observer directly, so that this
+    // is still reported when viewability is measured without one
+    const element = getAdUnitElement(unit);
+    if (element != null) {
+      const v = val(config.params.thresholds.filter(t => t <= percentInView(element)));
       if (v) targeting[unit.code][`${ADSERVER_TARGETING_PREFIX}_atf`] = v;
     }
   });

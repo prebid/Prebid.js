@@ -5,6 +5,8 @@ import { config } from 'src/config.js';
 import { setConfig as setCurrencyConfig } from '../../../modules/currency.js';
 import { BANNER, NATIVE } from '../../../src/mediaTypes.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 import * as webdriver from '../../../libraries/webdriver/webdriver.js';
 
 const adUnitCode = 'adUnit-123';
@@ -80,11 +82,6 @@ describe('Yandex adapter', function () {
           }
         }
       };
-
-      sandbox.stub(frameElement, 'getBoundingClientRect').returns({
-        left: 123,
-        top: 234,
-      });
     });
 
     afterEach(function () {
@@ -115,6 +112,8 @@ describe('Yandex adapter', function () {
     });
 
     it('should return banner coordinates', function () {
+      sandbox.stub(utils, 'inIframe').returns(true);
+      sandbox.stub(utils, 'getFrameElement').returns({ getBoundingClientRect: () => ({ left: 123, top: 234 }) });
       const requests = spec.buildRequests(mockBidRequests, mockBidderRequest);
       expect(requests[0].data.imp[0].ext.coords.x).to.equal(123);
       expect(requests[0].data.imp[0].ext.coords.y).to.equal(234);
@@ -218,6 +217,32 @@ describe('Yandex adapter', function () {
       const parsedRequestUrl = utils.parseUrl(url);
 
       expect(parsedRequestUrl.hostname).to.equal('yandex.tr');
+    });
+
+    [
+      ['banner', { banner: { sizes: [[300, 250]] } }],
+      ['multi-format', { banner: { sizes: [[300, 250]] }, video: { context: 'instream', playerSize: [[640, 480]] } }]
+    ].forEach(([title, mediaTypes]) => {
+      it(`should send the price floor of a ${title} ad unit`, function () {
+        const bidRequest = getBidRequest({ mediaTypes });
+        bidRequest.getFloor = sinon.stub().returns({ currency: 'EUR', floor: 0.5 });
+
+        const [{ data }] = spec.buildRequests([bidRequest], bidderRequest);
+
+        sinon.assert.calledOnceWithExactly(bidRequest.getFloor, { currency: 'EUR', mediaType: '*', size: '*' });
+        expect(data.imp[0]).to.include({ bidfloor: 0.5, bidfloorcur: 'EUR' });
+      });
+    });
+
+    [{}, null].forEach((floorInfo) => {
+      it(`should not send a price floor when getFloor returns ${JSON.stringify(floorInfo)}`, function () {
+        const bidRequest = getBidRequest({ mediaTypes: { banner: { sizes: [[300, 250]] } } });
+        bidRequest.getFloor = () => floorInfo;
+
+        const [{ data }] = spec.buildRequests([bidRequest], bidderRequest);
+
+        expect(data.imp[0]).to.not.have.any.keys('bidfloor', 'bidfloorcur');
+      });
     });
 
     it('creates a valid banner request', function () {
@@ -922,56 +947,64 @@ describe('Yandex adapter', function () {
 
   describe('onBidWon', function() {
     beforeEach(function() {
-      sinon.stub(utils, 'triggerPixel');
+      sinon.stub(pixels, 'sendPolitePixel');
     });
     afterEach(function() {
-      utils.triggerPixel.restore();
+      pixels.sendPolitePixel.restore();
     });
 
     it('Should not trigger pixel if bid does not contain nurl', function() {
       spec.onBidWon({});
 
-      expect(utils.triggerPixel.callCount).to.equal(0);
+      expect(pixels.sendPolitePixel.callCount).to.equal(0);
     });
 
     it('Should trigger pixel if bid has nurl', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker',
         timeToRespond: 378,
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker?rtt=378');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker?rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl with path & params', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2',
         timeToRespond: 378,
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&rtt=378');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl with path & params and rtt macros', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=${RTT}',
         timeToRespond: 378,
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=378');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=378');
     });
 
     it('Should trigger pixel if bid has nurl and there is no timeToRespond param, but has rtt macros in nurl', function() {
       spec.onBidWon({
+        bidder: 'yandex',
         nurl: 'https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=${RTT}',
       });
 
-      expect(utils.triggerPixel.callCount).to.equal(1);
-      expect(utils.triggerPixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=-1');
+      expect(pixels.sendPolitePixel.callCount).to.equal(1);
+      expect(pixels.sendPolitePixel.getCall(0).args[0]).to.equal('https://example.com/some-tracker/abcdxyz?param1=1&param2=2&custom-rtt=-1');
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['yandex', 'ya'], { nurl: 'https://example.com/win' });
   });
 
   describe('onTimeout callback', () => {
@@ -1036,12 +1069,6 @@ function createElement(id) {
   div.style.width = '50px';
   div.style.height = '50px';
   div.style.background = 'black';
-
-  // Adjust frame dimensions if running within an iframe
-  if (frameElement) {
-    frameElement.style.width = '100px';
-    frameElement.style.height = '100px';
-  }
 
   window.document.body.appendChild(div);
 

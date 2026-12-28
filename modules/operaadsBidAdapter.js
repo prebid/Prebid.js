@@ -7,9 +7,10 @@ import {
   isPlainObject,
   isStr,
   logError,
-  logWarn,
-  triggerPixel
+  logWarn
 } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
@@ -17,6 +18,8 @@ import { Renderer } from '../src/Renderer.js';
 import { OUTSTREAM } from '../src/video.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -27,6 +30,7 @@ import { getDNT } from '../libraries/dnt/index.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidderRequest} BidderRequest
  */
 const BIDDER_CODE = 'operaads';
+const GVLID = 1135;
 
 const ENDPOINT = 'https://s.oa.opera.com/ortb/v2/';
 const USER_SYNC_ENDPOINT = 'https://s.oa.opera.com/usersync/page';
@@ -78,9 +82,9 @@ const NATIVE_DEFAULTS = {
 
 export const spec = {
   code: BIDDER_CODE,
-  gvlid: 1135,
+  gvlid: GVLID,
   // short code
-  aliases: ['opera'],
+  aliases: [{ code: 'opera', gvlid: GVLID }],
 
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
@@ -210,7 +214,7 @@ export const spec = {
       winCurr = bid.currency;
     }
 
-    triggerPixel(
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(
       bid.nurl
         .replace(/\$\{AUCTION_PRICE\}/g, winCpm)
         .replace(/\$\{AUCTION_CURRENCY\}/g, winCurr)
@@ -244,11 +248,11 @@ function buildOpenRtbBidRequest(bidRequest, bidderRequest) {
     bcat: getBcat(bidRequest),
     cur: [DEFAULT_CURRENCY],
     regs: {
-      coppa: config.getConfig('coppa') ? 1 : 0,
+      coppa: (bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa()) ? 1 : 0,
       ext: {}
     },
     user: {
-      buyeruid: getUserId(bidRequest)
+      buyeruid: getUserId()
     }
   };
   fulfillInventoryInfo(payload, bidRequest, bidderRequest);
@@ -674,29 +678,11 @@ function mapNativeImage(image, type) {
 }
 
 /**
- * Get user id from bid request. if no user id module used, return a new uuid.
+ * Get user id for the request. Prebid 10+ does not set `bidRequest.userId`, so this is always a new uuid.
  *
- * @param {BidRequest} bidRequest
  * @returns {String} userId
  */
-function getUserId(bidRequest) {
-  const operaId = deepAccess(bidRequest, 'userId.operaId');
-  if (operaId) {
-    return operaId;
-  }
-
-  const sharedId = deepAccess(bidRequest, 'userId.sharedid.id');
-  if (sharedId) {
-    return sharedId;
-  }
-
-  for (const idModule of ['pubcid', 'tdid']) {
-    const userId = deepAccess(bidRequest, `userId.${idModule}`);
-    if (userId) {
-      return userId;
-    }
-  }
-
+function getUserId() {
   return generateUUID();
 }
 
@@ -789,7 +775,7 @@ function fulfillInventoryInfo(payload, bidRequest, bidderRequest) {
   }
   // Fulfill key parameters.
   info.id = String(deepAccess(bidRequest, 'params.publisherId'));
-  info.domain = info.domain || bidderRequest?.refererInfo?.domain || window.location.host;
+  info.domain = info.domain || bidderRequest?.refererInfo?.domain || getFrameLocationPart(bidderRequest?.refererInfo, 'host');
   if (key === 'site') {
     info.ref = info.ref || bidderRequest?.refererInfo?.ref || '';
     info.page = info.page || bidderRequest?.refererInfo?.page;

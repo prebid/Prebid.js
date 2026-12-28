@@ -2,7 +2,6 @@ import { expect } from 'chai';
 
 import { spec } from 'modules/adyoulikeBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
-import { config } from 'src/config.js';
 
 describe('Adyoulike Adapter', function () {
   const canonicalUrl = 'https://canonical.url/?t=%26';
@@ -826,6 +825,10 @@ describe('Adyoulike Adapter', function () {
     it('should expose gvlid', function() {
       expect(spec.gvlid).to.equal(259);
     });
+
+    it('should give the ayl alias the same gvlid', function() {
+      expect(spec.aliases).to.deep.include({ code: 'ayl', gvlid: 259 });
+    });
   });
 
   describe('getUserSyncs', function () {
@@ -862,25 +865,8 @@ describe('Adyoulike Adapter', function () {
       });
 
       describe('COPPA', function() {
-        let sandbox;
-
-        this.beforeEach(function() {
-          sandbox = sinon.createSandbox();
-        });
-
-        this.afterEach(function() {
-          sandbox.restore();
-        });
-
         it('should add coppa parameters if provided', function() {
-          sandbox.stub(config, 'getConfig').callsFake(key => {
-            const config = {
-              'coppa': true
-            };
-            return config[key];
-          });
-
-          expect(spec.getUserSyncs(userSyncConfig, {}, undefined, undefined)).to.deep.equal([{
+          expect(spec.getUserSyncs(userSyncConfig, {}, undefined, undefined, undefined, true)).to.deep.equal([{
             type: 'iframe', url: `${syncurl_iframe}&coppa=1`
           }]);
         });

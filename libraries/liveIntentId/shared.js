@@ -1,9 +1,11 @@
 import { UID1_EIDS } from '../uid1Eids/uid1Eids.js';
 import { UID2_EIDS } from '../uid2Eids/uid2Eids.js';
 import { getRefererInfo } from '../../src/refererDetection.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
 import { isNumber } from '../../src/utils.js';
 
-export const PRIMARY_IDS = ['libp'];
+export const PRIMARY_IDS = ['lipb'];
 export const GVLID = 148;
 export const DEFAULT_AJAX_TIMEOUT = 5000;
 export const DEFAULT_DELAY = 500;
@@ -16,7 +18,7 @@ export function parseRequestedAttributes(overrides) {
   function createParameterArray(config) {
     return Object.entries(config).flatMap(([k, v]) => (typeof v === 'boolean' && v) ? [k] : []);
   }
-  if (typeof overrides === 'object') {
+  if (overrides != null && typeof overrides === 'object') {
     return createParameterArray({ ...DEFAULT_REQUESTED_ATTRIBUTES, ...overrides });
   } else {
     return createParameterArray(DEFAULT_REQUESTED_ATTRIBUTES);
@@ -113,7 +115,7 @@ function composeIdObject(value) {
 
   if (value.thetradedesk) {
     result.lipb = { ...result.lipb, tdid: value.thetradedesk };
-    result.tdid = { 'id': value.thetradedesk, ext: { rtiPartner: 'TDID', provider: getRefererInfo().domain || LI_PROVIDER_DOMAIN } };
+    result.tdid = { 'id': value.thetradedesk, ext: { rtiPartner: 'TDID', provider: getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)).domain || LI_PROVIDER_DOMAIN } };
     delete result.lipb.thetradedesk;
   }
 
@@ -160,10 +162,18 @@ export const eids = {
     source: 'liveintent.com',
     atype: 3,
     getEidExt: function(data) {
+      const result = {};
+
       if (Array.isArray(data.segments) && data.segments.length) {
-        return {
-          segments: data.segments
-        };
+        result.segments = data.segments;
+      }
+
+      if (data.m) {
+        result.m = data.m;
+      }
+
+      if (Object.keys(result).length > 0) {
+        return result;
       }
     }
   },

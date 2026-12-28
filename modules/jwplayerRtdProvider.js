@@ -14,6 +14,8 @@ import { config } from '../src/config.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { deepAccess, logError, logWarn } from '../src/utils.js';
 import { getGlobal } from '../src/prebidGlobal.js';
+import { addRedactedPaths } from '../src/activities/redactor.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -64,6 +66,14 @@ config.getConfig('realTimeData', ({ realTimeData }) => {
 });
 
 submodule('realTimeData', jwplayerSubmodule);
+
+// When `transmitPageDetail` is denied (for example with `pageDetail`), remove the video id publishers give this
+// module (`jwTargeting.mediaID` in `site.ext.data` or `ortb2Imp.ext.data`) and the targeting it adds to bids
+// (which carries the content id). The segments still reach bidders in `site.content.data`, without the content ids.
+addRedactedPaths(ACTIVITY_TRANSMIT_PAGE_DETAIL, {
+  ortb2: ['site.ext.data.jwTargeting.mediaID'],
+  bidRequest: [`rtd.${SUBMODULE_NAME}.targeting`, 'ortb2Imp.ext.data.jwTargeting.mediaID']
+});
 
 function init(provider, userConsent) {
   return true;

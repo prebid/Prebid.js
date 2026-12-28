@@ -9,21 +9,25 @@
  */
 
 /**
- * @typedef {Object} ModuleParams
- * @property {string} clientID
- * @property {string} optimeraKeyName
- * @property {string} device
- * @property {string} apiVersion
- * @property {string} transmitWithBidRequests
+ * @typedef {import('./optimeraRtdProvider.d.ts').OptimeraRtdParams} ModuleParams
  */
 
-import { logInfo, logError, mergeDeep } from '../src/utils.js';
+import { logInfo, logError, logWarn, mergeDeep } from '../src/utils.js';
 import { submodule } from '../src/hook.js';
 import { ajaxBuilder } from '../src/ajax.js';
+import { loadExternalScript } from '../src/adloader.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
+
+// Exposed so tests can stub the ajax dependency.
+export const dep = {
+  ajaxBuilder,
+};
 
 /** @type {ModuleParams} */
 let _moduleParams = {};
@@ -35,7 +39,6 @@ export let optimeraKeyName = 'hb_deal_optimera';
 /** @type {Object<string, string>} */
 export const scoresBaseURL = {
   v0: 'https://dyv1bugovvq1g.cloudfront.net/',
-  v1: 'https://v1.oapi26b.com/',
 };
 
 /** @type {string} */
@@ -53,12 +56,20 @@ export let apiVersion = 'v0';
 /** @type {string} */
 export let transmitWithBidRequests = 'allow';
 
+/** Base URL for the optional Optimera oPS script. @type {string} */
+export const opsBaseURL = 'https://d15kdpgjg3unno.cloudfront.net/oPS.js';
+
+/** Whether the oPS script should be requested. @type {boolean} */
+export let callOPS = false;
+
 /** @type {Object<string, any>} */
 export let optimeraTargeting = {};
 
+const SUBMODULE_NAME = 'optimeraRTD';
+
 /** @type {RtdSubmodule} */
 export const optimeraSubmodule = {
-  name: 'optimeraRTD',
+  name: SUBMODULE_NAME,
   init: init,
   getBidRequestData: fetchScores,
   getTargetingData: returnTargetingData,
@@ -76,10 +87,19 @@ export function init(moduleConfig) {
     if (_moduleParams.optimeraKeyName) optimeraKeyName = _moduleParams.optimeraKeyName;
     if (_moduleParams.device) device = _moduleParams.device;
     if (_moduleParams.apiVersion) {
-      apiVersion = (_moduleParams.apiVersion.includes('v1', 'v0')) ? _moduleParams.apiVersion : 'v0';
+      if (_moduleParams.apiVersion === 'v1') {
+        logWarn('Optimera RTD apiVersion "v1" is no longer supported and has been removed. Falling back to "v0".');
+        apiVersion = 'v0';
+      } else {
+        apiVersion = (_moduleParams.apiVersion === 'v0') ? _moduleParams.apiVersion : 'v0';
+      }
     }
     if (_moduleParams.transmitWithBidRequests) {
       transmitWithBidRequests = _moduleParams.transmitWithBidRequests;
+    }
+    callOPS = _moduleParams.callOPS === true || _moduleParams.callOPS === 'true';
+    if (callOPS) {
+      loadOPS();
     }
     return true;
   }
@@ -88,22 +108,50 @@ export function init(moduleConfig) {
 }
 
 /**
+ * Requests the optional Optimera oPS script and appends it to the document body.
+ * Only called when the `callOPS` param is set to true.
+ * @returns {HTMLScriptElement|undefined}
+ */
+export function loadOPS() {
+  if (!clientID) {
+    logError('Client ID is not set for the Optimera RTDM. Please set the client id properly or contact Optimera for assistance.');
+    return;
+  }
+  const opsURL = `${opsBaseURL}?cid=${encodeURIComponent(clientID)}`;
+  const script = loadExternalScript(opsURL, MODULE_TYPE_RTD, 'optimeraRTD', undefined, undefined, {
+    id: 'optimera-ops',
+    'data-cid': clientID,
+  });
+  // loadExternalScript inserts the tag into the head; the oPS script is meant to
+  // live on the body, so move it there once the body is available.
+  if (script) {
+    if (document.body) {
+      document.body.appendChild(script);
+    } else {
+      document.addEventListener('DOMContentLoaded', () => document.body?.appendChild(script), { once: true });
+    }
+  }
+  return script;
+}
+
+/**
  * Builds the URL for the score file based on config and location.
  */
 export function setScoresURL() {
-  const optimeraHost = window.location.host;
-  const optimeraPathName = window.location.pathname;
+  // the host and path of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  let optimeraHost, optimeraPathName;
+  try {
+    ({ host: optimeraHost, pathname: optimeraPathName } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation));
+  } catch (e) {
+    // no frame URL to look up scores for (e.g. an about:blank frame with page detail reduced)
+    return false;
+  }
   const baseUrl = scoresBaseURL[apiVersion] || scoresBaseURL.v0;
 
-  let newScoresURL;
-  if (apiVersion === 'v1') {
-    newScoresURL = `${baseUrl}api/products/scores?c=${clientID}&h=${optimeraHost}&p=${optimeraPathName}&s=${device}`;
-  } else {
-    const encoded = encodeURIComponent(`${optimeraHost}${optimeraPathName}`)
-      .replaceAll('%2F', '/')
-      .replaceAll('%20', '+');
-    newScoresURL = `${baseUrl}${clientID}/${encoded}.js`;
-  }
+  const encoded = encodeURIComponent(`${optimeraHost}${optimeraPathName}`)
+    .replaceAll('%2F', '/')
+    .replaceAll('%20', '+');
+  const newScoresURL = `${baseUrl}${clientID}/${encoded}.js`;
 
   if (scoresURL !== newScoresURL) {
     scoresURL = newScoresURL;
@@ -127,7 +175,7 @@ export function fetchScores(reqBidsConfigObj, callback, config, userConsent) {
     return;
   }
   // Else, fetch the score file
-  const ajax = ajaxBuilder();
+  const ajax = dep.ajaxBuilder();
   ajax(scoresURL, {
     success: (res, req) => {
       if (req.status === 200) {

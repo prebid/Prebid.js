@@ -8,19 +8,23 @@ import {
   logWarn,
   parseQueryStringParameters,
   parseSizesInput,
-  triggerPixel
+  triggerPixel,
+  getWindowTop,
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getStorageManager } from '../src/storageManager.js';
-import sha1 from 'crypto-js/sha1';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getPageTargetingMap, getSlotTargetingMap } from '../src/utils/gptTargeting.js';
+import { getMeta, getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 
 const BIDDER_CODE = 'relaido';
 const BIDDER_DOMAIN = 'api.relaido.jp';
-const ADAPTER_VERSION = '1.2.2';
+const ADAPTER_VERSION = '1.2.3';
 const DEFAULT_TTL = 300;
 const UUID_KEY = 'relaido_uuid';
 
@@ -80,10 +84,6 @@ function buildRequests(validBidRequests, bidderRequest) {
       bidder = bidRequest.bidder;
     }
 
-    if (!bidder) {
-      bidder = bidRequest.bidder;
-    }
-
     if (!count) {
       count = bidRequest.bidRequestsCount;
     }
@@ -110,7 +110,7 @@ function buildRequests(validBidRequests, bidderRequest) {
     });
   }
 
-  const canonicalUrl = getCanonicalUrl(bidderRequest.refererInfo?.canonicalUrl, isOgUrlOption);
+  const canonicalUrl = getCanonicalUrl(bidderRequest, isOgUrlOption);
 
   const data = JSON.stringify({
     version: ADAPTER_VERSION,
@@ -122,7 +122,6 @@ function buildRequests(validBidRequests, bidderRequest) {
     pv: '$prebid.version$',
     imuid: null,
     canonical_url: canonicalUrl,
-    canonical_url_hash: getCanonicalUrlHash(canonicalUrl),
     ref: bidderRequest.refererInfo.page
   });
 
@@ -195,6 +194,12 @@ function getUserSyncs(syncOptions, serverResponses) {
   }];
 }
 
+function getPageUrl(bidderCode) {
+  const refererInfo = getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bidderCode || BIDDER_CODE));
+  // the URL of the frame Prebid runs in; you may prefer refererInfo.page (the page)
+  return refererInfo.frameLocation || '';
+}
+
 function onBidWon(bid) {
   const query = parseQueryStringParameters({
     placement_id: deepAccess(bid, 'params.0.placementId'),
@@ -204,7 +209,7 @@ function onBidWon(bid) {
     bid_id: deepAccess(bid, 'requestId'),
     ad_id: deepAccess(bid, 'adId'),
     ad_unit_code: deepAccess(bid, 'adUnitCode'),
-    ref: window.location.href,
+    ref: getPageUrl(bid?.bidder),
   }).replace(/&$/, '');
   const bidDomain = deepAccess(bid, 'params.0.domain') || BIDDER_DOMAIN;
   const burl = `https://${bidDomain}/tr/v1/prebid/win.gif?${query}`;
@@ -219,7 +224,7 @@ function onTimeout(data) {
     bid_id: deepAccess(data, '0.bidId'),
     ad_unit_code: deepAccess(data, '0.adUnitCode'),
     version: ADAPTER_VERSION,
-    ref: window.location.href,
+    ref: getPageUrl(deepAccess(data, '0.bidder')),
   }).replace(/&$/, '');
   const bidDomain = deepAccess(data, '0.params.0.domain') || BIDDER_DOMAIN;
   const timeoutUrl = `https://${bidDomain}/tr/v1/prebid/timeout.gif?${query}`;
@@ -298,25 +303,18 @@ function getUuid() {
   return newId;
 }
 
-function getOgUrl() {
-  try {
-    const ogURLElement = window.top.document.querySelector('meta[property="og:url"]');
-    return ogURLElement ? ogURLElement.content : null;
-  } catch (e) {
-    const ogURLElement = document.querySelector('meta[property="og:url"]');
-    return ogURLElement ? ogURLElement.content : null;
-  }
+function getOgUrl(bidderRequest) {
+  const params = activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE);
+  const doc = getPageDocument(params, getWindowTop(), { fallbackWin: window });
+  return (doc && getMeta(doc, { property: 'og:url' })) || null;
 }
 
-function getCanonicalUrl(canonicalUrl, isOgUrlOption) {
+function getCanonicalUrl(bidderRequest, isOgUrlOption) {
+  const canonicalUrl = bidderRequest.refererInfo?.canonicalUrl;
   if (!canonicalUrl) {
-    return (isOgUrlOption) ? getOgUrl() : null;
+    return (isOgUrlOption) ? getOgUrl(bidderRequest) : null;
   }
   return canonicalUrl;
-}
-
-function getCanonicalUrlHash(canonicalUrl) {
-  return (canonicalUrl) ? sha1(canonicalUrl).toString() : null;
 }
 
 function hasBannerMediaType(bid) {

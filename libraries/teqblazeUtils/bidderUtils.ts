@@ -2,7 +2,6 @@ import type { CreativeAttribute } from 'iab-adcom';
 import type { Device } from 'iab-openrtb/v25';
 
 import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
-import { config } from '../../src/config.js';
 import type {
   BaseBidderRequest,
   BidRequest
@@ -21,6 +20,7 @@ import {
 import type { SyncType } from '../../src/userSync.ts';
 import type { BidderCode, Size } from '../../src/types/common.d.ts';
 import type { DeepPartial } from '../../src/types/objects.d.ts';
+import { getTimeZone } from '../timezone/timezone.js';
 
 const PROTOCOL_PATTERN = /^[a-z0-9.+-]+:/i;
 
@@ -242,6 +242,15 @@ const checkIfObjectHasKey = (keys: string[], obj: Record<string, unknown>, mode:
   return mode === 'every';
 };
 
+export const getSubdomainFromTimezone = <T>(subdomainMap: Record<string, T>, defaultValue: T): T => {
+  try {
+    const timezone = getTimeZone().split('/')[0];
+    return subdomainMap[timezone] || defaultValue;
+  } catch (err) {
+    return defaultValue;
+  }
+};
+
 export const isBidRequestValid =
     (keys: string[] = ['placementId', 'endpointId'], mode?: Mode) =>
       (bid: BidRequest<BidderCode>): boolean => {
@@ -353,7 +362,8 @@ export const getUserSyncs = (syncUrl: string) => (
   _serverResponses: ServerResponse[],
   gdprConsent: null | ConsentData[typeof CONSENT_GDPR],
   uspConsent: null | ConsentData[typeof CONSENT_USP],
-  gppConsent: null | ConsentData[typeof CONSENT_GPP]
+  gppConsent: null | ConsentData[typeof CONSENT_GPP],
+  coppa: boolean
 ): { type: SyncType; url: string }[] => {
   if (!syncOptions.iframeEnabled && !syncOptions.pixelEnabled) {
     return [];
@@ -379,8 +389,7 @@ export const getUserSyncs = (syncUrl: string) => (
     url += '&gpp_sid=' + gppConsent.applicableSections.join(',');
   }
 
-  const coppa = config.getConfig('coppa') ? 1 : 0;
-  url += `&coppa=${coppa}`;
+  url += `&coppa=${coppa ? 1 : 0}`;
 
   return [{
     type,

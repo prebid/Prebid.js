@@ -1,3 +1,6 @@
+import * as refererDetection from 'src/refererDetection.js';
+import { config as pbConfig } from 'src/config.js';
+import sinon from 'sinon';
 import { iasSubModule, iasTargeting, injectImpressionData, injectBrandSafetyData } from 'modules/iasRtdProvider.js';
 import { expect } from 'chai';
 import { server } from 'test/mocks/xhr.js';
@@ -381,3 +384,39 @@ const mergeRespData2 = {
   fr: 'true',
   slots: { 'adunit-2': { id: 'id2' }, 'adunit-3': { id: 'id3' } }
 };
+
+describe('iasRtdProvider page URL', function () {
+  let sandbox;
+  beforeEach(function () {
+    sandbox = sinon.createSandbox();
+  });
+  afterEach(function () {
+    sandbox.restore();
+    pbConfig.resetConfig();
+  });
+  function stubFrameLocation() {
+    sandbox.stub(refererDetection, 'getRefererInfo').returns({ frameLocation: 'https://frame.example/article?id=1', page: 'https://page.example/', ref: 'https://ref.example/' });
+  }
+
+  function sentUrl(pageUrl) {
+    iasSubModule.getBidRequestData({ adUnits: [] }, () => {}, { name: 'ias', params: { pubId: '1234', pageUrl } });
+    const request = server.requests[server.requests.length - 1];
+    request.respond(500, {}, '');
+    return decodeURIComponent(new URL(request.url).searchParams.get('url'));
+  }
+
+  it('keeps a configured pageUrl', function () {
+    stubFrameLocation();
+    expect(sentUrl('https://configured.example/page')).to.equal('https://configured.example/page');
+  });
+
+  it('falls back to refererInfo.frameLocation', function () {
+    stubFrameLocation();
+    expect(sentUrl()).to.equal('https://frame.example/article?id=1');
+  });
+
+  it('falls back to only the origin when transmitPageDetail is denied', function () {
+    pbConfig.setConfig({ pageDetail: { reduce: true } });
+    expect(sentUrl()).to.equal(window.location.origin + '/');
+  });
+});

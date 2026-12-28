@@ -9,12 +9,17 @@ import { uspDataHandler } from '../src/adapterManager.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getRefererInfo } from '../src/refererDetection.js';
-import { deepAccess, logError } from '../src/utils.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { logError } from '../src/utils.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { domainOverrideToRootDomain } from '../libraries/domainOverrideToRootDomain/index.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
+
+/**
+ * @typedef {import('./amxIdSystem.d.ts').AmxIdParams} AmxIdParams
+ */
 
 const NAME = 'amxId';
 const GVL_ID = 737;
@@ -106,10 +111,10 @@ export const amxIdSubmodule = {
     const consent = consentData?.gdpr || { gdprApplies: false, consentString: '' };
     const client = ajaxBuilder(AJAX_TIMEOUT);
     const usp = uspDataHandler.getConsentData();
-    const ref = getRefererInfo();
+    const ref = getRefererInfo(activityParams(MODULE_TYPE_UID, NAME));
 
     const params = {
-      tagId: deepAccess(config, 'params.tagId', ''),
+      tagId: config?.params?.tagId ?? '',
 
       ref: ref.ref,
       u: ref.location,

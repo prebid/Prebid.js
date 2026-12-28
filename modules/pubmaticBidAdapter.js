@@ -10,12 +10,16 @@ import { NATIVE_ASSET_TYPES, NATIVE_IMAGE_TYPES, PREBID_NATIVE_DATA_KEYS_TO_ORTB
 import { addDealCustomTargetings, addPMPDeals } from '../libraries/dealUtils/dealUtils.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { getMinSize } from '../libraries/sizeUtils/sizeUtils.js';
+import { parseNativeAdm } from '../libraries/parseNativeAdm/parseNativeAdm.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  * @typedef {import('../src/adapters/bidderFactory.js').validBidRequests} validBidRequests
  * @typedef {import('../src/adapters/bidderFactory.js').ServerRequest} ServerRequest
+ * @typedef {import('./pubmaticBidAdapter.d.ts').PubmaticBidderParams} PubmaticBidderParams
+ * @typedef {BidRequest & {params: PubmaticBidderParams}} PubmaticBidRequest
  */
 
 const BIDDER_CODE = 'pubmatic';
@@ -95,7 +99,7 @@ const converter = ortbConverter({
     setFloorInImp(imp, bidRequest);
     if (imp.hasOwnProperty('banner')) updateBannerImp(imp.banner, adSlot);
     if (imp.hasOwnProperty('video')) updateVideoImp(mediaTypes?.video, adUnitCode, imp);
-    if (imp.hasOwnProperty('native')) updateNativeImp(imp, mediaTypes?.native);
+    if (imp.hasOwnProperty('native')) updateNativeImp(imp, bidRequest.nativeParams);
     if (imp.hasOwnProperty('banner') || imp.hasOwnProperty('video')) addViewabilityToImp(imp, bidRequest, bidRequest?.sizes);
     if (pmzoneid) imp.ext.pmZoneId = pmzoneid;
     setImpTagId(imp, adSlot.trim(), hashedKey);
@@ -151,7 +155,7 @@ const converter = ortbConverter({
     }
     if (mediaType === NATIVE && bid.adm) {
       try {
-        const adm = JSON.parse(bid.adm.replace(/\\/g, ''));
+        const adm = parseNativeAdm(bid.adm);
         bidResponse.native = { ortb: { ...adm.native } };
       } catch (ex) {
         logWarn(`${LOG_WARN_PREFIX}Error: Cannot parse native response for ad response: ${bid.adm}`);
@@ -697,18 +701,19 @@ const _handleCustomParams = (params, conf) => {
 
 /**
  * Gets the minimum size from an array of sizes
- * @param {Array} sizes - Array of size objects with w and h properties
- * @returns {Object} The smallest size object
+ * @param {Array} sizes - Array of [w, h] pairs, as in bidRequest.sizes
+ * @returns {Object} The smallest size as an object with w and h properties
  */
 function _getMinSize(sizes) {
-  return (!sizes || !sizes.length ? { w: 0, h: 0 } : sizes.reduce((min, size) => size.h * size.w < min.h * min.w ? size : min, sizes[0]));
+  const boxes = (isArray(sizes) ? sizes : []).filter(isArray).map(([w, h]) => ({ w, h }));
+  return boxes.length ? getMinSize(boxes) : { w: 0, h: 0 };
 }
 
 /**
  * Measures viewability for an element and adds it to the imp object at the ext level
  * @param {Object} imp - The impression object
  * @param {Object} bidRequest - The bid request for element identification
- * @param {Object} sizes - Sizes object with width and height properties
+ * @param {Array} sizes - Array of [w, h] pairs, as in bidRequest.sizes
  */
 export const addViewabilityToImp = (imp, bidRequest, sizes) => {
   let elementSize = { w: 0, h: 0 };
@@ -744,7 +749,7 @@ export const spec = {
   /**
    * Determines whether or not the given bid request is valid. Valid bid request must have placementId and hbid
    *
-   * @param {BidRequest} bid The bid params to validate.
+   * @param {PubmaticBidRequest} bid The bid params to validate.
    * @return boolean True if this is a valid bid, and false otherwise.
    */
   isBidRequestValid: bid => {
@@ -798,10 +803,9 @@ export const spec = {
     blockedIabCategories = [];
     allowedIabCategories = [];
     conf = {
-      pageURL: page || window.location.href,
-      refURL: ref || window.document.referrer,
+      refURL: ref || '',
       pubId,
-      kadpageurl: page || window.location.href,
+      kadpageurl: page || '',
       profId: profId,
       verId: verId
     };
@@ -845,7 +849,7 @@ export const spec = {
   /**
    * Register User Sync.
    */
-  getUserSyncs: (syncOptions, responses, gdprConsent, uspConsent, gppConsent) => {
+  getUserSyncs: (syncOptions, responses, gdprConsent, uspConsent, gppConsent, coppa) => {
     let syncurl = pubId;
 
     // Attaching GDPR Consent Params in UserSync url
@@ -864,7 +868,7 @@ export const spec = {
     }
 
     // coppa compliance
-    if (config.getConfig('coppa') === true) {
+    if (coppa) {
       syncurl += '&coppa=1';
     }
 

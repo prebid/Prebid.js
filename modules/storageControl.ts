@@ -1,6 +1,7 @@
 import { config } from '../src/config.js';
-import { metadata } from '../libraries/metadata/metadata.js';
+import { disclosureURLList, metadata } from '../libraries/metadata/metadata.js';
 import {
+  ACTIVITY_PARAM_ADAPTER_CODE,
   ACTIVITY_PARAM_COMPONENT,
   ACTIVITY_PARAM_COMPONENT_NAME,
   ACTIVITY_PARAM_COMPONENT_TYPE,
@@ -45,26 +46,33 @@ function matches(params, disclosure) {
 export function getDisclosures(params, meta = metadata) {
   const matchingDisclosures = [];
   const disclosureURLs = {};
-  const data = meta.getMetadata(params[ACTIVITY_PARAM_COMPONENT_TYPE], params[ACTIVITY_PARAM_COMPONENT_NAME]);
-  if (!data) return null;
-  disclosureURLs[params[ACTIVITY_PARAM_COMPONENT_NAME]] = data.disclosureURL;
-  if (data.aliasOf) {
-    const parent = meta.getMetadata(params[ACTIVITY_PARAM_COMPONENT_TYPE], data.aliasOf);
-    if (parent) {
-      disclosureURLs[data.aliasOf] = parent.disclosureURL;
-    }
+  const componentType = params[ACTIVITY_PARAM_COMPONENT_TYPE];
+  const moduleName = params[ACTIVITY_PARAM_COMPONENT_NAME];
+  const data = meta.getMetadata(componentType, moduleName);
+  // aliases created at runtime (pbjs.aliasBidder) have no metadata of their own
+  const parentName = data ? data.aliasOf : params[ACTIVITY_PARAM_ADAPTER_CODE];
+  const parent = parentName ? meta.getMetadata(componentType, parentName) : null;
+  if (!data && !parent) return null;
+  if (data) {
+    disclosureURLs[moduleName] = data.disclosureURL;
   }
-  Object.entries(disclosureURLs).forEach(([componentName, disclosureURL]) => {
-    meta.getStorageDisclosure(disclosureURL)
-      ?.disclosures
-      ?.filter(disclosure => matches(params, disclosure))
-      ?.forEach(disclosure => {
-        matchingDisclosures.push({
-          [ACTIVITY_PARAM_COMPONENT_NAME]: componentName,
-          disclosureURL,
-          disclosure
+  if (parent) {
+    disclosureURLs[parentName] = parent.disclosureURL;
+  }
+  Object.entries(disclosureURLs).forEach(([componentName, urls]) => {
+    // a component with multiple disclosures (one for each of its GVL IDs) discloses a key if any of them does
+    disclosureURLList(urls).forEach(disclosureURL => {
+      meta.getStorageDisclosure(disclosureURL)
+        ?.disclosures
+        ?.filter(disclosure => matches(params, disclosure))
+        ?.forEach(disclosure => {
+          matchingDisclosures.push({
+            [ACTIVITY_PARAM_COMPONENT_NAME]: componentName,
+            disclosureURL,
+            disclosure
+          });
         });
-      });
+    });
   });
   return {
     matches: matchingDisclosures,
@@ -96,8 +104,14 @@ export function checkDisclosure(params, getMatchingDisclosures = getDisclosures)
       }
       if (!disclosed && !parent) {
         reason = `Storage key "${key}" (for ${params[ACTIVITY_PARAM_STORAGE_TYPE]} storage) is not disclosed by "${component}"`;
-        if (disclosureURLs[moduleName]) {
-          reason += ` @ ${disclosureURLs[moduleName]}`;
+        let discloser = moduleName;
+        if (!disclosureURLs.hasOwnProperty(moduleName)) {
+          discloser = Object.keys(disclosureURLs)[0];
+          reason += ` (an alias of "${discloser}")`;
+        }
+        const urls = disclosureURLList(disclosureURLs[discloser]);
+        if (urls.length > 0) {
+          reason += ` @ ${urls.join(', ')}`;
         } else {
           reason += ` - no disclosure URL was provided, or it could not be retrieved`;
         }
@@ -144,7 +158,7 @@ export type StorageControlConfig = {
 
 declare module '../src/config' {
   interface Config {
-    storageControl: StorageControlConfig
+    storageControl?: StorageControlConfig
   }
 }
 

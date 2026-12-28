@@ -1,6 +1,7 @@
 import {
   canSetCookie,
   deviceAccessRule,
+  enableStorage,
   getCoreStorageManager,
   newStorageManager,
   resetData,
@@ -71,6 +72,52 @@ describe('storage manager', function() {
     storage.setCookie('foo1', 'baz1');
     expect(deviceAccessSpy.calledOnce).to.equal(true);
     deviceAccessSpy.restore();
+  });
+
+  describe('before storage is enabled', () => {
+    let isAllowed, mgr;
+    beforeEach(() => {
+      isAllowed = sinon.stub().returns(true);
+      mgr = newStorageManager({ moduleType: MODULE_TYPE_PREBID, moduleName: 'mockModule' }, { isAllowed });
+      sinon.stub(utils, 'logWarn');
+      enableStorage(false);
+    });
+    afterEach(() => {
+      enableStorage();
+      utils.logWarn.restore();
+    });
+
+    it('denies synchronous access without consulting activity controls', () => {
+      expect(mgr.localStorageIsEnabled()).to.be.false;
+      expect(mgr.cookiesAreEnabled()).to.be.false;
+      sinon.assert.notCalled(isAllowed);
+      sinon.assert.calledWith(utils.logWarn, sinon.match('mockModule'));
+    });
+
+    it('does not write to storage', () => {
+      mgr.setDataInLocalStorage('storageGateTest', 'value');
+      enableStorage();
+      try {
+        expect(mgr.getDataFromLocalStorage('storageGateTest')).to.equal(null);
+      } finally {
+        mgr.removeDataFromLocalStorage('storageGateTest');
+      }
+    });
+
+    it('evaluates callback access once it has been enabled', () => {
+      const done = sinon.stub();
+      mgr.localStorageIsEnabled(done);
+      enableStorage();
+      storageCallbacks.forEach(cb => cb());
+      sinon.assert.calledWith(done, true);
+      sinon.assert.called(isAllowed);
+    });
+
+    it('does not cache cookie checks made before it was enabled', () => {
+      expect(canSetCookie(undefined, mgr)).to.be.false;
+      enableStorage();
+      expect(canSetCookie(undefined, mgr)).to.be.true;
+    });
   });
 
   describe(`accessDevice activity check`, () => {
@@ -154,6 +201,17 @@ describe('storage manager', function() {
         [ACTIVITY_PARAM_COMPONENT_NAME]: 'mockAlias'
       }));
     });
+
+    it('should use the running alias when it is an alias of another alias', () => {
+      adapterManager.registerBidAdapter({ callBids: sinon.stub(), getSpec: () => ({}) }, 'chainBase');
+      adapterManager.aliasBidAdapter('chainBase', 'chainMid');
+      adapterManager.aliasBidAdapter('chainMid', 'chainTop');
+      const mgr = mkManager(MODULE_TYPE_BIDDER, 'chainBase');
+      config.runWithBidder('chainTop', () => mgr.cookiesAreEnabled());
+      sinon.assert.calledWith(isAllowed, ACTIVITY_ACCESS_DEVICE, sinon.match({
+        [ACTIVITY_PARAM_COMPONENT_NAME]: 'chainTop'
+      }));
+    });
   });
 
   ['localStorage', 'sessionStorage'].forEach(storage => {
@@ -193,6 +251,74 @@ describe('storage manager', function() {
   });
 
   ['localStorage', 'sessionStorage'].forEach(storage => {
+    const Storage = storage.charAt(0).toUpperCase() + storage.substring(1);
+
+    describe(`${storage} with a key-scoped activity control`, function () {
+      const ALLOWED_KEY = 'keyScopedAllowed';
+      const OTHER_KEY = 'keyScopedOther';
+      let rule, unregisterRule, mgr;
+
+      beforeEach(function () {
+        window[storage].removeItem(ALLOWED_KEY);
+        window[storage].removeItem(OTHER_KEY);
+        rule = sinon.spy((params) => {
+          if (params[ACTIVITY_PARAM_COMPONENT_NAME] === 'keyScopedMod') {
+            return { allow: params[ACTIVITY_PARAM_STORAGE_KEY] === ALLOWED_KEY };
+          }
+        });
+        unregisterRule = registerActivityControl(ACTIVITY_ACCESS_DEVICE, 'key-scoped test rule', rule);
+        mgr = newStorageManager({ moduleType: MODULE_TYPE_PREBID, moduleName: 'keyScopedMod' });
+      });
+
+      afterEach(function () {
+        unregisterRule();
+        window[storage].removeItem(ALLOWED_KEY);
+        window[storage].removeItem(OTHER_KEY);
+      });
+
+      it('allows set, get and remove for the allowed key', function () {
+        mgr[`setDataIn${Storage}`](ALLOWED_KEY, 'value');
+        expect(window[storage].getItem(ALLOWED_KEY)).to.equal('value');
+        expect(mgr[`getDataFrom${Storage}`](ALLOWED_KEY)).to.equal('value');
+        mgr[`removeDataFrom${Storage}`](ALLOWED_KEY);
+        expect(window[storage].getItem(ALLOWED_KEY)).to.be.null;
+      });
+
+      it('denies set, get and remove for other keys', function () {
+        mgr[`setDataIn${Storage}`](OTHER_KEY, 'value');
+        expect(window[storage].getItem(OTHER_KEY)).to.be.null;
+        window[storage].setItem(OTHER_KEY, 'existing');
+        expect(mgr[`getDataFrom${Storage}`](OTHER_KEY)).to.be.null;
+        mgr[`removeDataFrom${Storage}`](OTHER_KEY);
+        expect(window[storage].getItem(OTHER_KEY)).to.equal('existing');
+      });
+
+      it('evaluates the activity rule once per operation, with the key', function () {
+        const ops = [
+          () => mgr[`setDataIn${Storage}`](ALLOWED_KEY, 'value'),
+          () => mgr[`getDataFrom${Storage}`](ALLOWED_KEY),
+          () => mgr[`removeDataFrom${Storage}`](ALLOWED_KEY),
+        ];
+        ops.forEach(op => {
+          rule.resetHistory();
+          op();
+          sinon.assert.calledOnce(rule);
+          sinon.assert.calledWith(rule, sinon.match({ [ACTIVITY_PARAM_STORAGE_KEY]: ALLOWED_KEY }));
+        });
+      });
+
+      it('evaluates the activity rule once per operation when using callbacks', function () {
+        const done = sinon.stub();
+        mgr[`setDataIn${Storage}`](ALLOWED_KEY, 'value', done);
+        mgr[`getDataFrom${Storage}`](ALLOWED_KEY, done);
+        mgr[`removeDataFrom${Storage}`](ALLOWED_KEY, done);
+        storageCallbacks.forEach(cb => cb());
+        sinon.assert.calledThrice(rule);
+        expect(done.getCall(1).args[0]).to.equal('value');
+        expect(window[storage].getItem(ALLOWED_KEY)).to.be.null;
+      });
+    });
+
     describe(`${storage} is enabled`, function () {
       let store;
       beforeEach(function () {

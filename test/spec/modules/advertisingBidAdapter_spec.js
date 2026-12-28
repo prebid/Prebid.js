@@ -325,6 +325,8 @@ describe('advertisingBidAdapter ', function () {
       expect(req.data).to.exist.and.to.be.an('object');
       expect(req.data.id).to.equal('xyz123');
       expect(req.data.imp).to.eql([expectedDataImp1]);
+      expect(req.options?.contentType).to.be.undefined;
+      expect(req.options.withCredentials).to.equal(true);
 
       // video test
       const reqVideo = spec.buildRequests([validBidRequestVideo], bidderRequestVideo);
@@ -1001,7 +1003,6 @@ describe('advertisingBidAdapter ', function () {
       },
       method: 'POST',
       options: {
-        contentType: 'application/json',
         withCredentials: true
       },
       url: 'https://prebid.technoratimedia.com/openrtb/bids/prebid?src=prebid_prebid_3.27.0-pre'
@@ -1035,7 +1036,6 @@ describe('advertisingBidAdapter ', function () {
         },
         method: 'POST',
         options: {
-          contentType: 'application/json',
           withCredentials: true
         },
         url: 'https://prebid.technoratimedia.com/openrtb/bids/prebid?src=prebid_prebid_3.27.0-pre'
@@ -1085,6 +1085,39 @@ describe('advertisingBidAdapter ', function () {
         vastUrl: 'https://uat-net.technoratimedia.com/openrtb/tags?ID=QVVDVElPTl9JRD1lOTBhYWU1My1hZDkwLTRkNDEtYTQxMC1lZDY1MjIxMDc0ZGMmQVVDVElPTl9CSURfSUQ9MTEzMzkxMjgwMDE2OTIzMzd-OTk5OX4wJkFVQ1RJT05fU0VBVF9JRD05OTk5JkFVQ1RJT05fSU1QX0lEPXYyZGE3MzIyYjJkZjYxZi02NDB4NDgwJkFDVE9SX1JFRj1ha2thLnRjcDovL2F3cy1lYXN0MUBhZHMxMy5jYXAtdXNlMS5zeW5hY29yLmNvbToyNTUxL3VzZXIvJGNMYmZiIy0xOTk4NTIzNTk3JlNFQVRfSUQ9cHJlYmlk&AUCTION_PRICE=0.45'
       });
     });
+
+    if (FEATURES.VIDEO) {
+      ['2624fabbb078e8', '3f0c2a4e-1b2c-4d5e-8f90-123456789012'].forEach((bidId) => {
+        it(`should return the bid ID of the video bid request for bid ID ${bidId}`, function () {
+          const videoRequest = spec.buildRequests([{
+            bidId,
+            adUnitCode: 'video1',
+            params: { seatId: 'prebid', tagId: '1234' },
+            mediaTypes: { video: { context: 'instream', playerSize: [[640, 480]] } },
+            sizes: [[640, 480]]
+          }], { bidderRequestId: 'xyz123', refererInfo: {} });
+          const videoResponse = {
+            body: {
+              id: 'abcd1234',
+              seatbid: [{
+                seat: '9999',
+                bid: [{
+                  impid: videoRequest.data.imp[0].id,
+                  price: 0.45,
+                  crid: 'bidder-crid',
+                  nurl: 'https://exchange.example/tags?ID=abc&AUCTION_PRICE=${AUCTION_PRICE}',
+                  adm: '<VAST version="3.0"></VAST>'
+                }]
+              }]
+            }
+          };
+
+          const [bid] = spec.interpretResponse(videoResponse, videoRequest);
+
+          expect(bid).to.include({ requestId: bidId, mediaType: 'video', width: 640, height: 480 });
+        });
+      });
+    }
 
     it('should return 1 bid when 1 bid is in the response', function () {
       serverResponse.body.seatbid[0].bid.push(bidResponse);
@@ -1205,7 +1238,6 @@ describe('advertisingBidAdapter ', function () {
         },
         method: 'POST',
         options: {
-          contentType: 'application/json',
           withCredentials: true
         },
         url: 'https://prebid.technoratimedia.com/openrtb/bids/prebid?src=prebid_prebid_3.27.0-pre'
@@ -1271,7 +1303,6 @@ describe('advertisingBidAdapter ', function () {
         },
         method: 'POST',
         options: {
-          contentType: 'application/json',
           withCredentials: true
         },
         url: 'https://prebid.technoratimedia.com/openrtb/bids/prebid?src=prebid_prebid_3.27.0-pre'

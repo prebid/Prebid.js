@@ -56,6 +56,8 @@ export interface GamVideoParams {
    * Describes the video.
    * Required for Ad Exchange.
    * Prebid.js will build this for you unless you pass it explicitly.
+   * When the `transmitPageDetail` activity is denied to the GAM video module, the IMA `__page-url__` macro in
+   * this or any other param is replaced with the site's home page; an explicit URL is kept as given.
    */
   description_url?: string;
   /**

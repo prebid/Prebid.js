@@ -1,8 +1,9 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { ajax } from '../src/ajax.js';
-import { config } from '../src/config.js';
 import { deepAccess, isFn, isPlainObject } from '../src/utils.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const GVLID = 706;
 const VRTCAL_USER_SYNC_URL_IFRAME = `https://usync.vrtcal.com/i?ssp=1804&synctype=iframe`;
@@ -15,7 +16,7 @@ export const spec = {
   isBidRequestValid: function (bid) {
     return true;
   },
-  buildRequests: function (bidRequests) {
+  buildRequests: function (bidRequests, bidderRequest) {
     const requests = bidRequests.map(function (bid) {
       let floor = 0;
 
@@ -46,7 +47,7 @@ export const spec = {
         ccpa = bid.uspConsent;
       }
 
-      if (config.getConfig('coppa') === true) {
+      if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
         coppa = 1;
       }
 
@@ -67,8 +68,10 @@ export const spec = {
           id: 'VRTCAL_FILLED',
           name: 'VRTCAL_FILLED',
           cat: deepAccess(bid, 'ortb2.site.cat', []),
-          domain: decodeURIComponent(window.location.href).replace('https://', '').replace('http://', '').split('/')[0],
-          page: window.location.href
+          // the host and URL of the frame Prebid runs in; you may prefer
+          // refererInfo.domain and refererInfo.page (the page)
+          domain: getFrameLocationPart(bidderRequest?.refererInfo, 'host'),
+          page: bidderRequest?.refererInfo?.frameLocation
         },
         device: {
           language: navigator.language,
@@ -151,7 +154,7 @@ export const spec = {
     return true;
   },
 
-  getUserSyncs: function(syncOptions, serverResponses, gdprConsent = {}, uspConsent = '', gppConsent = {}) {
+  getUserSyncs: function(syncOptions, serverResponses, gdprConsent = {}, uspConsent = '', gppConsent = {}, coppa) {
     const syncs = [];
     const gdprFlag = `&gdpr=${gdprConsent.gdprApplies ? 1 : 0}`;
     const gdprString = `&gdpr_consent=${encodeURIComponent((gdprConsent.consentString || ''))}`;

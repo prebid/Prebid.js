@@ -1077,9 +1077,8 @@ describe('ConnectAd Adapter', function () {
       });
     }
 
-    it('should append coppa flag when coppa config is enabled', function () {
-      config.setConfig({ coppa: true });
-      const result = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, {}, null);
+    it('should append coppa flag when coppa is enabled', function () {
+      const result = spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: false }, {}, null, null, null, true);
       expect(result[0].url).to.equal('https://sync.connectad.io/iFrameSyncer?coppa=1&');
     });
 
@@ -1137,5 +1136,12 @@ describe('ConnectAd Adapter', function () {
       // Adapter must not expose a separate nurl on the prebid bid response.
       expect(bids[0].nurl).to.equal(undefined);
     });
+  });
+});
+
+describe('ConnectAd alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(138);
+    expect(spec.aliases).to.deep.include({ code: 'connectadrealtime', gvlid: 138 });
   });
 });

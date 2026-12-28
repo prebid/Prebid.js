@@ -91,7 +91,7 @@ export const spec = {
   },
 
   buildRequests: function (validBidRequests, bidderRequest) {
-    const referer = bidderRequest?.refererInfo?.page || window.location.href;
+    const referer = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation;
 
     const auId = getAliasUserId();
 
@@ -152,7 +152,7 @@ export const spec = {
       }
 
       // Add COPPA flag if configured
-      const coppa = config.getConfig('coppa');
+      const coppa = bidderRequest.ortb2?.regs?.coppa;
       if (coppa) {
         oneRequest.coppa = coppa;
       }

@@ -75,6 +75,10 @@ describe('AdmixerAdapter', function () {
       };
       expect(spec.isBidRequestValid(invalidBid)).to.equal(false);
     });
+    it('should validate aditgen bids by RTB params', function () {
+      expect(spec.isBidRequestValid(Object.assign({}, rtbBid, { bidder: 'aditgen' }))).to.equal(true);
+      expect(spec.isBidRequestValid(Object.assign({}, rtbBid, { bidder: 'aditgen', params: { zone: ZONE_ID } }))).to.equal(false);
+    });
   });
 
   describe('buildRequests', function () {
@@ -100,6 +104,23 @@ describe('AdmixerAdapter', function () {
         page: 'https://example.com',
       },
     };
+
+    it('should send the page referrer from refererInfo as docReferrer', function () {
+      const request = spec.buildRequests(validRequest, {
+        ...bidderRequest,
+        refererInfo: { ...bidderRequest.refererInfo, ref: 'https://search.example/?q=1' }
+      });
+      expect(request.data.docReferrer).to.equal('https://search.example/?q=1');
+    });
+
+    it('should send an empty docReferrer when there is none', function () {
+      expect(spec.buildRequests(validRequest, bidderRequest).data.docReferrer).to.equal('');
+      const noRef = spec.buildRequests(validRequest, {
+        ...bidderRequest,
+        refererInfo: { page: 'https://example.com/', ref: null }
+      });
+      expect(noRef.data.docReferrer).to.equal('');
+    });
 
     it('should add referrer and imp to be equal bidRequest', function () {
       const request = spec.buildRequests(validRequest, bidderRequest);
@@ -132,7 +153,7 @@ describe('AdmixerAdapter', function () {
       validRequest: [
         {
           bidder: bidder,
-          params: bidder === 'rtbstack' ? {
+          params: ['rtbstack', 'aditgen'].includes(bidder) ? {
             tagId: ENDPOINT_ID
           } : {
             zone: ZONE_ID,
@@ -198,6 +219,18 @@ describe('AdmixerAdapter', function () {
         config: { bidderURL: ENDPOINT_URL_CUSTOM },
       });
       const request = config.runWithBidder(BIDDER_CODE, () =>
+        spec.buildRequests(requestParams.validRequest, requestParams.bidderRequest)
+      );
+      expect(request.url).to.equal(ENDPOINT_URL_CUSTOM);
+      expect(request.method).to.equal('POST');
+    });
+    it('build request for aditgen', function () {
+      const requestParams = requestParamsFor('aditgen');
+      config.setBidderConfig({
+        bidders: ['aditgen'],
+        config: { bidderURL: ENDPOINT_URL_CUSTOM },
+      });
+      const request = config.runWithBidder('aditgen', () =>
         spec.buildRequests(requestParams.validRequest, requestParams.bidderRequest)
       );
       expect(request.url).to.equal(ENDPOINT_URL_CUSTOM);

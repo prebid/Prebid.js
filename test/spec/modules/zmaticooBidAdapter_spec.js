@@ -3,6 +3,7 @@ import { deepClone } from '../../../src/utils.js';
 import { expect } from 'chai';
 
 describe('zMaticoo Bidder Adapter', function () {
+  const TEST_UA = 'Mozilla/5.0 (Test UA)';
   const bannerRequest = [{
     auctionId: '223',
     mediaTypes: {
@@ -12,6 +13,9 @@ describe('zMaticoo Bidder Adapter', function () {
     },
     refererInfo: {
       page: 'testprebid.com'
+    },
+    ortb2: {
+      device: { ua: TEST_UA }
     },
     params: {
       user: {
@@ -152,6 +156,25 @@ describe('zMaticoo Bidder Adapter', function () {
       expect(payload.imp[0].tagid).to.eql(videoRequest[0].params.tagid);
       expect(payload.imp[0].bidfloor).to.eql(videoRequest[0].params.bidfloor);
     });
+    it('reads the site page and domain from bidderRequest.refererInfo', function () {
+      const bidderRequest = { ...deepClone(videoRequest[0]), refererInfo: { page: 'https://video-publisher.example/watch/123' } };
+      const payload = JSON.parse(spec.buildRequests(videoRequest, bidderRequest).data);
+      expect(payload.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(payload.site.domain).to.equal('video-publisher.example');
+    });
+
+    it('does not fall back to the window location when refererInfo.page is missing', function () {
+      const bidderRequest = { ...deepClone(videoRequest[0]), refererInfo: {} };
+      const payload = JSON.parse(spec.buildRequests(videoRequest, bidderRequest).data);
+      expect(payload.site.page).to.be.undefined;
+      expect(payload.site.domain).to.be.undefined;
+    });
+
+    it('reads ua from ortb2.device instead of navigator', function () {
+      const request = spec.buildRequests(bannerRequest, bannerRequest[0]);
+      const payload = JSON.parse(request.data);
+      expect(payload.device.ua).to.eql(TEST_UA);
+    });
     it('Test video object', function () {
       const request = spec.buildRequests(videoRequest, videoRequest[0]);
       const payload = JSON.parse(request.data);
@@ -262,5 +285,11 @@ describe('zMaticoo Bidder Adapter', function () {
       const bidWonResult = spec.onBidWon(bid);
       expect(bidWonResult).to.equal(true);
     });
+  });
+});
+
+describe('zmaticooBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(803);
   });
 });

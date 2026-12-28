@@ -2,18 +2,20 @@
 import { deepAccess, parseSizesInput, isArray, getWindowTop, deepSetValue, triggerPixel, getWindowSelf, isPlainObject } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
 import { percentInView } from '../libraries/percentInView/percentInView.js';
 import { getMinSize } from '../libraries/sizeUtils/sizeUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { coppaDataHandler } from '../src/consentHandler.js';
+
+const GVLID = 776;
 
 function MarsmediaAdapter() {
   this.code = 'marsmedia';
-  this.aliases = ['mars'];
+  this.aliases = [{ code: 'mars', gvlid: GVLID }];
   this.supportedMediaTypes = [VIDEO, BANNER];
 
-  this.gvlid = 776;
+  this.gvlid = GVLID;
   const SUPPORTED_VIDEO_PROTOCOLS = [2, 3, 5, 6];
   const SUPPORTED_VIDEO_MIMES = ['video/mp4'];
   const SUPPORTED_VIDEO_PLAYBACK_METHODS = [1, 2, 3, 4];
@@ -216,8 +218,8 @@ function MarsmediaAdapter() {
     if (bidderRequest.uspConsent) {
       deepSetValue(bid, 'regs.ext.us_privacy', bidderRequest.uspConsent);
     }
-    if (config.getConfig('coppa') === true) {
-      deepSetValue(bid, 'regs.coppa', config.getConfig('coppa') & 1);
+    if ((bidderRequest?.ortb2?.regs?.coppa === 1 || coppaDataHandler.getCoppa())) {
+      deepSetValue(bid, 'regs.coppa', 1);
     }
 
     return bid;

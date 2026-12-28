@@ -18,7 +18,6 @@ selenium*.log
 integrationExamples/gpt/gpt.html
 integrationExamples/gpt/*-test.html
 integrationExamples/implementations/
-libraries/analyticsAdapter/examples/libraries
 
 # Coverage reports
 build/coverage/

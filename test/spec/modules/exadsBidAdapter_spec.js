@@ -1,6 +1,7 @@
 import { expect } from 'chai';
 import { spec, imps } from 'modules/exadsBidAdapter.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('exadsBidAdapterTest', function () {
   const bidder = 'exads';
@@ -192,6 +193,25 @@ describe('exadsBidAdapterTest', function () {
       const requests = spec.buildRequests(bidRequests, {});
       requests.forEach(function(requestItem) {
         expect(requestItem.method).to.equal('POST');
+      });
+    });
+
+    Object.entries({
+      'the page from bidderRequest.refererInfo, not the frame URL, without query or hash': [{
+        page: 'https://video-publisher.example/watch/123?ep=4#t=10',
+        frameLocation: 'https://frame.example/player/1?ep=4#t=10'
+      }, 'https://video-publisher.example/watch/123'],
+      'the topmost location when there is no page': [{
+        page: null,
+        topmostLocation: 'https://video-publisher.example/watch/123?ep=4',
+        frameLocation: 'https://frame.example/player/1?ep=4#t=10'
+      }, 'https://video-publisher.example/watch/123']
+    }).forEach(([t, [refererInfo, expected]]) => {
+      it(`should set site.page and site.domain to ${t}`, function () {
+        const requests = spec.buildRequests(bidRequests, { refererInfo });
+        const payload = JSON.parse(requests[0].data);
+        expect(payload.site.page).to.equal(expected);
+        expect(payload.site.domain).to.equal('video-publisher.example');
       });
     });
   });
@@ -622,6 +642,10 @@ describe('exadsBidAdapterTest', function () {
       const result = spec.onBidWon({});
       expect(result).to.be.undefined;
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['exads'], { nurl: 'https://example.com/win' });
   });
 
   describe('checking timeut', function () {

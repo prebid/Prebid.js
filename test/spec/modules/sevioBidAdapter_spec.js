@@ -1,6 +1,9 @@
 import { expect } from 'chai';
 import { spec } from 'modules/sevioBidAdapter.js';
 import { config } from 'src/config.js';
+import * as utils from 'src/utils.js';
+import * as deviceInfo from 'libraries/fpdUtils/deviceInfo.js';
+import * as winDimensions from 'src/utils/winDimensions.js';
 const ENDPOINT_URL = 'https://req.adx.ws/prebid';
 
 describe('sevioBidAdapter', function () {
@@ -22,6 +25,40 @@ describe('sevioBidAdapter', function () {
     };
     it('should return true where required params found', function () {
       expect(spec.isBidRequestValid(bid)).to.equal(true);
+    });
+
+    it('should return false without a bid, params or zone', function () {
+      expect(spec.isBidRequestValid(undefined)).to.equal(false);
+      expect(spec.isBidRequestValid({ ...bid, params: undefined })).to.equal(false);
+      expect(spec.isBidRequestValid({ ...bid, params: {} })).to.equal(false);
+    });
+  });
+
+  describe('getUserSyncs', function () {
+    const serverResponses = [{
+      body: {
+        userSyncs: [
+          { type: 'image', url: 'https://sync.example/img' },
+          { type: 'iframe', url: 'https://sync.example/frame' }
+        ]
+      }
+    }];
+
+    it('returns image and iframe syncs when both are enabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: true }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' },
+        { type: 'iframe', url: 'https://sync.example/frame' }
+      ]);
+    });
+
+    it('skips iframe syncs when iframes are disabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: true, iframeEnabled: false }, serverResponses)).to.deep.equal([
+        { type: 'image', url: 'https://sync.example/img' }
+      ]);
+    });
+
+    it('returns no syncs when pixels are disabled', function () {
+      expect(spec.getUserSyncs({ pixelEnabled: false, iframeEnabled: true }, serverResponses)).to.deep.equal([]);
     });
   });
 
@@ -67,7 +104,11 @@ describe('sevioBidAdapter', function () {
       }
     };
 
-    const request = spec.buildRequests(bidRequests, bidderRequests);
+    let request;
+    before(function () {
+      request = spec.buildRequests(bidRequests, bidderRequests);
+    });
+
     it('sends bid request to our endpoint via POST', function () {
       expect(request[0].method).to.equal('POST');
       expect(request[1].method).to.equal('POST');
@@ -138,6 +179,52 @@ describe('sevioBidAdapter', function () {
       let result = spec.interpretResponse(serverResponse, bidRequest[0]);
 
       expect(Object.keys(result)).to.deep.equal(Object.keys(expectedResponse));
+    });
+
+    describe('X-Adshield response header', function () {
+      const responseWithHeaders = (headers) => ({
+        body: { bids: [{ requestId: 'r1', cpm: 1, meta: { advertiserDomains: ['none.com'] } }] },
+        headers: { get: (name) => (name in headers ? headers[name] : null) }
+      });
+
+      it('sets meta.adshield to 1 when the header is present without a value', function () {
+        const [bid] = spec.interpretResponse(responseWithHeaders({ 'X-Adshield': '' }));
+        expect(bid.meta.adshield).to.equal(1);
+      });
+
+      it('sets meta.adshield to 1 when the header carries a value', function () {
+        const [bid] = spec.interpretResponse(responseWithHeaders({ 'X-Adshield': 'anything' }));
+        expect(bid.meta.adshield).to.equal(1);
+      });
+
+      it('sets meta.adshield to 0 when the header is absent', function () {
+        const [bid] = spec.interpretResponse(responseWithHeaders({}));
+        expect(bid.meta.adshield).to.equal(0);
+      });
+
+      it('keeps the existing meta fields', function () {
+        const [bid] = spec.interpretResponse(responseWithHeaders({ 'X-Adshield': '' }));
+        expect(bid.meta).to.deep.equal({ advertiserDomains: ['none.com'], adshield: 1 });
+      });
+
+      it('creates meta when the bid has none', function () {
+        const response = responseWithHeaders({});
+        delete response.body.bids[0].meta;
+        const [bid] = spec.interpretResponse(response);
+        expect(bid.meta).to.deep.equal({ adshield: 0 });
+      });
+
+      it('sets meta.adshield to 0 when the response has no headers accessor', function () {
+        const [bid] = spec.interpretResponse({ body: { bids: [{ requestId: 'r1' }] } });
+        expect(bid.meta.adshield).to.equal(0);
+      });
+
+      it('sets meta.adshield to 0 when reading headers throws', function () {
+        const response = responseWithHeaders({});
+        response.headers.get = () => { throw new Error('unreadable'); };
+        const [bid] = spec.interpretResponse(response);
+        expect(bid.meta.adshield).to.equal(0);
+      });
     });
 
     it('should get the correct bid response for the native case', function () {
@@ -300,8 +387,8 @@ describe('sevioBidAdapter', function () {
     timeout: 1200,
     refererInfo: { page: 'https://example.com/page', referer: 'https://referrer.example' },
     gdprConsent: { consentString: 'TCF-STRING' },
-    uspConsent: { uspString: '1NYN' },
-    gppConsent: { consentString: 'GPP-STRING' },
+    uspConsent: '1NYN',
+    gppConsent: { gppString: 'GPP-STRING', applicableSections: [7] },
     ortb2: { device: {}, ext: {} }
   };
 
@@ -324,20 +411,39 @@ describe('sevioBidAdapter', function () {
     });
 
     it('getPageTitle prefers top.title; falls back to og:title (top document)', () => {
-      window.top.document.title = 'Doc Title';
+      utils.getWindowTop().document.title = 'Doc Title';
       let out = spec.buildRequests([mkBid()], baseBidderRequest);
       expect(out[0].data.context[0].text).to.equal('Doc Title');
 
-      window.top.document.title = '';
-      const meta = window.top.document.createElement('meta');
+      utils.getWindowTop().document.title = '';
+      const meta = utils.getWindowTop().document.createElement('meta');
       meta.setAttribute('property', 'og:title');
       meta.setAttribute('content', 'OG Title');
-      window.top.document.head.appendChild(meta);
+      utils.getWindowTop().document.head.appendChild(meta);
 
       out = spec.buildRequests([mkBid()], baseBidderRequest);
       expect(out[0].data.context[0].text).to.equal('OG Title');
 
       meta.remove();
+    });
+
+    it('sends an empty title and description when transmitPageDetail is denied', () => {
+      const topDoc = utils.getWindowTop().document;
+      topDoc.title = 'Doc Title';
+      const meta = topDoc.createElement('meta');
+      meta.setAttribute('name', 'description');
+      meta.setAttribute('content', 'Doc Description');
+      topDoc.head.appendChild(meta);
+      config.setConfig({ pageDetail: { reduce: true } });
+      try {
+        const out = spec.buildRequests([mkBid()], baseBidderRequest);
+        expect(out[0].data.context[0].text).to.equal('');
+        expect(out[0].data.context[1].text).to.equal('');
+      } finally {
+        config.resetConfig();
+        meta.remove();
+        topDoc.title = '';
+      }
     });
 
     it('getPageTitle cross-origin fallback (window.top throws) uses local document.*', function () {
@@ -365,49 +471,49 @@ describe('sevioBidAdapter', function () {
       }
     });
 
-    it('computeTTFB via navigation entries (top.performance) and cached within call', () => {
-      const perfTop = window.top.performance;
-
-      const original = perfTop.getEntriesByType;
-      Object.defineProperty(perfTop, 'getEntriesByType', {
-        configurable: true,
-        writable: true,
-        value: (type) => (type === 'navigation' ? [{ responseStart: 152, requestStart: 100 }] : [])
+    // `timing` and `getEntriesByType` are inherited from Performance.prototype, so an override is undone by deleting
+    // the own property it added: defining one with the saved value (or `undefined`) would leave it shadowing the
+    // real getter or method.
+    function overridePerformance(perf, props) {
+      const saved = Object.fromEntries(Object.keys(props).map(k => [k, Object.getOwnPropertyDescriptor(perf, k)]));
+      Object.entries(props).forEach(([k, value]) => Object.defineProperty(perf, k, { configurable: true, writable: true, value }));
+      return () => Object.entries(saved).forEach(([k, desc]) => {
+        if (desc) Object.defineProperty(perf, k, desc); else delete perf[k];
       });
+    }
 
-      const out = spec.buildRequests([mkBid({ bidId: 'A' }), mkBid({ bidId: 'B' })], baseBidderRequest);
-      expect(out).to.have.lengthOf(2);
-      expect(out[0].data.timeToFirstByte).to.equal('52');
-      expect(out[1].data.timeToFirstByte).to.equal('52');
-
-      Object.defineProperty(perfTop, 'getEntriesByType', { configurable: true, writable: true, value: original });
+    it('computeTTFB via navigation entries (top.performance) and cached within call', () => {
+      const restore = overridePerformance(utils.getWindowTop().performance, {
+        getEntriesByType: (type) => (type === 'navigation' ? [{ responseStart: 152, requestStart: 100 }] : [])
+      });
+      try {
+        const out = spec.buildRequests([mkBid({ bidId: 'A' }), mkBid({ bidId: 'B' })], baseBidderRequest);
+        expect(out).to.have.lengthOf(2);
+        expect(out[0].data.timeToFirstByte).to.equal('52');
+        expect(out[1].data.timeToFirstByte).to.equal('52');
+      } finally {
+        restore();
+      }
     });
 
     it('computeTTFB falls back to top.performance.timing when no navigation entries', () => {
-      const perfTop = window.top.performance;
-      const originalGetEntries = perfTop.getEntriesByType;
-      const originalTimingDesc = Object.getOwnPropertyDescriptor(perfTop, 'timing');
-
-      Object.defineProperty(perfTop, 'getEntriesByType', {
-        configurable: true, writable: true, value: () => []
+      const restore = overridePerformance(utils.getWindowTop().performance, {
+        getEntriesByType: () => [],
+        timing: { responseStart: 250, requestStart: 200 }
       });
-
-      Object.defineProperty(perfTop, 'timing', {
-        configurable: true,
-        value: { responseStart: 250, requestStart: 200 }
-      });
-
-      const out = spec.buildRequests([mkBid()], baseBidderRequest);
-      expect(out[0].data.timeToFirstByte).to.equal('50');
-
-      Object.defineProperty(perfTop, 'getEntriesByType', {
-        configurable: true, writable: true, value: originalGetEntries
-      });
-      if (originalTimingDesc) {
-        Object.defineProperty(perfTop, 'timing', originalTimingDesc);
-      } else {
-        Object.defineProperty(perfTop, 'timing', { configurable: true, value: undefined });
+      try {
+        const out = spec.buildRequests([mkBid()], baseBidderRequest);
+        expect(out[0].data.timeToFirstByte).to.equal('50');
+      } finally {
+        restore();
       }
+    });
+
+    it('leaves top.performance as it found it', () => {
+      const perfTop = utils.getWindowTop().performance;
+      expect(Object.getOwnPropertyDescriptor(perfTop, 'timing')).to.equal(undefined);
+      expect(Object.getOwnPropertyDescriptor(perfTop, 'getEntriesByType')).to.equal(undefined);
+      expect(perfTop.timing.navigationStart).to.be.a('number');
     });
 
     it('handles multiple sizes correctly', function () {
@@ -476,27 +582,18 @@ describe('sevioBidAdapter', function () {
       }
     });
 
-    it('includes EUR currency when EUR is set in prebid config', function () {
-      config.setConfig({
-        currency: {
-          adServerCurrency: 'EUR'
-        }
-      });
+    // the currency module writes the ad server currency into the request's first party data
+    const withAdServerCurrency = (currency) => ({ ...bidderRequests, ortb2: { ext: { prebid: { adServerCurrency: currency } } } });
 
-      const req = spec.buildRequests(bidRequests, bidderRequests);
+    it('includes EUR currency when it is the ad server currency', function () {
+      const req = spec.buildRequests(bidRequests, withAdServerCurrency('EUR'));
       const payload = req[0].data;
 
       expect(payload.currency).to.equal('EUR');
     });
 
-    it('includes GBP currency when GBP is set in prebid config', function () {
-      config.setConfig({
-        currency: {
-          adServerCurrency: 'GBP'
-        }
-      });
-
-      const req = spec.buildRequests(bidRequests, bidderRequests);
+    it('includes GBP currency when it is the ad server currency', function () {
+      const req = spec.buildRequests(bidRequests, withAdServerCurrency('GBP'));
       const payload = req[0].data;
 
       expect(payload.currency).to.equal('GBP');
@@ -520,6 +617,104 @@ describe('sevioBidAdapter', function () {
       expect(requests).to.be.an('array').that.is.not.empty;
       expect(requests[0].data).to.have.nested.property('keywords.tokens');
       expect(requests[0].data.keywords.tokens).to.deep.equal(['play', 'games', 'fun']);
+    });
+  });
+
+  describe('Global Privacy Control', function () {
+    const bidRequests = [{
+      bidder: 'sevio',
+      params: { zone: 'zoneId' },
+      mediaTypes: { banner: { sizes: [[300, 250]] } },
+      bidId: 'bid-gpc'
+    }];
+
+    const withRegs = (regs) => ({
+      ...baseBidderRequest,
+      ortb2: { ...baseBidderRequest.ortb2, regs }
+    });
+
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      window.ethereum = {};
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+      delete window.ethereum;
+    });
+
+    ['1', 1].forEach((gpc) => {
+      it(`flags the opt-out, turns syncs off and drops the wallet flag when regs.ext.gpc is ${JSON.stringify(gpc)}`, function () {
+        const payload = spec.buildRequests(bidRequests, withRegs({ ext: { gpc } }))[0].data;
+
+        expect(payload.privacy).to.deep.equal({
+          gpp: 'GPP-STRING',
+          tcfeu: 'TCF-STRING',
+          usp: '1NYN',
+          gpc: 1
+        });
+        expect(payload.userSyncOption).to.equal('OFF');
+        expect(payload.wdb).to.equal(0);
+      });
+    });
+
+    it('sends no opt-out and keeps syncs and the wallet flag when GPC is absent', function () {
+      const payload = spec.buildRequests(bidRequests, baseBidderRequest)[0].data;
+
+      expect(payload.privacy.gpc).to.equal(0);
+      expect(payload.userSyncOption).to.equal('BIDDERS');
+      expect(payload.wdb).to.equal(1);
+    });
+
+    it('sends no opt-out when regs.ext.gpc is not "1"', function () {
+      const payload = spec.buildRequests(bidRequests, withRegs({ ext: { gpc: '0' } }))[0].data;
+
+      expect(payload.privacy.gpc).to.equal(0);
+      expect(payload.userSyncOption).to.equal('BIDDERS');
+    });
+
+    it('turns syncs off without GPC when user syncs are disabled', function () {
+      sandbox.stub(config, 'getConfig').callThrough()
+        .withArgs('userSync.syncEnabled').returns(false);
+
+      const payload = spec.buildRequests(bidRequests, baseBidderRequest)[0].data;
+
+      expect(payload.privacy.gpc).to.equal(0);
+      expect(payload.userSyncOption).to.equal('OFF');
+    });
+  });
+
+  describe('privacy consent strings', function () {
+    const bidRequests = [{
+      bidder: 'sevio',
+      params: { zone: 'zoneId' },
+      mediaTypes: { banner: { sizes: [[300, 250]] } },
+      bidId: 'bid-privacy'
+    }];
+
+    it('forwards the TCF, USP and GPP strings in the shapes the consent modules provide', function () {
+      const payload = spec.buildRequests(bidRequests, baseBidderRequest)[0].data;
+
+      expect(payload.privacy).to.deep.equal({
+        gpp: 'GPP-STRING',
+        tcfeu: 'TCF-STRING',
+        usp: '1NYN',
+        gpc: 0
+      });
+    });
+
+    it('sends empty strings when no consent module is active', function () {
+      const { gdprConsent, uspConsent, gppConsent, ...bidderRequest } = baseBidderRequest;
+      const payload = spec.buildRequests(bidRequests, bidderRequest)[0].data;
+
+      expect(payload.privacy).to.deep.equal({
+        gpp: '',
+        tcfeu: '',
+        usp: '',
+        gpc: 0
+      });
     });
   });
 
@@ -624,6 +819,312 @@ describe('sevioBidAdapter', function () {
       expect(native.image).to.equal('https://img.example/img.png');
       expect(native.image_width).to.equal(200);
       expect(native.image_height).to.equal(100);
+    });
+  });
+  describe('screen dimensions resolution', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      // buildRequests also reads the viewport through this accessor
+      sandbox.stub(winDimensions, 'getWinDimensions').returns({
+        screen: { width: 1024, height: 768 },
+        visualViewport: { width: 800, height: 600 }
+      });
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    function bid() {
+      return {
+        bidder: 'sevio',
+        params: { zone: 'zoneId' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bidId: 'bid-screen',
+        bidderRequestId: 'br-screen',
+        auctionId: 'auc-screen'
+      };
+    }
+
+    it('prefers ortb2.device.w/h, which core FPD resolves from the top window', function () {
+      const out = spec.buildRequests([bid()], { ortb2: { device: { w: 2560, h: 1440 } } });
+
+      expect(out[0].data.deviceWidth).to.equal(2560);
+      expect(out[0].data.deviceHeight).to.equal(1440);
+    });
+
+    it('falls back to the shared window dimensions accessor', function () {
+      const out = spec.buildRequests([bid()], {});
+
+      expect(out[0].data.deviceWidth).to.equal(1024);
+      expect(out[0].data.deviceHeight).to.equal(768);
+      // the viewport fields keep reading the same accessor
+      expect(out[0].data.viewportWidth).to.equal(800);
+      expect(out[0].data.viewportHeight).to.equal(600);
+    });
+
+    it('takes both dimensions from one source rather than mixing them', function () {
+      // only one of the pair is usable, so neither is taken from ortb2
+      const out = spec.buildRequests([bid()], { ortb2: { device: { w: 2560 } } });
+
+      expect(out[0].data.deviceWidth).to.equal(1024);
+      expect(out[0].data.deviceHeight).to.equal(768);
+    });
+
+    it('ignores non-numeric and non-positive ortb2 dimensions', function () {
+      [{ w: '2560', h: '1440' }, { w: 0, h: 0 }, { w: -1, h: -1 }, { w: NaN, h: NaN }].forEach((device) => {
+        const out = spec.buildRequests([bid()], { ortb2: { device } });
+        expect(out[0].data.deviceWidth).to.equal(1024);
+        expect(out[0].data.deviceHeight).to.equal(768);
+      });
+    });
+  });
+
+  describe('page referrer resolution', function () {
+    function bid() {
+      return {
+        bidder: 'sevio',
+        params: { zone: 'zoneId' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bidId: 'bid-ref',
+        bidderRequestId: 'br-ref',
+        auctionId: 'auc-ref'
+      };
+    }
+
+    it('sends refererInfo.ref, the top document referrer, as pageReferer', function () {
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'https://example.com/page', ref: 'https://search.example/?q=x' }
+      });
+      expect(out[0].data.pageReferer).to.equal('https://search.example/?q=x');
+    });
+
+    it('sends an empty string when the top document referrer is unreadable or absent', function () {
+      let out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'https://example.com/page', ref: null }
+      });
+      expect(out[0].data.pageReferer).to.equal('');
+
+      out = spec.buildRequests([bid()], { refererInfo: { page: 'https://example.com/page' } });
+      expect(out[0].data.pageReferer).to.equal('');
+
+      out = spec.buildRequests([bid()], {});
+      expect(out[0].data.pageReferer).to.equal('');
+    });
+  });
+
+  describe('page domain resolution', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    function bid() {
+      return {
+        bidder: 'sevio',
+        params: { zone: 'zoneId' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bidId: 'bid-domain',
+        bidderRequestId: 'br-domain',
+        auctionId: 'auc-domain'
+      };
+    }
+
+    it('sends refererInfo.domain as pageDomain', function () {
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'https://www.example.com/article?a=1', domain: 'www.example.com' }
+      });
+      expect(out[0].data.pageDomain).to.equal('www.example.com');
+    });
+
+    it('derives the domain from the resolved page URL when referer detection reports none', function () {
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'about:srcdoc', domain: null, reachedTop: true, topmostLocation: 'https://host.example.com/page' }
+      });
+      expect(out[0].data.pageUrl).to.equal('https://host.example.com/page');
+      expect(out[0].data.pageDomain).to.equal('host.example.com');
+    });
+
+    it('sends an empty string when there is no page to take a domain from', function () {
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'about:srcdoc', domain: null }
+      });
+      expect(out[0].data.pageUrl).to.equal('');
+      expect(out[0].data.pageDomain).to.equal('');
+    });
+  });
+
+  describe('user language resolution', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    function bid() {
+      return {
+        bidder: 'sevio',
+        params: { zone: 'zoneId' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bidId: 'bid-lang',
+        bidderRequestId: 'br-lang',
+        auctionId: 'auc-lang'
+      };
+    }
+
+    it('sends ortb2.device.language, which core FPD resolves from the top window', function () {
+      const out = spec.buildRequests([bid()], { ortb2: { device: { language: 'de' } } });
+      expect(out[0].data.userLanguage).to.equal('de');
+    });
+
+    it('prefers the BCP-47 langb field when the publisher supplies it', function () {
+      const out = spec.buildRequests([bid()], {
+        ortb2: { device: { langb: 'pt-BR', language: 'pt' } }
+      });
+      expect(out[0].data.userLanguage).to.equal('pt-BR');
+    });
+
+    it('honours a publisher override of ortb2.device.language', function () {
+      const getBrowserLanguage = sandbox.stub(deviceInfo, 'getBrowserLanguage').returns('en-US');
+
+      const out = spec.buildRequests([bid()], { ortb2: { device: { language: 'fr' } } });
+
+      expect(out[0].data.userLanguage).to.equal('fr');
+      expect(getBrowserLanguage.called).to.equal(false);
+    });
+
+    it('falls back to the browser language when ortb2 carries none', function () {
+      sandbox.stub(deviceInfo, 'getBrowserLanguage').returns('es-ES');
+
+      expect(spec.buildRequests([bid()], { ortb2: { device: {} } })[0].data.userLanguage).to.equal('es-ES');
+      expect(spec.buildRequests([bid()], {})[0].data.userLanguage).to.equal('es-ES');
+    });
+
+    it('ignores blank and non-string ortb2 language values', function () {
+      sandbox.stub(deviceInfo, 'getBrowserLanguage').returns('es-ES');
+
+      const out = spec.buildRequests([bid()], {
+        ortb2: { device: { langb: '   ', language: 42 } }
+      });
+      expect(out[0].data.userLanguage).to.equal('es-ES');
+    });
+
+    it('sends an empty string when no language is available at all', function () {
+      sandbox.stub(deviceInfo, 'getBrowserLanguage').returns('');
+
+      const out = spec.buildRequests([bid()], {});
+      expect(out[0].data.userLanguage).to.equal('');
+    });
+  });
+
+  describe('page URL resolution', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      // buildRequests also reads the viewport through this accessor, which calls
+      // canAccessWindowTop whenever a value is not already cached
+      sandbox.stub(winDimensions, 'getWinDimensions').returns({
+        screen: { width: 1024, height: 768 },
+        visualViewport: { width: 800, height: 600 }
+      });
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    function bid() {
+      return {
+        bidder: 'sevio',
+        params: { zone: 'zoneId' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        bidId: 'bid-page-url',
+        bidderRequestId: 'br-page-url',
+        auctionId: 'auc-page-url'
+      };
+    }
+
+    it('sends refererInfo.page as pageUrl and xPageUrl', function () {
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'https://example.com/article?a=1' }
+      });
+      expect(out[0].data.pageUrl).to.equal('https://example.com/article?a=1');
+      expect(out[0].data.xPageUrl).to.equal('https://example.com/article?a=1');
+    });
+
+    it('does not touch the window chain when refererInfo.page is usable', function () {
+      const canAccessWindowTop = sandbox.stub(utils, 'canAccessWindowTop').returns(true);
+
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'https://example.com/article' }
+      });
+
+      expect(out[0].data.xPageUrl).to.equal('https://example.com/article');
+      expect(canAccessWindowTop.called).to.equal(false);
+    });
+
+    it('uses the top window location from refererInfo when page is an about: URL (srcdoc/blank iframe)', function () {
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'about:srcdoc', reachedTop: true, topmostLocation: 'https://example.com/host-page' }
+      });
+      expect(out[0].data.pageUrl).to.equal('https://example.com/host-page');
+      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+    });
+
+    it('uses the top window location from refererInfo when referer detection reports no page', function () {
+      const out = spec.buildRequests([bid()], { refererInfo: { page: null, reachedTop: true, topmostLocation: 'https://example.com/host-page' } });
+      expect(out[0].data.xPageUrl).to.equal('https://example.com/host-page');
+    });
+
+    it('does not fall back to the browser top window for the page URL', function () {
+      sandbox.stub(utils, 'canAccessWindowTop').returns(true);
+      sandbox.stub(utils, 'getWindowTop').returns({ location: { href: 'https://example.com/host-page' } });
+
+      const out = spec.buildRequests([bid()], { refererInfo: { page: 'about:srcdoc' } });
+      expect(out[0].data.pageUrl).to.equal('');
+      expect(out[0].data.xPageUrl).to.equal('');
+    });
+
+    it('ignores topmostLocation, which may be an intermediate frame rather than the page', function () {
+      sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+
+      const out = spec.buildRequests([bid()], {
+        refererInfo: {
+          page: null,
+          location: null,
+          topmostLocation: 'https://intermediate.example/nested-frame',
+          reachedTop: false
+        }
+      });
+      expect(out[0].data.xPageUrl).to.equal('');
+      expect(out[0].data.pageUrl).to.equal('');
+    });
+
+    it('sends an empty string rather than an about: URL when the top window is unreachable', function () {
+      sandbox.stub(utils, 'canAccessWindowTop').returns(false);
+
+      const out = spec.buildRequests([bid()], {
+        refererInfo: { page: 'about:srcdoc' }
+      });
+      expect(out[0].data.xPageUrl).to.equal('');
+    });
+
+    it('does not throw when refererInfo is missing', function () {
+      const out = spec.buildRequests([bid()], {});
+      expect(out[0].data.xPageUrl).to.be.a('string');
+      expect(out[0].data.xPageUrl).to.not.match(/^about:/);
     });
   });
 });

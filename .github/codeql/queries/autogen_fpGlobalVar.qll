@@ -6,23 +6,21 @@ class GlobalVar extends string {
   
   GlobalVar() {
       
-      ( this = "devicePixelRatio"  and weight = 15.37 )
+      ( this = "screenX"  and weight = 508.21 )
        or 
-      ( this = "screenX"  and weight = 425.14 )
+      ( this = "screenLeft"  and weight = 350.76 )
        or 
-      ( this = "screenY"  and weight = 399.3 )
+      ( this = "screenY"  and weight = 501.59 )
        or 
-      ( this = "outerWidth"  and weight = 118.62 )
+      ( this = "screenTop"  and weight = 348.08 )
        or 
-      ( this = "outerHeight"  and weight = 187.18 )
+      ( this = "outerWidth"  and weight = 119.39 )
        or 
-      ( this = "screenLeft"  and weight = 345.98 )
+      ( this = "outerHeight"  and weight = 171.75 )
        or 
-      ( this = "screenTop"  and weight = 344.76 )
+      ( this = "indexedDB"  and weight = 15.62 )
        or 
-      ( this = "indexedDB"  and weight = 22.13 )
-       or 
-      ( this = "openDatabase"  and weight = 32.7 )
+      ( this = "openDatabase"  and weight = 31.99 )
   }  
 
   float getWeight() {

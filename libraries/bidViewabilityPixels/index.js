@@ -1,6 +1,8 @@
 import { EVENT_TYPE_VIEWABLE, parseEventTrackers, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from '../../src/eventTrackers.js';
 import { filterEventTrackers, legacyPropertiesToOrtbNative } from '../../src/native.js';
-import { triggerPixel, insertHtmlIntoIframe } from '../../src/utils.js';
+import { qualifiedInsertHtmlIntoIframe, qualifiedTriggerPixel } from '../../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
+import { attributeValue } from '../../src/utils/xml.js';
 import * as events from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import adapterManager from '../../src/adapterManager.js';
@@ -25,6 +27,21 @@ export function getViewabilityTrackersFromBid(bid) {
 }
 
 /**
+ * Only absolute https URLs with a host are allowed (insecure http trackers are rejected); no base URL is supplied, so missing or relative values are rejected.
+ * @param {*} url
+ * @returns {boolean}
+ */
+function isAbsoluteHttpsUrl(url) {
+  if (typeof url !== 'string') return false;
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'https:' && !!hostname;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
  * Fires viewability trackers for a bid. IMG URLs via triggerPixel, JS URLs via insertHtmlIntoIframe (script tag).
  * Uses EVENT_TYPE_VIEWABLE trackers only (both TRACKER_METHOD_IMG and TRACKER_METHOD_JS).
  * @param {Object} bid - bid with eventtrackers
@@ -42,10 +59,11 @@ export function fireViewabilityPixels(bid) {
     js = js.concat(Array.isArray(nativeJs) ? nativeJs : []);
   }
 
-  img.forEach(triggerPixel);
-  if (js.length > 0) {
-    const markup = js.map(url => `<script async src="${url}"></script>`).join('\n');
-    insertHtmlIntoIframe(markup);
+  img.forEach(url => qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(url));
+  const safeJs = js.filter(isAbsoluteHttpsUrl);
+  if (safeJs.length > 0) {
+    const markup = safeJs.map(url => `<script async src="${attributeValue(url)}"></script>`).join('\n');
+    qualifiedInsertHtmlIntoIframe(MODULE_TYPE_BIDDER, bid.bidder)(markup);
   }
 }
 

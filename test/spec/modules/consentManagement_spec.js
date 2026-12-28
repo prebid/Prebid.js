@@ -2,7 +2,7 @@ import { consentConfig, gdprScope, resetConsentData, setConsentConfig, tcfCmpEve
 import { gdprDataHandler } from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
-import 'src/prebid.js';
+import pbjs from 'src/prebid.js';
 
 const expect = require('chai').expect;
 
@@ -102,7 +102,7 @@ describe('consentManagement', function () {
         expect(consentConfig.cmpTimeout).to.be.equal(5000);
       });
 
-      it('should ignore config.usp and use config.gdpr, with default cmpAip and timeout', async function () {
+      it('should ignore config.usp and use config.gdpr, with default cmpApi and timeout', async function () {
         await setConsentConfig({
           gdpr: {},
           usp: { cmpApi: 'daa', timeout: 50 }
@@ -112,7 +112,7 @@ describe('consentManagement', function () {
         expect(consentConfig.cmpTimeout).to.be.equal(10000);
       });
 
-      it('should recognize config.gdpr, with default cmpAip and timeout', async function () {
+      it('should recognize config.gdpr, with default cmpApi and timeout', async function () {
         await setConsentConfig({
           gdpr: {}
         });
@@ -136,6 +136,44 @@ describe('consentManagement', function () {
       it('should enable gdprDataHandler', async () => {
         await setConsentConfig({ gdpr: {} });
         expect(gdprDataHandler.enabled).to.be.true;
+      });
+
+      it('should use config.gdpr when config.gcm is also set', async function () {
+        await setConsentConfig({
+          gdpr: { cmpApi: 'daa', timeout: 4321 },
+          gcm: { cmpApi: 'gtag', timeout: 50 }
+        });
+
+        expect(consentConfig.cmpHandler).to.be.equal('daa');
+        expect(consentConfig.cmpTimeout).to.be.equal(4321);
+      });
+    });
+
+    describe('setConsentConfig with only a gcm section', function () {
+      beforeEach(function () {
+        resetConsentData();
+        sinon.stub(utils, 'logWarn');
+        sinon.stub(utils, 'logError');
+        window.__tcfapi = sinon.stub();
+      });
+
+      afterEach(function () {
+        delete window.__tcfapi;
+        utils.logWarn.restore();
+        utils.logError.restore();
+        config.resetConfig();
+        resetConsentData();
+      });
+
+      it('should leave TCF inactive and not look up the CMP', async function () {
+        await setConsentConfig({ gcm: { cmpApi: 'gtag', timeout: 500 } });
+
+        expect(consentConfig.cmpHandler).to.be.undefined;
+        expect(consentConfig.requestBidsHook).to.be.undefined;
+        sinon.assert.notCalled(window.__tcfapi);
+        sinon.assert.notCalled(utils.logError);
+        expect(gdprDataHandler.enabled).to.be.false;
+        expect(gdprDataHandler.getConsentData()).to.be.null;
       });
     });
 
@@ -376,10 +414,73 @@ describe('consentManagement', function () {
         await setConsentConfig(goodConfig);
         expect(await runHook()).to.be.false;
         const consent = gdprDataHandler.getConsentData();
-        // throw 2 errors; one for no bidsBackHandler and for CMP not being found (this is an error due to gdpr config)
-        sinon.assert.calledTwice(utils.logError);
+        sinon.assert.calledOnce(utils.logError);
         expect(consent).to.be.null;
         expect(gdprDataHandler.ready).to.be.true;
+      });
+
+      it('should wait for a late CMP only when configured', async function () {
+        const configPromise = setConsentConfig({
+          cmpApi: 'iab',
+          timeout: 500,
+          waitForCmp: true,
+        });
+        setTimeout(() => {
+          window.__tcfapi = mockCMP({ gdprApplies: true, tcString: 'late-consent' });
+        }, 10);
+        try {
+          await configPromise;
+          expect(await runHook()).to.be.true;
+          expect(gdprDataHandler.getConsentData().consentString).to.eql('late-consent');
+        } finally {
+          delete window.__tcfapi;
+        }
+      });
+
+      it('should cancel the auction, and look again on the next one, if a late CMP does not appear within the timeout', async () => {
+        await setConsentConfig({
+          cmpApi: 'iab',
+          timeout: 20,
+          waitForCmp: true,
+        });
+        expect(await runHook()).to.be.false;
+        try {
+          window.__tcfapi = mockCMP({ gdprApplies: true, tcString: 'late-consent' });
+          expect(await runHook()).to.be.true;
+          expect(gdprDataHandler.getConsentData().consentString).to.eql('late-consent');
+        } finally {
+          delete window.__tcfapi;
+        }
+      });
+
+      describe('when reconfigured while an auction waits for the user to act on the CMP', () => {
+        let cmpCallbacks;
+        beforeEach(() => {
+          cmpCallbacks = [];
+          window.__tcfapi = (command, version, callback) => {
+            if (command === 'addEventListener') {
+              cmpCallbacks.push(callback);
+              callback({ eventStatus: 'cmpuishown', gdprApplies: true, tcString: 'pending' }, true);
+            }
+          };
+        });
+        afterEach(() => {
+          delete window.__tcfapi;
+        });
+
+        it('should keep the auction waiting for consent', async () => {
+          const cmConfig = { cmpApi: 'iab', timeout: 5000 };
+          setConsentConfig(cmConfig);
+          let hookRan = false;
+          consentConfig.requestBidsHook(() => { hookRan = true; }, {});
+          setConsentConfig(cmConfig);
+          await new Promise(resolve => setTimeout(resolve, 20));
+          expect(hookRan).to.be.false;
+          cmpCallbacks.forEach(cb => cb({ eventStatus: 'useractioncomplete', gdprApplies: true, tcString: 'user-consent' }, true));
+          await new Promise(resolve => setTimeout(resolve));
+          expect(hookRan).to.be.true;
+          expect(gdprDataHandler.getConsentData().consentString).to.eql('user-consent');
+        });
       });
 
       it('should poll again to check if it appears later', async () => {
@@ -403,6 +504,29 @@ describe('consentManagement', function () {
       it('should not trip when adUnits have no size', async () => {
         await setConsentConfig(staticConfig);
         expect(await runHook({ adUnits: [{ code: 'test', mediaTypes: { video: {} } }] })).to.be.true;
+      });
+
+      describe('when the auction is canceled, the promise returned by requestBids', () => {
+        function settlement(promise, ms = 100) {
+          return Promise.race([
+            promise.then(() => 'resolved', () => 'rejected'),
+            new Promise(resolve => setTimeout(() => resolve('pending'), ms))
+          ]);
+        }
+
+        const adUnits = [{ code: 'au', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [] }];
+
+        Object.entries({
+          'CMP is not found': goodConfig,
+          'static config has no consentData': { cmpApi: 'static' },
+        }).forEach(([t, cmConfig]) => {
+          it(`rejects when ${t}`, async () => {
+            await setConsentConfig(cmConfig);
+            const bidsBackHandler = sinon.stub();
+            expect(await settlement(pbjs.requestBids({ adUnits, bidsBackHandler }))).to.equal('rejected');
+            sinon.assert.calledOnce(bidsBackHandler);
+          });
+        });
       });
 
       it('should continue the auction immediately, without consent data, if timeout is 0', async () => {
@@ -655,7 +779,6 @@ describe('consentManagement', function () {
 
         it('throws an error when processCmpData check fails + does not call requestBids callback', async function () {
           const testConsentData = {};
-          let bidsBackHandlerReturn = false;
 
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData);
@@ -667,13 +790,13 @@ describe('consentManagement', function () {
           sinon.assert.notCalled(utils.logError);
 
           [utils.logWarn, utils.logError].forEach((stub) => stub.resetHistory());
-
-          expect(await runHook({ bidsBackHandler: () => bidsBackHandlerReturn = true })).to.be.false;
+          const reject = sinon.stub();
+          expect(await runHook({ defer: { reject } })).to.be.false;
           const consent = gdprDataHandler.getConsentData();
 
           sinon.assert.calledOnce(utils.logError);
           sinon.assert.notCalled(utils.logWarn);
-          expect(bidsBackHandlerReturn).to.be.true;
+          sinon.assert.called(reject);
           expect(consent).to.be.null;
           expect(gdprDataHandler.ready).to.be.true;
         });
@@ -796,7 +919,7 @@ describe('consentManagement', function () {
           });
         });
 
-        it('It still considers it a valid cmp response if gdprApplies is not a boolean', async function () {
+        it('it still considers it a valid cmp response if gdprApplies is not a boolean', async function () {
           // gdprApplies is undefined, should just still store consent response but use whatever defaultGdprScope was
           const testConsentData = {
             tcString: 'abc12345234',

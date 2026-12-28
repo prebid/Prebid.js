@@ -2,14 +2,16 @@ import { getWindowTop } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
-import { buildUserSyncs, interpretResponse, isBidRequestValid, getBidFloor, consentCheck } from '../libraries/precisoUtils/bidUtilsCommon.js';
+import { buildUserSyncs, interpretResponse, isBidRequestValid, getBidFloor, consentCheck, getRequestLocation } from '../libraries/precisoUtils/bidUtilsCommon.js';
 
 const BIDDER_CODE = 'logan';
+const GVLID = 1518;
 const AD_URL = 'https://USeast2.logan.ai/pbjs';
 const SYNC_URL = 'https://ssp-cookie.logan.ai';
 
 export const spec = {
   code: BIDDER_CODE,
+  gvlid: GVLID,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
   isBidRequestValid: isBidRequestValid,
@@ -19,15 +21,13 @@ export const spec = {
     validBidRequests = convertOrtbRequestToProprietaryNative(validBidRequests);
 
     const winTop = getWindowTop();
-    const location = winTop.location;
     const placements = [];
     const request = {
       deviceWidth: winTop.screen.width,
       deviceHeight: winTop.screen.height,
       language: (navigator && navigator.language) ? navigator.language.split('-')[0] : '',
       secure: 1,
-      host: location.host,
-      page: location.pathname,
+      ...getRequestLocation(bidderRequest?.refererInfo),
       placements: placements
     };
 

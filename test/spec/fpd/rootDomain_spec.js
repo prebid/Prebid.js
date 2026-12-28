@@ -1,6 +1,6 @@
 import { expect } from 'chai/index.js';
 import { findRootDomain, coreStorage } from 'src/fpd/rootDomain.js';
-import { canSetCookie } from '../../../src/storageManager.js';
+import { canSetCookie, enableStorage } from '../../../src/storageManager.js';
 
 describe('findRootDomain', function () {
   let sandbox, cookies, rejectDomain;
@@ -54,10 +54,33 @@ describe('findRootDomain', function () {
     sinon.assert.notCalled(coreStorage.setCookie);
   });
 
+  it('should default to the page hostname, without the port', () => {
+    // the test runner page is served from a port (e.g. localhost:<port>)
+    coreStorage.cookiesAreEnabled.returns(false);
+    const domain = findRootDomain();
+    expect(domain).to.eql(window.location.hostname);
+    expect(domain).to.not.include(':');
+  });
+
+  it('should not memoize results from before storage was enabled', () => {
+    enableStorage(false);
+    try {
+      coreStorage.cookiesAreEnabled.returns(false);
+      expect(findRootDomain('sub.example.com')).to.eql('sub.example.com');
+    } finally {
+      enableStorage();
+    }
+    coreStorage.cookiesAreEnabled.returns(true);
+    rejectDomain = 'com';
+    expect(findRootDomain('sub.example.com')).to.eql('example.com');
+  });
+
   it('should memoize default value', () => {
     const domain = findRootDomain();
     expect(domain.length > 0).to.be.true;
     expect(findRootDomain()).to.eql(domain);
-    sinon.assert.calledOnce(coreStorage.getCookie);
+    // memoized: the second call doesn't run findRootDomain again (on a two-part host such as bs-local.com it
+    // returns before probing cookies, so count the cookiesAreEnabled check it always makes)
+    sinon.assert.calledOnce(coreStorage.cookiesAreEnabled);
   });
 });

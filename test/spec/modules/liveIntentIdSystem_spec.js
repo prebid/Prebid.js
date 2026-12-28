@@ -1,4 +1,4 @@
-import { liveIntentIdSubmodule, reset as resetLiveIntentIdSubmodule, storage } from 'libraries/liveIntentId/idSystem.js';
+import { liveIntentIdSubmodule, reset as resetLiveIntentIdSubmodule, storage, redactCollectorUrl } from 'libraries/liveIntentId/idSystem.js';
 import * as utils from 'src/utils.js';
 import { DEFAULT_TREATMENT_RATE } from 'libraries/liveIntentId/shared.js';
 import { gdprDataHandler, uspDataHandler, gppDataHandler, coppaDataHandler } from '../../../src/adapterManager.js';
@@ -6,10 +6,16 @@ import { server } from 'test/mocks/xhr.js';
 import * as refererDetection from '../../../src/refererDetection.js';
 import { attachIdSystem } from '../../../modules/userId/index.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
+import { MODULE_TYPE_UID } from '../../../src/activities/modules.js';
 
 resetLiveIntentIdSubmodule();
 liveIntentIdSubmodule.setModuleMode('standard');
 const PUBLISHER_ID = '89899';
+// the cookie domain (cd) is the page's host: localhost under Karma, bs-local.com on a BrowserStack device
+const PAGE_HOST = window.location.hostname.replace(/\./g, '\\.');
+const withHost = (re) => new RegExp(re.source.replace('localhost', PAGE_HOST));
 const defaultConfigParams = { params: { publisherId: PUBLISHER_ID, fireEventDelay: 1 } };
 const responseHeader = { 'Content-Type': 'application/json' };
 
@@ -219,13 +225,137 @@ describe('LiveIntentId', function() {
     }, 300);
   });
 
+  describe('transmitPageDetail', function() {
+    const REFERRER = 'https://referrer.example/article?id=1';
+    let resetRule;
+    let topDocument;
+
+    function queryParams(url) {
+      return new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    }
+
+    function topPageUrl() {
+      try {
+        // live-connect reads the page URL and the referrer from the real top window
+        return window.top.location.href; // eslint-disable-line prebid/no-window-top
+      } catch (e) {
+        return window.location.href;
+      }
+    }
+
+    function denyPageDetail() {
+      resetRule = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentType, componentName }) =>
+        componentType === MODULE_TYPE_UID && componentName === 'liveIntentId' ? { allow: false } : undefined
+      );
+    }
+
+    beforeEach(function() {
+      try {
+        topDocument = window.top.document; // eslint-disable-line prebid/no-window-top
+      } catch (e) {
+        topDocument = document;
+      }
+      Object.defineProperty(topDocument, 'referrer', { configurable: true, get: () => REFERRER });
+    });
+
+    afterEach(function() {
+      resetRule?.();
+      resetRule = undefined;
+      delete topDocument.referrer;
+    });
+
+    it('sends the page URL and the referrer when transmitPageDetail is allowed', function(done) {
+      liveIntentIdSubmodule.decode({}, defaultConfigParams);
+      setTimeout(() => {
+        const params = queryParams(rpRequests()[0].url);
+        expect(params.get('pu')).to.equal(topPageUrl());
+        expect(params.get('refr')).to.equal(REFERRER);
+        done();
+      }, 300);
+    });
+
+    it('sends the home page as the page URL and no referrer when transmitPageDetail is denied', function(done) {
+      denyPageDetail();
+      liveIntentIdSubmodule.decode({}, defaultConfigParams);
+      setTimeout(() => {
+        const request = rpRequests()[0];
+        expect(request.url).to.match(/^https:\/\/rp\.liadm\.com\/j\?/);
+        const params = queryParams(request.url);
+        expect(params.get('pu')).to.equal(`${new URL(topPageUrl()).origin}/`);
+        expect(params.has('refr')).to.be.false;
+        expect(params.get('wpn')).to.equal('prebid');
+        done();
+      }, 300);
+    });
+
+    it('sends the home page as the page URL and no referrer in the pixel fallback when transmitPageDetail is denied', function(done) {
+      denyPageDetail();
+      liveIntentIdSubmodule.decode({}, defaultConfigParams);
+      setTimeout(() => {
+        // the collector request and its retries fail
+        for (let i = 0; i < 4; i++) {
+          const pending = rpRequests().filter(r => !r.status);
+          expect(pending.length).to.equal(1);
+          pending[0].respond(503, responseHeader, '');
+        }
+        const pixelUrl = imgStub.getCalls().map(call => call.args[0]).find(url => url.startsWith('https://rp.liadm.com/p?'));
+        expect(pixelUrl).to.exist;
+        const params = queryParams(pixelUrl);
+        expect(params.get('pu')).to.equal(`${new URL(topPageUrl()).origin}/`);
+        expect(params.has('refr')).to.be.false;
+        done();
+      }, 300);
+    });
+
+    it('sends the home page to a custom collector URL when transmitPageDetail is denied', function(done) {
+      denyPageDetail();
+      liveIntentIdSubmodule.decode({}, {
+        params: { ...defaultConfigParams.params, liCollectConfig: { collectorUrl: 'https://collector.liveintent.com' } }
+      });
+      setTimeout(() => {
+        const params = queryParams(requests(/https:\/\/collector.liveintent.com\/j\?/)[0].url);
+        expect(params.get('pu')).to.equal(`${new URL(topPageUrl()).origin}/`);
+        expect(params.has('refr')).to.be.false;
+        done();
+      }, 300);
+    });
+
+    describe('redactCollectorUrl', function() {
+      const url = 'https://rp.liadm.com/p?dtstmp=1&aid=a%2C1&pu=https%3A%2F%2Fpub.example%2Fa%2Fb%3Fq%3D1&pu_rp=1&pu_rqp=q&e=h1%2Ch2&refr=https%3A%2F%2Fref.example%2F&c=abc';
+
+      it('leaves the URL as it is when transmitPageDetail is allowed', function() {
+        expect(redactCollectorUrl(url)).to.equal(url);
+      });
+
+      it('reduces the page detail of collector URLs when transmitPageDetail is denied', function() {
+        denyPageDetail();
+        expect(redactCollectorUrl(url)).to.equal('https://rp.liadm.com/p?dtstmp=1&aid=a%2C1&pu=https%3A%2F%2Fpub.example%2F&e=h1%2Ch2');
+      });
+
+      it('drops a page URL with no origin when transmitPageDetail is denied', function() {
+        denyPageDetail();
+        expect(redactCollectorUrl('https://rp.liadm.com/j?pu=about%3Ablank&wpn=prebid')).to.equal('https://rp.liadm.com/j?wpn=prebid');
+      });
+
+      it('leaves other URLs as they are when transmitPageDetail is denied', function() {
+        denyPageDetail();
+        [
+          'https://idx.liadm.com/idex/prebid/89899?pu=https%3A%2F%2Fpub.example%2Fa',
+          'https://baker.example/b?dtstmp=1',
+          'https://rp.liadm.com/other?pu=https%3A%2F%2Fpub.example%2Fa'
+        ].forEach(other => expect(redactCollectorUrl(other)).to.equal(other));
+        expect(redactCollectorUrl(url, 'https://collector.liveintent.com')).to.equal(url);
+      });
+    });
+  });
+
   it('should call the custom URL of the LiveIntent Identity Exchange endpoint', function() {
     getCookieStub.returns(null);
     const callBackSpy = sinon.spy();
     const submoduleCallback = liveIntentIdSubmodule.getId({ params: { ...defaultConfigParams.params, ...{ 'url': 'https://dummy.liveintent.com/idex' } } }).callback;
     submoduleCallback(callBackSpy);
     const request = requests(/https:\/\/dummy.liveintent.com\/idex\/.*/)[0];
-    expect(request.url).to.match(/https:\/\/dummy.liveintent.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/dummy.liveintent.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*/));
     request.respond(
       204,
       responseHeader
@@ -239,7 +369,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId({ params: { fireEventDelay: 1, distributorId: 'did-1111' } }).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/did-1111\/any\?.*did=did-1111.*&cd=.localhost.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/did-1111\/any\?.*did=did-1111.*&cd=.localhost.*&resolve=nonId.*/));
     request.respond(
       204,
       responseHeader
@@ -253,7 +383,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId({ params: { fireEventDelay: 1, distributorId: 'did-1111', liCollectConfig: { appId: 'a-0001' } } }).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/prebid\/any\?.*cd=.localhost.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/prebid\/any\?.*cd=.localhost.*&resolve=nonId.*/));
     request.respond(
       204,
       responseHeader
@@ -275,7 +405,7 @@ describe('LiveIntentId', function() {
     }).callback;
     submoduleCallback(callBackSpy);
     const request = requests(/https:\/\/dummy.liveintent.com\/idex\/.*/)[0];
-    expect(request.url).to.match(/https:\/\/dummy.liveintent.com\/idex\/rubicon\/89899\?.*cd=.localhost.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/dummy.liveintent.com\/idex\/rubicon\/89899\?.*cd=.localhost.*&resolve=nonId.*/));
     request.respond(
       200,
       responseHeader,
@@ -290,7 +420,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*/));
     request.respond(
       200,
       responseHeader,
@@ -305,7 +435,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*/));
     request.respond(
       503,
       responseHeader,
@@ -322,7 +452,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId(defaultConfigParams).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    const expected = new RegExp('https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*duid=' + oldCookie + '.*&cd=.localhost.*&resolve=nonId.*');
+    const expected = new RegExp('https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*duid=' + oldCookie + '.*&cd=.' + PAGE_HOST + '.*&resolve=nonId.*');
     expect(request.url).to.match(expected);
     request.respond(
       200,
@@ -348,7 +478,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId(configParams).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    const expected = new RegExp('https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*duid=' + oldCookie + '.*&cd=.localhost.*&_thirdPC=third-pc.*&resolve=nonId.*');
+    const expected = new RegExp('https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*duid=' + oldCookie + '.*&cd=.' + PAGE_HOST + '.*&_thirdPC=third-pc.*&resolve=nonId.*');
     expect(request.url).to.match(expected);
     request.respond(
       200,
@@ -373,7 +503,7 @@ describe('LiveIntentId', function() {
     const submoduleCallback = liveIntentIdSubmodule.getId(configParams).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&_thirdPC=%7B%22key%22%3A%22value%22%7D.*&resolve=nonId.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&_thirdPC=%7B%22key%22%3A%22value%22%7D.*&resolve=nonId.*/));
     request.respond(
       200,
       responseHeader,
@@ -425,7 +555,7 @@ describe('LiveIntentId', function() {
     }).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*&resolve=sovrn.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=nonId.*&resolve=sovrn.*/));
     request.respond(
       200,
       responseHeader,
@@ -506,7 +636,7 @@ describe('LiveIntentId', function() {
     }).callback;
     submoduleCallback(callBackSpy);
     const request = idxRequests()[0];
-    expect(request.url).to.match(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=uid2.*/);
+    expect(request.url).to.match(withHost(/https:\/\/idx.liadm.com\/idex\/prebid\/89899\?.*cd=.localhost.*&resolve=uid2.*/));
     request.respond(
       200,
       responseHeader,
@@ -676,17 +806,6 @@ describe('LiveIntentId', function() {
     expect(window.liTreatmentRate).to.eq(0.7);
   });
 
-  it('should not decode IDs when liModuleEnabled is false, liTreatmentRate is 0.7 and activatePartialTreatment is true', function() {
-    window.liModuleEnabled = false;
-    window.liTreatmentRate = 0.7;
-    const configWithPartialTreatment = { params: { ...defaultConfigParams.params, activatePartialTreatment: true } };
-
-    const result = liveIntentIdSubmodule.decode({ nonId: 'foo', vidazoo: 'bar', segments: ['tak'] }, configWithPartialTreatment);
-    expect(result).to.eql({});
-    expect(window.liModuleEnabled).to.eq(false);
-    expect(window.liTreatmentRate).to.eq(0.7);
-  });
-
   it('should not decode IDs when liModuleEnabled is undefined, liTreatmentRate is 0.7 and activatePartialTreatment is true, and experiment returns false', function() {
     randomStub.returns(1.0); // 1.0 < 0.7 = false
     window.liModuleEnabled = undefined;
@@ -727,7 +846,7 @@ describe('LiveIntentId', function() {
     before(() => {
       attachIdSystem(liveIntentIdSubmodule);
     });
-    it('liveIntentId; getValue call and ext', function() {
+    it('liveIntentId; getValue call and ext with segments', function() {
       const userId = {
         lipb: {
           lipbid: 'some-random-id-value',
@@ -740,6 +859,40 @@ describe('LiveIntentId', function() {
         source: 'liveintent.com',
         uids: [{ id: 'some-random-id-value', atype: 3 }],
         ext: { segments: ['s1', 's2'] }
+      });
+    });
+    it('liveIntentId; getValue call and ext with metadata', function() {
+      const userId = {
+        lipb: {
+          lipbid: 'some-random-id-value',
+          m: 'id-res-metadata'
+        }
+      };
+      const newEids = createEidsArray(userId);
+      expect(newEids.length).to.equal(1);
+      expect(newEids[0]).to.deep.equal({
+        source: 'liveintent.com',
+        uids: [{ id: 'some-random-id-value', atype: 3 }],
+        ext: { m: 'id-res-metadata' }
+      });
+    });
+    it('liveIntentId; getValue call and ext with segments and metadata', function() {
+      const userId = {
+        lipb: {
+          lipbid: 'some-random-id-value',
+          m: 'id-res-metadata',
+          segments: ['s1', 's2']
+        }
+      };
+      const newEids = createEidsArray(userId);
+      expect(newEids.length).to.equal(1);
+      expect(newEids[0]).to.deep.equal({
+        source: 'liveintent.com',
+        uids: [{ id: 'some-random-id-value', atype: 3 }],
+        ext: {
+          m: 'id-res-metadata',
+          segments: ['s1', 's2']
+        }
       });
     });
     it('fpid; getValue call', function() {

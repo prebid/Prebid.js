@@ -2,6 +2,8 @@ import { expect } from 'chai';
 import { spec } from 'modules/operaadsBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from 'src/mediaTypes.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('Opera Ads Bid Adapter', function () {
   describe('Test isBidRequestValid', function () {
@@ -50,6 +52,7 @@ describe('Opera Ads Bid Adapter', function () {
       bidderRequestId: '15246a574e859f',
       refererInfo: {
         page: 'http://example.com',
+        domain: 'example.com',
         stack: ['http://example.com']
       },
       gdprConsent: {
@@ -241,7 +244,7 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.device).to.be.an('object');
         expect(requestData.site).to.be.an('object');
         expect(requestData.site.id).to.equal(bidRequest.params.publisherId);
-        expect(requestData.site.domain).to.not.be.empty;
+        expect(requestData.site.domain).to.equal(bidderRequest.refererInfo.domain);
         expect(requestData.site.page).to.equal(bidderRequest.refererInfo.page);
         expect(requestData.at).to.equal(1);
         expect(requestData.bcat).to.be.an('array').that.is.empty;
@@ -295,8 +298,22 @@ describe('Opera Ads Bid Adapter', function () {
         const requestData = getRequest();
         expect(requestData.site).to.be.an('object');
         expect(requestData.site.id).to.equal(bidRequest.params.publisherId);
-        expect(requestData.site.domain).to.not.be.empty;
+        expect(requestData.site.domain).to.equal(bidderRequest.refererInfo.domain);
         expect(requestData.site.page).to.equal(bidderRequest.refererInfo.page);
+      });
+
+      it('falls back to the frame host from refererInfo, not the browser, when refererInfo has no domain', function () {
+        let reqs = spec.buildRequests([bidRequest], {
+          ...bidderRequest,
+          refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: 'https://frame.example:8443/ad.html' }
+        });
+        expect(JSON.parse(reqs[0].data).site.domain).to.equal('frame.example:8443');
+
+        reqs = spec.buildRequests([bidRequest], {
+          ...bidderRequest,
+          refererInfo: { ...bidderRequest.refererInfo, domain: null, frameLocation: null }
+        });
+        expect(JSON.parse(reqs[0].data).site.domain).to.equal(undefined);
       });
 
       it('test a case with site information specified', function () {
@@ -330,7 +347,7 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.app).to.be.an('object');
         expect(requestData.app.id).to.equal(bidRequest.params.publisherId);
         expect(requestData.app.name).to.equal('test-app-1');
-        expect(requestData.app.domain).to.not.be.empty;
+        expect(requestData.app.domain).to.equal(bidderRequest.refererInfo.domain);
       });
 
       it('test a case with both site and app information specified', function () {
@@ -351,7 +368,7 @@ describe('Opera Ads Bid Adapter', function () {
         expect(requestData.site.id).to.equal(bidRequest.params.publisherId);
         expect(requestData.site.name).to.equal('test-site-2');
         expect(requestData.site.page).to.equal('test-page');
-        expect(requestData.site.domain).to.not.be.empty;
+        expect(requestData.site.domain).to.equal(bidderRequest.refererInfo.domain);
       });
     });
 
@@ -422,7 +439,7 @@ describe('Opera Ads Bid Adapter', function () {
       }
     });
 
-    it('sharedid should be used', function () {
+    it('a raw bid.userId.sharedid is not used as buyeruid', function () {
       const bidRequests = [{
         adUnitCode: 'test-div',
         auctionId: 'b06c5141-fe8f-4cdf-9d7d-54415490a917',
@@ -458,10 +475,11 @@ describe('Opera Ads Bid Adapter', function () {
         requestData = JSON.parse(reqs[0].data);
       }).to.not.throw();
 
-      expect(requestData.user.buyeruid).to.equal(bidRequests[0].userId.sharedid.id);
+      expect(requestData.user.buyeruid).to.be.a('string').and.not.be.empty;
+      expect(requestData.user.buyeruid).to.not.equal(bidRequests[0].userId.sharedid.id);
     });
 
-    it('pubcid should be used when sharedid is empty', function () {
+    it('a raw bid.userId.pubcid is not used as buyeruid', function () {
       const bidRequests = [{
         adUnitCode: 'test-div',
         auctionId: 'b06c5141-fe8f-4cdf-9d7d-54415490a917',
@@ -495,7 +513,8 @@ describe('Opera Ads Bid Adapter', function () {
         requestData = JSON.parse(reqs[0].data);
       }).to.not.throw();
 
-      expect(requestData.user.buyeruid).to.equal(bidRequests[0].userId.pubcid);
+      expect(requestData.user.buyeruid).to.be.a('string').and.not.be.empty;
+      expect(requestData.user.buyeruid).to.not.equal(bidRequests[0].userId.pubcid);
     });
 
     it('random uid will be generate when userId is empty', function () {
@@ -813,8 +832,18 @@ describe('Opera Ads Bid Adapter', function () {
   });
 
   describe('Test onBidWon', function () {
-    it('onBidWon should not throw', function () {
-      expect(spec.onBidWon({ nurl: '#', originalCpm: '1.04', currency: 'USD' })).to.not.throw;
+    it('sends the nurl with its price and currency macros replaced', function () {
+      const sendPolitePixel = sinon.stub(pixels, 'sendPolitePixel');
+      try {
+        spec.onBidWon({ bidder: 'operaads', nurl: 'https://example.com/win?p=${AUCTION_PRICE}&c=${AUCTION_CURRENCY}', originalCpm: '1.04', originalCurrency: 'USD' });
+        sinon.assert.calledOnceWithMatch(sendPolitePixel, 'https://example.com/win?p=1.04&c=USD');
+      } finally {
+        sendPolitePixel.restore();
+      }
+    });
+
+    it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+      expectWinPixelsFollowBidderRules(['operaads', 'opera'], { nurl: 'https://example.com/win' });
     });
   });
 
@@ -822,5 +851,12 @@ describe('Opera Ads Bid Adapter', function () {
     it('onSetTargeting should not throw', function () {
       expect(spec.onSetTargeting()).to.not.throw;
     });
+  });
+});
+
+describe('Opera Ads alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(1135);
+    expect(spec.aliases).to.deep.include({ code: 'opera', gvlid: 1135 });
   });
 });

@@ -25,7 +25,9 @@ import {
   isNumber,
   isSafeFrameWindow,
   isStr,
-  prefixLog
+  prefixLog,
+  getFrameElement,
+  getParentWindow,
 } from '../src/utils.js';
 import { _ADAGIO, getBestWindowForAdagio } from '../libraries/adagioUtils/adagioUtils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
@@ -36,6 +38,7 @@ import { getGlobalVarName } from '../src/buildOptions.js';
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  * @typedef {import('../modules/rtdModule/index.js').adUnit} adUnit
+ * @typedef {import('./adagioRtdProvider.d.ts').AdagioRtdProviderParams} AdagioRtdProviderParams
  */
 const SUBMODULE_NAME = 'adagio';
 const ADAGIO_BIDDER_CODE = 'adagio';
@@ -478,7 +481,7 @@ function getElementFromTopWindow(element, currentWindow) {
       }
       return element;
     } else {
-      const frame = currentWindow.frameElement;
+      const frame = getFrameElement(currentWindow);
       const frameClientRect = getBoundingClientRect(frame);
       const elementClientRect = getBoundingClientRect(element);
 
@@ -486,7 +489,7 @@ function getElementFromTopWindow(element, currentWindow) {
         return false;
       }
 
-      return getElementFromTopWindow(frame, currentWindow.parent);
+      return getElementFromTopWindow(frame, getParentWindow(currentWindow));
     }
   } catch (err) {
     logWarn(err);
@@ -538,8 +541,7 @@ function getSlotPosition(divId) {
       const body = d.body;
       const clientTop = d.clientTop || body.clientTop || 0;
       const clientLeft = d.clientLeft || body.clientLeft || 0;
-      const scrollTop = wt.pageYOffset || windowDimensions.document.documentElement.scrollTop || windowDimensions.document.body.scrollTop;
-      const scrollLeft = wt.pageXOffset || windowDimensions.document.documentElement.scrollLeft || windowDimensions.document.body.scrollLeft;
+      const { scrollY: scrollTop, scrollX: scrollLeft } = windowDimensions;
 
       const elComputedStyle = wt.getComputedStyle(domElement, null);
       const mustDisplayElement = elComputedStyle.display === 'none';

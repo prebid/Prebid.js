@@ -4,11 +4,11 @@ import {
   interpretResponse,
   isBidRequestValid,
   getUserSyncs,
+  getSubdomainFromTimezone,
   buildRequestsBase,
-  type TeqBlazeBidParams,
+  type TeqBlazeBidParams
 } from '../libraries/teqblazeUtils/bidderUtils.ts';
 import type { BidRequest, BaseBidderRequest } from '../src/adapterManager.ts';
-import { getTimeZone } from '../libraries/timezone/timezone.js';
 
 const BIDDER_CODE = 'selectmedia';
 const AD_URL = 'https://#{SUBDOMAIN}#.zxyvrtd.com/pbjs';
@@ -26,7 +26,7 @@ enum Subdomain {
   US_EAST = 'us-east'
 }
 
-const timezoneSubdomainMap: Record<string, Subdomain> = {
+const subdomainMap: Record<string, Subdomain> = {
   'Europe': Subdomain.EU,
   'Africa': Subdomain.EU,
   'Atlantic': Subdomain.EU,
@@ -39,20 +39,11 @@ const timezoneSubdomainMap: Record<string, Subdomain> = {
   'America': Subdomain.US_EAST
 };
 
-function getSubdomain(): string {
-  try {
-    const region = getTimeZone().split('/')[0];
-    return timezoneSubdomainMap[region] || Subdomain.US_EAST;
-  } catch (err) {
-    return Subdomain.US_EAST;
-  }
-}
-
 const buildRequests = (
   validBidRequests: BidRequest<typeof BIDDER_CODE>[],
   bidderRequest: BaseBidderRequest<typeof BIDDER_CODE>
 ): AdapterRequest => {
-  const adUrl = AD_URL.replace('#{SUBDOMAIN}#', getSubdomain());
+  const adUrl = AD_URL.replace('#{SUBDOMAIN}#', getSubdomainFromTimezone(subdomainMap, Subdomain.US_EAST));
   return buildRequestsBase({ adUrl, validBidRequests, bidderRequest });
 };
 
