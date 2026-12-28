@@ -321,6 +321,69 @@ describe('bidResponseFilter', () => {
       sinon.assert.notCalled(call);
     });
 
+    it('should reject in the request pass when only the request badv matches', () => {
+      const reject = sinon.stub();
+      const call = sinon.stub();
+      const bid = {
+        meta: {
+          advertiserDomains: ['request-blocked.com'],
+          primaryCatId: 'VALID_CAT',
+          attr: [1],
+          mediaType: 'banner',
+          cattax: 1
+        }
+      };
+      mockAuctionIndex.getOrtb2 = () => ({
+        badv: ['request-blocked.com'], bcat: [], cattax: 1
+      });
+      mockAuctionIndex.getBidRequest = () => ({
+        mediaTypes: { banner: {} },
+        ortb2Imp: {}
+      });
+      config.setConfig({
+        [MODULE_NAME]: {
+          adv: { badv: ['config-blocked.com'] }
+        }
+      });
+
+      addBidResponseHook(call, 'adcode', bid, reject, mockAuctionIndex);
+
+      sinon.assert.calledWith(reject, BID_ADV_DOMAINS_REJECTION_REASON);
+      sinon.assert.notCalled(call);
+    });
+
+    it('should reject in the request pass when only the request video battr matches', () => {
+      const reject = sinon.stub();
+      const call = sinon.stub();
+      const bid = {
+        mediaType: 'video',
+        meta: {
+          advertiserDomains: ['domain1.com'],
+          primaryCatId: 'VALID_CAT',
+          attr: ['REQUEST_BANNED_ATTR'],
+          mediaType: 'video',
+          cattax: 1
+        }
+      };
+      mockAuctionIndex.getOrtb2 = () => ({
+        badv: [], bcat: [], cattax: 1
+      });
+      mockAuctionIndex.getBidRequest = () => ({
+        mediaTypes: { video: {} },
+        ortb2Imp: { video: { battr: ['REQUEST_BANNED_ATTR'] } }
+      });
+      config.setConfig({
+        [MODULE_NAME]: {
+          attr: { battr: ['CONFIG_BANNED_ATTR'] }
+        }
+      });
+
+      addBidResponseHook(call, 'adcode', bid, reject, mockAuctionIndex);
+
+      sinon.assert.calledWith(reject, BID_ATTR_REJECTION_REASON);
+      sinon.assert.notCalled(call);
+    });
+
     it('should pass when bid satisfies both module config and request blocklists', () => {
       const reject = sinon.stub();
       const call = sinon.stub();
@@ -1097,6 +1160,13 @@ describe('bidResponseFilter', () => {
       });
 
       describe('watchForVideo', () => {
+        function videoCallback() {
+          let resolveCalled;
+          const called = new Promise(resolve => { resolveCalled = resolve; });
+          const onVideo = sinon.stub().callsFake(() => resolveCalled());
+          return { onVideo, called };
+        }
+
         it('stops watching after the duration', async () => {
           const onVideo = sinon.stub();
           const doc = makeFrame().contentDocument;
@@ -1114,13 +1184,13 @@ describe('bidResponseFilter', () => {
         });
 
         it('calls back once and disconnects on first detection', async () => {
-          const onVideo = sinon.stub();
+          const { onVideo, called } = videoCallback();
           const doc = makeFrame().contentDocument;
           const disconnect = sinon.spy(doc.defaultView.MutationObserver.prototype, 'disconnect');
           try {
             watchForVideo(doc, 1000, onVideo);
             addVideo(doc);
-            await delay(20);
+            await called;
             sinon.assert.calledOnce(onVideo);
             sinon.assert.called(disconnect);
             addVideo(doc);
@@ -1132,13 +1202,13 @@ describe('bidResponseFilter', () => {
         });
 
         it('watches the new document when a child frame loads', async () => {
-          const onVideo = sinon.stub();
+          const { onVideo, called } = videoCallback();
           const doc = makeFrame().contentDocument;
           const child = doc.createElement('iframe');
           doc.body.appendChild(child);
           watchForVideo(doc, 1000, onVideo);
           child.srcdoc = '<html><body><video></video></body></html>';
-          await delay(100);
+          await called;
           sinon.assert.calledOnce(onVideo);
         });
 
