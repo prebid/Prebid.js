@@ -234,9 +234,9 @@ describe('bidResponseFilter', () => {
             cattax: 2
           }
         },
-        ortb2: { badv: [], bcat: [], cattax: 1 },
+        ortb2: { badv: [], bcat: [], cattax: 2 },
         bidRequest: { mediaTypes: { banner: {} }, ortb2Imp: {} },
-        moduleConfig: { cat: { cattax: 2 } },
+        moduleConfig: { cat: { cattax: 1 } },
         rejectionReason: BID_CATEGORY_REJECTION_REASON
       },
       {
