@@ -452,12 +452,47 @@ describe('Scope3 RTD Module', function() {
         expect(requestAndRespond(extraImp)).to.equal(1);
       });
 
-      it('requests again when the media types differ', function() {
-        const page = 'https://cachekey.example/mediatypes';
+      if (FEATURES.NATIVE) {
+        it('requests again when the media types differ', function() {
+          const page = 'https://cachekey.example/mediatypes';
+          expect(requestAndRespond(makeRequest(page))).to.equal(1);
+          const withNative = makeRequest(page);
+          withNative.adUnits[0].mediaTypes.native = { title: { required: true } };
+          expect(requestAndRespond(withNative)).to.equal(1);
+        });
+      }
+
+      it('keeps the targeting of every auction that has not ended, however many overlap', function() {
+        const page = 'https://cachekey.example/many';
         expect(requestAndRespond(makeRequest(page))).to.equal(1);
-        const withNative = makeRequest(page);
-        withNative.adUnits[0].mediaTypes.native = { title: { required: true } };
-        expect(requestAndRespond(withNative)).to.equal(1);
+        const requests = [];
+        for (let i = 0; i < 60; i++) {
+          const req = makeRequest(page);
+          expect(requestAndRespond(req)).to.equal(0);
+          requests.push(req);
+        }
+        for (const req of requests) {
+          expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, { auctionId: req.auctionId }))
+            .to.deep.equal({ 'slot-1': { axei: ['seg'] } });
+        }
+      });
+
+      it('drops the state of an auction that never ends once it is stale', function() {
+        const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+        try {
+          // the cached response outlives the auction state
+          cacheConfig = { params: { orgId: 'test-org-123', cacheEnabled: true, cacheTtl: 3600000 } };
+          scope3SubModule.init(cacheConfig);
+          const stale = makeRequest('https://cachekey.example/stale');
+          requestAndRespond(stale);
+          expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, { auctionId: stale.auctionId }))
+            .to.deep.equal({ 'slot-1': { axei: ['seg'] } });
+          clock.tick(300001);
+          requestAndRespond(makeRequest('https://cachekey.example/fresh'));
+          expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, { auctionId: stale.auctionId })).to.deep.equal({});
+        } finally {
+          clock.restore();
+        }
       });
 
       it('requests again when the bidders differ', function() {

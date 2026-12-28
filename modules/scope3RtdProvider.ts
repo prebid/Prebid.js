@@ -92,13 +92,14 @@ const MODULE_VERSION = '1.0.0';
 const DEFAULT_ENDPOINT = 'https://prebid.scope3.com/prebid';
 const DEFAULT_TIMEOUT = 1000;
 const DEFAULT_CACHE_TTL = 300000; // 5 minutes
-const MAX_TRACKED_AUCTIONS = 50;
+// Auctions that have not ended this long after their request are considered abandoned
+const AUCTION_STATE_TTL = 300000; // 5 minutes
 
 let storage: ReturnType<typeof getStorageManager> | null = null;
 let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
 // Cache key of each auction's request, by auction ID, read back when GAM targeting is set
-const auctionCacheKeys: Map<string, string> = new Map();
+const auctionCacheKeys: Map<string, { cacheKey: string, timestamp: number }> = new Map();
 
 /**
  * Initialize the Scope3 RTD Provider
@@ -196,14 +197,17 @@ function generateCacheKey(ortb2Data: any, bidders: string[]): string {
 }
 
 /**
- * Remember the cache key of an auction's request, keeping at most MAX_TRACKED_AUCTIONS entries
+ * Remember the cache key of an auction's request until the auction ends. Entries of auctions
+ * that never end (for example when no ad unit is left to auction) are dropped after AUCTION_STATE_TTL.
  */
 function trackAuctionCacheKey(auctionId: string, cacheKey: string): void {
-  auctionCacheKeys.delete(auctionId);
-  auctionCacheKeys.set(auctionId, cacheKey);
-  while (auctionCacheKeys.size > MAX_TRACKED_AUCTIONS) {
-    auctionCacheKeys.delete(auctionCacheKeys.keys().next().value);
-  }
+  const now = Date.now();
+  auctionCacheKeys.forEach((entry, id) => {
+    if (now - entry.timestamp > AUCTION_STATE_TTL) {
+      auctionCacheKeys.delete(id);
+    }
+  });
+  auctionCacheKeys.set(auctionId, { cacheKey, timestamp: now });
 }
 
 /**
@@ -479,7 +483,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const cacheKey = auctionCacheKeys.get(auction?.auctionId);
+    const cacheKey = auctionCacheKeys.get(auction?.auctionId)?.cacheKey;
     const cachedData = cacheKey == null ? null : getCachedData(cacheKey);
 
     if (!cachedData) {
