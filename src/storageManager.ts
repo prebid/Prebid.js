@@ -1,4 +1,4 @@
-import { checkCookieSupport, hasDeviceAccess, logError, memoize, timestamp } from './utils.js';
+import { checkCookieSupport, hasDeviceAccess, logError, logWarn, memoize, timestamp } from './utils.js';
 import { bidderSettings } from './bidderSettings.js';
 import { MODULE_TYPE_BIDDER, MODULE_TYPE_PREBID, type ModuleType } from './activities/modules.js';
 import { isActivityAllowed, registerActivityControl } from './activities/rules.js';
@@ -24,6 +24,29 @@ export const STORAGE_TYPE_COOKIES = 'cookie';
 export type StorageType = typeof STORAGE_TYPE_LOCALSTORAGE | typeof STORAGE_TYPE_COOKIES;
 
 export let storageCallbacks = [];
+
+let storageEnabled = false;
+
+/**
+ * Allow storage access; called by processQueue. Until then all storage access is denied, because the publisher
+ * has not yet had a chance to set up storage controls.
+ */
+export function enableStorage(enabled = true) {
+  storageEnabled = enabled;
+}
+
+/**
+ * Like `memoize`, for functions whose result depends on storage access: calls made before storage is enabled are not cached.
+ */
+export function memoizeStorageCheck<F extends AnyFunction>(fn: F): F & { clear(): void; invalidate(...args: Parameters<F>): void } {
+  const memoized = memoize(fn);
+  const wrapper: any = function (...args) {
+    return (storageEnabled ? memoized : fn).apply(this, args);
+  };
+  wrapper.clear = memoized.clear;
+  wrapper.invalidate = memoized.invalidate;
+  return wrapper;
+}
 
 /* eslint-disable no-restricted-properties */
 
@@ -66,9 +89,13 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
   advertiseKeys?: boolean;
 } = {} as any, { isAllowed = isActivityAllowed } = {}) {
   function isValid(cb, storageType, storageKey, isWrite) {
+    if (!storageEnabled) {
+      logWarn(`Storage access by '${moduleName}' denied: processQueue() has not been called yet`);
+      return cb({ valid: false });
+    }
     let mod = moduleName;
     const curBidder = config.getCurrentBidder();
-    if (curBidder && moduleType === MODULE_TYPE_BIDDER && adapterManager.aliasRegistry[curBidder] === moduleName) {
+    if (curBidder && moduleType === MODULE_TYPE_BIDDER && adapterManager.resolveAlias(curBidder) === moduleName) {
       mod = curBidder;
     }
     const params = {
@@ -154,16 +181,21 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
     const capName = name.charAt(0).toUpperCase() + name.substring(1);
     const backend = () => window[name] as any;
 
+    /**
+     * Whether the storage backend can be reached, without any activity check.
+     */
+    function backendAvailable() {
+      try {
+        return !!backend();
+      } catch (e) {
+        logError(`${name} api disabled`);
+        return false;
+      }
+    }
+
     const hasStorage: AcceptsCallback<() => boolean> = function (done) {
       let cb = function (result) {
-        if (result && result.valid) {
-          try {
-            return !!backend();
-          } catch (e) {
-            logError(`${name} api disabled`);
-          }
-        }
-        return false;
+        return !!(result && result.valid) && backendAvailable();
       };
       return schedule(cb, STORAGE_TYPE_LOCALSTORAGE, null, false, done);
     } as any;
@@ -189,7 +221,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
       },
       [`setDataIn${capName}`](key, value, done) {
         let cb = function (result) {
-          if (result && result.valid && hasStorage()) {
+          if (result && result.valid && backendAvailable()) {
             backend().setItem(key, value);
           }
         };
@@ -197,7 +229,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
       },
       [`getDataFrom${capName}`](key, done) {
         let cb = function (result) {
-          if (result && result.valid && hasStorage()) {
+          if (result && result.valid && backendAvailable()) {
             return backend().getItem(key);
           }
           return null;
@@ -206,7 +238,7 @@ export function newStorageManager({ moduleName, moduleType, advertiseKeys = true
       },
       [`removeDataFrom${capName}`](key, done) {
         let cb = function (result) {
-          if (result && result.valid && hasStorage()) {
+          if (result && result.valid && backendAvailable()) {
             backend().removeItem(key);
           }
         };
@@ -292,7 +324,7 @@ export function getCoreStorageManager(moduleName) {
 export const canSetCookie = (() => {
   const testStorageMgr = getCoreStorageManager('storage');
 
-  return memoize(function (domain?, storageMgr = testStorageMgr) {
+  return memoizeStorageCheck(function (domain?, storageMgr = testStorageMgr) {
     const expirationDate = new Date(timestamp() + 10 * 1000).toUTCString();
     const cookieName = `_rdc${Date.now()}`;
     const cookieValue = 'writeable';

@@ -1,7 +1,6 @@
 import {
   deepClone,
   getDefinedParams,
-  insertHtmlIntoIframe,
   isArray,
   isBoolean,
   isInteger,
@@ -9,10 +8,11 @@ import {
   isPlainObject,
   logError,
   logWarn,
-  pick,
-  politeTriggerPixel
+  pick
 } from './utils.js';
 import { validateSizes } from './utils/objects.js';
+import { qualifiedInsertHtmlIntoIframe, qualifiedPoliteTriggerPixel } from './pixels.js';
+import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 
 import { auctionManager } from './auctionManager.js';
 import {
@@ -358,14 +358,18 @@ export function fireNativeTrackers(message, bidResponse) {
   const nativeResponse = bidResponse.native.ortb || legacyPropertiesToOrtbNative(bidResponse.native);
 
   if (message.action === 'click') {
-    fireClickTrackers(nativeResponse, message?.assetId);
+    const fetchURL = qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bidResponse.bidder);
+    fireClickTrackers(nativeResponse, message?.assetId, { fetchURL: (url) => fetchURL(url, 'include', true) });
   } else {
     fireImpressionTrackers(nativeResponse, bidResponse);
   }
   return message.action;
 }
 
-export function fireImpressionTrackers(nativeResponse, bidResponse, { runMarkup = (mkup) => insertHtmlIntoIframe(mkup), fetchURL = politeTriggerPixel } = {}) {
+export function fireImpressionTrackers(nativeResponse, bidResponse, {
+  runMarkup = qualifiedInsertHtmlIntoIframe(MODULE_TYPE_BIDDER, bidResponse.bidder),
+  fetchURL = qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bidResponse.bidder)
+} = {}) {
   const filteredEventTrackers = filterEventTrackers(nativeResponse, bidResponse);
   let { [TRACKER_METHOD_IMG]: img = [], [TRACKER_METHOD_JS]: js = [] } = parseEventTrackers(
     filteredEventTrackers || []
@@ -386,7 +390,7 @@ export function fireImpressionTrackers(nativeResponse, bidResponse, { runMarkup 
   }
 }
 
-export function fireClickTrackers(nativeResponse, assetId = null, { fetchURL = (url) => politeTriggerPixel(url, 'include', true) } = {}) {
+export function fireClickTrackers(nativeResponse, assetId, { fetchURL }: { fetchURL: (url: string) => void }) {
   // legacy click tracker
   if (!assetId) {
     (nativeResponse.link?.clicktrackers || []).forEach(url => fetchURL(url));

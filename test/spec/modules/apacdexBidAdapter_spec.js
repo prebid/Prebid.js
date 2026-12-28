@@ -255,6 +255,48 @@ describe('ApacdexBidAdapter', function () {
       uspConsent: 'someCCPAString'
     };
 
+    it('should read site page, hostname and referrer from bidderRequest.refererInfo', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: 'https://video-publisher.example/watch/123',
+          domain: 'video-publisher.example',
+          ref: 'https://video-referrer.example/search?q=clip'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://video-publisher.example/watch/123');
+      expect(bidRequests.data.site.hostname).to.equal('video-publisher.example');
+      expect(bidRequests.data.site.referrer).to.equal('https://video-referrer.example/search?q=clip');
+    });
+
+    it('should fall back to the topmost location, and send no referrer, when refererInfo has no page or ref', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: null,
+          ref: null,
+          topmostLocation: 'https://publisher.example/article',
+          frameLocation: 'https://frame.example/ad.html'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://publisher.example/article');
+      expect(bidRequests.data.site.referrer).to.equal('');
+    });
+
+    it('should send the page from refererInfo, and no referrer when refererInfo has none', function () {
+      const bidRequests = spec.buildRequests(bidRequest, {
+        ...bidderRequests,
+        refererInfo: {
+          page: 'https://video-publisher.example/',
+          domain: 'video-publisher.example',
+          ref: null,
+          frameLocation: 'https://frame.example/ad.html'
+        }
+      });
+      expect(bidRequests.data.site.page).to.equal('https://video-publisher.example/');
+      expect(bidRequests.data.site.referrer).to.equal('');
+    });
+
     it('should return a properly formatted request', function () {
       const bidRequests = spec.buildRequests(bidRequest, bidderRequests);
       expect(bidRequests.url).to.equal('https://useast.quantumdex.io/auction/pbjs');

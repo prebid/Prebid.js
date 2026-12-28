@@ -1,6 +1,7 @@
 import { prefixLog } from '../utils.js';
 import { ACTIVITY_PARAM_COMPONENT, type ActivityParams } from './params.js';
 import type { Activity } from './activities.ts';
+import type { Logger } from '../utils/logging.ts';
 
 export type RuleResult = {
   allow: boolean;
@@ -14,7 +15,9 @@ export type ActivityRule = (params: ActivityParams) => RuleResult | null | void;
 
 type RuleEntry = [priority: number, name: string, rule: ActivityRule];
 
-export function ruleRegistry(logger = prefixLog('Activity control:')) {
+export function ruleRegistry(logger?: Logger) {
+  // built on first use: utils.js may not have finished loading when this runs (circular import)
+  const getLogger = () => (logger ??= prefixLog('Activity control:'));
   const registry: { [A in Activity]?: RuleEntry[] } = {};
 
   function getRules(activity: Activity) {
@@ -27,7 +30,7 @@ export function ruleRegistry(logger = prefixLog('Activity control:')) {
     try {
       res = rule(params);
     } catch (e) {
-      logger.logError(`Exception in rule ${name} for '${activity}'`, e);
+      getLogger().logError(`Exception in rule ${name} for '${activity}'`, e);
       res = { allow: false, reason: e };
     }
     return res && Object.assign({ activity, name, component: params[ACTIVITY_PARAM_COMPONENT] }, res);
@@ -47,6 +50,7 @@ export function ruleRegistry(logger = prefixLog('Activity control:')) {
     if (!deduping) {
       const parts: unknown[] = [msg];
       reason && parts.push(reason);
+      const logger = getLogger();
       (allow ? logger.logInfo : logger.logWarn).apply(logger, parts);
     }
   }

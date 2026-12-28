@@ -23,7 +23,7 @@ export function cookieSync(syncOptions, gdprConsent, uspConsent, bidderCode, coo
         return;
       }
 
-      this.removeEventListener('message', handler);
+      this.removeEventListener('message', handler, true);
 
       event.stopImmediatePropagation();
 

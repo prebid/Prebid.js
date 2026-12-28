@@ -6,6 +6,7 @@ import { VIDEO, BANNER } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 const BIDDER_CODE = 'alkimi';
 const USER_ID_KEY = 'alkimiUserID';
@@ -213,8 +214,7 @@ function prepareBidFloorSize(sizes) {
 function getBidFloor(bidRequest, formatTypes) {
   let minFloor;
   let floorCurrency;
-  const currencyConfig = config.getConfig('currency') || {};
-  const adServerCurrency = currencyConfig.adServerCurrency || 'USD'; // Default to USD
+  const adServerCurrency = getCurrencyFromBidderRequest(bidRequest) || 'USD'; // Default to USD
 
   if (typeof bidRequest.getFloor === 'function') {
     const bidFloorSizes = prepareBidFloorSize(bidRequest.sizes);

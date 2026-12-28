@@ -3,6 +3,7 @@ import { assert, expect } from 'chai';
 import { deepClone } from '../../../src/utils.js';
 import { buildWindowTree } from '../../helpers/refererDetectionHelper.js';
 import { detectReferer } from '../../../src/refererDetection.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('viantOrtbBidAdapter', function () {
   function testBuildRequests(bidRequests, bidderRequestBase) {
@@ -520,6 +521,24 @@ describe('viantOrtbBidAdapter', function () {
         expect(bid.vastUrl).to.equal('http://0.0.0.0:8181/nurl');
       }
       expect(bid.cpm).to.equal(1.09);
+    });
+  });
+});
+
+describe('viantBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(1542);
+  });
+
+  it('declares the same GVL ID on its aliases', function () {
+    expect(spec.aliases.find(alias => alias.code === 'viantortb')).to.have.property('gvlid', 1542);
+  });
+});
+
+describe('viantBidAdapter onBidWon', function () {
+  ['burl', 'nurl'].forEach(notice => {
+    it(`applies the transmitPageDetail rules of the running bidder code to ${notice} pixels`, () => {
+      expectWinPixelsFollowBidderRules(['viant', 'viantortb'], { [notice]: 'https://example.com/win' });
     });
   });
 });

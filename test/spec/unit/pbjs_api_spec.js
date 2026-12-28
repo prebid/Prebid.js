@@ -25,11 +25,15 @@ import { createBid } from '../../../src/bidfactory.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
 import { mockFpdEnrichments } from '../../helpers/fpd.js';
 import { deepAccess, deepSetValue, generateUUID } from '../../../src/utils.js';
+import * as pixels from '../../../src/utils/pixels.js';
 import { getCreativeRenderer } from '../../../src/creativeRenderers.js';
-import { BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
+import { getBidToRender } from '../../../src/adRendering.js';
+import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, GRANULARITY_OPTIONS, PB_LOCATOR, TARGETING_KEYS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { enableStorage, getCoreStorageManager } from '../../../src/storageManager.js';
 import { BANNER, NATIVE, VIDEO } from '../../../src/mediaTypes.js';
 import { nativeAdapters } from '../../../src/native.js';
+import { targetingConfigApi } from '../../mocks/gpt.js';
 
 var assert = require('chai').assert;
 var expect = require('chai').expect;
@@ -111,29 +115,9 @@ var Slot = function Slot(elementId, pathId) {
     getAdUnitPath: function getAdUnitPath() {
       return pathId;
     },
-
-    setTargeting: function setTargeting(key, value) {
-      this.targeting[key] = Array.isArray(value) ? value : [value];
-    },
-
-    getTargeting: function getTargeting(key) {
-      return this.targeting[key] || [];
-    },
-
-    getTargetingKeys: function getTargetingKeys() {
-      return Object.getOwnPropertyNames(this.targeting);
-    },
-
-    clearTargeting: function clearTargeting() {
-      this.targeting = {};
-      return this;
-    },
-
-    updateTargetingFromMap: function updateTargetingFromMap(targetingMap) {
-      Object.keys(targetingMap).forEach(key => this.setTargeting(key, targetingMap[key]));
-    }
   };
-  slot.spySetTargeting = sinon.spy(slot, 'setTargeting');
+  slot.spySetTargeting = sinon.spy();
+  Object.assign(slot, targetingConfigApi(slot.targeting, slot.spySetTargeting));
   slot.spyGetSlotElementId = sinon.spy(slot, 'getSlotElementId');
   return slot;
 };
@@ -148,9 +132,9 @@ var createSlotArray = function createSlotArray() {
 
 var createSlotArrayScenario2 = function createSlotArrayScenario2() {
   var slot1 = new Slot(config.adUnitElementIDs[0], config.adUnitCodes[0]);
-  slot1.setTargeting('pos1', '750x350');
+  slot1.setConfig({ targeting: { pos1: '750x350' } });
   var slot2 = new Slot(config.adUnitElementIDs[1], config.adUnitCodes[0]);
-  slot2.setTargeting('pos1', '750x350');
+  slot2.setConfig({ targeting: { pos1: '750x350' } });
   return [
     slot1,
     slot2
@@ -170,25 +154,10 @@ window.googletag = {
       setSlots: function (slots) {
         self._slots = slots;
       },
-
-      setTargeting: function(key, arrayOfValues) {
-        self._targeting[key] = Array.isArray(arrayOfValues) ? arrayOfValues : [arrayOfValues];
-      },
-
-      getTargeting: function(key) {
-        return self._targeting[key] || [];
-      },
-
-      getTargetingKeys: function() {
-        return Object.getOwnPropertyNames(self._targeting);
-      },
-
-      clearTargeting: function() {
-        self._targeting = {};
-      }
     };
   }
 };
+Object.assign(window.googletag, targetingConfigApi(window.googletag._targeting));
 
 var createTagAST = function() {
   var tags = {};
@@ -277,6 +246,34 @@ describe('Unit: Prebid Module', function () {
     it('should insert a locator frame on the page', () => {
       pbjs.processQueue();
       expect(window.frames[PB_LOCATOR]).to.exist;
+    });
+
+    describe('storage', () => {
+      let storage;
+      beforeEach(() => {
+        storage = getCoreStorageManager('test');
+        pbjs.que = [];
+        resetQueSetup();
+        enableStorage(false);
+      });
+      afterEach(() => {
+        enableStorage();
+      });
+      after(() => {
+        pbjs.processQueue();
+      });
+
+      it('is not available before processQueue', () => {
+        expect(storage.localStorageIsEnabled()).to.be.false;
+      });
+
+      it('is available to the commands already in the queue', async () => {
+        const enabled = new Promise(resolve => {
+          pbjs.que.push(() => resolve(storage.localStorageIsEnabled()));
+        });
+        pbjs.processQueue();
+        expect(await enabled).to.be.true;
+      });
     });
 
     ['cmd', 'que'].forEach(prop => {
@@ -708,6 +705,8 @@ describe('Unit: Prebid Module', function () {
 
   describe('getAdserverTargeting with `mediaTypePriceGranularity` set for media type', function() {
     let currentPriceBucket;
+    let currentCustomPriceBucket;
+    let currentMediaTypePriceGranularity;
     let auction;
     let ajaxStub;
     let response;
@@ -834,6 +833,8 @@ describe('Unit: Prebid Module', function () {
 
     before(function () {
       currentPriceBucket = configObj.getConfig('priceGranularity');
+      currentCustomPriceBucket = utils.deepClone(configObj.getConfig('customPriceBucket'));
+      currentMediaTypePriceGranularity = utils.deepClone(configObj.getConfig('mediaTypePriceGranularity'));
       sinon.stub(adapterManager, 'makeBidRequests').callsFake(() => {
         const br = {
           'bidderCode': 'msft',
@@ -873,7 +874,11 @@ describe('Unit: Prebid Module', function () {
     });
 
     after(function () {
-      configObj.setConfig({ priceGranularity: currentPriceBucket });
+      configObj.setConfig({
+        priceGranularity: currentPriceBucket,
+        customPriceBucket: currentCustomPriceBucket,
+        mediaTypePriceGranularity: currentMediaTypePriceGranularity
+      });
       adapterManager.makeBidRequests.restore();
     });
 
@@ -1019,8 +1024,7 @@ describe('Unit: Prebid Module', function () {
 
       slots.forEach(function(slot) {
         targeting = {};
-        slot.getTargetingKeys().forEach(function (key) {
-          const value = slot.getTargeting(key);
+        Object.entries(slot.getConfig('targeting').targeting).forEach(function ([key, value]) {
           targeting[key] = value[0];
         });
         expect(targeting['pos1']).to.equal('750x350'); // non prebid targeting that was set should still be there
@@ -1035,21 +1039,20 @@ describe('Unit: Prebid Module', function () {
       var slots = createSlotArrayScenario2();
       window.googletag.pubads().setSlots(slots);
       slots.forEach(function(slot) {
-        slot.setTargeting('hb_pb', 'stale');
+        slot.setConfig({ targeting: { hb_pb: 'stale' } });
       });
 
       pbjs.setTargetingForGPTAsync([config.adUnitCodes[0]]);
 
       slots.forEach(function(slot) {
         targeting = {};
-        slot.getTargetingKeys().forEach(function (key) {
-          const value = slot.getTargeting(key);
+        Object.entries(slot.getConfig('targeting').targeting).forEach(function ([key, value]) {
           targeting[key] = value[0];
         });
 
         expect(targeting['pos1']).to.equal('750x350'); // non prebid targeting that was set should still be there
         // ensure stale prebid targeting is cleared when no bids are returned
-        expect(targeting['hb_pb']).to.equal(null);
+        expect(targeting).to.not.have.property('hb_pb');
       });
     });
 
@@ -1252,7 +1255,7 @@ describe('Unit: Prebid Module', function () {
 
       inIframe = true;
       sinon.stub(utils, 'inIframe').callsFake(() => inIframe);
-      triggerPixelStub = sinon.stub(utils, 'politeTriggerPixel');
+      triggerPixelStub = sinon.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(function () {
@@ -1354,14 +1357,23 @@ describe('Unit: Prebid Module', function () {
       });
     });
 
-    it('should not render videos', function () {
-      pushBidResponseToAuction({
-        mediatype: 'video'
+    if (FEATURES.VIDEO) {
+      it('should not render videos', function () {
+        sandbox.stub(events, 'emit');
+        pushBidResponseToAuction({
+          mediaType: VIDEO,
+          ad: "<script type='text/javascript' src='http://server.example.com/ad/ad.js'></script>"
+        });
+        return renderAd(doc, bidId).then(() => {
+          sinon.assert.notCalled(doc.createElement);
+          sinon.assert.calledWith(events.emit, EVENTS.AD_RENDER_FAILED, sinon.match({
+            adId: bidId,
+            reason: AD_RENDER_FAILED_REASON.PREVENT_WRITING_ON_MAIN_DOCUMENT,
+            message: 'Cannot render video ad without a renderer'
+          }));
+        });
       });
-      return renderAd(doc, bidId).then(() => {
-        sinon.assert.notCalled(doc.createElement);
-      });
-    });
+    }
 
     it('should catch errors thrown when trying to write ads to the page', function () {
       pushBidResponseToAuction({
@@ -1399,6 +1411,7 @@ describe('Unit: Prebid Module', function () {
       const url = 'http://www.example.com/burl';
       pushBidResponseToAuction({
         ad: '<div>ad</div>',
+        bidder: 'testBidder',
         source: 's2s',
         eventtrackers: [
           { event: 1, method: 1, url }
@@ -1976,6 +1989,8 @@ describe('Unit: Prebid Module', function () {
             startAuctionStub = sinon.stub();
             pbjsModule.startAuction.before(saHook);
             configObj.resetConfig();
+            configObj.setConfig({ auctionOptions: { yield: auctionYield } });
+            expect(configObj.getConfig('auctionOptions.yield')).to.equal(auctionYield);
           });
           afterEach(() => {
             pbjsModule.startAuction.getHooks({ hook: saHook }).remove();
@@ -2071,7 +2086,7 @@ describe('Unit: Prebid Module', function () {
                 ortb2Fragments.global.value = 'new';
               });
               pbjs.requestBids({ ortb2: auctionFPD });
-              expect(configObj.getAnyConfig('ortb2').value).to.eql('old');
+              expect(configObj.getConfig('ortb2').value).to.eql('old');
             });
 
             it('that cannot alter bidder config', () => {
@@ -2169,6 +2184,63 @@ describe('Unit: Prebid Module', function () {
                 }
               }
             }));
+          });
+
+          it('mapping bidder-specific coppa and ad server currency into ortb2Fragments.bidder', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { coppa: true, currency: { adServerCurrency: 'JPY' } }
+            });
+            configObj.setBidderConfig({
+              bidders: ['bidderB'],
+              config: { coppa: false, ortb2: { k2: 'v2' } }
+            });
+            await runAuction({});
+            const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(bidder.bidderA).to.eql({ regs: { coppa: 1 }, ext: { prebid: { adServerCurrency: 'JPY' } } });
+            expect(bidder.bidderB).to.eql({ k2: 'v2' });
+          });
+
+          it('not letting a bidder-level coppa: false clear a global regs.coppa', async () => {
+            configObj.setConfig({ ortb2: { regs: { coppa: 1 } } });
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { coppa: false }
+            });
+            await runAuction({});
+            const { global, bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(global.regs.coppa).to.equal(1);
+            expect(bidder).to.not.have.property('bidderA');
+          });
+
+          it('mapping the global ad server currency into ortb2Fragments.global', async () => {
+            configObj.setConfig({ currency: { adServerCurrency: 'JPY' } });
+            await runAuction({});
+            expect(startAuctionStub.firstCall.args[0].ortb2Fragments.global.ext.prebid.adServerCurrency).to.equal('JPY');
+          });
+
+          it('keeping a bidder\'s own ortb2 over its mapped coppa and ad server currency', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: {
+                coppa: true,
+                currency: { adServerCurrency: 'JPY' },
+                ortb2: { regs: { coppa: 0 }, ext: { prebid: { adServerCurrency: 'GBP' } } }
+              }
+            });
+            await runAuction({});
+            const { bidder } = startAuctionStub.firstCall.args[0].ortb2Fragments;
+            expect(bidder.bidderA.regs.coppa).to.equal(0);
+            expect(bidder.bidderA.ext.prebid.adServerCurrency).to.equal('GBP');
+          });
+
+          it('adding no ortb2Fragments.bidder entry for bidder config without ortb2, coppa or currency', async () => {
+            configObj.setBidderConfig({
+              bidders: ['bidderA'],
+              config: { someSetting: true }
+            });
+            await runAuction({});
+            expect(startAuctionStub.firstCall.args[0].ortb2Fragments.bidder).to.not.have.property('bidderA');
           });
         });
       });
@@ -2288,6 +2360,18 @@ describe('Unit: Prebid Module', function () {
           .and.not.to.equal('d0676a3c-ff32-45a5-af65-8175a8e7ddca');
         expect(auctionArgs.adUnits[1]).to.have.property('transactionId')
           .and.to.match(/[a-f0-9\-]{36}/i);
+      });
+
+      it('should accept a single ad unit object', async () => {
+        await runAuction({
+          adUnits: {
+            code: 'single-ad-unit',
+            mediaTypes: { banner: { sizes: [[300, 250]] } },
+            bids: []
+          }
+        });
+        expect(auctionArgs.adUnits.map(au => au.code)).to.eql(['single-ad-unit']);
+        expect(auctionArgs.adUnitCodes).to.eql(['single-ad-unit']);
       });
 
       it('should use the same transactionID for ad units with the same code', async () => {
@@ -2785,6 +2869,47 @@ describe('Unit: Prebid Module', function () {
               expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
               assert.ok(logErrorSpy.calledWith('Detected a mediaTypes.banner object without a proper sizes field.  Please ensure the sizes are listed like: [[300, 250], ...].  Removing invalid mediaTypes.banner object from request.'));
             });
+            if (FEATURES.AUDIO) {
+              it('bad banner with audio', async () => {
+                await runAuction({
+                  adUnits: [{
+                    code: 'testb1-audio',
+                    bids: [],
+                    sizes: [[300, 250]],
+                    mediaTypes: {
+                      banner: {
+                        name: 'test'
+                      },
+                      audio: {
+                        mimes: ['audio/mp4']
+                      }
+                    }
+                  }]
+                });
+                expect(auctionArgs.adUnits[0].mediaTypes.banner).to.be.undefined;
+                expect(auctionArgs.adUnits[0].mediaTypes.audio).to.eql({ mimes: ['audio/mp4'] });
+              });
+              if (FEATURES.VIDEO) {
+                it('video with audio keeps the normalized playerSize', async () => {
+                  await runAuction({
+                    adUnits: [{
+                      code: 'testb2-audio',
+                      bids: [],
+                      mediaTypes: {
+                        video: {
+                          playerSize: [640, 480]
+                        },
+                        audio: {
+                          mimes: ['audio/mp4']
+                        }
+                      }
+                    }]
+                  });
+                  expect(auctionArgs.adUnits[0].mediaTypes.video.playerSize).to.eql([[640, 480]]);
+                  expect(auctionArgs.adUnits[0].sizes).to.eql([[640, 480]]);
+                });
+              }
+            }
             if (FEATURES.VIDEO) {
               it('bad video 1', async () => {
                 const badVideo1 = [{
@@ -3740,42 +3865,27 @@ describe('Unit: Prebid Module', function () {
     });
 
     it('should truncate deal keys', function () {
-      pbjs._bidsReceived = [
-        {
-          'bidderCode': 'appnexusDummyName',
-          'dealId': '1234',
-          'width': 300,
-          'height': 250,
-          'adId': '233bcbee889d46d',
-          'creative_id': 29681110,
-          'cpm': 10,
-          'adUrl': 'http://lax1-ib.adnxs.com/ab?e=wqT_3QL8BKh8AgAAAwDWAAUBCMjAybkFEMLLiJWTu9PsVxjL84KE1tzG-kkgASotCQAAAQII4D8RAQcQAADgPxkJCQjwPyEJCQjgPykRCaAwuvekAji-B0C-B0gCUNbLkw5YweAnYABokUB4190DgAEBigEDVVNEkgUG8FKYAawCoAH6AagBAbABALgBAcABA8gBANABANgBAOABAPABAIoCOnVmKCdhJywgNDk0NDcyLCAxNDYyOTE5MjQwKTt1ZigncicsIDI5NjgxMTEwLDIeAPBskgLZASFmU21rZ0FpNjBJY0VFTmJMa3c0WUFDREI0Q2N3QURnQVFBUkl2Z2RRdXZla0FsZ0FZSk1IYUFCd0EzZ0RnQUVEaUFFRGtBRUJtQUVCb0FFQnFBRURzQUVBdVFFQUFBQUFBQURnUDhFQgkMTEFBNERfSkFRMkxMcEVUMU93XzJRFSggd1AtQUJBUFVCBSxASmdDaW9EVTJnV2dBZ0MxQWcBFgRDOQkIqERBQWdQSUFnUFFBZ1BZQWdQZ0FnRG9BZ0Q0QWdDQUF3RS6aAiUhV1FrbmI63AAcd2VBbklBUW8JXPCVVS7YAugH4ALH0wHqAh9odHRwOi8vcHJlYmlkLm9yZzo5OTk5L2dwdC5odG1sgAMAiAMBkAMAmAMFoAMBqgMAsAMAuAMAwAOsAsgDANgDAOADAOgDAPgDA4AEAJIEBC9qcHSYBACiBAoxMC4xLjEzLjM3qAQAsgQICAAQABgAIAC4BADABADIBADSBAoxMC4wLjg1Ljkx&s=1bf15e8cdc7c0c8c119614c6386ab1496560da39&referrer=http%3A%2F%2Fprebid.org%3A9999%2Fgpt.html',
-          'responseTimestamp': 1462919239340,
-          'requestTimestamp': 1462919238919,
-          'bidder': 'appnexus',
-          'adUnitCode': '/19968336/header-bid-tag-0',
-          'timeToRespond': 421,
-          'pbLg': '5.00',
-          'pbMg': '10.00',
-          'pbHg': '10.00',
-          'pbAg': '10.00',
-          'size': '300x250',
-          'alwaysUseBid': true,
-          'auctionId': 123456,
-          'adserverTargeting': {
-            'foobar': '300x250',
-            [TARGETING_KEYS.BIDDER]: 'appnexus',
-            [TARGETING_KEYS.AD_ID]: '233bcbee889d46d',
-            [TARGETING_KEYS.PRICE_BUCKET]: '10.00',
-            [TARGETING_KEYS.SIZE]: '300x250',
-            [TARGETING_KEYS.DEAL + '_appnexusDummyName']: '1234'
-          }
+      const adUnitCode = '/19968336/header-bid-tag-0';
+      const bidsReceived = [{
+        bidderCode: 'appnexusDummyName',
+        dealId: '1234',
+        adId: '233bcbee889d46d',
+        cpm: 10,
+        responseTimestamp: Date.now(),
+        ttl: 300,
+        adUnitCode,
+        auctionId,
+        adserverTargeting: {
+          [TARGETING_KEYS.AD_ID]: '233bcbee889d46d',
+          [TARGETING_KEYS.DEAL]: '1234'
         }
-      ];
+      }];
+      auction.getBidsReceived = () => bidsReceived;
 
-      var result = pbjs.getAdserverTargeting();
-      Object.keys(result['/19968336/header-bid-tag-0']).forEach(value => {
-        expect(value).to.have.length.of.at.most(20);
+      const targeting = pbjs.getAdserverTargeting()[adUnitCode];
+      expect(targeting).to.have.property('hb_deal_appnexusDumm', '1234');
+      Object.keys(targeting).forEach(key => {
+        expect(key).to.have.length.of.at.most(20);
       });
     });
   });
@@ -4187,6 +4297,25 @@ describe('Unit: Prebid Module', function () {
     }).forEach(([t, val]) => {
       it(`should trigger billing when invoked with ${t}`, () => {
         pbjs.triggerBilling(val());
+        sinon.assert.calledWith(adapterManager.triggerBilling, bid);
+      });
+    });
+
+    describe('when invoked with the adId of an expired bid that was replaced', () => {
+      beforeEach(() => {
+        const expired = { adId: 'expired', adUnitCode: bid.adUnitCode };
+        // isBidNotExpired is stubbed to always return true for this whole spec
+        bidExpiryStub.callsFake((b) => b !== expired);
+        sandbox.stub(auctionManager, 'findBidByAdId').callsFake((adId) => [expired, bid].find((b) => b.adId === adId));
+        configObj.setConfig({ auctionOptions: { replaceExpiredBid: () => bid } });
+        getBidToRender(expired, true, () => {});
+      });
+      afterEach(() => {
+        configObj.resetConfig();
+      });
+
+      it('should trigger billing for the replacement', () => {
+        pbjs.triggerBilling({ adId: 'expired' });
         sinon.assert.calledWith(adapterManager.triggerBilling, bid);
       });
     });

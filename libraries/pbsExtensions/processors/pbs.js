@@ -56,6 +56,10 @@ export const PBS_PROCESSORS = {
         bidResponse.adapterCode = bid?.ext?.prebid?.meta?.adaptercode || context.bidRequest?.bidder || bidResponse.bidderCode;
       }
     },
+    seat: {
+      // disables the default: in PBS responses seatbid.seat is the bidder code, and meta.seat comes from ext.prebid.meta
+      fn() {}
+    },
     pbsBidId: {
       // sets bidResponse.pbsBidId from ext.prebid.bidid
       fn(bidResponse, bid) {
@@ -71,6 +75,14 @@ export const PBS_PROCESSORS = {
         const targeting = bid?.ext?.prebid?.targeting;
         if (isPlainObject(targeting)) {
           bidResponse.adserverTargeting = targeting;
+        }
+      }
+    },
+    relayPreviousAuctionInfo: {
+      // sets bidResponse.relayPreviousAuctionInfo from ext.prebid.relaypreviousauctioninfo
+      fn(bidResponse, bid) {
+        if (bid?.ext?.prebid?.relaypreviousauctioninfo === true) {
+          bidResponse.relayPreviousAuctionInfo = true;
         }
       }
     },

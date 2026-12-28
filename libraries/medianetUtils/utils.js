@@ -125,15 +125,6 @@ export const onHidden = (cb, once = true) => {
   onHiddenOrPageHide({});
 };
 
-export function getTopWindowReferrer(ref) {
-  try {
-    if (ref) return ref;
-    return window.top.document.referrer;
-  } catch (e) {
-    return document.referrer;
-  }
-}
-
 export function isSampledForLogging() {
   return Math.random() * 100 < parseFloat(mnetGlobals.configuration.loggingPercent);
 }

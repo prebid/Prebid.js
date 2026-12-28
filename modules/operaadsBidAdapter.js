@@ -7,9 +7,10 @@ import {
   isPlainObject,
   isStr,
   logError,
-  logWarn,
-  triggerPixel
+  logWarn
 } from '../src/utils.js';
+import { qualifiedPoliteTriggerPixel } from '../src/pixels.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
@@ -18,6 +19,7 @@ import { OUTSTREAM } from '../src/video.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -28,6 +30,7 @@ import { coppaDataHandler } from '../src/consentHandler.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidderRequest} BidderRequest
  */
 const BIDDER_CODE = 'operaads';
+const GVLID = 1135;
 
 const ENDPOINT = 'https://s.oa.opera.com/ortb/v2/';
 const USER_SYNC_ENDPOINT = 'https://s.oa.opera.com/usersync/page';
@@ -79,9 +82,9 @@ const NATIVE_DEFAULTS = {
 
 export const spec = {
   code: BIDDER_CODE,
-  gvlid: 1135,
+  gvlid: GVLID,
   // short code
-  aliases: ['opera'],
+  aliases: [{ code: 'opera', gvlid: GVLID }],
 
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 
@@ -211,7 +214,7 @@ export const spec = {
       winCurr = bid.currency;
     }
 
-    triggerPixel(
+    qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(
       bid.nurl
         .replace(/\$\{AUCTION_PRICE\}/g, winCpm)
         .replace(/\$\{AUCTION_CURRENCY\}/g, winCurr)
@@ -772,7 +775,7 @@ function fulfillInventoryInfo(payload, bidRequest, bidderRequest) {
   }
   // Fulfill key parameters.
   info.id = String(deepAccess(bidRequest, 'params.publisherId'));
-  info.domain = info.domain || bidderRequest?.refererInfo?.domain || window.location.host;
+  info.domain = info.domain || bidderRequest?.refererInfo?.domain || getFrameLocationPart(bidderRequest?.refererInfo, 'host');
   if (key === 'site') {
     info.ref = info.ref || bidderRequest?.refererInfo?.ref || '';
     info.page = info.page || bidderRequest?.refererInfo?.page;

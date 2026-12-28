@@ -27,6 +27,23 @@ userId: all
   `userSync.userIds[]` entry. When the `tcfControl` module is included, EIDs are also withheld
   if adQuery (GVL ID 902) lacks consent for the `transmitEids` activity.
 
+# Device model (User-Agent Client Hints)
+
+The adapter forwards the client hints that Prebid.js collects in `ortb2.device.sua`, in the
+`device.sua` field of both banner and video requests. By default they contain only the browser,
+the platform and the mobile flag. To include the device model, request it with `uaHints`:
+
+```javascript
+pbjs.setConfig({
+    firstPartyData: {
+        uaHints: ['model', 'platformVersion']
+    }
+});
+```
+
+`uaHints` is a global setting: the hints are available to every bidder in the auction. The model is
+empty on desktop, and `device.sua` is missing in browsers without User-Agent Client Hints.
+
 # Test Parameters
 ```
     var adUnits = [

@@ -8,7 +8,7 @@ class GlobalObjectProperty1 extends string {
   
   GlobalObjectProperty1() {
       
-      ( this = "enumerateDevices"  and weight = 349.76  and global0 = "navigator"  and global1 = "mediaDevices" )
+      ( this = "enumerateDevices"  and weight = 455.47  and global0 = "navigator"  and global1 = "mediaDevices" )
   }  
 
   float getWeight() {

@@ -4,12 +4,17 @@ import {
   ANALYTICS_VERSION, BID_SUCCESS,
   EVENT_PIXEL_URL, LOG_APPR,
   LOGGING_TOPICS,
-  mnetGlobals, POST_ENDPOINT,
+  MEDIANET, mnetGlobals, POST_ENDPOINT,
   PREBID_VERSION
 } from './constants.js';
-import { noCredsAjax as ajax, sendBeacon } from '../../src/ajax.js';
+import { qualifiedAjaxBuilder, qualifiedSendBeacon } from '../../src/ajax.js';
 import { getRefererInfo } from '../../src/refererDetection.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS, MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 import { getGlobal } from '../../src/prebidGlobal.js';
+
+const ANALYTICS_CALLER = [MODULE_TYPE_ANALYTICS, 'medianetAnalytics'];
+const sendBeacon = qualifiedSendBeacon(...ANALYTICS_CALLER);
 
 export function shouldLogAPPR(auctionData, adUnitId) {
   const adSlot = auctionData.adSlots[adUnitId];
@@ -22,9 +27,10 @@ export function shouldLogAPPR(auctionData, adUnitId) {
 }
 
 // common error logger for medianet analytics and bid adapter
-export function errorLogger(event, data = undefined, analytics = true) {
+export function errorLogger(event, data = undefined, analytics = true, loggingEndpoint = POST_ENDPOINT, bidder = MEDIANET) {
+  const caller = analytics ? ANALYTICS_CALLER : [MODULE_TYPE_BIDDER, bidder];
   const { name, cid, value, relatedData, logData, project } = isPlainObject(event) ? { ...event, logData: data } : { name: event, relatedData: data };
-  const refererInfo = mnetGlobals.refererInfo || getRefererInfo();
+  const refererInfo = mnetGlobals.refererInfo || getRefererInfo(activityParams(...caller));
   const errorData = Object.assign({},
     {
       logid: 'kfk',
@@ -41,12 +47,12 @@ export function errorLogger(event, data = undefined, analytics = true) {
       rd: relatedData || '',
     },
     logData);
-  const loggingHost = analytics ? EVENT_PIXEL_URL : POST_ENDPOINT;
+  const loggingHost = analytics ? EVENT_PIXEL_URL : loggingEndpoint;
   const payload = analytics ? mnFormatQS(errorData) : formatQS(errorData);
 
   function send() {
     if (!analytics) {
-      fireAjaxLog(loggingHost, payload, pick(errorData, ['cid', 'project', 'name as value']));
+      fireAjaxLog(caller, loggingHost, payload, pick(errorData, ['cid', 'project', 'name as value']));
       return;
     }
     const pixelUrl = getUrl();
@@ -75,17 +81,17 @@ export function firePostLog(loggingHost, payload) {
     mnetGlobals.logsQueue.push(loggingHost + '?' + payload);
     const isSent = sendBeacon(loggingHost, payload);
     if (!isSent) {
-      fireAjaxLog(loggingHost, payload);
+      fireAjaxLog(ANALYTICS_CALLER, loggingHost, payload);
       errorLogger('sb_log_failed').send();
     }
   } catch (e) {
-    fireAjaxLog(loggingHost, payload);
+    fireAjaxLog(ANALYTICS_CALLER, loggingHost, payload);
     errorLogger('sb_not_supported').send();
   }
 }
 
-export function fireAjaxLog(loggingHost, payload, errorData = {}) {
-  ajax(loggingHost,
+function fireAjaxLog(caller, loggingHost, payload, errorData = {}) {
+  qualifiedAjaxBuilder(...caller)(loggingHost,
     {
       success: () => undefined,
       error: (_, { reason }) => errorLogger(Object.assign(errorData, { name: 'ajax_log_failed', relatedData: reason })).send()
@@ -93,6 +99,7 @@ export function fireAjaxLog(loggingHost, payload, errorData = {}) {
     payload,
     {
       method: 'POST',
+      withCredentials: false,
     }
   );
 }

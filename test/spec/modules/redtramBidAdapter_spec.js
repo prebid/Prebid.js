@@ -19,7 +19,9 @@ describe('RedtramBidAdapter', function () {
 
   const bidderRequest = {
     refererInfo: {
-      referer: 'test.com'
+      domain: 'publisher.example',
+      page: 'https://publisher.example/canonical',
+      topmostLocation: 'https://top.example/article?query=1'
     }
   };
 
@@ -54,8 +56,8 @@ describe('RedtramBidAdapter', function () {
       expect(data.deviceWidth).to.be.a('number');
       expect(data.deviceHeight).to.be.a('number');
       expect(data.language).to.be.a('string');
-      expect(data.host).to.be.a('string');
-      expect(data.page).to.be.a('string');
+      expect(data.host).to.equal('top.example');
+      expect(data.page).to.equal('/article');
       expect(data.gdpr).to.not.exist;
       expect(data.ccpa).to.not.exist;
       const placement = data['placements'][0];

@@ -8,12 +8,15 @@ import {
   deactivate
 } from '../../../modules/storageControl.js';
 import {
+  ACTIVITY_PARAM_ADAPTER_CODE,
+  ACTIVITY_PARAM_COMPONENT,
   ACTIVITY_PARAM_COMPONENT_NAME,
   ACTIVITY_PARAM_COMPONENT_TYPE, ACTIVITY_PARAM_STORAGE_KEY,
   ACTIVITY_PARAM_STORAGE_TYPE
 } from '../../../src/activities/params.js';
 import { MODULE_TYPE_BIDDER } from '../../../src/activities/modules.js';
 import { STORAGE_TYPE_COOKIES } from '../../../src/storageManager.js';
+import * as utils from '../../../src/utils.js';
 
 // since the module is on by default, importing it here turn it on for other tests
 // that happen to run together with this suite - turn it off
@@ -221,6 +224,113 @@ describe('storageControl', () => {
             mockBidder: 'mock.url',
           },
           matches: []
+        });
+      });
+
+      describe('when the component is an alias without metadata', () => {
+        function mkAliasParams(key, adapterCode = 'mockBidder', alias = 'dynamicAlias') {
+          return {
+            ...mkParams(STORAGE_TYPE_COOKIES, key, alias),
+            [ACTIVITY_PARAM_COMPONENT]: `${MODULE_TYPE_BIDDER}.${alias}`,
+            [ACTIVITY_PARAM_ADAPTER_CODE]: adapterCode
+          };
+        }
+
+        const check = (params) => checkDisclosure(params, (params) => getDisclosures(params, metadata));
+
+        it('should return disclosures from the aliased module', () => {
+          expect(getDisclosures(mkAliasParams('mockCookie'), metadata)).to.eql({
+            disclosureURLs: {
+              mockBidder: 'mock.url'
+            },
+            matches: [
+              {
+                componentName: 'mockBidder',
+                disclosureURL: 'mock.url',
+                disclosure: {
+                  identifier: 'mockCookie',
+                  type: 'cookie'
+                }
+              }
+            ]
+          });
+        });
+
+        ['unknownBidder', 'dynamicAlias'].forEach(adapterCode => {
+          it(`should report missing metadata when there is none for the adapter code either (${adapterCode})`, () => {
+            const params = mkAliasParams('mockCookie', adapterCode);
+            expect(getDisclosures(params, metadata)).to.be.null;
+            const { disclosed, parent, reason } = check(params);
+            expect(disclosed).to.be.false;
+            expect(parent).to.be.false;
+            expect(reason).to.contain('metadata is missing');
+          });
+        });
+
+        it('should prefer aliasOf over the adapter code when the alias has metadata', () => {
+          expect(getDisclosures(mkAliasParams('mockCookie', 'noDisclosureBidder', 'mockAlias'), metadata).disclosureURLs).to.eql({
+            mockAlias: null,
+            mockBidder: 'mock.url'
+          });
+        });
+
+        it('should give the same result as an alias with metadata when the aliased module discloses the key', () => {
+          const result = check(mkAliasParams('mockCookie'));
+          expect(result).to.eql({
+            disclosed: false,
+            parent: true,
+            reason: 'Storage key "mockCookie" is disclosed by module "mockBidder", but not by "dynamicAlias" itself (the latter is an alias of the former)'
+          });
+          const staticResult = check(mkAliasParams('mockCookie', 'mockBidder', 'mockAlias'));
+          expect(staticResult).to.eql({
+            ...result,
+            reason: result.reason.replace('dynamicAlias', 'mockAlias')
+          });
+        });
+
+        Object.entries({
+          mockBidder: '@ mock.url',
+          noDisclosureBidder: '- no disclosure URL was provided, or it could not be retrieved'
+        }).forEach(([adapterCode, suffix]) => {
+          it(`should refer to the aliased module when it does not disclose the key (${adapterCode})`, () => {
+            expect(check(mkAliasParams('undisclosed', adapterCode))).to.eql({
+              disclosed: false,
+              parent: false,
+              reason: `Storage key "undisclosed" (for cookie storage) is not disclosed by "bidder.dynamicAlias" (an alias of "${adapterCode}") ${suffix}`
+            });
+          });
+        });
+
+        describe('storageControlRule', () => {
+          let sandbox;
+          beforeEach(() => {
+            sandbox = sinon.createSandbox();
+            sandbox.stub(utils, 'logWarn');
+          });
+          afterEach(() => {
+            sandbox.restore();
+          });
+
+          [
+            { enforcement: ENFORCE_STRICT, key: 'mockCookie', allowed: false, reason: 'is disclosed by module "mockBidder"' },
+            { enforcement: ENFORCE_ALIAS, key: 'mockCookie', allowed: true, reason: 'is disclosed by module "mockBidder"' },
+            { enforcement: ENFORCE_OFF, key: 'mockCookie', allowed: true, reason: 'is disclosed by module "mockBidder"' },
+            { enforcement: ENFORCE_STRICT, key: 'undisclosed', allowed: false, reason: 'is not disclosed by' },
+            { enforcement: ENFORCE_ALIAS, key: 'undisclosed', allowed: false, reason: 'is not disclosed by' },
+            { enforcement: ENFORCE_OFF, key: 'undisclosed', allowed: true, reason: 'is not disclosed by' },
+          ].forEach(({ enforcement, key, allowed, reason }) => {
+            it(`should ${allowed ? 'allow with a warning' : 'deny'} when enforcement is ${enforcement} and key is ${key}`, () => {
+              const result = storageControlRule(() => enforcement, check)(mkAliasParams(key));
+              if (allowed) {
+                expect(result).to.not.exist;
+                sinon.assert.calledWith(utils.logWarn, 'storageControl:', sinon.match(reason));
+              } else {
+                expect(result.allow).to.be.false;
+                expect(result.reason).to.contain(reason);
+                sinon.assert.notCalled(utils.logWarn);
+              }
+            });
+          });
         });
       });
     });

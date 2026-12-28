@@ -66,6 +66,13 @@ export interface UserIdConfig<P extends UserIdProvider> {
      * By default the ID will not be refreshed until it expires.
      */
     refreshInSeconds?: number;
+    /**
+     * Set to true when a first-party server sets or renews this ID's cookie (for example to give it a longer
+     * expiry than browsers allow cookies written from script). The User ID module then doesn't write the cookie
+     * again when getId returns the ID it already holds; it only renews the cookies that record consent and
+     * the last refresh. Applies to cookie storage only.
+     */
+    serverSet?: boolean;
   }
   /**
    * Used only if the page has a separate mechanism for storing a User ID.
@@ -160,7 +167,7 @@ type EIDConfig<K extends keyof UserId> = {
   /**
    * Value for eid.uid.atype
    */
-  atype?: string;
+  atype?: EID['uids'][number]['atype'];
   /**
    * Returns an object to use for eids.uid.ext
    */
@@ -191,7 +198,7 @@ export type IdProviderSpec<P extends UserIdProvider> = StorageDisclosure & {
   /**
    * Invoked when:
    *  - Prebid.js did not previously store your ID, or
-   *  - your previously stored ID has expired (depending on the publisher’s expires and/or refreshInSecondsstorage configuration), or
+   *  - your previously stored ID has expired (depending on the publisher’s expires and/or refreshInSeconds storage configuration), or
    *  - consent data has changed since the last time it was stored, or
    *  - the publisher explicitly asked for a refresh using refreshUserIds.
    * @param config Configuration for your module as provided by the publisher

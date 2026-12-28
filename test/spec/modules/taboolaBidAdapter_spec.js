@@ -49,6 +49,10 @@ describe('Taboola Adapter', function () {
     auctionId: utils.generateUUID(),
   });
 
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     it('should fail when bid is invalid - tagId isn`t defined', function () {
       const bid = {
@@ -317,7 +321,7 @@ describe('Taboola Adapter', function () {
         'imp': [{
           'id': res.data.imp[0].id,
           'banner': {
-            topframe: 0,
+            topframe: 1,
             format: [{
               w: displayBidRequestParams.mediaTypes.banner.sizes[0][0],
               h: displayBidRequestParams.mediaTypes.banner.sizes[0][1]
@@ -1086,6 +1090,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         },
@@ -1104,6 +1109,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1131,6 +1137,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1175,6 +1182,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1251,6 +1259,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         },
@@ -1269,6 +1278,7 @@ describe('Taboola Adapter', function () {
           height: bid.h,
           nurl: 'http://win.example.com/',
           meta: {
+            seat: '14204545260',
             'advertiserDomains': bid.adomain
           },
         }
@@ -1333,8 +1343,12 @@ describe('Taboola Adapter', function () {
       };
 
       it('should handle empty or missing data', function () {
-        expect(internal.getPageUrl(undefined)).to.equal(utils.getWindowSelf().location.href);
-        expect(internal.getPageUrl('')).to.equal(utils.getWindowSelf().location.href);
+        expect(internal.getPageUrl(undefined)).to.be.undefined;
+        expect(internal.getPageUrl('')).to.be.undefined;
+      });
+
+      it('falls back to frameLocation when page is absent', function () {
+        expect(internal.getPageUrl({ topmostLocation: 'https://example.com/', frameLocation: 'https://frame.example/ad.html' })).to.equal('https://frame.example/ad.html');
       });
 
       it('should use bidderRequest.refererInfo.page', function () {
@@ -1344,8 +1358,8 @@ describe('Taboola Adapter', function () {
 
     describe('getReferrer', function () {
       it('should handle empty or missing data', function () {
-        expect(internal.getReferrer(undefined)).to.equal(utils.getWindowSelf().document.referrer);
-        expect(internal.getReferrer('')).to.equal(utils.getWindowSelf().document.referrer);
+        expect(internal.getReferrer(undefined)).to.be.undefined;
+        expect(internal.getReferrer('')).to.be.undefined;
       });
 
       it('should use bidderRequest.refererInfo.ref', () => {

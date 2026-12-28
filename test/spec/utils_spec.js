@@ -18,6 +18,21 @@ import { compressDataWithGZip, isGzipCompressionSupported } from '../../src/util
 
 var assert = require('assert');
 
+/**
+ * Collect the images created with `new Image()` until `restore()` is called on the returned array.
+ */
+function captureImages() {
+  const OriginalImage = window.Image;
+  const images = [];
+  window.Image = function () {
+    const img = new OriginalImage();
+    images.push(img);
+    return img;
+  };
+  images.restore = () => { window.Image = OriginalImage; };
+  return images;
+}
+
 describe('Utils', function () {
   var obj_string = 's';
   var obj_number = 1;
@@ -40,8 +55,76 @@ describe('Utils', function () {
     });
 
     it('should return false if window.top is not accessible', function () {
-      sandbox.stub(utils.internal, 'getWindowTop').returns(false);
+      sandbox.stub(utils, 'getWindowTop').returns(false);
       assert.equal(utils.canAccessWindowTop(), false);
+    });
+  });
+
+  describe('frame helpers', function () {
+    let sandbox, root;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      root = { parent: {}, frameElement: {} };
+      sandbox.stub(utils, 'getWindowTop').returns(root);
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('getParentWindow returns the parent of a frame', function () {
+      expect(utils.getParentWindow({ parent: root })).to.equal(root);
+    });
+
+    it('getParentWindow returns the top window for the top window', function () {
+      expect(utils.getParentWindow(root)).to.equal(root);
+    });
+
+    it('getFrameElement returns the element embedding a frame', function () {
+      const frameElement = {};
+      expect(utils.getFrameElement({ frameElement })).to.equal(frameElement);
+    });
+
+    it('getFrameElement returns null for the top window', function () {
+      expect(utils.getFrameElement(root)).to.equal(null);
+    });
+  });
+
+  describe('frame helpers in a spec', function () {
+    let iframe;
+
+    beforeEach(function () {
+      iframe = document.createElement('iframe');
+      document.body.appendChild(iframe);
+    });
+
+    afterEach(function () {
+      iframe.remove();
+    });
+
+    it('treat the spec window as the top of its frame tree', function () {
+      const child = iframe.contentWindow;
+      expect(utils.getWindowTop()).to.equal(window);
+      expect(utils.getWindowTop(child)).to.equal(window);
+      expect(utils.getParentWindow(child)).to.equal(window);
+      expect(utils.getParentWindow(window)).to.equal(window);
+      expect(utils.getFrameElement(window)).to.equal(null);
+    });
+
+    it('return the top of a window outside the real frame tree', function () {
+      const top = {};
+      expect(utils.getWindowTop({ top })).to.equal(top);
+    });
+
+    it('do not climb out of the spec window when getWindowTop is stubbed', function () {
+      const stub = sinon.stub(utils, 'getWindowTop').returns({});
+      try {
+        expect(utils.getParentWindow(window)).to.equal(window);
+        expect(utils.getFrameElement(window)).to.equal(null);
+      } finally {
+        stub.restore();
+      }
     });
   });
 
@@ -54,8 +137,16 @@ describe('Utils', function () {
       }
     };
 
+    let sandbox;
+
+    beforeEach(function() {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(utils, 'getWindowTop').returns({});
+    });
+
     afterEach(function() {
       delete window.$sf;
+      sandbox.restore();
     });
 
     it('should return true if window.$sf is accessible', function () {
@@ -70,6 +161,52 @@ describe('Utils', function () {
 
     it('should return false if window.$sf is missing', function () {
       assert.equal(utils.isSafeFrameWindow(), false);
+    });
+  });
+
+  describe('generateUUID', function () {
+    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+    if (window.isSecureContext) {
+      it('should use crypto.randomUUID when available', function () {
+        const randomUUID = sinon.spy(window.crypto, 'randomUUID');
+        try {
+          const uuid = utils.generateUUID();
+          expect(uuid).to.match(UUID_REGEX);
+          sinon.assert.calledOnce(randomUUID);
+          expect(randomUUID.returnValues[0]).to.equal(uuid);
+          expect(utils.generateUUID()).to.not.equal(uuid);
+        } finally {
+          randomUUID.restore();
+        }
+      });
+    }
+
+    it('should return the value of crypto.randomUUID', function () {
+      const randomUUID = sinon.stub().returns('11111111-2222-4333-8444-555555555555');
+      Object.defineProperty(window.crypto, 'randomUUID', { value: randomUUID, configurable: true });
+      try {
+        expect(utils.generateUUID()).to.equal('11111111-2222-4333-8444-555555555555');
+        sinon.assert.calledOnce(randomUUID);
+      } finally {
+        delete window.crypto.randomUUID;
+      }
+    });
+
+    it('should fall back to getRandomValues when crypto.randomUUID is not available', function () {
+      const original = window.crypto.randomUUID;
+      Object.defineProperty(window.crypto, 'randomUUID', { value: undefined, configurable: true });
+      const getRandomValues = sinon.spy(window.crypto, 'getRandomValues');
+      try {
+        const uuid = utils.generateUUID();
+        expect(uuid).to.match(UUID_REGEX);
+        sinon.assert.callCount(getRandomValues, 31);
+        expect(utils.generateUUID()).to.not.equal(uuid);
+      } finally {
+        getRandomValues.restore();
+        delete window.crypto.randomUUID;
+      }
+      expect(window.crypto.randomUUID).to.equal(original);
     });
   });
 
@@ -544,6 +681,23 @@ describe('Utils', function () {
 
       var output = utils._map(input, callback);
       assert.deepEqual(output, [input, input]);
+    });
+  });
+
+  describe('triggerPixel', () => {
+    let images;
+    beforeEach(() => {
+      images = captureImages();
+    });
+    afterEach(() => {
+      images.restore();
+    });
+
+    it('does not set a referrer policy by default', () => {
+      utils.triggerPixel('about:blank');
+      expect(images.length).to.equal(1);
+      expect(images[0].referrerPolicy).to.eql('');
+      expect(images[0].src).to.eql('about:blank');
     });
   });
 
@@ -1737,6 +1891,11 @@ describe('polite sync helpers', () => {
     const fellBack = imageSpy.called;
     imageSpy.restore();
     expect(fellBack).to.equal(false);
+  });
+
+  it('does not set a referrer policy on the politeTriggerPixel request by default', () => {
+    utils.politeTriggerPixel('http://example.com/pixel');
+    expect(window.fetch.getCall(0).args[0].opts).to.not.have.property('referrerPolicy');
   });
 
   it('does not attempt fetch when Request is unavailable', () => {

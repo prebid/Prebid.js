@@ -374,6 +374,32 @@ describe('Advergic adapter', () => {
       });
     });
 
+    it('should not set the GDPR flag when gdprApplies is unknown', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.gdprConsent = { consentString: 'CONSENT-STRING' };
+
+      const request = buildRequest(BASE_BID, bidderRequest);
+      expect(request.data.regs.ext).to.not.have.property('gdpr');
+      expect(request.data.user.ext.consent).to.equal('CONSENT-STRING');
+    });
+
+    it('should keep the publisher GDPR flag when gdprApplies is unknown', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.ortb2 = { ...bidderRequest.ortb2, regs: { ext: { gdpr: 1 } } };
+      bidderRequest.gdprConsent = { consentString: 'CONSENT-STRING' };
+
+      const request = buildRequest(BASE_BID, bidderRequest);
+      expect(request.data.regs.ext.gdpr).to.equal(1);
+    });
+
+    it('should send gdpr=0 when GDPR does not apply', () => {
+      const bidderRequest = clone(BASE_BIDDER_REQUEST);
+      bidderRequest.gdprConsent = { gdprApplies: false };
+
+      const request = buildRequest(BASE_BID, bidderRequest);
+      expect(request.data.regs.ext.gdpr).to.equal(0);
+    });
+
     it('should forward USP consent', () => {
       const bidderRequest = clone(BASE_BIDDER_REQUEST);
       bidderRequest.uspConsent = '1YNN';
@@ -649,6 +675,19 @@ describe('Advergic adapter', () => {
       }]);
     });
 
+    it('should omit gdpr from sync URLs when gdprApplies is unknown', () => {
+      const serverResponses = [{ body: { ext: { sync: { image: ['https://sync.example/pixel'] } } } }];
+
+      const syncs = spec.getUserSyncs(
+        { iframeEnabled: false, pixelEnabled: true },
+        serverResponses,
+        { consentString: 'CONSENT' }
+      );
+      const parsedUrl = new URL(syncs[0].url);
+      expect(parsedUrl.searchParams.has('gdpr')).to.equal(false);
+      expect(parsedUrl.searchParams.get('gdpr_consent')).to.equal('CONSENT');
+    });
+
     it('should append privacy parameters to server-provided sync URLs', () => {
       const serverResponses = [{
         body: {
@@ -729,12 +768,14 @@ describe('Advergic adapter', () => {
       expect(syncs).to.deep.equal([]);
     });
 
-    it('should suppress fallback user syncs when the COPPA config is enabled', () => {
-      config.setConfig({ coppa: true });
-
+    it('should suppress fallback user syncs when core reports COPPA', () => {
       const syncs = spec.getUserSyncs(
         { iframeEnabled: true, pixelEnabled: true },
-        []
+        [],
+        undefined,
+        undefined,
+        undefined,
+        true
       );
 
       expect(syncs).to.deep.equal([]);
@@ -825,12 +866,11 @@ describe('Advergic adapter', () => {
       });
     });
 
-    it('should fall back to the coppa config when ortb2.regs.coppa is absent', () => {
-      config.setConfig({ coppa: true });
+    it('should send coppa 0 when ortb2.regs.coppa is absent', () => {
       const bidderRequest = clone(BASE_BIDDER_REQUEST);
       delete bidderRequest.ortb2.regs.coppa;
       const request = buildRequest(BASE_BID, bidderRequest);
-      expect(request.data.regs.coppa).to.equal(1);
+      expect(request.data.regs.coppa).to.equal(0);
     });
 
     it('should send burl with original OpenRTB macro values using keepalive AJAX', () => {

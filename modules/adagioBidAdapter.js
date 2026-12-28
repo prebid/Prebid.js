@@ -4,7 +4,6 @@ import {
   cleanObj,
   deepClone,
   generateUUID,
-  getWindowSelf,
   isArray,
   isFn,
   isNumber,
@@ -15,13 +14,14 @@ import {
   mergeDeep,
   uniques,
 } from '../src/utils.js';
-import { getRefererInfo, parseDomain } from '../src/refererDetection.js';
+import { parseDomain } from '../src/refererDetection.js';
 import { OUTSTREAM } from '../src/video.js';
 import { Renderer } from '../src/Renderer.js';
 import { _ADAGIO } from '../libraries/adagioUtils/adagioUtils.js';
 import { config } from '../src/config.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
+import { vastXmlToDataUri } from '../libraries/vastUtils/vastDataUri.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { userSync } from '../src/userSync.js';
 import { validateOrtbFields } from '../src/prebid.js';
@@ -74,7 +74,7 @@ function getSite(bidderRequest) {
   return {
     domain: parseDomain(refererInfo.topmostLocation) || '',
     page: refererInfo.topmostLocation || '',
-    referrer: refererInfo.ref || getWindowSelf().document.referrer || '',
+    referrer: refererInfo.ref || '',
     top: refererInfo.reachedTop
   };
 };
@@ -122,7 +122,6 @@ export const _internal = {
   },
   getDevice,
   getSite,
-  getRefererInfo,
   hasRtd,
   isRendererPreferredFromPublisher,
 };
@@ -790,7 +789,7 @@ export const spec = {
                 const mediaTypeContext = bidReq?.mediaTypes?.video?.context;
                 // Adagio SSP returns a `vastXml` only. No `vastUrl` nor `videoCacheKey`.
                 if (!bidObj.vastUrl && bidObj.vastXml) {
-                  bidObj.vastUrl = 'data:text/xml;charset=utf-8;base64,' + window.btoa(bidObj.vastXml.replace(/\\"/g, '"'));
+                  bidObj.vastUrl = vastXmlToDataUri(bidObj.vastXml.replace(/\\"/g, '"'));
                 }
 
                 if (mediaTypeContext === OUTSTREAM) {

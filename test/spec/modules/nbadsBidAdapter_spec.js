@@ -7,7 +7,7 @@ import { server } from 'test/mocks/xhr.js';
 import * as utils from 'src/utils.js';
 import 'modules/priceFloors.js';
 
-const PROD_HOST = 'https://us.nexbids.com';
+const PROD_HOST = 'https://pub.nexbids.com';
 const TEST_HOST = 'https://test.ssp.nexbids.com';
 
 function makeBid(overrides = {}) {

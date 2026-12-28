@@ -10,6 +10,9 @@ import {
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getPageDocument } from '../src/activities/pageDetail.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -348,8 +351,9 @@ const buildSiteComponent = (bidRequest, bidderRequest) => {
   if (loc.search) {
     site.search = loc.search;
   }
-  if (document) {
-    const keywords = document.getElementsByTagName('meta')['keywords'];
+  const doc = getPageDocument(activityParams(MODULE_TYPE_BIDDER, bidderRequest?.bidderCode || BIDDER_CODE));
+  if (doc) {
+    const keywords = doc.getElementsByTagName('meta')['keywords'];
     if (keywords && keywords.content) {
       site.keywords = keywords.content;
     }

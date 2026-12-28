@@ -1,7 +1,9 @@
 import { expect } from 'chai';
 import { spec, BotClientTests } from '../../../modules/datablocksBidAdapter.js';
 
+import { config } from 'src/config.js';
 import { deepClone } from '../../../src/utils.js';
+import * as utils from '../../../src/utils.js';
 
 const bid = {
   bidId: '2dd581a2b6281d',
@@ -462,6 +464,16 @@ describe('DatablocksAdapter', function() {
       expect(request.data.imp).to.be.an('array').that.is.not.empty;
     });
 
+    it('takes site.domain from the frame location in refererInfo', function() {
+      const req = spec.buildRequests([bid, bid2, nativeBid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, frameLocation: 'https://frame.example:8080/ad' } });
+      expect(req.data.site.domain).to.equal('frame.example:8080');
+      expect(spec.buildRequests([bid, bid2, nativeBid], bidderRequest).data.site.domain).to.be.undefined;
+    });
+
+    it('Sends the timeout of this auction', function() {
+      expect(request.data.site.ext.timeout).to.equal(bidderRequest.timeout);
+    });
+
     it('Should be a valid openRTB request', function() {
       const data = request.data;
 
@@ -527,6 +539,74 @@ describe('DatablocksAdapter', function() {
     it('Returns an empty array if invalid response is passed', function() {
       const serverResponses = spec.interpretResponse('invalid_response');
       expect(serverResponses).to.be.an('array').that.is.empty;
+    });
+  });
+});
+
+describe('datablocksBidAdapter consent IDs', function () {
+  it('declares its Google Additional Consent provider ID', function () {
+    expect(spec.acpId).to.equal(3172);
+    expect(spec.gvlid).to.be.undefined;
+  });
+
+  describe('page meta tags', function () {
+    let metas;
+    beforeEach(function () {
+      metas = [['keywords', 'kw-one,kw-two']].map(([name, content]) => {
+        const meta = document.createElement('meta');
+        meta.name = name;
+        meta.content = content;
+        document.head.appendChild(meta);
+        return meta;
+      });
+    });
+    afterEach(function () {
+      metas.forEach(meta => meta.remove());
+      config.resetConfig();
+    });
+
+    it('should send the keywords meta tag as site.keywords', function () {
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should also read a keywords meta tag identified by id', function () {
+      metas[0].removeAttribute('name');
+      metas[0].id = 'keywords';
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site.keywords).to.equal('kw-one,kw-two');
+    });
+
+    it('should not send site.keywords when transmitPageDetail is denied', function () {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const request = spec.buildRequests([bid], bidderRequest);
+      expect(request.data.site).to.not.have.property('keywords');
+    });
+  });
+  describe('site.ref', function () {
+    let sandbox;
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(utils, 'inIframe').returns(false);
+    });
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('should take site.ref from refererInfo.ref', function () {
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: 'https://referrer.example/from' } });
+      expect(request.data.site.ref).to.equal('https://referrer.example/from');
+    });
+
+    it('should not send site.ref from document.referrer when refererInfo.ref is null', function () {
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: null } });
+      expect(request.data.site).to.not.have.property('ref');
+    });
+
+    it('should not send site.ref from an iframe', function () {
+      utils.inIframe.returns(true);
+      const request = spec.buildRequests([bid], { ...bidderRequest, refererInfo: { ...bidderRequest.refererInfo, ref: 'https://referrer.example/from' } });
+      expect(request.data.site).to.not.have.property('ref');
     });
   });
 });

@@ -88,6 +88,10 @@ export interface BidMeta {
    */
   networkId?: string | number;
   /**
+   * The original OpenRTB `seatbid.seat` (buyer or exchange seat) of the bid.
+   */
+  seat?: string;
+  /**
    * Deal metadata, set only for bids with a `dealId`.
    */
   deal?: DealMeta;

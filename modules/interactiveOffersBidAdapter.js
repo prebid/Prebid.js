@@ -1,6 +1,7 @@
 import { deepClone, isNumber, logWarn } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const BIDDER_CODE = 'interactiveOffers';
 const ENDPOINT = 'https://prebid.ioadx.com/bidRequest/?partnerId=';
@@ -76,9 +77,10 @@ function parseRequestPrebidjsToOpenRTB(prebidRequest, bidderRequest) {
     payload: {},
     partnerId: null
   };
-  // TODO: these should probably look at refererInfo
-  const pageURL = window.location.href;
-  const domain = window.location.hostname;
+  // the URL and hostname of the frame Prebid runs in; you may prefer
+  // refererInfo.page and refererInfo.domain (the page)
+  const pageURL = bidderRequest?.refererInfo?.frameLocation;
+  const domain = getFrameLocationPart(bidderRequest?.refererInfo, 'hostname');
   const openRTBRequest = deepClone(DEFAULT['OpenRTBBidRequest']);
   openRTBRequest.id = bidderRequest.bidderRequestId;
   openRTBRequest.ext = {

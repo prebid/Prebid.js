@@ -1,6 +1,9 @@
 import { expect } from 'chai';
 import { spec } from 'modules/superedgeBidAdapter.js';
 import * as utils from 'src/utils.js';
+import { config } from 'src/config.js';
+import * as pixels from 'src/utils/pixels.js';
+import { expectWinPixelsFollowBidderRules } from '../../helpers/winPixels.js';
 
 describe('superedge Bid Adapter', function () {
   describe('isBidRequestValid', function () {
@@ -140,6 +143,40 @@ describe('superedge Bid Adapter', function () {
       expect(data.site.page).to.equal('https://example.com/page');
       expect(data.site.ref).to.equal('https://referrer.com');
       expect(data.site.publisher.id).to.equal('pub-1');
+    });
+
+    describe('page title and meta tags', function () {
+      let topDoc, originalTitle, metas;
+
+      beforeEach(function () {
+        topDoc = utils.getWindowTop().document;
+        originalTitle = topDoc.title;
+        topDoc.title = 'Page Title';
+        metas = [['description', 'Page Description'], ['keywords', 'k1, k2']].map(([name, content]) => {
+          const meta = topDoc.createElement('meta');
+          meta.setAttribute('name', name);
+          meta.setAttribute('content', content);
+          topDoc.head.appendChild(meta);
+          return meta;
+        });
+      });
+
+      afterEach(function () {
+        metas.forEach(meta => meta.remove());
+        topDoc.title = originalTitle;
+        config.resetConfig();
+      });
+
+      it('should send the page title, description and keywords', function () {
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        expect(data.ext.page).to.include({ title: 'Page Title', desc: 'Page Description', keywords: 'k1, k2' });
+      });
+
+      it('should not send them when transmitPageDetail is denied', function () {
+        config.setConfig({ pageDetail: { reduce: true } });
+        const data = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest)[0].data);
+        expect(data.ext.page).to.not.have.any.keys('title', 'desc', 'keywords');
+      });
     });
 
     it('should include user id from crumbs.pubcid', function () {
@@ -558,7 +595,7 @@ describe('superedge Bid Adapter', function () {
 
     beforeEach(() => {
       sandbox = sinon.createSandbox();
-      sandbox.stub(utils, 'triggerPixel');
+      sandbox.stub(pixels, 'sendPolitePixel');
     });
 
     afterEach(() => {
@@ -566,14 +603,18 @@ describe('superedge Bid Adapter', function () {
     });
 
     it('should call triggerPixel when nurl exists', function () {
-      spec.onBidWon({ nurl: 'https://trace.example.com/win?id=123' });
-      expect(utils.triggerPixel.calledOnce).to.be.true;
-      expect(utils.triggerPixel.calledWith('https://trace.example.com/win?id=123')).to.be.true;
+      spec.onBidWon({ bidder: 'superedge', nurl: 'https://trace.example.com/win?id=123' });
+      expect(pixels.sendPolitePixel.calledOnce).to.be.true;
+      expect(pixels.sendPolitePixel.calledWith('https://trace.example.com/win?id=123')).to.be.true;
     });
 
     it('should not call triggerPixel when nurl is missing', function () {
       spec.onBidWon({});
-      expect(utils.triggerPixel.called).to.be.false;
+      expect(pixels.sendPolitePixel.called).to.be.false;
     });
+  });
+
+  it('applies the transmitPageDetail rules of the running bidder code to win pixels', () => {
+    expectWinPixelsFollowBidderRules(['superedge'], { nurl: 'https://example.com/win' });
   });
 });

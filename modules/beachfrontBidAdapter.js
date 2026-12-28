@@ -13,6 +13,7 @@ import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getFirstSize, getOsVersion, getVideoSizes, getBannerSizes, isConnectedTV, isMobile, isBannerBid, isVideoBid, getBannerBidFloor, getVideoBidFloor, getVideoTargetingParams, getTopWindowLocation } from '../libraries/advangUtils/index.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
 
 const ADAPTER_VERSION = '1.21';
 const GVLID = 157;
@@ -236,6 +237,19 @@ function isBannerBidValid(bid) {
   return isBannerBid(bid) && getBannerBidParam(bid, 'appId') && getBannerBidParam(bid, 'bidfloor');
 }
 
+function getPageLocation(bidderRequest) {
+  const refererInfo = bidderRequest?.refererInfo;
+  const page = refererInfo?.page || refererInfo?.topmostLocation;
+  try {
+    const url = refererInfo?.page ? decodeURIComponent(page) : page;
+    // a protocol-relative URL names its own host, so only its protocol comes from the browser
+    if (url && /^https?:$/.test(new URL(url.startsWith('//') ? 'https:' + url : url).protocol)) {
+      return getTopWindowLocation(bidderRequest);
+    }
+  } catch (e) {}
+  return getTopWindowLocation({});
+}
+
 function createVideoRequestData(bid, bidderRequest) {
   const sizes = getVideoSizes(bid);
   const firstSize = getFirstSize(sizes);
@@ -243,12 +257,13 @@ function createVideoRequestData(bid, bidderRequest) {
   const appId = getVideoBidParam(bid, 'appId');
   const bidfloor = getVideoBidFloor(bid);
   const tagid = getVideoBidParam(bid, 'tagid');
-  const topLocation = getTopWindowLocation(bidderRequest);
+  const topLocation = getPageLocation(bidderRequest);
   const ortb2 = deepClone(bidderRequest.ortb2);
   const payload = {
     isPrebid: true,
     appId: appId,
-    domain: document.location.hostname,
+    // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+    domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
     id: getUniqueIdentifierStr(),
     imp: [{
       video: Object.assign({
@@ -310,7 +325,7 @@ function createVideoRequestData(bid, bidderRequest) {
 }
 
 function createBannerRequestData(bids, bidderRequest) {
-  const topLocation = getTopWindowLocation(bidderRequest);
+  const topLocation = getPageLocation(bidderRequest);
   const topReferrer = bidderRequest.refererInfo?.ref;
   const slots = bids.map(bid => {
     return {

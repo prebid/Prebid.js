@@ -58,6 +58,7 @@ function getBannerCoords(bidRequest) {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: 677,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO],
   /**
    * @param {UndertoneBidRequest} bid
@@ -81,6 +82,11 @@ export const spec = {
     const schain = validBidRequests[0]?.ortb2?.source?.ext?.schain;
     if (schain) {
       commons.schain = schain;
+    }
+    const user = bidderRequest.ortb2?.user;
+    const eids = [...(user?.ext?.eids ?? []), ...(user?.eids ?? [])];
+    if (eids.length) {
+      commons.uids = eids;
     }
     const payload = {
       'x-ut-hb-params': [],

@@ -9,7 +9,9 @@
  */
 
 import { config } from './config.js';
-import { logWarn } from './utils.js';
+import { deepClone, getParentWindow, getWindowTop, logWarn } from './utils.js';
+import { redactor } from './activities/redactor.js';
+import type { ActivityParams } from './activities/params.js';
 
 /**
  * Prepend a URL with the page's protocol (http/https), if necessary.
@@ -22,7 +24,7 @@ export function ensureProtocol(url, win = window) {
   }
   let windowProto = win.location.protocol;
   try {
-    windowProto = win.top.location.protocol;
+    windowProto = getWindowTop(win).location.protocol;
   } catch (e) {}
   if (/^\/\//.exec(url)) {
     // url uses relative protocol ("//example.com")
@@ -112,6 +114,19 @@ export function detectReferer(win) {
     }
   }
 
+  /**
+   * Whether a frame's referrer can be the URL of the window above it. A frame that has navigated itself has its own
+   * previous page as referrer, so where the browser lists that window's origin, the referrer must be on it.
+   */
+  function isAncestorUrl(referrer: string, ancestorOrigin?: string): boolean {
+    try {
+      return new URL(referrer).origin === new URL(ancestorOrigin).origin;
+    } catch (e) {
+      // no origin listed, or an opaque one ("null"): nothing to check the referrer against
+      return true;
+    }
+  }
+
   // TODO: the meaning of "reachedTop" seems to be intentionally ambiguous - best to leave them out of
   // the typedef for now. (for example, unit tests enforce that "reachedTop" should be false in some situations where we
   // happily provide a location for the top).
@@ -125,10 +140,12 @@ export function detectReferer(win) {
     const stack: string[] = [];
     const ancestors = getAncestorOrigins(win);
     const maxNestedIframes = config.getConfig('maxNestedIframes');
+    const top = getWindowTop(win);
 
     let currentWindow;
     let bestLocation: string;
     let bestCanonicalUrl;
+    let ampReferrer: string | null = null;
     let reachedTop = false;
     let level = 0;
     let valuesFromAmp = false;
@@ -143,7 +160,7 @@ export function detectReferer(win) {
       let foundLocation = null;
 
       inAmpFrame = false;
-      currentWindow = currentWindow ? currentWindow.parent : win;
+      currentWindow = currentWindow ? getParentWindow(currentWindow) : win;
 
       try {
         currentLocation = currentWindow.location.href || null;
@@ -162,13 +179,15 @@ export function detectReferer(win) {
 
             valuesFromAmp = true;
 
-            if (currentWindow === win.top) {
+            if (currentWindow === top) {
               reachedTop = true;
             }
 
             if (context.canonicalUrl) {
               bestCanonicalUrl = context.canonicalUrl;
             }
+
+            ampReferrer = context.referrer || null;
           } catch (e) { /* Do nothing */ }
         } else {
           logWarn('Trying to access cross domain iframe. Continuing without referrer and location');
@@ -177,10 +196,10 @@ export function detectReferer(win) {
             // the referrer to an iframe is the parent window
             const referrer = previousWindow.document.referrer;
 
-            if (referrer) {
+            if (referrer && isAncestorUrl(referrer, ancestors?.[level - 1])) {
               foundLocation = referrer;
 
-              if (currentWindow === win.top) {
+              if (currentWindow === top) {
                 reachedTop = true;
               }
             }
@@ -188,7 +207,7 @@ export function detectReferer(win) {
 
           if (!foundLocation && ancestors && ancestors[level - 1]) {
             foundLocation = ancestors[level - 1];
-            if (currentWindow === win.top) {
+            if (currentWindow === top) {
               hasTopLocation = true;
             }
           }
@@ -203,7 +222,7 @@ export function detectReferer(win) {
           bestLocation = foundLocation;
           valuesFromAmp = false;
 
-          if (currentWindow === win.top) {
+          if (currentWindow === top) {
             reachedTop = true;
 
             const canonicalUrl = getCanonicalUrl(currentWindow.document);
@@ -221,14 +240,19 @@ export function detectReferer(win) {
 
       stack.push(foundLocation);
       level++;
-    } while (currentWindow !== win.top && level < maxNestedIframes);
+    } while (currentWindow !== top && level < maxNestedIframes);
 
     stack.reverse();
 
     let ref: string;
     try {
-      ref = win.top.document.referrer;
-    } catch (e) {}
+      ref = top.document.referrer;
+    } catch (e) {
+      // the top document is cross-origin; inside an AMP ad frame, AMP provides the page's referrer
+      if (valuesFromAmp) {
+        ref = ampReferrer;
+      }
+    }
 
     const location: string = reachedTop || hasTopLocation ? bestLocation : null;
     const canonicalUrl: string | null = config.getConfig('pageUrl') || bestCanonicalUrl || null;
@@ -237,6 +261,11 @@ export function detectReferer(win) {
     if (location && location.indexOf('?') > -1 && page.indexOf('?') === -1) {
       page = `${page}${location.substring(location.indexOf('?'))}`;
     }
+
+    let frameLocation: string;
+    try {
+      frameLocation = win.location.href;
+    } catch (e) {}
 
     return {
       /**
@@ -273,9 +302,16 @@ export function detectReferer(win) {
        */
       domain: parseDomain(page) || null,
       /**
-       * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions)
+       * the referrer (document.referrer) to the current page, or null if not available (due to cross-origin restrictions).
+       * Inside a cross-origin AMP ad frame, this is the referrer AMP provides in `window.context.referrer`.
        */
       ref: ref || null,
+      /**
+       * the location of the window Prebid runs in (`window.location.href`): its own iframe's URL when it runs in one,
+       * as distinct from `page`. Use `page` for the page URL; this is only for adapters that need the frame's own URL.
+       * It does not reflect the `pageUrl` setting.
+       */
+      frameLocation: frameLocation || null,
       // TODO: the "legacy" refererInfo object is provided here, for now, to accommodate
       // adapters that decided to just send it verbatim to their backend.
       legacy: {
@@ -296,7 +332,7 @@ export function detectReferer(win) {
 // - we are the top window
 // - canonical URL tag and window location have not changed
 export function cacheWithLocation(fn, win = window) {
-  if (win.top !== win) return fn;
+  if (getWindowTop(win) !== win) return fn;
   let canonical, href, value;
   return function () {
     const newCanonical = getCanonicalUrl(win.document);
@@ -311,4 +347,19 @@ export function cacheWithLocation(fn, win = window) {
 }
 
 export type RefererInfo = ReturnType<ReturnType<typeof detectReferer>>;
-export const getRefererInfo: () => RefererInfo = cacheWithLocation(detectReferer(window));
+
+/**
+ * Referer info before activity redaction. Only for core code that redacts what it derives from it per component.
+ */
+export const getUnredactedRefererInfo: () => RefererInfo = cacheWithLocation(detectReferer(window));
+
+/**
+ * Referer info as `params` (the component that will use it, e.g. `activityParams(MODULE_TYPE_ANALYTICS, 'myAdapter')`)
+ * may see it: page URLs are reduced when `transmitPageDetail` is denied.
+ */
+export function getRefererInfo(params: ActivityParams): RefererInfo {
+  if (params == null) {
+    throw new Error('getRefererInfo requires activity params, e.g. activityParams(MODULE_TYPE_BIDDER, bidderCode)');
+  }
+  return redactor(params).refererInfo(deepClone(getUnredactedRefererInfo()));
+}

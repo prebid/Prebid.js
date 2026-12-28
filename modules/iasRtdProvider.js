@@ -6,6 +6,9 @@ import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 
 import { mergeDeep } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
@@ -312,7 +315,7 @@ function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
   let { pageUrl } = config.params;
   const { adUnitPath } = config.params;
   if (!isValidHttpUrl(pageUrl)) {
-    pageUrl = document.location.href;
+    pageUrl = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).frameLocation;
   }
   const queryString = constructQueryString(pubId, adUnits, pageUrl, adUnitPath);
   ajax(

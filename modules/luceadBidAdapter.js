@@ -6,6 +6,10 @@ import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getUniqueIdentifierStr, deepSetValue, logInfo } from '../src/utils.js';
 import { fetch } from '../src/ajax.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const dep = {
   fetch
@@ -71,7 +75,8 @@ function buildRequests(bidRequests, bidderRequest) {
     url: `${endpointUrl}/go/prebid/sra`,
     data: JSON.stringify({
       request_id: bidderRequest.bidderRequestId,
-      domain: location.hostname,
+      // the hostname of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+      domain: getFrameLocationPart(bidderRequest?.refererInfo, 'hostname'),
       bid_requests: bidRequests.map(bidRequest => {
         return {
           bid_id: bidRequest.bidId,
@@ -113,12 +118,12 @@ function interpretResponse(serverResponse, bidRequest) {
   return { bids };
 }
 
-function report(type, data) {
+function report(type, data, bid) {
   // noinspection JSCheckFunctionSignatures
   return dep.fetch(`${endpointUrl}/go/report/${type}`, {
     body: JSON.stringify({
       ...data,
-      domain: location.hostname,
+      domain: getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, bid?.bidder || bidderCode)), 'hostname'),
     }),
     method: 'POST',
     contentType: 'text/plain',
@@ -146,7 +151,7 @@ function onBidWon(bid) {
     }
   }
 
-  return report('impression', data);
+  return report('impression', data, bid);
 }
 
 function onTimeout(timeoutData) {

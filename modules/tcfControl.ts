@@ -181,7 +181,7 @@ function lookupId<T>(registry: { get(moduleName: string): { gvlid?: T, modules: 
     // this behavior is for backwards compatibility; if multiple modules with the same
     // name declare different IDs, pick the bidder's first, then userId, then analytics
     for (const type of GVLID_LOOKUP_PRIORITY) {
-      if (modules.hasOwnProperty(type)) {
+      if (Object.prototype.hasOwnProperty.call(modules, type)) {
         id = modules[type];
         if (type !== moduleType) {
           logWarn(`Multiple ${label} IDs found for module '${moduleName}'; using the ${type} module's ID (${String(id)}) instead of the ${moduleType}'s ID (${String(modules[moduleType])})`);

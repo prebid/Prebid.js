@@ -43,6 +43,10 @@ describe('bidDataMap', function () {
 });
 
 describe('nativoBidAdapterTests', function () {
+  it('should have alwaysHasCapacity set to true', function () {
+    expect(spec.alwaysHasCapacity).to.be.true;
+  });
+
   describe('isBidRequestValid', function () {
     const bid = {
       bidder: 'nativo',
@@ -915,5 +919,12 @@ describe('Prebid Native', function () {
 
     const isValid = spec.isBidRequestValid(nativeBidRequest);
     expect(isValid).to.be.true;
+  });
+});
+
+describe('Nativo alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(263);
+    expect(spec.aliases).to.deep.include({ code: 'ntv', gvlid: 263 });
   });
 });

@@ -4,6 +4,10 @@ import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 
+/**
+ * @typedef {import('./nativoBidAdapter.d.ts').NativoBidParams} NativoBidParams
+ */
+
 const converter = ortbConverter({
   context: {
     // `netRevenue` and `ttl` are required properties of bid responses - provide a default for them
@@ -123,7 +127,8 @@ const validParameter = {
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
-  aliases: ['ntv'], // short code
+  alwaysHasCapacity: true,
+  aliases: [{ code: 'ntv', gvlid: GVLID }], // short code
   supportedMediaTypes: SUPPORTED_AD_TYPES,
 
   /**

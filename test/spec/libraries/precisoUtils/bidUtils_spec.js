@@ -1,5 +1,6 @@
 import { expect } from 'chai';
-import { buildRequests, interpretResponse } from '../../../../libraries/precisoUtils/bidUtils.js';
+import { buildRequests, interpretResponse, onBidWon } from '../../../../libraries/precisoUtils/bidUtils.js';
+import { server } from '../../../mocks/xhr.js';
 
 const DEFAULT_PRICE = 1;
 const DEFAULT_CURRENCY = 'USD';
@@ -146,4 +147,19 @@ describe('bidUtils', function () {
   //     ]);
   //   });
   // });
+
+  describe('onBidWon', () => {
+    it('requests nurl without credentials', () => {
+      onBidWon({ bidder: BIDDER_CODE, nurl: 'https://test.org/win?p=${AUCTION_PRICE}', price: 2 });
+      expect(server.requests.length).to.equal(1);
+      expect(server.requests[0].url).to.equal('https://test.org/win?p=2');
+      expect(server.requests[0].method).to.equal('GET');
+      expect(server.requests[0].fetch.request.credentials).to.equal('same-origin');
+    });
+
+    it('does nothing without nurl', () => {
+      onBidWon({ bidder: BIDDER_CODE, price: 2 });
+      expect(server.requests.length).to.equal(0);
+    });
+  });
 });

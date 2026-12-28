@@ -13,6 +13,8 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager, { gdprDataHandler } from '../src/adapterManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { config } from '../src/config.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 
@@ -91,7 +93,7 @@ export const getPayload = (auctionIds, options) => {
     useExtendedPayload = consents[GVLID];
   }
   const ortb2 = getOrtb2Data(options);
-  const ri = getRefererInfo() || {};
+  const ri = getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ModuleCode)) || {};
 
   let payload = {
     auctionIds: auctionIds,

@@ -9,23 +9,31 @@ import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { EVENTS } from '../src/constants.js';
 import * as events from '../src/events.js';
-import { getRefererInfo } from '../src/refererDetection.js';
+import { getUnredactedRefererInfo } from '../src/refererDetection.js';
 import { targeting } from '../src/targeting.js';
 import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
 import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
 import { vastLocalCache } from '../src/videoCache.js';
-import { noCredsFetch as fetch } from '../src/ajax.js';
+import { qualifiedFetcherFactory } from '../src/ajax.js';
 import XMLUtil from '../libraries/xmlUtils/xmlUtils.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
 import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
+import { getHomePage } from '../src/activities/redactor.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../src/activities/activities.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
+
+const MODULE_NAME = 'gamAdServerVideo';
+const fetch = qualifiedFetcherFactory(MODULE_TYPE_PREBID, MODULE_NAME);
 
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
  */
 
 export const dep = {
-  ri: getRefererInfo
+  ri: getUnredactedRefererInfo
 };
 
 export const VAST_TAG_URI_TAGNAME = 'VASTAdTagURI';
@@ -65,7 +73,7 @@ export function buildGamVideoUrl(options) {
   const derivedParams = {
     correlator: Date.now(),
     sz: parseSizesInput(adUnit?.mediaTypes?.video?.playerSize).join('|'),
-    url: encodeURIComponent(location.href),
+    url: encodeURIComponent(getPageUrl(location.href)),
   };
 
   const urlSearchComponent = urlComponents.search;
@@ -163,6 +171,7 @@ export function buildGamVideoUrl(options) {
     }));
   }
 
+  replacePageUrlMacro(queryParams);
   return buildUrl(Object.assign({}, GAM_ENDPOINT, urlComponents, { search: queryParams }));
 }
 
@@ -181,6 +190,7 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
   }
 
   components.search.cust_params = getCustParams(bid, options, components.search.cust_params);
+  replacePageUrlMacro(components.search);
   return buildUrl(components);
 }
 
@@ -193,7 +203,44 @@ function buildUrlFromAdserverUrlComponents(components, bid, options) {
  * @return {string | undefined} The encoded vast url if it exists, or undefined
  */
 function getDescriptionUrl(bid, components, prop) {
-  return components?.[prop]?.description_url || encodeURIComponent(dep.ri().page);
+  return components?.[prop]?.description_url || encodeURIComponent(getPageUrl(dep.ri().page));
+}
+
+/**
+ * True if the `transmitPageDetail` activity is denied to this module (as `pageDetail` config or an
+ * `allowActivities` rule can do).
+ */
+function useHomePage() {
+  return !isActivityAllowed(ACTIVITY_TRANSMIT_PAGE_DETAIL, activityParams(MODULE_TYPE_PREBID, MODULE_NAME));
+}
+
+/**
+ * The site's home page instead of `url` when `useHomePage()` is true.
+ */
+function getPageUrl(url) {
+  return useHomePage() ? (getHomePage(dep.ri().page) ?? getHomePage(url) ?? '') : url;
+}
+
+const PAGE_URL_MACRO = /__page-url__/g;
+
+/**
+ * When `useHomePage()` is true, replaces the IMA `__page-url__` macro, which the IMA SDK expands to the full page
+ * URL, with the site's home page in every query param (including `url` and `description_url`), whether it comes
+ * from `options.params` or from the query string of `options.url`. Explicit URLs the publisher supplies are left
+ * as given. The home page is URI-encoded once, as for the URLs Prebid derives; query params are not encoded again
+ * when the URL is built. `encodeURIComponent` leaves the macro unchanged, so its encoded form is the same string.
+ * @param {Object} search query params, modified in place
+ */
+function replacePageUrlMacro(search) {
+  if (!useHomePage()) return;
+  const homePage = encodeURIComponent(getPageUrl(location.href));
+  Object.entries(search).forEach(([param, value]) => {
+    if (typeof value === 'string') {
+      search[param] = value.replace(PAGE_URL_MACRO, homePage);
+    } else if (Array.isArray(value)) {
+      search[param] = value.map(v => typeof v === 'string' ? v.replace(PAGE_URL_MACRO, homePage) : v);
+    }
+  });
 }
 
 /**
@@ -299,7 +346,7 @@ export async function getVastXml(options, localCacheMap = vastLocalCache) {
     vastUrl = vastUrl.toString();
   }
 
-  const response = await fetch(vastUrl);
+  const response = await fetch(vastUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     throw new Error('Unable to fetch GAM VAST wrapper');
   }
@@ -350,7 +397,7 @@ function retrieveUspInfoFromGpp(gpp) {
 }
 
 export async function getBase64BlobContent(blobUrl) {
-  const response = await fetch(blobUrl);
+  const response = await fetch(blobUrl, { credentials: 'same-origin' });
   if (!response.ok) {
     logError('Unable to fetch blob');
     throw new Error('Blob not found');
@@ -359,7 +406,14 @@ export async function getBase64BlobContent(blobUrl) {
   // from a context where the blob resource is not accessible.
   // like IMA SDK iframe
   const blobContent = await response.text();
-  const dataUrl = `data://text/xml;base64,${btoa(blobContent)}`;
+  // btoa only accepts Latin-1, so encode as UTF-8 bytes first.
+  const utf8Bytes = new TextEncoder().encode(blobContent);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < utf8Bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...utf8Bytes.subarray(i, i + chunkSize));
+  }
+  const dataUrl = `data://text/xml;charset=utf-8;base64,${btoa(binary)}`;
   return dataUrl;
 }
 

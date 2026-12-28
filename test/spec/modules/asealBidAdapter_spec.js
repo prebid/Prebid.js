@@ -6,7 +6,6 @@ import {
   HEADER_AOTTER_VERSION,
   WEB_SESSION_ID_KEY, storage
 } from 'modules/asealBidAdapter.js';
-import { getRefererInfo } from 'src/refererDetection.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 import { config } from 'src/config.js';
 import * as utils from 'src/utils.js';
@@ -128,7 +127,12 @@ describe('asealBidAdapter', () => {
       ];
 
       const bidderRequest = {
-        refererInfo: getRefererInfo(),
+        refererInfo: {
+          page: 'https://publisher.example/canonical',
+          topmostLocation: 'https://publisher.example/article?id=1',
+          frameLocation: 'https://frame.example/ad',
+          ref: 'https://search.example/?q=aseal',
+        },
       };
 
       config.setConfig({
@@ -152,11 +156,11 @@ describe('asealBidAdapter', () => {
 
       const payload = {
         meta: {
-          dr: w.document.referrer,
-          drs: w.document.referrer,
-          drt: w.document.referrer,
+          dr: 'https://search.example/?q=aseal',
+          drs: 'https://search.example/?q=aseal',
+          drt: 'https://search.example/?q=aseal',
           dt: w.document.title,
-          dl: w.location.href,
+          dl: 'https://publisher.example/article?id=1',
         },
       };
 
@@ -175,6 +179,29 @@ describe('asealBidAdapter', () => {
       expect(request.data.device).deep.equal({
         webSessionId: TEST_WEB_SESSION_ID,
       });
+    });
+
+    it('should send an empty dt when transmitPageDetail is denied', () => {
+      config.setConfig({ pageDetail: { reduce: true } });
+      const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {})[0];
+      expect(request.data.payload.meta.dt).to.equal('');
+      expect(request.data.payload.meta.dl).to.equal('');
+    });
+
+    it('should take dl from refererInfo.frameLocation when the top window is not accessible', () => {
+      utils.getWindowTop.returns({ get location() { throw new Error('cross-origin'); } });
+      const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {
+        refererInfo: { page: 'https://publisher.example/canonical', topmostLocation: 'https://publisher.example/top', frameLocation: 'https://frame.example/ad', ref: null }
+      })[0];
+      expect(request.data.payload.meta.dl).to.equal('https://frame.example/ad');
+    });
+
+    it('should not fall back to the browser location or referrer when refererInfo fields are null', () => {
+      const request = spec.buildRequests([{ bidder: BIDDER_CODE, params: { placeUid: '123' } }], {
+        refererInfo: { page: null, topmostLocation: null, frameLocation: null, ref: null }
+      })[0];
+      const { dl, dr, drs, drt } = request.data.payload.meta;
+      expect([dl, dr, drs, drt]).to.deep.equal(['', '', '', '']);
     });
   });
 

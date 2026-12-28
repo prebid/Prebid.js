@@ -4,10 +4,14 @@ import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { logInfo, logError, deepClone } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
 export const ANALYTICS_VERSION = '1.0.0';
 export const DEFAULT_SERVER = 'https://central.mall.tv/analytics';
+const ANALYTICS_CODE = 'malltv';
 
 const {
   AUCTION_END,
@@ -121,7 +125,7 @@ export const malltvAnalyticsAdapter = Object.assign(adapter({ DEFAULT_SERVER, an
       analyticsVersion: ANALYTICS_VERSION,
       auctionId: auctionId,
       propertyId: analyticsOptions.propertyId,
-      referrer: window.location.href,
+      referrer: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE)).frameLocation,
       prebidVersion: '$prebid.version$',
       adUnits: {},
     };
@@ -182,5 +186,5 @@ malltvAnalyticsAdapter.enableAnalytics = function (config) {
 
 adapterManager.registerAnalyticsAdapter({
   adapter: malltvAnalyticsAdapter,
-  code: 'malltv'
+  code: ANALYTICS_CODE
 });

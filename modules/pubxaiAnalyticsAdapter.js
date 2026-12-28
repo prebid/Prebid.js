@@ -9,8 +9,10 @@ import { sendBeacon } from '../src/ajax.js';
 import { EVENTS } from '../src/constants.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import {
-  deepAccess, parseSizesInput, getWindowLocation, buildUrl, cyrb53Hash
+  deepAccess, parseSizesInput, buildUrl, cyrb53Hash
 } from '../src/utils.js';
 import { getSlotTargeting, getSlotTargetingKeys } from '../src/utils/gptTargeting.js';
 
@@ -24,6 +26,20 @@ const defaultHost = 'api.pbxai.com';
 const auctionPath = '/analytics/auction';
 const winningBidPath = '/analytics/bidwon';
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: adapterCode });
+
+/**
+ * The host, path and search of the window Prebid runs in, read from this module's refererInfo
+ * (the same values as `window.location`, reduced to the origin when page detail is denied).
+ */
+const getPageDetail = () => {
+  let url;
+  try {
+    url = new URL(getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, adapterCode)).frameLocation);
+  } catch (e) {
+    return { host: '', path: '', search: '' };
+  }
+  return { host: url.host, path: url.pathname, search: url.search };
+};
 
 /**
  * The sendCache is a global cache object which tracks the pending sends
@@ -60,11 +76,7 @@ export const auctionCache = new Proxy(
             auctionId: name,
           },
           floorDetail: {},
-          pageDetail: {
-            host: getWindowLocation().host,
-            path: getWindowLocation().pathname,
-            search: getWindowLocation().search,
-          },
+          pageDetail: getPageDetail(),
           deviceDetail: {
             platform: navigator.platform,
             deviceType: getDeviceType(),

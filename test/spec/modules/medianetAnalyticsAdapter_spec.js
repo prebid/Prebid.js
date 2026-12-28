@@ -646,7 +646,7 @@ describe('Media.net Analytics Adapter', function () {
       // These tests expect every event to be logged at once: the adapter's debug mode, which it turns on for a
       // `medianet_test` query parameter or a page on localhost. Ask for it, rather than depend on where the tests
       // run (on 127.0.0.1 or bs-local.com it would sample, after fetching its configuration).
-      const refererInfo = refererDetection.getRefererInfo();
+      const refererInfo = refererDetection.getUnredactedRefererInfo();
       const topmostLocation = refererInfo.topmostLocation || 'http://localhost/';
       sandbox.stub(refererDetection, 'getRefererInfo').returns({
         ...refererInfo,

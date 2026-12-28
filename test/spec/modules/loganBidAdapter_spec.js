@@ -18,7 +18,9 @@ describe('LoganBidAdapter', function () {
 
   const bidderRequest = {
     refererInfo: {
-      referer: 'test.com'
+      domain: 'publisher.example',
+      page: 'https://publisher.example/canonical',
+      topmostLocation: 'https://top.example:8443/articles/hello?secret=1#fragment'
     }
   };
 
@@ -34,6 +36,14 @@ describe('LoganBidAdapter', function () {
 
   describe('buildRequests', function () {
     let serverRequest = spec.buildRequests([bid], bidderRequest);
+    it('takes the host and path from refererInfo.topmostLocation, not the browser', function () {
+      const build = refererInfo => spec.buildRequests([bid], { refererInfo }).data;
+      expect(build(bidderRequest.refererInfo)).to.include({ host: 'top.example:8443', page: '/articles/hello' });
+      expect(build({ domain: 'publisher.example', page: 'https://publisher.example/canonical', topmostLocation: 'https://top.example/' })).to.include({ host: 'top.example', page: '/' });
+      const missing = build({ domain: 'publisher.example', page: 'https://publisher.example/', topmostLocation: null });
+      expect(missing.host).to.be.undefined;
+      expect(missing.page).to.be.undefined;
+    });
     it('Creates a ServerRequest object with method, URL and data', function () {
       expect(serverRequest).to.exist;
       expect(serverRequest.method).to.exist;
@@ -333,5 +343,11 @@ describe('LoganBidAdapter', function () {
       expect(syncData[0].url).to.be.a('string');
       expect(syncData[0].url).to.equal('https://ssp-cookie.logan.ai/image?pbjs=1&ccpa_consent=1NNN&coppa=0');
     });
+  });
+});
+
+describe('loganBidAdapter consent IDs', function () {
+  it('declares its GVL ID', function () {
+    expect(spec.gvlid).to.equal(1518);
   });
 });

@@ -23,6 +23,19 @@ export interface YieldlabBidderParams {
    * request's ad units is copied into `site.content` (or `app.content`).
    */
   iabContent?: YieldlabIabContent;
+  /** Outstream video player settings. */
+  playerConfig?: YieldlabPlayerConfig;
+}
+
+/**
+ * Each key is set as the player variable `ma_<key>`. `width`, `height`,
+ * `vastUrl`, `vastXml` and `container` cannot be overridden.
+ */
+export interface YieldlabPlayerConfig {
+  /** `false` keeps the player muted until its speaker button is clicked. */
+  audio?: boolean;
+  maxVolume?: number;
+  [setting: string]: unknown;
 }
 
 /**

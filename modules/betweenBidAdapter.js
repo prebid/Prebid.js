@@ -1,5 +1,5 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { parseSizesInput } from '../src/utils.js';
+import { parseSizesInput, canAccessWindowTop } from '../src/utils.js';
 
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 
@@ -51,7 +51,7 @@ export const spec = {
         ord: Math.random() * 10000000000000000,
         tz: getTz(),
         fl: 0,
-        rr: getRr(),
+        rr: getRr(refInfo),
         s: i.params && i.params.s,
         bidid: i.bidId,
         transactionid: i.ortb2Imp?.ext?.tid,
@@ -189,17 +189,12 @@ function getUsersIds({ userIdAsEids }) {
   return (userIdAsEids && userIdAsEids.length !== 0) ? userIdAsEids : [];
 }
 
-function getRr() {
-  try {
-    var td = top.document;
-    var rr = td.referrer;
-  } catch (err) { return false; }
-
-  if (typeof rr !== 'undefined' && rr.length > 0) {
-    return encodeURIComponent(rr);
-  } else if (typeof rr !== 'undefined' && rr === '') {
-    return 'direct';
+function getRr(refInfo) {
+  if (refInfo?.ref) {
+    return encodeURIComponent(refInfo.ref);
   }
+  // refererInfo.ref is null both for an empty referrer and when the top document can't be read
+  return canAccessWindowTop() ? 'direct' : false;
 }
 
 function getTz() {

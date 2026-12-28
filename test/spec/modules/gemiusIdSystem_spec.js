@@ -8,6 +8,7 @@ describe('GemiusId module', function () {
 
   beforeEach(function () {
     mockWindow = {
+      location: { href: 'https://example.com/' },
       gemius_cmd: sinon.stub()
     };
     getWindowTopStub = sinon.stub(utils, 'getWindowTop').returns(mockWindow);
@@ -29,7 +30,7 @@ describe('GemiusId module', function () {
     it('should have correct eids configuration', function () {
       expect(gemiusIdSubmodule.eids.gemiusId).to.deep.include({
         source: 'gemius.com',
-        atype: '1'
+        atype: 1
       });
     });
 

@@ -2,6 +2,7 @@ import { config } from '../src/config.js';
 import { type BidderSpec, registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { isFn, logWarn } from '../src/utils.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 const BIDDER_CODE = 'logly';
 const ENDPOINT_URL = 'https://bid.logly.co.jp/prebid/client/v2';
 
@@ -80,8 +81,7 @@ export const spec: BidderSpec<typeof BIDDER_CODE> = {
 };
 
 function newBidRequest(bid, bidderRequest) {
-  const currencyObj = config.getConfig('currency');
-  const currency = (currencyObj && currencyObj.adServerCurrency) || 'USD';
+  const currency = getCurrencyFromBidderRequest(bidderRequest) || 'USD';
   const eids = getEids(bid);
   const imUid = getImUid(eids);
 

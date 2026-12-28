@@ -4,6 +4,9 @@ import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { logError, logInfo, deepClone } from '../src/utils.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
 
@@ -100,7 +103,8 @@ export const appierAnalyticsAdapter = Object.assign(adapter({ DEFAULT_SERVER, an
       auctionId: auctionId,
       affiliateId: analyticsOptions.affiliateId,
       configId: analyticsOptions.configId,
-      referrer: window.location.href,
+      // the URL of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+      referrer: getRefererInfo(activityParams(MODULE_TYPE_ANALYTICS, 'appierAnalytics')).frameLocation,
       sampling: analyticsOptions.options.sampling,
       adSampling: analyticsOptions.options.adSampling,
       prebid: '$prebid.version$',

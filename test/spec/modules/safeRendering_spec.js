@@ -96,8 +96,8 @@ describe('safeRendering', () => {
 
       sandbox.spy(events, 'emit');
 
-      sandbox.stub(secureCreatives, 'getBidForMessage').callsFake((msg) => {
-        if (msg?.adId === bid.adId) {
+      sandbox.stub(auctionManager, 'findBidByAdId').callsFake((adId) => {
+        if (adId === bid.adId) {
           return bid;
         }
       });
@@ -162,10 +162,41 @@ describe('safeRendering', () => {
       }
     });
 
+    describe('when the bid has expired and auctionOptions.replaceExpiredBid is set', () => {
+      let replacement;
+      beforeEach(() => {
+        Object.assign(bid, { adUnitCode: 'au', mediaType: 'banner', responseTimestamp: Date.now() - 10000, ttl: 1 });
+        replacement = { adId: 'replacement-adid', adUnitCode: 'au', mediaType: 'banner', element: bid.element, responseTimestamp: Date.now(), ttl: 300 };
+        auctionManager.findBidByAdId.callsFake((adId) => [bid, replacement].find((b) => b.adId === adId));
+      });
+      afterEach(() => {
+        config.resetConfig();
+      });
+
+      it('sets up the frame for the expired bid, leaving the replacement to its render request', () => {
+        const replaceExpiredBid = sinon.stub().returns(replacement);
+        config.setConfig({ auctionOptions: { replaceExpiredBid } });
+        renderBid(bidHandle);
+        const { adId, token } = getRenderArgs(bid.element);
+        expect(adId).to.eql(bid.adId);
+        expect(validateToken(bid, token)).to.be.true;
+        sinon.assert.notCalled(replaceExpiredBid);
+      });
+
+      it('sets up the frame even if suppressExpiredRender is set', () => {
+        config.setConfig({ auctionOptions: { replaceExpiredBid: () => replacement, suppressExpiredRender: true } });
+        renderBid(bidHandle);
+        expect(getRenderArgs(bid.element).adId).to.eql(bid.adId);
+        sinon.assert.neverCalledWith(events.emit, EVENTS.EXPIRED_RENDER);
+      });
+    });
+
     describe('when the element is not in a descendant of Prebid\'s window', () => {
       let parentDoc, cleanup;
       beforeEach(function () {
         try {
+          // These tests render outside Prebid's window on purpose, so they need the real parent (and clean up after)
+          // eslint-disable-next-line prebid/no-window-top
           parentDoc = window.parent !== window && window.parent.document;
         } catch (e) {
         }
@@ -290,7 +321,7 @@ describe('safeRendering', () => {
       }
     }).forEach(([description, bid]) => {
       it(`refuses a bid with ${description}`, () => {
-        secureCreatives.getBidForMessage.callsFake((req) => req?.adId === bid?.adId && bid);
+        auctionManager.findBidByAdId.callsFake((adId) => adId === bid?.adId ? bid : undefined);
         sandbox.spy(utils, 'logError');
         sandbox.spy(document, 'createElement');
         renderBid(bid);
@@ -411,8 +442,7 @@ describe('safeRendering', () => {
         Object.assign(bid, { ad: '<div></div>', responseTimestamp: Date.now(), ttl: 300 });
         otherBid = { adId: 'other-adid', status: BID_STATUS.RENDERED };
         const findBid = (adId) => [bid, otherBid].find(b => b.adId === adId);
-        sandbox.stub(auctionManager, 'findBidByAdId').callsFake(findBid);
-        secureCreatives.getBidForMessage.callsFake((msg) => findBid(msg?.adId));
+        auctionManager.findBidByAdId.callsFake(findBid);
       });
 
       function waitForEvent(event, bid) {
@@ -461,6 +491,33 @@ describe('safeRendering', () => {
         await render();
         await waitForEvent(EVENTS.AD_RENDER_SUCCEEDED, bid);
         sinon.assert.calledWith(events.emit, EVENTS.BROWSER_INTERVENTION, sinon.match({ bid, intervention: { type: 'test' } }));
+      });
+
+      describe('when the bid has expired and auctionOptions.replaceExpiredBid is set', () => {
+        let replacement;
+        beforeEach(() => {
+          Object.assign(bid, { adUnitCode: 'au', mediaType: 'banner', responseTimestamp: Date.now() - 10000, ttl: 1 });
+          replacement = { ...bid, adId: 'replacement-adid', responseTimestamp: Date.now(), ttl: 300 };
+          auctionManager.findBidByAdId.callsFake((adId) => [bid, replacement].find(b => b.adId === adId));
+        });
+        afterEach(() => {
+          config.resetConfig();
+        });
+
+        Object.entries({
+          'synchronously': () => replacement,
+          'as a promise': () => Promise.resolve(replacement),
+        }).forEach(([t, replaceExpiredBid]) => {
+          it(`renders the replacement returned ${t}, and handles its messages over the port`, async () => {
+            rendererSrc = `window.render = function(_, {sendMessage}) {
+              sendMessage('Prebid Event', { event: 'browserIntervention', intervention: { type: 'test' } });
+            }`;
+            config.setConfig({ auctionOptions: { replaceExpiredBid } });
+            await render();
+            await waitForEvent(EVENTS.AD_RENDER_SUCCEEDED, replacement);
+            sinon.assert.calledWith(events.emit, EVENTS.BROWSER_INTERVENTION, sinon.match({ bid: replacement }));
+          });
+        });
       });
 
       it('ignores messages over the port for a different adId', async () => {
@@ -618,6 +675,83 @@ describe('safeRendering', () => {
             }
           });
         });
+      });
+    });
+
+    describe('replies on an authenticated channel', () => {
+      let bid, port, processMessage;
+
+      beforeEach(() => {
+        bid = { adId: '123' };
+        port = { postMessage: sinon.stub() };
+        tokenIsValid.returns(true);
+        getBidForMessage.returns(bid);
+        processMessage = sandbox.stub(secureCreatives, 'processMessage');
+        hook(next, { ports: [port] }, { adId: bid.adId, token: 'right' });
+      });
+
+      function receive(ports, adId = bid.adId) {
+        port.onmessage({ data: JSON.stringify({ message: 'Prebid Request', adId }), ports });
+      }
+
+      it('uses a transferred reply port for each request', () => {
+        const first = { postMessage: sinon.stub() };
+        const second = { postMessage: sinon.stub() };
+        receive([first]);
+        receive([second]);
+        processMessage.secondCall.args[2]({ result: 'second' });
+        processMessage.firstCall.args[2]({ result: 'first' });
+        sinon.assert.calledOnceWithExactly(first.postMessage, JSON.stringify({ result: 'first' }));
+        sinon.assert.calledOnceWithExactly(second.postMessage, JSON.stringify({ result: 'second' }));
+        sinon.assert.notCalled(port.postMessage);
+      });
+
+      Object.entries({
+        'synchronously': (bid) => bid,
+        'as a promise': (bid) => Promise.resolve(bid),
+      }).forEach(([t, result]) => {
+        it(`keeps reply ports independent when an expired bid is replaced ${t}`, async () => {
+          Object.assign(bid, { adUnitCode: 'au', mediaType: 'banner', responseTimestamp: Date.now() - 10000, ttl: 1 });
+          const replacement = { ...bid, adId: 'replacement-adid', responseTimestamp: Date.now(), ttl: 300 };
+          config.setConfig({ auctionOptions: { replaceExpiredBid: () => result(replacement) } });
+          try {
+            const first = { postMessage: sinon.stub() };
+            const second = { postMessage: sinon.stub() };
+            const processed = new Promise(resolve => processMessage.onSecondCall().callsFake(resolve));
+            receive([first]);
+            receive([second]);
+            await processed;
+            sinon.assert.alwaysCalledWith(processMessage, sinon.match({ adId: bid.adId }), replacement);
+            processMessage.secondCall.args[2]({ result: 'second' });
+            processMessage.firstCall.args[2]({ result: 'first' });
+            sinon.assert.calledOnceWithExactly(first.postMessage, JSON.stringify({ result: 'first' }));
+            sinon.assert.calledOnceWithExactly(second.postMessage, JSON.stringify({ result: 'second' }));
+            sinon.assert.notCalled(port.postMessage);
+          } finally {
+            config.resetConfig();
+          }
+        });
+      });
+
+      it('replies on the authenticated port when no reply port was transferred', () => {
+        receive([]);
+        processMessage.firstCall.args[2]({ result: 'response' });
+        sinon.assert.calledOnceWithExactly(port.postMessage, JSON.stringify({ result: 'response' }));
+      });
+
+      it('rejects a different adId even when a reply port is transferred', () => {
+        const replyPort = { postMessage: sinon.stub() };
+        receive([replyPort], 'other');
+        sinon.assert.notCalled(processMessage);
+        sinon.assert.notCalled(replyPort.postMessage);
+        sinon.assert.notCalled(port.postMessage);
+      });
+
+      it('ignores invalid messages with a reply port', () => {
+        const replyPort = { postMessage: sinon.stub() };
+        port.onmessage({ data: 'not JSON', ports: [replyPort] });
+        sinon.assert.notCalled(processMessage);
+        sinon.assert.notCalled(replyPort.postMessage);
       });
     });
   });

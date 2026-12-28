@@ -1,10 +1,16 @@
 import { deepAccess, isFn, logWarn, triggerPixel } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { Renderer } from '../src/Renderer.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+
+/**
+ * @typedef {import('./richaudienceBidAdapter.d.ts').RichaudienceBidParams} RichaudienceBidParams
+ */
 
 const BIDDER_CODE = 'richaudience';
 
@@ -167,8 +173,6 @@ export const spec = {
     var consent = '';
     var consentGPP = '';
 
-    const raiSync = raiGetSyncInclude(config);
-
     if (gdprConsent && typeof gdprConsent.consentString === 'string' && typeof gdprConsent.consentString !== 'undefined') {
       consent = `consentString=${gdprConsent.consentString}`;
     }
@@ -179,7 +183,7 @@ export const spec = {
       consentGPP += '&gpp_sid=' + encodeURIComponent(gppConsent?.applicableSections?.join(','));
     }
 
-    if (syncOptions.iframeEnabled && raiSync.raiIframe !== 'exclude') {
+    if (syncOptions.iframeEnabled) {
       let syncUrl = 'https://sync.richaudience.com/dcf3528a0b8aa83634892d50e91c306e/?ord=' + rand;
       if (consent !== '') {
         syncUrl += `&${consent}`;
@@ -193,9 +197,10 @@ export const spec = {
       });
     }
 
-    const referer = raiGetReferer(getRefererInfo());
+    // `this.code` is the alias when registered as one, so alias-specific activity rules apply
+    const referer = raiGetReferer(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, this?.code || BIDDER_CODE)));
 
-    if (syncOptions.pixelEnabled && referer != null && syncs.length === 0 && raiSync.raiImage !== 'exclude') {
+    if (syncOptions.pixelEnabled && referer != null && syncs.length === 0) {
       let syncUrl = `https://sync.richaudience.com/bf7c142f4339da0278e83698a02b0854/?referrer=${referer}`;
       if (consent !== '') {
         syncUrl += `&${consent}`;
@@ -295,25 +300,6 @@ function raiSetPbAdSlot(bid) {
   return pbAdSlot;
 }
 
-function raiGetSyncInclude(config) {
-  try {
-    let raConfig = null;
-    const raiSync = {};
-    if (config.getConfig('userSync').filterSettings != null && typeof config.getConfig('userSync').filterSettings !== 'undefined') {
-      raConfig = config.getConfig('userSync').filterSettings;
-      if (raConfig.iframe != null && typeof raConfig.iframe !== 'undefined') {
-        raiSync.raiIframe = raConfig.iframe.bidders === 'richaudience' || raConfig.iframe.bidders === '*' ? raConfig.iframe.filter : 'exclude';
-      }
-      if (raConfig.image != null && typeof raConfig.image !== 'undefined') {
-        raiSync.raiImage = raConfig.image.bidders === 'richaudience' || raConfig.image.bidders === '*' ? raConfig.image.filter : 'exclude';
-      }
-    }
-    return raiSync;
-  } catch (e) {
-    return null;
-  }
-}
-
 function raiGetFloor(bid, bidderRequest) {
   const currency = getCurrencyFromBidderRequest(bidderRequest) || 'USD';
   const paramFloor = parseFloat(bid.params.bidfloor);
@@ -344,9 +330,8 @@ function raiGetTimeoutURL(data) {
 
   url = url.replace('[timeout_publisher]', timeout);
   url = url.replace('[placement_hash]', params[0].pid);
-  if (document.location.host != null) {
-    url = url.replace('[domain]', document.location.host);
-  }
+  // the host of the frame Prebid runs in; you may prefer refererInfo.domain (the page's domain)
+  url = url.replace('[domain]', getFrameLocationPart(getRefererInfo(activityParams(MODULE_TYPE_BIDDER, data[0]?.bidder || BIDDER_CODE)), 'host') || '');
   return url;
 }
 

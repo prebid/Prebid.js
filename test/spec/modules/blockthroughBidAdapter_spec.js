@@ -131,6 +131,7 @@ describe('BT Bid Adapter', () => {
           height: 250,
           mediaType: 'banner',
           meta: {
+            seat: 'test-seat',
             advertiserDomains: ['test.com'],
           },
           netRevenue: true,
@@ -203,5 +204,12 @@ describe('BT Bid Adapter', () => {
         { type: 'iframe', url: expectedSyncUrl.href },
       ]);
     });
+  });
+});
+
+describe('Blockthrough alias GVL IDs', function () {
+  it('gives the same-company aliases the parent GVL ID', function () {
+    expect(spec.gvlid).to.equal(815);
+    expect(spec.aliases).to.deep.include({ code: 'bt', gvlid: 815 });
   });
 });

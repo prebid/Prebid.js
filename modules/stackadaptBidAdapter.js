@@ -76,6 +76,7 @@ export const converter = ortbConverter({
 export const spec = {
   code: BIDDER_CODE,
   gvlid: 238,
+  alwaysHasCapacity: true,
   supportedMediaTypes: [BANNER, VIDEO],
 
   isBidRequestValid: function(bid) {

@@ -1,6 +1,8 @@
 import { UID1_EIDS } from '../uid1Eids/uid1Eids.js';
 import { UID2_EIDS } from '../uid2Eids/uid2Eids.js';
 import { getRefererInfo } from '../../src/refererDetection.js';
+import { activityParams } from '../../src/activities/activityParams.js';
+import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
 import { isNumber } from '../../src/utils.js';
 
 export const PRIMARY_IDS = ['lipb'];
@@ -113,7 +115,7 @@ function composeIdObject(value) {
 
   if (value.thetradedesk) {
     result.lipb = { ...result.lipb, tdid: value.thetradedesk };
-    result.tdid = { 'id': value.thetradedesk, ext: { rtiPartner: 'TDID', provider: getRefererInfo().domain || LI_PROVIDER_DOMAIN } };
+    result.tdid = { 'id': value.thetradedesk, ext: { rtiPartner: 'TDID', provider: getRefererInfo(activityParams(MODULE_TYPE_UID, MODULE_NAME)).domain || LI_PROVIDER_DOMAIN } };
     delete result.lipb.thetradedesk;
   }
 

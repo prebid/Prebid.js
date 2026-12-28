@@ -3,7 +3,7 @@
 ```
 Module Name: nbads(NexBids) Bidder Adapter
 Module Type: Bidder Adapter
-Maintainer: tangyongchun@tingxue.net
+Maintainer: contact@nexbids.com
 ```
 
 # Description
@@ -65,7 +65,7 @@ pbjs.setConfig({
 });
 ```
 
-The fixed HTTPS endpoints are `https://us.nexbids.com` for production and
+The fixed HTTPS endpoints are `https://pub.nexbids.com` for production and
 `https://test.ssp.nexbids.com` for integration testing. Custom endpoints are not supported.
 
 The public bidder code and configuration namespace are `nbads`. The gateway response protocol
@@ -74,7 +74,7 @@ retain their existing values.
 
 # Prebid review parameters
 
-Use the production gateway `https://us.nexbids.com` with `nbads.env: 'prod'`.
+Use the production gateway `https://pub.nexbids.com` with `nbads.env: 'prod'`.
 All three placements belong to publisher `Pub-d253acc11ce4b315`. Placement codes must retain
 their `Unit-` prefix.
 

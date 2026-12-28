@@ -18,6 +18,8 @@ import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
 import { server } from '../../mocks/xhr.js';
 import * as events from 'src/events.js';
 import { enrichFPD } from '../../../src/fpd/enrichment.js';
+import { registerActivityControl } from '../../../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from '../../../src/activities/activities.js';
 
 var expect = require('chai').expect;
 
@@ -117,6 +119,22 @@ describe('currency', function () {
       });
       expect(currencyRates.conversions).to.eql({
         'USD': { 'JPY': 2 }
+      });
+    });
+
+    [false, true].forEach(deny => {
+      it(`should request the rates file without credentials, and ${deny ? 'without' : 'with the page\'s'} referrer when transmitPageDetail is ${deny ? 'denied' : 'allowed'}`, () => {
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ component }) => {
+          if (deny && component === 'prebid.currency') return { allow: false };
+        });
+        try {
+          setConfig({ 'adServerCurrency': 'JPY' });
+          const { credentials, referrerPolicy } = server.requests[0].fetch.request;
+          expect(credentials).to.equal('same-origin');
+          expect(referrerPolicy).to.equal(deny ? 'no-referrer' : '');
+        } finally {
+          unregister();
+        }
       });
     });
 
@@ -631,6 +649,21 @@ describe('currency', function () {
       }, 'elementId', bid);
       expect(innerBid.cpm).to.equal(0.0623);
       expect(innerBid.currency).to.equal('CNY');
+    });
+
+    Object.entries({
+      reciprocal: { adServerCurrency: 'USD', cpm: 100000, expected: 5.4258 },
+      intermediate: { adServerCurrency: 'EUR', cpm: 100000, expected: 5.0756 }
+    }).forEach(([t, { adServerCurrency, cpm, expected }]) => {
+      it(`should not round a small ${t} conversion rate`, function () {
+        setConfig({ adServerCurrency, rates: { USD: { IDR: 18430.45, EUR: 0.935454 } } });
+        var bid = makeBid({ cpm, currency: 'IDR' });
+        var innerBid;
+        addBidResponseHook(function(adCodeId, bid) {
+          innerBid = bid;
+        }, 'elementId', bid);
+        expect(innerBid.cpm).to.equal(expected);
+      });
     });
 
     it('should convert meta.deal amounts at the same rate as cpm', function () {

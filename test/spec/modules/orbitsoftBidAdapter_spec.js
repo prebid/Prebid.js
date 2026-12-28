@@ -116,6 +116,38 @@ describe('Orbitsoft adapter', function () {
         expect(requestUrlCustomParams).have.property('c.clickUrl', 'http://testclickurl.com');
       });
 
+      it('should send loc built from refererInfo when the loc param is not set', function () {
+        const validBid = { bidder: 'orbitsoft', params: { placementId: '123', requestUrl: ENDPOINT_URL } };
+        const [request] = spec.buildRequests([validBid], {
+          refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: 'https://www.frame.example:8443/article?a=1#top' }
+        });
+        expect(request.data.loc).to.deep.equal({
+          href: 'https://www.frame.example:8443/article?a=1#top',
+          origin: 'https://www.frame.example:8443',
+          protocol: 'https:',
+          host: 'www.frame.example:8443',
+          hostname: 'www.frame.example',
+          port: '8443',
+          pathname: '/article',
+          search: '?a=1',
+          hash: '#top'
+        });
+      });
+
+      it('should keep the loc param when set', function () {
+        const validBid = { bidder: 'orbitsoft', params: { placementId: '123', requestUrl: ENDPOINT_URL, loc: 'https://param.example/' } };
+        const [request] = spec.buildRequests([validBid], { refererInfo: { page: 'https://www.page.example/' } });
+        expect(request.data.loc).to.equal('https://param.example/');
+      });
+
+      it('should never fall back to the browser location', function () {
+        const validBid = { bidder: 'orbitsoft', params: { placementId: '123', requestUrl: ENDPOINT_URL } };
+        let [request] = spec.buildRequests([validBid], { refererInfo: { page: 'https://page.example/', topmostLocation: 'https://top.example/', frameLocation: null } });
+        expect(request.data.loc).to.equal('');
+        [request] = spec.buildRequests([validBid]);
+        expect(request.data.loc).to.equal('');
+      });
+
       it('should reject invalid bid without requestUrl', function () {
         const invalidBid = {
           bidder: 'orbitsoft',

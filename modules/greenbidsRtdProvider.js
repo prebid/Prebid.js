@@ -3,6 +3,9 @@ import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import * as events from '../src/events.js';
 import { EVENTS } from '../src/constants.js';
+import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'greenbidsRtdProvider';
 const MODULE_VERSION = '2.0.2';
@@ -129,7 +132,7 @@ function createPayload(reqBidsConfigObj, greenbidsId) {
   return JSON.stringify({
     version: MODULE_VERSION,
     ...rtdOptions,
-    referrer: window.location.href,
+    referrer: getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).frameLocation,
     prebid: '$prebid.version$',
     greenbidsId: greenbidsId,
     adUnits: stripAdUnits(reqBidsConfigObj.adUnits),

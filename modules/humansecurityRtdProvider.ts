@@ -10,6 +10,7 @@
 import { submodule } from '../src/hook.js';
 import { prefixLog, generateUUID, getWindowSelf } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { activityParams } from '../src/activities/activityParams.js';
 import { getGlobal, PrebidJS } from '../src/prebidGlobal.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
@@ -92,7 +93,7 @@ const load = (config: RTDProviderConfig<'humansecurity'>) => {
   flushPending(null);
 
   // Get the best domain possible here, it still might be null
-  const refDomain = getRefererInfo().domain || '';
+  const refDomain = getRefererInfo(activityParams(MODULE_TYPE_RTD, SUBMODULE_NAME)).domain || '';
 
   // Once loaded, the implementation script will publish an API using
   // the session ID value it was given in data attributes

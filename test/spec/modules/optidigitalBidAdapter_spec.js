@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { spec, resetSync } from 'modules/optidigitalBidAdapter.js';
-import 'src/utils.js';
+import * as winDimensions from 'src/utils/winDimensions.js';
 
 const ENDPOINT = 'https://pbs.optidigital.com/bidder';
 
@@ -218,6 +218,19 @@ describe('optidigitalAdapterTests', function () {
     it('should be bidRequest data', function () {
       const request = spec.buildRequests(validBidRequests, bidderRequest);
       expect(request.data).to.exist;
+    });
+
+    it('sends the window inner width as deviceWidth', function () {
+      const dimensions = sinon.stub(winDimensions, 'getWinDimensions').returns({
+        innerWidth: 1200,
+        document: { documentElement: { clientWidth: 1180 } }
+      });
+      try {
+        const payload = JSON.parse(spec.buildRequests(validBidRequests, bidderRequest).data);
+        expect(payload.deviceWidth).to.equal(1200);
+      } finally {
+        dimensions.restore();
+      }
     });
 
     it('should add schain object to payload if exists', function () {

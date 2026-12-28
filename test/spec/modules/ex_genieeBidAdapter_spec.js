@@ -1,6 +1,5 @@
 import { expect } from 'chai';
 import { DEFAULT_ENDPOINT, spec } from 'modules/ex_genieeBidAdapter.js';
-import { config } from 'src/config.js';
 import 'modules/priceFloors.js';
 
 describe('Geniee Exchange bid adapter', () => {
@@ -94,27 +93,21 @@ describe('Geniee Exchange bid adapter', () => {
       }))).to.equal(true);
     });
 
-    describe('with an adServerCurrency configured', () => {
-      afterEach(() => {
-        config.resetConfig();
-      });
-
+    describe('with an adServerCurrency on the request', () => {
       it('is invalid when params.currency is absent and adServerCurrency is not supported',
         () => {
-          config.setConfig({ currency: { adServerCurrency: 'EUR' } });
-          expect(spec.isBidRequestValid(makeBid())).to.equal(false);
+          expect(spec.isBidRequestValid(makeBid({ ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } } }))).to.equal(false);
         });
 
       it('is valid when params.currency is absent and adServerCurrency is supported',
         () => {
-          config.setConfig({ currency: { adServerCurrency: 'JPY' } });
-          expect(spec.isBidRequestValid(makeBid())).to.equal(true);
+          expect(spec.isBidRequestValid(makeBid({ ortb2: { ext: { prebid: { adServerCurrency: 'JPY' } } } }))).to.equal(true);
         });
 
       it('ignores adServerCurrency when params.currency is set', () => {
-        config.setConfig({ currency: { adServerCurrency: 'EUR' } });
         expect(spec.isBidRequestValid(makeBid({
-          params: { partnerId: PARTNER_ID, currency: 'USD' }
+          params: { partnerId: PARTNER_ID, currency: 'USD' },
+          ortb2: { ext: { prebid: { adServerCurrency: 'EUR' } } }
         }))).to.equal(true);
       });
     });

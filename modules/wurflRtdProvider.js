@@ -8,6 +8,8 @@ import {
   generateUUID,
 } from '../src/utils.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { getRefererInfo } from '../src/refererDetection.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getHighEntropySUA, getLowEntropySUA } from '../src/fpd/sua.js';
@@ -19,7 +21,7 @@ export const dep = {
 // Constants
 const REAL_TIME_MODULE = 'realTimeData';
 const MODULE_NAME = 'wurfl';
-const MODULE_VERSION = '2.12.0';
+const MODULE_VERSION = '2.12.1';
 // WURFL_GVLID is ScientiaMobile's IAB TCF Global Vendor List ID
 const WURFL_GVLID = 1655;
 
@@ -1472,11 +1474,18 @@ function onAuctionEndEvent(auctionDetails, config, userConsent) {
     adUnits: adUnits.length
   });
 
+  // the hostname and path of the frame Prebid runs in; you may prefer refererInfo.page || refererInfo.topmostLocation (the page)
+  let domain = '';
+  let path = '';
+  try {
+    ({ hostname: domain, pathname: path } = new URL(getRefererInfo(activityParams(MODULE_TYPE_RTD, MODULE_NAME)).frameLocation));
+  } catch (e) {}
+
   // Build complete payload
   const payloadData = {
     version: MODULE_VERSION,
-    domain: typeof window !== 'undefined' ? window.location.hostname : '',
-    path: typeof window !== 'undefined' ? window.location.pathname : '',
+    domain,
+    path,
     sampling_rate: samplingRate,
     enrichment: enrichmentType,
     tier: tier,

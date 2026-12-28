@@ -25,7 +25,9 @@ import {
   isNumber,
   isSafeFrameWindow,
   isStr,
-  prefixLog
+  prefixLog,
+  getFrameElement,
+  getParentWindow,
 } from '../src/utils.js';
 import { _ADAGIO, getBestWindowForAdagio } from '../libraries/adagioUtils/adagioUtils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
@@ -36,6 +38,7 @@ import { getGlobalVarName } from '../src/buildOptions.js';
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  * @typedef {import('../modules/rtdModule/index.js').adUnit} adUnit
+ * @typedef {import('./adagioRtdProvider.d.ts').AdagioRtdProviderParams} AdagioRtdProviderParams
  */
 const SUBMODULE_NAME = 'adagio';
 const ADAGIO_BIDDER_CODE = 'adagio';
@@ -478,7 +481,7 @@ function getElementFromTopWindow(element, currentWindow) {
       }
       return element;
     } else {
-      const frame = currentWindow.frameElement;
+      const frame = getFrameElement(currentWindow);
       const frameClientRect = getBoundingClientRect(frame);
       const elementClientRect = getBoundingClientRect(element);
 
@@ -486,7 +489,7 @@ function getElementFromTopWindow(element, currentWindow) {
         return false;
       }
 
-      return getElementFromTopWindow(frame, currentWindow.parent);
+      return getElementFromTopWindow(frame, getParentWindow(currentWindow));
     }
   } catch (err) {
     logWarn(err);

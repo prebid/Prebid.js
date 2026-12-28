@@ -89,6 +89,16 @@ describe('lkqdBidAdapter', () => {
       }
     ];
 
+    it('should read site.domain from bidderRequest.refererInfo', () => {
+      const requests = spec.buildRequests(bidRequests, { refererInfo: { domain: 'video-publisher.example' } });
+      expect(requests[0].data.site.domain).to.eq('video-publisher.example');
+    });
+
+    it('should send an empty site.domain without refererInfo', () => {
+      const requests = spec.buildRequests(bidRequests, {});
+      expect(requests[0].data.site.domain).to.eq('');
+    });
+
     it('should have correct url params, method', () => {
       const requests = spec.buildRequests(bidRequests, {});
       expect(requests[0].method).to.eq('POST');

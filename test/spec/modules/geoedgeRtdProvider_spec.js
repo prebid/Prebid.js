@@ -120,9 +120,11 @@ describe('Geoedge RTD module', function () {
       });
     });
     describe('loadClientInIframe', function () {
-      let iframe;
-      loadClientInIframe(key);
-      const loadExternalScriptCall = loadExternalScriptStub.getCall(0);
+      let iframe, loadExternalScriptCall;
+      before(function () {
+        loadClientInIframe(key);
+        loadExternalScriptCall = loadExternalScriptStub.lastCall;
+      });
       it('should create an invisible iframe and insert it to the DOM', function () {
         iframe = document.getElementById('grumiFrame');
         expect(iframe && iframe.style.display === 'none');

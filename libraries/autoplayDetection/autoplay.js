@@ -51,7 +51,9 @@ export function startDetection() {
     .then(() => {
       if (current === detection) autoplayEnabled = true;
       // if the video is played on a WebView with playsinline = false, this stops the video, to prevent it from being displayed fullscreen
-      videoElement.src = '';
+      // (Firefox resolves an empty src to the document's base URL and requests it, so the attribute must be removed instead)
+      videoElement.removeAttribute('src');
+      videoElement.load();
     })
     .catch((error) => {
       // only NotAllowedError means that the browser refuses autoplay. Other errors say nothing about the autoplay policy:

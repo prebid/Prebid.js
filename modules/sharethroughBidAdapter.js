@@ -1,11 +1,12 @@
 import { handleCookieSync, PID_STORAGE_NAME, prepareSplitImps } from '../libraries/equativUtils/equativUtils.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
+import { parseDomain } from '../src/refererDetection.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { deepAccess, generateUUID, inIframe, isPlainObject, logWarn, mergeDeep } from '../src/utils.js';
 import { getDNT } from '../libraries/dnt/index.js';
+import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -78,8 +79,8 @@ export const sharethroughAdapterSpec = {
       cur: ['USD'],
       tmax: timeout,
       site: {
-        domain: deepAccess(bidderRequest, 'refererInfo.domain', window.location.hostname),
-        page: deepAccess(bidderRequest, 'refererInfo.page', window.location.href),
+        domain: bidderRequest?.refererInfo?.domain || parseDomain(bidderRequest?.refererInfo?.topmostLocation, { noPort: true }),
+        page: bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.topmostLocation,
         ref: deepAccess(bidderRequest, 'refererInfo.ref'),
         ...firstPartyData.site,
       },
@@ -271,7 +272,7 @@ export const sharethroughAdapterSpec = {
     let splitImps = [];
     if (isEqtvTest) {
       const bid = bidRequests[0];
-      const currency = config.getConfig('currency.adServerCurrency') || 'USD';
+      const currency = getCurrencyFromBidderRequest(bidderRequest) || 'USD';
       splitImps = prepareSplitImps(imps, bid, currency, impIdMap, 'stx');
     }
 

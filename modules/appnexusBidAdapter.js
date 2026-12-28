@@ -123,6 +123,7 @@ const ORTB2_DEVICE_TYPE_MAP = new Map([
 export const spec = {
   code: BIDDER_CODE,
   gvlid: GVLID,
+  alwaysHasCapacity: true,
   aliases: appnexusAliases,
   supportedMediaTypes: [BANNER, VIDEO, NATIVE],
 

@@ -103,8 +103,29 @@ export function getTopWindowReferrer(bidderRequest) {
   return bidderRequest?.refererInfo?.ref || '';
 }
 
+/**
+ * Parses the page URL of the request: `refererInfo.page`, or `refererInfo.topmostLocation` when there is no page.
+ * `topmostLocation` is a raw browser URL, so it is parsed without decoding the whole URL (a literal `%` would throw).
+ * A missing URL is not resolved against the document, which would give the URL of the frame Prebid runs in.
+ * Without a URL the protocol is unknown, so it reports https and callers keep requiring secure creatives.
+ */
+export function parsePageUrl(refererInfo, options = {}) {
+  if (refererInfo?.page) return parseUrl(refererInfo.page, options);
+  if (refererInfo?.topmostLocation) return parseUrl(refererInfo.topmostLocation, { ...options, noDecodeWholeURL: true });
+  return {
+    href: '',
+    protocol: 'https',
+    hostname: '',
+    port: 0,
+    pathname: '/',
+    search: options.decodeSearchAsString ? '' : {},
+    hash: '',
+    host: ''
+  };
+}
+
 export function getTopWindowLocation(bidderRequest) {
-  return parseUrl(bidderRequest?.refererInfo?.page, { decodeSearchAsString: true });
+  return parsePageUrl(bidderRequest?.refererInfo, { decodeSearchAsString: true });
 }
 
 export function getVideoTargetingParams(bid, VIDEO_TARGETING) {
@@ -167,10 +188,6 @@ export function createRequestData(bid, bidderRequest, isVideo, getBidParam, getS
   o.site['mobile'] = isMobile() ? 1 : 0;
   const secure = topLocation.protocol.indexOf('https') === 0 ? 1 : 0;
   o.device['dnt'] = getDNT() ? 1 : 0;
-
-  findAndFillParam(o.site, 'name', function() {
-    return global.top.document.title;
-  });
 
   findAndFillParam(o.device, 'h', function() {
     return global.screen.height;

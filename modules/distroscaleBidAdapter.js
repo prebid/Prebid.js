@@ -1,10 +1,11 @@
-import { logWarn, isPlainObject, isStr, isArray, isFn, inIframe, mergeDeep, deepSetValue, logError, deepClone } from '../src/utils.js';
+import { logWarn, isPlainObject, isStr, isArray, isFn, inIframe, mergeDeep, deepSetValue, logError, deepClone, getParentWindow } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { config } from '../src/config.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 const BIDDER_CODE = 'distroscale';
+const ACP_ID = 2262; // Google Additional Consent provider ID
 const SHORT_CODE = 'ds';
 const LOG_WARN_PREFIX = 'DistroScale: ';
 const ENDPOINT = 'https://hb.jsrdn.com/hb?from=pbjs';
@@ -116,8 +117,9 @@ function _createImpressionObject(bid) {
 
 export const spec = {
   code: BIDDER_CODE,
+  acpId: ACP_ID,
   supportedMediaTypes: SUPPORTED_MEDIATYPES,
-  aliases: [SHORT_CODE],
+  aliases: [{ code: SHORT_CODE, acpId: ACP_ID }],
 
   isBidRequestValid: bid => {
     if (bid && bid.params && bid.params.pubid && isStr(bid.params.pubid)) {
@@ -129,8 +131,8 @@ export const spec = {
   },
 
   buildRequests: (validBidRequests, bidderRequest) => {
-    // TODO: does the fallback to window.location make sense?
-    var pageUrl = bidderRequest?.refererInfo?.page || window.location.href;
+    // frameLocation is the URL of the frame Prebid runs in; you may prefer refererInfo.topmostLocation (the top window)
+    var pageUrl = bidderRequest?.refererInfo?.page || bidderRequest?.refererInfo?.frameLocation;
 
     // check if dstag is already loaded in ancestry tree
     var dsloaded = 0;
@@ -140,8 +142,8 @@ export const spec = {
         if (win.vx.cs_loaded) {
           dsloaded = 1;
         }
-        if (win !== win.parent) {
-          win = win.parent;
+        if (win !== getParentWindow(win)) {
+          win = getParentWindow(win);
         } else {
           break;
         }
@@ -184,7 +186,9 @@ export const spec = {
       return;
     }
 
-    payload.site.domain = _getHost(payload.site.page);
+    if (payload.site.page) {
+      payload.site.domain = _getHost(payload.site.page);
+    }
 
     // add the content object from config in request
     if (typeof config.getConfig('content') === 'object') {

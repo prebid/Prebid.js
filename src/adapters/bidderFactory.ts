@@ -60,8 +60,10 @@ import { CONSENT_GDPR, CONSENT_GPP, CONSENT_USP, coppaDataHandler, type ConsentD
  *   supportedMediaTypes: ['video', 'native'],
  *   isBidRequestValid: function(paramsObject) { return true/false },
  *   buildRequests: function(bidRequests, bidderRequest) { return some ServerRequest(s) },
- *   interpretResponse: function(oneServerResponse) { return some Bids, or throw an error. }
+ *   interpretResponse: function(oneServerResponse) { return validBids; }
  * });
+ *
+ * Log and skip malformed bids; throwing discards every bid in the response.
  *
  * @see BidderSpec for the full API and more thorough descriptions.
  *
@@ -324,7 +326,9 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
         done();
         config.runWithBidder(spec.code, () => {
           events.emit(EVENTS.BIDDER_DONE, bidderRequest);
-          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent);
+          // a bidder-level `coppa` reaches the request (as `regs.coppa`), but not the global COPPA handler
+          registerSyncs(responses, bidderRequest.gdprConsent, bidderRequest.uspConsent, bidderRequest.gppConsent,
+            coppaDataHandler.getCoppa() || bidderRequest.ortb2?.regs?.coppa === 1);
         });
       }
 
@@ -399,8 +403,8 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
     return false;
   }
 
-  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent) {
-    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent);
+  function registerSyncs(responses, gdprConsent, uspConsent, gppConsent, coppa) {
+    registerSyncInner(spec, responses, gdprConsent, uspConsent, gppConsent, coppa);
   }
 
   function filterAndWarn(bid) {
@@ -624,13 +628,13 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   });
 }, 'processBidderRequests');
 
-export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent) {
+export const registerSyncInner = hook('async', function(spec: BidderSpec<BidderCode>, responses, gdprConsent, uspConsent, gppConsent, coppa: boolean = coppaDataHandler.getCoppa()) {
   const aliasSyncEnabled = config.getConfig('userSync.aliasSyncEnabled');
   if (spec.getUserSyncs && (aliasSyncEnabled || !adapterManager.aliasRegistry[spec.code])) {
     let syncs = spec.getUserSyncs({
       iframeEnabled: userSync.canBidderRegisterSync('iframe', spec.code),
       pixelEnabled: userSync.canBidderRegisterSync('image', spec.code),
-    }, responses, gdprConsent, uspConsent, gppConsent, coppaDataHandler.getCoppa());
+    }, responses, gdprConsent, uspConsent, gppConsent, coppa);
     if (syncs) {
       if (!Array.isArray(syncs)) {
         syncs = [syncs];
@@ -652,15 +656,20 @@ declare module '../bidfactory' {
   }
 }
 
-// check that the bid has a width and height set
+// check that the bid has a width and height set (non-negative numbers, 0x0 allowed) or a ratio; a bid accepted on its ratio
+// gets the 0x0 size that createBid starts with. Without either, a banner impression with a single size gives the bid its size
 function validBidSize(adUnitCode, bid: BannerBid, { index = auctionManager.index } = {}) {
-  if ((bid.width || parseInt(bid.width, 10) === 0) && (bid.height || parseInt(bid.height, 10) === 0)) {
-    bid.width = parseInt(bid.width, 10);
-    bid.height = parseInt(bid.height, 10);
+  const width = parseInt(bid.width, 10);
+  const height = parseInt(bid.height, 10);
+  if (width >= 0 && height >= 0) {
+    bid.width = width;
+    bid.height = height;
     return true;
   }
 
   if (bid.wratio != null && bid.hratio != null) {
+    bid.width = 0;
+    bid.height = 0;
     bid.wratio = parseInt(bid.wratio, 10);
     bid.hratio = parseInt(bid.hratio, 10);
     return true;

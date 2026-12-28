@@ -8,7 +8,6 @@ import {
   logWarn,
   parseSizesInput
 } from '../src/utils.js';
-import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { percentInView } from '../libraries/percentInView/percentInView.js';
@@ -91,7 +90,7 @@ export const spec = {
     const data = {
       dt: 10,
       gdpr: {},
-      pbTimeout: +config.getConfig('bidderTimeout') || 3001, // KP: convert to number and if NaN we default to 3001. Particular value to let us know that there was a problem in converting pbTimeout
+      pbTimeout: +bidderRequest?.timeout || 3001, // KP: convert to number and if NaN we default to 3001. Particular value to let us know that there was a problem in converting pbTimeout
       pbjsVersion: prebidVersion,
       placements: [],
       ref: deepAccess(bidderRequest, 'refererInfo.page') ? bidderRequest.refererInfo.page : undefined,
@@ -222,7 +221,7 @@ export const spec = {
         return;
       }
 
-      bidResponse.ad += makeNotification(bidResponse, mid, bidParam);
+      bidResponse.ad += makeNotification(bidResponse, mid, bidParam, bidRequest.data?.pbTimeout);
 
       bidResponses.push(bidResponse);
     });
@@ -278,7 +277,7 @@ function _getViewability(element, topWin, {
     : 0;
 }
 
-function makeNotification(bid, mid, bidParam) {
+function makeNotification(bid, mid, bidParam, pbTimeout) {
   let url = mid.notification_url;
 
   const versionIndex = url.indexOf(';version=');
@@ -289,7 +288,7 @@ function makeNotification(bid, mid, bidParam) {
   url += `;version=${UDM_ADAPTER_VERSION}`;
   url += ';cb=' + Math.random();
   url += ';qqq=' + (1 / bid.cpm);
-  url += ';hbt=' + config.getConfig('bidderTimeout');
+  url += ';hbt=' + pbTimeout;
   url += ';style=adapter';
   url += ';vis=' + encodeURIComponent(document.visibilityState);
 
