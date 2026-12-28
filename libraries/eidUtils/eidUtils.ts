@@ -5,16 +5,20 @@ export type ORTB2 = BidRequest<any>['ortb2'];
 /**
  * All EIDs in `ortb2.user` (both `user.eids` and `user.ext.eids`).
  */
-export function getEids(ortb2: ORTB2): any[] {
-  const user: any = ortb2?.user;
-  return [...(user?.eids ?? []), ...(user?.ext?.eids ?? [])];
+export function getEids(ortb2: ORTB2): NonNullable<NonNullable<ORTB2['user']>['eids']> {
+  const user = ortb2?.user;
+  return [
+    ...(Array.isArray(user?.eids) ? user.eids : []),
+    ...(Array.isArray(user?.ext?.eids) ? user.ext.eids : [])
+  ];
 }
 
 /**
  * List of unique sources across the EIDs in `ortb2.user` (both `user.eids` and `user.ext.eids`).
  */
 export function eidsSources(ortb2: ORTB2): string[] {
-  return [...new Set(getEids(ortb2).map(eid => eid?.source).filter(source => source != null))] as string[];
+  const sources = getEids(ortb2).map(eid => eid?.source).filter((source): source is string => typeof source === 'string');
+  return [...new Set(sources)];
 }
 
 /**
@@ -22,5 +26,5 @@ export function eidsSources(ortb2: ORTB2): string[] {
  */
 export function eidValue(ortb2: ORTB2, source: string): string | undefined {
   const id = getEids(ortb2).find(eid => eid?.source === source)?.uids?.[0]?.id;
-  return id == null ? undefined : id;
+  return typeof id === 'string' ? id : undefined;
 }

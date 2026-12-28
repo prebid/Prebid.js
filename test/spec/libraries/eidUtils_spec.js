@@ -19,6 +19,12 @@ describe('eidUtils', () => {
   };
 
   describe('getEids', () => {
+    it('keeps valid EIDs when the other location is not an array', () => {
+      const eids = ORTB2.user.eids;
+      expect(getEids({ user: { eids, ext: { eids: {} } } })).to.eql(eids);
+      expect(getEids({ user: { eids: 'invalid', ext: { eids } } })).to.eql(eids);
+    });
+
     it('lists the EIDs in user.eids, then those in user.ext.eids', () => {
       expect(getEids(ORTB2)).to.eql([...ORTB2.user.eids, ...ORTB2.user.ext.eids]);
     });
@@ -31,6 +37,10 @@ describe('eidUtils', () => {
   });
 
   describe('eidsSources', () => {
+    it('ignores non-string sources without losing valid ones', () => {
+      expect(eidsSources({ user: { eids: [null, { source: 1 }, { source: 'a.com' }] } })).to.eql(['a.com']);
+    });
+
     it('lists unique sources across user.eids and user.ext.eids', () => {
       expect(eidsSources(ORTB2)).to.eql(['a.com', 'b.com', 'c.com']);
     });
@@ -46,6 +56,11 @@ describe('eidUtils', () => {
     it('returns the first id of the first EID with the given source', () => {
       expect(eidValue(ORTB2, 'a.com')).to.equal('a-1');
       expect(eidValue(ORTB2, 'b.com')).to.equal('b-1');
+    });
+
+    it('does not report a non-string UID as an analytics ID', () => {
+      const user = { eids: [{ source: 'a.com', uids: [{ id: 123 }] }] };
+      expect(eidValue({ user }, 'a.com')).to.be.undefined;
     });
 
     it('looks in user.ext.eids', () => {
