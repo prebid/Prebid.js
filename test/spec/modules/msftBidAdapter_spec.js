@@ -186,6 +186,34 @@ describe('msftBidAdapter', function () {
       expect(request.options.customHeaders).to.deep.equal({ 'X-Is-Test': 1 });
     });
 
+    it('should send the test header when the request has test: 1', function () {
+      sandbox.stub(utils, 'getParameterByName').returns('');
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      }];
+      const bidderRequest = { ...deepClone(baseBidderRequest), bids: bidRequests };
+      bidderRequest.ortb2.test = 1;
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+
+      expect(request.data.test).to.equal(1);
+      expect(request.options.customHeaders).to.deep.equal({ 'X-Is-Test': 1 });
+    });
+
+    it('should not send the test header without test: 1 or apn_test', function () {
+      sandbox.stub(utils, 'getParameterByName').returns('');
+      const bidRequests = [{
+        ...deepClone(baseBidRequests),
+        mediaTypes: { banner: { sizes: [[300, 250]] } }
+      }];
+      const bidderRequest = { ...deepClone(baseBidderRequest), bids: bidRequests };
+
+      const request = spec.buildRequests(bidRequests, bidderRequest)[0];
+
+      expect(request.options.customHeaders).to.equal(undefined);
+    });
+
     it('should build a basic banner request', function () {
       let testBidRequest = deepClone(baseBidRequests);
       testBidRequest.params = Object.assign({}, testBidRequest.params, {

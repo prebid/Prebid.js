@@ -493,7 +493,7 @@ function formatRequest(payload, bidderRequest) {
     endpointUrl += (endpointUrl.indexOf('?') === -1 ? '?' : '&') + 'member_id=' + matchingBid.params.member;
   }
 
-  if (getParameterByName("apn_test").toUpperCase() === "TRUE") {
+  if (payload.test === 1 || getParameterByName("apn_test").toUpperCase() === "TRUE") {
     options.customHeaders = {
       "X-Is-Test": 1,
     };
