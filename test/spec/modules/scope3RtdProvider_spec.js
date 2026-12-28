@@ -1,4 +1,3 @@
-import { auctionManager } from 'src/auctionManager.js';
 import { scope3SubModule } from 'modules/scope3RtdProvider.js';
 import * as utils from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
@@ -393,6 +392,112 @@ describe('Scope3 RTD Module', function() {
       expect(server.requests.length).to.equal(2);
     });
 
+    describe('cache key', function() {
+      let cacheConfig;
+
+      function makeRequest(page, { adUnits, bidders } = {}) {
+        return {
+          ortb2Fragments: {
+            global: { site: { page, domain: 'cachekey.example' } },
+            bidder: {}
+          },
+          adUnits: adUnits || [{
+            code: 'slot-1',
+            mediaTypes: { banner: { sizes: [[300, 250]] } },
+            bids: (bidders || ['bidderA', 'bidderB']).map(bidder => ({ bidder })),
+            ortb2Imp: { ext: { tid: 'tid-1' } }
+          }]
+        };
+      }
+
+      function requestAndRespond(req) {
+        const count = server.requests.length;
+        scope3SubModule.getBidRequestData(req, sinon.spy(), cacheConfig);
+        if (server.requests.length > count) {
+          server.requests[server.requests.length - 1].respond(
+            200,
+            { 'Content-Type': 'application/json' },
+            JSON.stringify({ aee_signals: { include: ['seg'], bidders: { bidderA: { deals: ['DEAL1'] } } } })
+          );
+        }
+        return server.requests.length - count;
+      }
+
+      beforeEach(function() {
+        cacheConfig = { params: { orgId: 'test-org-123', cacheEnabled: true } };
+        scope3SubModule.init(cacheConfig);
+      });
+
+      it('reuses the response for the same impressions and bidders, ignoring volatile imp fields', function() {
+        const page = 'https://cachekey.example/same';
+        expect(requestAndRespond(makeRequest(page))).to.equal(1);
+        const second = makeRequest(page, { bidders: ['bidderB', 'bidderA'] });
+        second.adUnits[0].ortb2Imp.ext.tid = 'tid-2';
+        // deals written by the previous response
+        second.adUnits[0].ortb2Imp.ext.bidderA = { deals: ['DEAL1'] };
+        expect(requestAndRespond(second)).to.equal(0);
+      });
+
+      it('requests again when the impressions differ', function() {
+        const page = 'https://cachekey.example/imps';
+        expect(requestAndRespond(makeRequest(page))).to.equal(1);
+        const otherCode = makeRequest(page);
+        otherCode.adUnits[0].code = 'slot-2';
+        expect(requestAndRespond(otherCode)).to.equal(1);
+        const otherSize = makeRequest(page);
+        otherSize.adUnits[0].mediaTypes.banner.sizes = [[728, 90]];
+        expect(requestAndRespond(otherSize)).to.equal(1);
+        const extraImp = makeRequest(page);
+        extraImp.adUnits.push({ code: 'slot-3', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'bidderA' }, { bidder: 'bidderB' }] });
+        expect(requestAndRespond(extraImp)).to.equal(1);
+      });
+
+      it('requests again when the media types differ', function() {
+        const page = 'https://cachekey.example/mediatypes';
+        expect(requestAndRespond(makeRequest(page))).to.equal(1);
+        const withNative = makeRequest(page);
+        withNative.adUnits[0].mediaTypes.native = { title: { required: true } };
+        expect(requestAndRespond(withNative)).to.equal(1);
+      });
+
+      it('requests again when the bidders differ', function() {
+        const page = 'https://cachekey.example/bidders';
+        expect(requestAndRespond(makeRequest(page))).to.equal(1);
+        expect(requestAndRespond(makeRequest(page, { bidders: ['bidderA', 'bidderC'] }))).to.equal(1);
+        expect(requestAndRespond(makeRequest(page, { bidders: ['bidderA'] }))).to.equal(1);
+      });
+
+      it('gives each auction the targeting of its own cached response', function() {
+        const page = 'https://cachekey.example/targeting';
+        const first = makeRequest(page);
+        scope3SubModule.getBidRequestData(first, sinon.spy(), cacheConfig);
+        server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['first'] } }));
+        const second = makeRequest(page);
+        second.adUnits[0].code = 'slot-2';
+        scope3SubModule.getBidRequestData(second, sinon.spy(), cacheConfig);
+        server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['second'] } }));
+
+        expect(first.auctionId).to.be.a('string');
+        expect(second.auctionId).to.not.equal(first.auctionId);
+        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, { auctionId: first.auctionId }))
+          .to.deep.equal({ 'slot-1': { axei: ['first'] } });
+        expect(scope3SubModule.getTargetingData(['slot-2'], cacheConfig, {}, { auctionId: second.auctionId }))
+          .to.deep.equal({ 'slot-2': { axei: ['second'] } });
+      });
+
+      it('keeps an auction ID set by the publisher, and forgets the auction when it ends', function() {
+        const req = makeRequest('https://cachekey.example/auction-end');
+        req.auctionId = 'pub-auction';
+        scope3SubModule.getBidRequestData(req, sinon.spy(), cacheConfig);
+        server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['seg'] } }));
+        expect(req.auctionId).to.equal('pub-auction');
+        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, { auctionId: 'pub-auction' }))
+          .to.deep.equal({ 'slot-1': { axei: ['seg'] } });
+        scope3SubModule.onAuctionEndEvent({ auctionId: 'pub-auction' });
+        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, { auctionId: 'pub-auction' })).to.deep.equal({});
+      });
+    });
+
     it('should handle JSON parsing errors in response', function() {
       scope3SubModule.getBidRequestData(reqBidsConfigObj, callback, config);
 
@@ -579,12 +684,7 @@ describe('Scope3 RTD Module', function() {
         JSON.stringify(responseData)
       );
 
-      const getAuctionStub = sinon.stub(auctionManager.index, 'getAuction').returns({
-        adUnits: reqBidsConfigObj.adUnits,
-        getFPD: () => { return reqBidsConfigObj.ortb2Fragments; }
-      });
-
-      const targetingData = scope3SubModule.getTargetingData([reqBidsConfigObj.adUnits[0].code], config, {}, { adUnits: reqBidsConfigObj.adUnits });
+      const targetingData = scope3SubModule.getTargetingData([reqBidsConfigObj.adUnits[0].code], config, {}, { auctionId: reqBidsConfigObj.auctionId, adUnits: reqBidsConfigObj.adUnits });
       expect(targetingData['test-ad-unit-nocache']).to.be.an('object');
       expect(targetingData['test-ad-unit-nocache']['axei']).to.be.an('array');
       expect(targetingData['test-ad-unit-nocache']['axei'].length).to.equal(1);
@@ -593,8 +693,10 @@ describe('Scope3 RTD Module', function() {
       expect(targetingData['test-ad-unit-nocache']['axex'].length).to.equal(1);
       expect(targetingData['test-ad-unit-nocache']['axex']).to.contain('c4x9');
       expect(targetingData['test-ad-unit-nocache']['axem']).to.equal('ctx9h3v8s5');
+    });
 
-      getAuctionStub.restore();
+    it('returns no targeting for an auction it did not see', function() {
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: 'unknown-auction' })).to.deep.equal({});
     });
   });
 });
