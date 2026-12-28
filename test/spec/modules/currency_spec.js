@@ -592,14 +592,22 @@ describe('currency', function () {
       sinon.assert.calledOnce(reject);
     });
 
-    it('sets the target currency at parity without rounding the amounts', function () {
-      setConfig({ adServerCurrency: 'EUR', rates: { USD: { EUR: 1 } } });
-      const bid = makeBid({ cpm: 1.23456, currency: 'USD', meta: { deal: { cpm: 2.34567 } } });
-      const addBidResponse = sinon.spy();
-      addBidResponseHook(addBidResponse, 'elementId', bid, reject);
-      sinon.assert.calledOnce(addBidResponse);
-      expect(bid).to.include({ cpm: 1.23456, currency: 'EUR' });
-      expect(bid.meta.deal.cpm).to.equal(2.34567);
+    [1, '1'].forEach(rate => {
+      it(`sets the target currency without rounding for a ${typeof rate} rate at parity`, function () {
+        setConfig({ adServerCurrency: 'EUR' });
+        const addBidResponse = sinon.spy();
+        const submit = () => addBidResponseHook(addBidResponse, 'elementId', makeBid({
+          cpm: 1.13999, currency: 'USD', meta: { deal: { cpm: 2.34567 } }
+        }), reject);
+        submit();
+        server.requests[0].respond(200, {}, JSON.stringify({ conversions: { USD: { EUR: rate } } }));
+        submit(); // Use the cached rate.
+        sinon.assert.calledTwice(addBidResponse);
+        addBidResponse.args.forEach(([, bid]) => {
+          expect(bid).to.include({ cpm: 1.13999, currency: 'EUR' });
+          expect(bid.meta.deal.cpm).to.equal(2.34567);
+        });
+      });
     });
 
     it('should not let a request from before a reset reject bids waiting on a newer request', function () {

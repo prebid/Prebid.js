@@ -414,7 +414,7 @@ function getCurrencyConversion(fromCurrency, toCurrency = adServerCurrency) {
         // bid should fail, currency is not supported
         throw new Error('Specified adServerCurrency in config \'' + toCurrency + '\' not found in the currency rates file');
       }
-      conversionRate = rates[toCurrency];
+      conversionRate = Number(rates[toCurrency]);
       logInfo('getCurrencyConversion using direct ' + fromCurrency + ' to ' + toCurrency + ' conversionRate ' + conversionRate);
     } else if (toCurrency in currencyRates.conversions) {
       // using reciprocal of conversion rate from toCurrency to fromCurrency
