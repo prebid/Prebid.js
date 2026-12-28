@@ -218,29 +218,27 @@ export function getFirstMatchingFloor(floorData, bidObject, responseObject = {})
 
   // look to see if a request for this context was made already
   const matchingInput = fieldValues.map(field => field[0]).join('-');
-  // if we already have gotten the matching rule from this matching input then use it! No need to look again
-  const previousMatch = deepAccess(floorData, `matchingInputs.${matchingInput}`);
-  if (previousMatch) {
-    return { ...previousMatch };
+  // the cache holds only the rule match, which depends on the field values alone
+  let ruleMatch = deepAccess(floorData, `matchingInputs.${matchingInput}`);
+  if (!ruleMatch) {
+    const allPossibleMatches = generatePossibleEnumerations(fieldValues, deepAccess(floorData, 'schema.delimiter') || '|');
+    const matchingRule = ((allPossibleMatches) || []).find(hashValue => floorData.values.hasOwnProperty(hashValue));
+    ruleMatch = {
+      floorRuleValue: floorData.values[matchingRule],
+      matchingData: allPossibleMatches[0], // the first possible match is an "exact" so contains all data relevant for analytics adapters
+      matchingRule: matchingRule === floorData.meta?.defaultRule ? undefined : matchingRule
+    };
+    deepSetValue(floorData, `matchingInputs.${matchingInput}`, ruleMatch);
   }
-  const allPossibleMatches = generatePossibleEnumerations(fieldValues, deepAccess(floorData, 'schema.delimiter') || '|');
-  const matchingRule = ((allPossibleMatches) || []).find(hashValue => floorData.values.hasOwnProperty(hashValue));
 
-  const matchingData: any = {
-    floorMin: floorData.floorMin || 0,
-    floorRuleValue: floorData.values[matchingRule],
-    matchingData: allPossibleMatches[0], // the first possible match is an "exact" so contains all data relevant for analytics adapters
-    matchingRule: matchingRule === floorData.meta?.defaultRule ? undefined : matchingRule
+  // floorMin can differ per request, so it is applied on every call; the ad unit's floorMin takes priority
+  const adUnitFloorMin = deepAccess(bidObject, 'ortb2Imp.ext.prebid.floors.floorMin');
+  const floorMin = typeof adUnitFloorMin === 'number' ? adUnitFloorMin : (floorData.floorMin || 0);
+  return {
+    floorMin,
+    ...ruleMatch,
+    matchingFloor: Math.max(floorMin, ruleMatch.floorRuleValue)
   };
-  // use adUnit floorMin as priority!
-  const floorMin = deepAccess(bidObject, 'ortb2Imp.ext.prebid.floors.floorMin');
-  if (typeof floorMin === 'number') {
-    matchingData.floorMin = floorMin;
-  }
-  matchingData.matchingFloor = Math.max(matchingData.floorMin, matchingData.floorRuleValue);
-  // save for later lookup if needed
-  deepSetValue(floorData, `matchingInputs.${matchingInput}`, { ...matchingData });
-  return matchingData;
 }
 
 /**

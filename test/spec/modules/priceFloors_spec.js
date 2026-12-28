@@ -399,6 +399,50 @@ describe('the price floors module', function () {
       });
       delete inputFloorData.matchingInputs;
     });
+    it('applies each request\'s floorMin to a cached rule match', function () {
+      const inputFloorData = {
+        floorMin: 2.6,
+        currency: 'USD',
+        schema: {
+          delimiter: '|',
+          fields: ['adUnitCode']
+        },
+        values: {
+          'test_div_1': 1.0
+        }
+      };
+      const lowMinRequest = utils.deepClone(basicBidRequest);
+      utils.deepSetValue(lowMinRequest, 'ortb2Imp.ext.prebid.floors.floorMin', 1.5);
+      const highMinRequest = utils.deepClone(basicBidRequest);
+      utils.deepSetValue(highMinRequest, 'ortb2Imp.ext.prebid.floors.floorMin', 4.0);
+
+      expect(getFirstMatchingFloor(inputFloorData, lowMinRequest, { mediaType: 'banner', size: '*' })).to.deep.equal({
+        floorMin: 1.5,
+        floorRuleValue: 1.0,
+        matchingFloor: 1.5,
+        matchingData: 'test_div_1',
+        matchingRule: 'test_div_1'
+      });
+      expect(inputFloorData).to.have.nested.property('matchingInputs.test_div_1');
+
+      // a changed rule value is not picked up, so the cached match is the one used
+      inputFloorData.values.test_div_1 = 9.0;
+
+      expect(getFirstMatchingFloor(inputFloorData, highMinRequest, { mediaType: 'banner', size: '*' })).to.deep.equal({
+        floorMin: 4.0,
+        floorRuleValue: 1.0,
+        matchingFloor: 4.0,
+        matchingData: 'test_div_1',
+        matchingRule: 'test_div_1'
+      });
+      expect(getFirstMatchingFloor(inputFloorData, basicBidRequest, { mediaType: 'banner', size: '*' })).to.deep.equal({
+        floorMin: 2.6,
+        floorRuleValue: 1.0,
+        matchingFloor: 2.6,
+        matchingData: 'test_div_1',
+        matchingRule: 'test_div_1'
+      });
+    });
     it('selects the right floor for different mediaTypes', function () {
       // banner with * size (not in rule file so does not do anything)
       expect(getFirstMatchingFloor({ ...basicFloorData }, basicBidRequest, { mediaType: 'banner', size: '*' })).to.deep.equal({
