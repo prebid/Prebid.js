@@ -165,6 +165,10 @@ export interface AdUnitDefinition<B extends BidderCode = BidderCode> {
    */
   deferBilling?: boolean;
   /**
+   * Maximum number of bids allowed for this ad unit.
+   */
+  bidLimit?: number;
+  /**
    * @deprecated - use mediaType specific size parameters instead.
    */
   sizes?: Size | Size[];

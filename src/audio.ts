@@ -42,6 +42,7 @@ export type AudioContext = typeof INSTREAM;
 
 export interface AudioMediaType extends BaseMediaType, Pick<NonNullable<ORTBImp['audio']>, (typeof ORTB_PARAMS)[number][0]> {
   context?: AudioContext;
+  useCacheKey?: boolean;
 }
 
 export function fillAudioDefaults(adUnit: AdUnitDefinition) {}

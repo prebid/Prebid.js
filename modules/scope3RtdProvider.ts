@@ -13,7 +13,6 @@ import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import type { RtdProviderSpec } from './rtdModule/spec.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
-import type { ORTBFragments } from '../src/types/common.d.ts';
 
 declare module './rtdModule/spec' {
   interface ProviderConfig {
@@ -435,7 +434,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const ortb: ORTBFragments = auctionManager.index
+    const ortb = auctionManager.index
       .getAuction(auction)
       .getFPD().global;
     const cacheKey = generateCacheKey(ortb);

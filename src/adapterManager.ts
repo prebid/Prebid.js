@@ -263,6 +263,10 @@ export interface BaseBidderRequest<BIDDER extends BidderCode | null> {
    */
   auctionStart: number;
   /**
+   * Timestamp at which the request was sent to the bidder.
+   */
+  start?: number;
+  /**
    * Request timeout in milliseconds.
    */
   timeout: number;
