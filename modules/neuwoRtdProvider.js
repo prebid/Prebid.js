@@ -302,17 +302,17 @@ export function mergeOrtb2(reqBidsConfigObj, ortb2) {
 }
 
 /**
- * Tells whether two URLs point to the same page, comparing only the host and the path.
+ * Tells whether two URLs point to the same page, comparing the host, the path and the query.
  *
  * @param {string} a A URL.
  * @param {string} b Another URL.
- * @returns {boolean} `true` when both are absolute URLs with the same host and path, otherwise `false`.
+ * @returns {boolean} `true` when both are absolute URLs with the same host, path and query, otherwise `false`.
  */
 export function samePage(a, b) {
   try {
     const urlA = new URL(a);
     const urlB = new URL(b);
-    return urlA.host === urlB.host && urlA.pathname === urlB.pathname;
+    return urlA.host === urlB.host && urlA.pathname === urlB.pathname && urlA.search === urlB.search;
   } catch (e) {
     return false;
   }
@@ -531,8 +531,8 @@ function pageSnippets() {
 
 /**
  * Tells whether a page snippet can serve the page: its version has the module's snippet major, it called the same
- * endpoint with the same token as the module's params, and it analysed the same host and path. Logs a warning for a
- * snippet that cannot, without the token.
+ * endpoint with the same token as the module's params, and it analysed the same host, path and query. Logs a warning
+ * for a snippet that cannot, without the token.
  *
  * @param {Object} snippet The snippet object from `window.neuwoRtd`.
  * @param {string} pageUrl The page the module analyses.

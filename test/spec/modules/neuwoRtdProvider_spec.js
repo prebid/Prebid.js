@@ -612,8 +612,13 @@ describe("neuwoRtdModule", function () {
   });
 
   describe("samePage", function () {
-    it("should match the same host and path whatever the scheme, query and fragment", function () {
-      expect(neuwo.samePage("https://www.example.com/a?x=1#top", "http://www.example.com/a?y=2")).to.be.true;
+    it("should match the same host, path and query whatever the scheme and fragment", function () {
+      expect(neuwo.samePage("https://www.example.com/a?x=1#top", "http://www.example.com/a?x=1")).to.be.true;
+    });
+
+    it("should not match another query", function () {
+      expect(neuwo.samePage("https://www.example.com/a?id=1", "https://www.example.com/a?id=2")).to.be.false;
+      expect(neuwo.samePage("https://www.example.com/a?id=1", "https://www.example.com/a")).to.be.false;
     });
 
     it("should not match another host", function () {
@@ -1711,8 +1716,8 @@ describe("neuwoRtdModule", function () {
         expect(groupOf(bidsConfig)).to.equal("baseline");
       });
 
-      it("should adopt the snippet without a warning when only the query or the fragment differs", async function () {
-        window.neuwoRtd = pageSnippet(PAGE_URL + "?utm_source=x#top", snippetResponse(200, okBody()));
+      it("should adopt the snippet without a warning when only the scheme or the fragment differs", async function () {
+        window.neuwoRtd = pageSnippet(PAGE_URL.replace("https:", "http:") + "#top", snippetResponse(200, okBody()));
         const conf = snippetConfig();
 
         neuwo.neuwoRtdModule.init(conf);
@@ -1824,6 +1829,7 @@ describe("neuwoRtdModule", function () {
       [
         { name: "host", url: "https://news.example.com/article" },
         { name: "path", url: "https://www.example.com/other" },
+        { name: "query", url: PAGE_URL + "?id=2" },
       ].forEach(({ name, url }) => {
         it(`should warn once when the snippet's ${name} differs, and make its own request`, async function () {
           window.neuwoRtd = pageSnippet(url, snippetResponse(200, okBody("baseline")));
