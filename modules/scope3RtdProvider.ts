@@ -6,7 +6,11 @@
  */
 
 import { submodule } from '../src/hook.js';
-import { logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep, generateUUID } from '../src/utils.js';
+import {
+  logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep, generateUUID,
+  sizeTupleToRtbSize, parseGPTSingleSizeArrayToRtbSize
+} from '../src/utils.js';
+import { validateSizes } from '../src/utils/objects.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
@@ -144,20 +148,16 @@ function extractOrtb2Data(reqBidsConfigObj: StartAuctionOptions): any {
   // Deep clone to avoid modifying the original
   const ortb2Request = deepClone(ortb2);
 
-  // Build impression array from ad units with full mediaType information
+  // RTD runs before ad unit validation normalizes a single [w, h] to [[w, h]].
   ortb2Request.imp = reqBidsConfigObj.adUnits?.map(adUnit => ({
     id: adUnit.code,
     banner: adUnit.mediaTypes?.banner ? {
-      format: adUnit.mediaTypes.banner.sizes?.map(size => ({
-        w: size[0],
-        h: size[1]
-      })),
+      format: adUnit.mediaTypes.banner.sizes && validateSizes(adUnit.mediaTypes.banner.sizes).map(sizeTupleToRtbSize),
       pos: adUnit.mediaTypes.banner.pos
     } : undefined,
     video: adUnit.mediaTypes?.video ? {
       ...adUnit.mediaTypes.video,
-      w: adUnit.mediaTypes.video.playerSize?.[0]?.[0],
-      h: adUnit.mediaTypes.video.playerSize?.[0]?.[1]
+      ...parseGPTSingleSizeArrayToRtbSize(validateSizes(adUnit.mediaTypes.video.playerSize)[0])
     } : undefined,
     native: adUnit.mediaTypes?.native ? {
       ...adUnit.mediaTypes.native
@@ -185,7 +185,7 @@ function describeImp(imp: any): string {
   if (imp.native) {
     parts.push('native');
   }
-  return parts.join(';');
+  return JSON.stringify(parts);
 }
 
 /**
@@ -193,15 +193,14 @@ function describeImp(imp: any): string {
  * so that a cached response is only reused for the same request context
  */
 function generateCacheKey(ortb2Data: any, bidders: string[]): string {
-  const keyParts = [
+  return JSON.stringify([
     ortb2Data.site?.domain || '',
     ortb2Data.site?.page || '',
     ortb2Data.user?.id || '',
-    JSON.stringify(ortb2Data.user?.ext?.eids || []),
-    JSON.stringify((ortb2Data.imp || []).map(describeImp).sort()),
-    JSON.stringify(Array.from(new Set(bidders || [])).sort())
-  ];
-  return keyParts.join('|');
+    ortb2Data.user?.ext?.eids || [],
+    (ortb2Data.imp || []).map(describeImp).sort(),
+    Array.from(new Set(bidders || [])).sort()
+  ]);
 }
 
 /**

@@ -280,7 +280,7 @@ buildRequests: function(validBidRequests, bidderRequest) {
 
 ### Caching
 
-- Responses are cached for 30 seconds by default
+- Responses are cached for 5 minutes by default. Set `cacheTtl` in milliseconds to change the duration.
 - Cache key includes: site domain and page, user ID and EIDs, the ad units (codes, GPIDs, media types and sizes) and the requested bidders
 - Reduces redundant API calls for similar contexts
 

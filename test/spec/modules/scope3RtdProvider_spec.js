@@ -438,6 +438,33 @@ describe('Scope3 RTD Module', function() {
         expect(requestAndRespond(second)).to.equal(0);
       });
 
+      ['banner', 'video'].forEach(type => {
+        it(`distinguishes single ${type} sizes before ad unit validation`, function() {
+          const request = size => {
+            const req = makeRequest(`https://cachekey.example/${type}`);
+            req.adUnits[0].mediaTypes = type === 'banner' ? { banner: { sizes: size } } : { video: { playerSize: size } };
+            return requestAndRespond(req);
+          };
+          expect(request([300, 250])).to.equal(1);
+          expect(request([728, 90])).to.equal(1);
+          expect(request([[728, 90]])).to.equal(0);
+          const imp = JSON.parse(server.requests[server.requests.length - 1].requestBody).ortb2.imp[0];
+          expect(type === 'banner' ? imp.banner.format[0] : imp.video).to.include({ w: 728, h: 90 });
+        });
+      });
+
+      it('keeps slot and GPID boundaries when either contains a separator', function() {
+        const page = 'https://cachekey.example/gpid';
+        const first = makeRequest(page);
+        first.adUnits[0].code = 'slot;one';
+        first.adUnits[0].ortb2Imp.ext.gpid = 'two';
+        const second = makeRequest(page);
+        second.adUnits[0].code = 'slot';
+        second.adUnits[0].ortb2Imp.ext.gpid = 'one;two';
+        expect(requestAndRespond(first)).to.equal(1);
+        expect(requestAndRespond(second)).to.equal(1);
+      });
+
       it('requests again when the impressions differ', function() {
         const page = 'https://cachekey.example/imps';
         expect(requestAndRespond(makeRequest(page))).to.equal(1);
