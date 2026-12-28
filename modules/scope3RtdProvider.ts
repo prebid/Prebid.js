@@ -98,8 +98,9 @@ const AUCTION_STATE_TTL = 300000; // 5 minutes
 let storage: ReturnType<typeof getStorageManager> | null = null;
 let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
-// Cache key of each auction's request, by auction ID, read back when GAM targeting is set
-const auctionCacheKeys: Map<string, { cacheKey: string, timestamp: number }> = new Map();
+// Cache key of each auction's request, read back when GAM targeting is set. Keyed by auction ID,
+// with one entry per request in start order, since publishers may run concurrent auctions under one ID.
+const auctionCacheKeys: Map<string, { cacheKey: string, timestamp: number }[]> = new Map();
 
 /**
  * Initialize the Scope3 RTD Provider
@@ -202,12 +203,27 @@ function generateCacheKey(ortb2Data: any, bidders: string[]): string {
  */
 function trackAuctionCacheKey(auctionId: string, cacheKey: string): void {
   const now = Date.now();
-  auctionCacheKeys.forEach((entry, id) => {
-    if (now - entry.timestamp > AUCTION_STATE_TTL) {
+  auctionCacheKeys.forEach((entries, id) => {
+    const live = entries.filter(entry => now - entry.timestamp <= AUCTION_STATE_TTL);
+    if (live.length) {
+      auctionCacheKeys.set(id, live);
+    } else {
       auctionCacheKeys.delete(id);
     }
   });
-  auctionCacheKeys.set(auctionId, { cacheKey, timestamp: now });
+  auctionCacheKeys.set(auctionId, [...(auctionCacheKeys.get(auctionId) || []), { cacheKey, timestamp: now }]);
+}
+
+/**
+ * Forget the earliest-started auction with this ID
+ */
+function endAuction(auctionId: string): void {
+  const entries = auctionCacheKeys.get(auctionId);
+  if (!entries) return;
+  entries.shift();
+  if (!entries.length) {
+    auctionCacheKeys.delete(auctionId);
+  }
 }
 
 /**
@@ -483,7 +499,8 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const cacheKey = auctionCacheKeys.get(auction?.auctionId)?.cacheKey;
+    // the earliest-started, not yet ended auction with this ID
+    const cacheKey = auctionCacheKeys.get(auction?.auctionId)?.[0]?.cacheKey;
     const cachedData = cacheKey == null ? null : getCachedData(cacheKey);
 
     if (!cachedData) {
@@ -525,7 +542,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   },
 
   onAuctionEndEvent(auction) {
-    auctionCacheKeys.delete(auction?.auctionId);
+    endAuction(auction?.auctionId);
   },
 };
 

@@ -477,6 +477,25 @@ describe('Scope3 RTD Module', function() {
         }
       });
 
+      it('keeps the targeting of a concurrent auction that shares a publisher-set auction ID', function() {
+        const page = 'https://cachekey.example/shared-id';
+        const first = makeRequest(page);
+        const second = makeRequest(page);
+        second.adUnits[0].code = 'slot-2';
+        first.auctionId = second.auctionId = 'shared-auction';
+        scope3SubModule.getBidRequestData(first, sinon.spy(), cacheConfig);
+        server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['first'] } }));
+        scope3SubModule.getBidRequestData(second, sinon.spy(), cacheConfig);
+        server.requests[server.requests.length - 1].respond(200, {}, JSON.stringify({ aee_signals: { include: ['second'] } }));
+
+        const auction = { auctionId: 'shared-auction' };
+        expect(scope3SubModule.getTargetingData(['slot-1'], cacheConfig, {}, auction)).to.deep.equal({ 'slot-1': { axei: ['first'] } });
+        scope3SubModule.onAuctionEndEvent(auction, cacheConfig, {});
+        expect(scope3SubModule.getTargetingData(['slot-2'], cacheConfig, {}, auction)).to.deep.equal({ 'slot-2': { axei: ['second'] } });
+        scope3SubModule.onAuctionEndEvent(auction, cacheConfig, {});
+        expect(scope3SubModule.getTargetingData(['slot-2'], cacheConfig, {}, auction)).to.deep.equal({});
+      });
+
       it('drops the state of an auction that never ends once it is stale', function() {
         const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
         try {
