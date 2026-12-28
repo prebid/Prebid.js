@@ -1139,6 +1139,79 @@ describe('auctionmanager.js', function () {
       expect(auction2.getNonBids()).to.eql(['late']);
     });
 
+    describe('when auctions share an auctionId', () => {
+      let auction1, auction2, bid, sandbox;
+
+      beforeEach(() => {
+        sandbox = sinon.createSandbox();
+        sandbox.stub(adapterManager, 'callBidWonBidder');
+        sandbox.stub(adapterManager, 'triggerBilling');
+        sandbox.stub(adapterManager, 'callSetTargetingBidder');
+        ['first', 'second'].forEach((name, i) => {
+          stubMakeBidRequests.onCall(i).returns([{
+            bidderCode: BIDDER_CODE,
+            auctionId: 'shared-auction-id',
+            bids: [{ bidder: BIDDER_CODE, bidId: `${name}-bid-request`, adUnitCode: ADUNIT_CODE }]
+          }]);
+        });
+        auction1 = auctionManager.createAuction({ adUnits, auctionId: 'shared-auction-id' });
+        auction2 = auctionManager.createAuction({ adUnits: deepClone(adUnits), auctionId: 'shared-auction-id' });
+        auction1.callBids();
+        auction2.callBids();
+        bid = {
+          bidder: BIDDER_CODE,
+          adUnitCode: ADUNIT_CODE,
+          adId: 'second-auction-ad',
+          auctionId: 'shared-auction-id',
+          requestId: 'second-bid-request'
+        };
+        auction2.addBidReceived(bid);
+      });
+
+      afterEach(() => {
+        sandbox.restore();
+      });
+
+      it('records a won bid on the auction that requested it', () => {
+        auctionManager.addWinningBid(bid);
+        expect(auction1.getWinningBids()).to.eql([]);
+        expect(auction2.getWinningBids()).to.eql([bid]);
+      });
+
+      it('passes the bid\'s own auction ad units to the bidder', () => {
+        auctionManager.addWinningBid(bid);
+        sinon.assert.calledWith(adapterManager.callBidWonBidder, BIDDER_CODE, bid, sinon.match.same(auction2.getAdUnits()));
+      });
+
+      it('looks up the request through originalRequestId when it is set', () => {
+        bid.originalRequestId = bid.requestId;
+        bid.requestId = 'multibid-request';
+        auctionManager.addWinningBid(bid);
+        expect(auction2.getWinningBids()).to.eql([bid]);
+      });
+
+      it('falls back to the first matching auction when no request matches', () => {
+        bid.requestId = 'unknown-request';
+        auctionManager.addWinningBid(bid);
+        expect(auction1.getWinningBids()).to.eql([bid]);
+        expect(auction2.getWinningBids()).to.eql([]);
+      });
+
+      it('sets targeting on the auction that requested the bid', () => {
+        const setBidTargeting1 = sandbox.spy(auction1, 'setBidTargeting');
+        const setBidTargeting2 = sandbox.spy(auction2, 'setBidTargeting');
+        auctionManager.setStatusForBids(bid.adId, BID_STATUS.BID_TARGETING_SET);
+        sinon.assert.notCalled(setBidTargeting1);
+        sinon.assert.calledOnceWithExactly(setBidTargeting2, bid);
+      });
+
+      it('resolves the auction for index lookups by request', () => {
+        indexAuctions.push(auction1, auction2);
+        expect(auctionManager.index.getAuction(bid)).to.equal(auction2);
+        expect(auctionManager.index.getAuction({ auctionId: 'shared-auction-id' })).to.equal(auction1);
+      });
+    });
+
     it('resolves .requestsDone', async () => {
       const auction = auctionManager.createAuction({ adUnits });
       stubCallAdapters.resetHistory();

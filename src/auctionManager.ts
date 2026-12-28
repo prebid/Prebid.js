@@ -86,12 +86,7 @@ export function newAuctionManager(): AuctionManager {
   const auctionManager = {
     onExpiry: _auctions.onExpiry
   } as AuctionManager;
-
-  function getAuction(auctionId: Identifier): Auction | undefined {
-    for (const auction of _auctions) {
-      if (auction.getAuctionId() === auctionId) return auction;
-    }
-  }
+  const index = new AuctionIndex(() => _auctions.toArray());
 
   // Auctions that have not yet ended, keyed by auctionId. The auctionId can be
   // supplied by the publisher, so concurrent auctions may share one: each key
@@ -128,7 +123,7 @@ export function newAuctionManager(): AuctionManager {
     metrics.checkpoint('bidWon');
     metrics.timeBetween('auctionEnd', 'bidWon', 'adserver.pending');
     metrics.timeBetween('requestBids', 'bidWon', 'adserver.e2e');
-    const auction = getAuction(bid.auctionId);
+    const auction = index.getAuction(bid);
     if (auction) {
       auction.addWinningBid(bid);
     } else {
@@ -208,7 +203,7 @@ export function newAuctionManager(): AuctionManager {
     if (bid) bid.status = status;
 
     if (bid && status === BID_STATUS.BID_TARGETING_SET) {
-      const auction = getAuction(bid.auctionId);
+      const auction = index.getAuction(bid);
       if (auction) {
         auction.setBidTargeting(bid);
         _auctions.refresh();
@@ -233,7 +228,7 @@ export function newAuctionManager(): AuctionManager {
     _auctions.add(auction);
   }
 
-  auctionManager.index = new AuctionIndex(() => _auctions.toArray());
+  auctionManager.index = index;
 
   return auctionManager;
 }
