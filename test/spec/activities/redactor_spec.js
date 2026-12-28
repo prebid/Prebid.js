@@ -325,6 +325,19 @@ describe('redactor', () => {
           expect(deepAccess(ortb2, path)).to.eql(allowed ? '2001:0000:130F:0000:0000:09C0:876A:130B' : '2001:0:130f:0:0:0:0:0');
         });
       });
+      if (!allowed) {
+        it('should not leave host bits of a compressed ipv6 address', () => {
+          const ortb2 = { device: { ipv6: '2001:db8::abcd:1' } };
+          redactor.ortb2(ortb2);
+          expect(ortb2.device.ipv6).to.eql('2001:db8:0:0:0:0:0:0');
+        });
+
+        it('should remove ip addresses that cannot be parsed', () => {
+          const ortb2 = { device: { ip: '256.2.3.4', ipv6: 'not-an-ip' } };
+          redactor.ortb2(ortb2);
+          expect(ortb2.device).to.eql({});
+        });
+      }
     });
   });
 
