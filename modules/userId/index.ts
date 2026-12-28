@@ -958,6 +958,8 @@ function initSubmodules(priorityMaps, submodules, forceRefresh = false, forceNew
   });
 }
 
+const warnedNoExpires = new WeakSet();
+
 /**
  * list of submodule configurations with valid 'storage' or 'value' obj definitions
  * storage config: contains values for storing/retrieving User ID data in browser storage
@@ -994,6 +996,10 @@ export function getValidSubmoduleConfigs(configRegistry) {
           }
         }
       });
+      if (config.storage.expires == null && !warnedNoExpires.has(config)) {
+        warnedNoExpires.add(config);
+        logWarn(`userSync.userId config: storage.expires not set for '${config.name}': cookies will be session cookies and html5 storage won't persist the ID across pages, so getId runs on every page. Set storage.expires (days); Prebid 12 will default it to 180.`, config);
+      }
       if (config.storage.serverSet != null && typeof config.storage.serverSet !== 'boolean') {
         err('storage.serverSet must be a boolean and will be ignored', config);
         delete config.storage.serverSet;

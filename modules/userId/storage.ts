@@ -83,7 +83,8 @@ function writeStorage(submodule, value?: SerializableId, { keepUnchangedCookie =
 
   try {
     const valueStr = isPlainObject(value) ? JSON.stringify(value) : value;
-    const expiresStr = (new Date(Date.now() + (storage.expires * (60 * 60 * 24 * 1000)))).toUTCString();
+    // without `expires`, cookies are session cookies; html5 storage has no session equivalent, so it keeps nothing
+    const expiresStr = storage.expires == null ? null : (new Date(Date.now() + (storage.expires * (60 * 60 * 24 * 1000)))).toUTCString();
 
     submodule.enabledStorageTypes.forEach(storageType => {
       switch (storageType) {
@@ -91,7 +92,11 @@ function writeStorage(submodule, value?: SerializableId, { keepUnchangedCookie =
           setValueInCookie(submodule, keepUnchangedCookie && valueStr != null && isInCookie(submodule, valueStr) ? null : valueStr, expiresStr);
           break;
         case LOCAL_STORAGE:
-          setValueInLocalStorage(submodule, valueStr, expiresStr);
+          if (expiresStr == null) {
+            deleteValueFromLocalStorage(submodule);
+          } else {
+            setValueInLocalStorage(submodule, valueStr, expiresStr);
+          }
           break;
       }
     });
@@ -148,6 +153,10 @@ function getValueFromCookie(submodule, storedKey) {
 function getValueFromLocalStorage(submodule, storedKey) {
   const mgr = submodule.storageMgr;
   const storage = submodule.config.storage;
+  if (storage.expires == null) {
+    // html5 storage keeps nothing without `expires`: whatever is there was left by another configuration
+    return undefined;
+  }
   const storedValueExp = mgr.getDataFromLocalStorage(`${storage.name}_exp`);
 
   // empty string means no expiration set
