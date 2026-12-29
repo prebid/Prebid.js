@@ -8,7 +8,7 @@ let outOfFocusStart: number | null = null; // enforce null otherwise it could be
 let timeOutOfFocus = 0;
 let suspendedTimeouts: SuspendedTimeout[] = [];
 
-function trackTimeOutOfFocus() {
+function trackTimeOutOfFocus(): void {
   if (document.hidden) {
     outOfFocusStart = Date.now();
   } else {
@@ -21,7 +21,7 @@ function trackTimeOutOfFocus() {
 
 document.addEventListener('visibilitychange', trackTimeOutOfFocus);
 
-export function reset() {
+export function reset(): void {
   outOfFocusStart = null;
   timeOutOfFocus = 0;
   suspendedTimeouts = [];
