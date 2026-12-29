@@ -1398,14 +1398,15 @@ describe('gopl adapter functionality', function () {
       expect(notificationPayload).to.have.property('slotId').that.is.an('array');
     });
 
-    it('should trigger a pixel for burl when present on the bid', function () {
+    it('should trigger a pixel for burl when present on the bid and supress standard notification', function () {
       const { bids } = prepareTestData();
       const bid = { ...bids[0], burl: 'https://ssp.wp.pl/burl' };
       const triggerPixelStub = sinon.stub(utils, 'triggerPixel');
 
-      spec.onBidBillable(bid);
+      let notificationPayload = spec.onBidBillable(bid);
 
       expect(triggerPixelStub.calledWith('https://ssp.wp.pl/burl')).to.be.true;
+      expect(notificationPayload).to.be.undefined;
 
       triggerPixelStub.restore();
     });
