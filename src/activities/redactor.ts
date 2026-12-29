@@ -217,7 +217,7 @@ export function ortb2TransmitRules(isAllowed = isActivityAllowed) {
       paths: ORTB_IPV4_PATHS,
       applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PRECISE_GEO, isAllowed),
       get(val) {
-        return scrubIPv4(val);
+        return scrubIPv4(val) ?? undefined;
       }
     },
     {
@@ -225,7 +225,7 @@ export function ortb2TransmitRules(isAllowed = isActivityAllowed) {
       paths: ORTB_IPV6_PATHS,
       applies: appliesWhenActivityDenied(ACTIVITY_TRANSMIT_PRECISE_GEO, isAllowed),
       get(val) {
-        return scrubIPv6(val);
+        return scrubIPv6(val) ?? undefined;
       }
     },
     {
