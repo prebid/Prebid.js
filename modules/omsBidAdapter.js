@@ -6,6 +6,7 @@ import {
   getUniqueIdentifierStr,
   formatQS,
   deepAccess,
+  runBackgroundTask,
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
@@ -256,7 +257,6 @@ function onBidderError(errorData) {
   }
 
   _trackEvent('error', {
-    bidderRequest: errorData.bidderRequest,
     error: {
       status: errorData.error?.status,
       timedOut: errorData.error?.timedOut,
@@ -265,17 +265,23 @@ function onBidderError(errorData) {
 }
 
 function onBidWon(bid) {
-  if (bid === null) {
+  if (bid == null) {
     return;
   }
 
-  _trackEvent('bidwon', bid);
+  _trackEvent('bidwon', {
+    mediaType: bid.mediaType,
+    params: bid.params?.[0] ? [{ publisherId: bid.params[0].publisherId }] : [],
+  });
 }
 
 function _trackEvent(endpoint, data) {
-  ajax(`${TRACK_EVENT_URL}/${endpoint}`, null, JSON.stringify(data), {
-    method: 'POST',
-    withCredentials: false
+  runBackgroundTask(() => {
+    ajax(`${TRACK_EVENT_URL}/${endpoint}`, null, JSON.stringify(data), {
+      method: 'POST',
+      withCredentials: false,
+      keepalive: true,
+    });
   });
 }
 
