@@ -1,8 +1,14 @@
-let outOfFocusStart = null; // enforce null otherwise it could be undefined and the callback wouldn't execute
-let timeOutOfFocus = 0;
-let suspendedTimeouts = [];
+type SuspendedTimeout = {
+  callback: () => void;
+  startTime: number;
+  setTimerId: (newId: number) => void;
+};
 
-function trackTimeOutOfFocus() {
+let outOfFocusStart: number | null = null; // enforce null otherwise it could be undefined and the callback wouldn't execute
+let timeOutOfFocus = 0;
+let suspendedTimeouts: SuspendedTimeout[] = [];
+
+function trackTimeOutOfFocus(): void {
   if (document.hidden) {
     outOfFocusStart = Date.now();
   } else {
@@ -15,7 +21,7 @@ function trackTimeOutOfFocus() {
 
 document.addEventListener('visibilitychange', trackTimeOutOfFocus);
 
-export function reset() {
+export function reset(): void {
   outOfFocusStart = null;
   timeOutOfFocus = 0;
   suspendedTimeouts = [];
@@ -26,11 +32,11 @@ export function reset() {
 /**
  * Wraps native setTimeout function in order to count time only when page is focused
  *
- * @param {function(void): void} [callback] - A function that will be invoked after passed time
- * @param {number} [milliseconds] - Minimum duration (in milliseconds) that the callback will be executed after
- * @returns {function(): number} - Getter function for current timer id
+ * @param callback - A function that will be invoked after passed time
+ * @param milliseconds - Minimum duration (in milliseconds) that the callback will be executed after
+ * @returns - Getter function for current timer id
  */
-export function setFocusTimeout(callback, milliseconds) {
+export function setFocusTimeout(callback: () => void, milliseconds: number): () => number {
   const startTime = timeOutOfFocus;
   let timerId = setTimeout(() => {
     if (timeOutOfFocus === startTime && outOfFocusStart == null) {
