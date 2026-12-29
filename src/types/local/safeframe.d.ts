@@ -1,5 +1,4 @@
-import type { SafeFrameGeometry } from '../../utils.js';
-
+export {};
 declare global {
   interface Window {
     $sf?: SafeFrameAPI;
@@ -33,5 +32,12 @@ declare global {
     status(): string;
 
     supports(feature: string): boolean;
+  }
+
+  interface SafeFrameGeometry {
+    self?: { t: number; r: number; b: number; l: number; w: number; h: number };
+    exp?: { t: number; b: number; l: number; r: number };
+    win?: { w: number; h: number };
+    view?: { x: number; y: number; w: number; h: number };
   }
 }
