@@ -12,6 +12,7 @@ describe('omsBidAdapter', function () {
   let element, win;
   let bidRequests;
   let sandbox;
+  let backgroundStub;
 
   beforeEach(function () {
     element = {
@@ -88,6 +89,7 @@ describe('omsBidAdapter', function () {
     sandbox.stub(winDimensions, 'getWinDimensions').returns(win);
     sandbox.stub(utils, 'getWindowTop').returns(win);
     sandbox.stub(utils, 'getWindowSelf').returns(win);
+    backgroundStub = sandbox.stub(utils, 'runBackgroundTask').callsFake(task => task());
   });
 
   afterEach(function () {
@@ -792,10 +794,21 @@ describe('omsBidAdapter', function () {
       const request = server.requests[server.requests.length - 1];
       expect(request.url).to.equal('https://rt.marphezis.com/prebid/bidwon');
       expect(request.method).to.equal('POST');
+      expect(request.fetch.request.keepalive).to.equal(true);
       expect(JSON.parse(request.requestBody)).to.deep.equal({
         mediaType: 'banner',
         params: [{ publisherId: 1234567 }],
       });
+    });
+
+    it('should defer the request to a background task', function () {
+      backgroundStub.resetBehavior();
+      const requestCount = server.requests.length;
+      spec.onBidWon({ mediaType: 'banner' });
+      expect(server.requests.length).to.equal(requestCount);
+
+      backgroundStub.firstCall.args[0]();
+      expect(server.requests.length).to.equal(requestCount + 1);
     });
 
     it('should send empty params when the bid has none', function () {
@@ -827,9 +840,20 @@ describe('omsBidAdapter', function () {
       const request = server.requests[server.requests.length - 1];
       expect(request.url).to.equal('https://rt.marphezis.com/prebid/error');
       expect(request.method).to.equal('POST');
+      expect(request.fetch.request.keepalive).to.equal(true);
       expect(JSON.parse(request.requestBody)).to.deep.equal({
         error: { status: 0, timedOut: true },
       });
+    });
+
+    it('should defer the request to a background task', function () {
+      backgroundStub.resetBehavior();
+      const requestCount = server.requests.length;
+      spec.onBidderError({ error: { status: 500 }, bidderRequest: {} });
+      expect(server.requests.length).to.equal(requestCount);
+
+      backgroundStub.firstCall.args[0]();
+      expect(server.requests.length).to.equal(requestCount + 1);
     });
 
     it('should not send anything without a bidderRequest', function () {

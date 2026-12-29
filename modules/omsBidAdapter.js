@@ -6,6 +6,7 @@ import {
   getUniqueIdentifierStr,
   formatQS,
   deepAccess,
+  runBackgroundTask,
 } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
@@ -275,9 +276,12 @@ function onBidWon(bid) {
 }
 
 function _trackEvent(endpoint, data) {
-  ajax(`${TRACK_EVENT_URL}/${endpoint}`, null, JSON.stringify(data), {
-    method: 'POST',
-    withCredentials: false,
+  runBackgroundTask(() => {
+    ajax(`${TRACK_EVENT_URL}/${endpoint}`, null, JSON.stringify(data), {
+      method: 'POST',
+      withCredentials: false,
+      keepalive: true,
+    });
   });
 }
 
