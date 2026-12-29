@@ -19,7 +19,7 @@ const SYNC_URL_IMAGE = 'https://ssp.wp.pl/v1/sync/pixel';
 const USER_SYNC_URL = 'https://ssp.wp.pl';
 const NOTIFY_URL = 'https://ssp.wp.pl/bidder/notify';
 const GVLID = 690;
-const BIDDER_VERSION = '7.00';
+const BIDDER_VERSION = '7.01';
 const BCID_STORAGE_NAME = 'bc_stac';
 const W = window;
 const oneCodeDetection = {};
@@ -429,18 +429,18 @@ const onBidViewable = (bid) => {
 };
 
 const onBidBillable = (bid) => {
-  // handle burl
   const { burl } = bid || {};
   if (burl) {
+    // use existing burl
     triggerPixel(burl);
-  }
-
-  // prepare bidBillable notification
-  const payload = getNotificationPayload(bid);
-  if (payload) {
-    payload.event = 'bidBillable';
-    sendNotification(payload);
-    return payload;
+  } else {
+    // prepare bidBillable notification
+    const payload = getNotificationPayload(bid);
+    if (payload) {
+      payload.event = 'bidBillable';
+      sendNotification(payload);
+      return payload;
+    }
   }
 };
 
