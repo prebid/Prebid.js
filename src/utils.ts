@@ -65,7 +65,7 @@ function _getRandomData(): number {
   }
 }
 
-export function getBidIdParameter(key: string, paramsObj: Record<string, any>): string {
+export function getBidIdParameter<P extends Record<string, any>, K extends string>(key: K, paramsObj: P): NonNullable<P[K]> | '' {
   return paramsObj?.[key] || '';
 }
 
@@ -92,10 +92,16 @@ export function transformAdServerTargetingObj(targeting: Record<string, any>): s
   }
 }
 
+type SizeDimension = number | string;
+type SizeTuple<T = SizeDimension> = [T, T];
+
 /**
  * Parse a GPT-Style general size Array like `[[300, 250]]` or `"300x250,970x90"` into an array of width, height tuples `[[300, 250]]` or '[[300,250], [970,90]]'
  */
-export function sizesToSizeTuples(sizes: unknown): Size[] {
+export function sizesToSizeTuples(sizes: string | number[] | number[][]): Size[];
+export function sizesToSizeTuples<T extends SizeDimension>(sizes: T[] | T[][]): SizeTuple<T>[];
+export function sizesToSizeTuples(sizes: unknown): SizeTuple<unknown>[];
+export function sizesToSizeTuples(sizes: unknown): SizeTuple<unknown>[] {
   if (typeof sizes === 'string') {
     // multiple sizes will be comma-separated
     return sizes
@@ -114,38 +120,38 @@ export function sizesToSizeTuples(sizes: unknown): Size[] {
 
 /**
  * Parse a GPT-Style general size Array like `[[300, 250]]` or `"300x250,970x90"` into an array of sizes `["300x250"]` or '['300x250', '970x90']'
- * @param  {(Array.<number[]>|Array.<number>)} sizeObj Input array or double array [300,250] or [[300,250], [728,90]]
  * @return {Array.<string>}  Array of strings like `["300x250"]` or `["300x250", "728x90"]`
  */
-export function parseSizesInput(sizeObj: string | number[] | number[][]): string[] {
+export function parseSizesInput(sizeObj: string | SizeDimension[] | SizeDimension[][]): string[] {
   return sizesToSizeTuples(sizeObj).map(sizeTupleToSizeString);
 }
 
-export function sizeTupleToSizeString(size: Size): string {
+export function sizeTupleToSizeString(size: SizeTuple): string {
   return size[0] + 'x' + size[1];
 }
 
 // Parse a GPT style single size array, (i.e [300, 250])
 // into an AppNexus style string, (i.e. 300x250)
-export function parseGPTSingleSizeArray(singleSize: number[]): string | undefined {
+export function parseGPTSingleSizeArray(singleSize: SizeDimension[]): string | undefined {
   if (isValidGPTSingleSize(singleSize)) {
     return sizeTupleToSizeString(singleSize);
   }
 }
 
-export function sizeTupleToRtbSize(size: Size): { w: number; h: number } {
+export function sizeTupleToRtbSize<T extends SizeTuple>(size: T): { w: T[0]; h: T[1] } {
   return { w: size[0], h: size[1] };
 }
 
 // Parse a GPT style single size array, (i.e [300, 250])
 // into OpenRTB-compatible (imp.banner.w/h, imp.banner.format.w/h, imp.video.w/h) object(i.e. {w:300, h:250})
-export function parseGPTSingleSizeArrayToRtbSize(singleSize: number[]): { w: number; h: number } | undefined {
+export function parseGPTSingleSizeArrayToRtbSize<T extends SizeDimension>(singleSize: T[]): { w: T; h: T } | undefined {
   if (isValidGPTSingleSize(singleSize)) {
     return sizeTupleToRtbSize(singleSize);
   }
 }
 
-function isValidGPTSingleSize(singleSize: unknown): singleSize is Size {
+function isValidGPTSingleSize<T>(singleSize: T[]): singleSize is SizeTuple<T>;
+function isValidGPTSingleSize(singleSize: unknown): boolean {
   // if we aren't exactly 2 items in this array, it is invalid
   return isArray(singleSize) && singleSize.length === 2 && (!isNaN(singleSize[0]) && !isNaN(singleSize[1]));
 }
@@ -557,7 +563,7 @@ export function isSafeFrameWindow(): boolean {
  * Geometry of a SafeFrame container, as returned by `$sf.ext.geom()`.
  */
 export interface SafeFrameGeometry {
-  self?: { x: number; y: number; w: number; h: number };
+  self?: { t: number; r: number; b: number; l: number; w: number; h: number };
   exp?: { t: number; b: number; l: number; r: number };
   win?: { w: number; h: number };
   view?: { x: number; y: number; w: number; h: number };
@@ -855,7 +861,8 @@ export interface ParseUrlOptions {
 }
 
 export function parseUrl(url: string, options: ParseUrlOptions & { decodeSearchAsString: true }): ParsedUrl<string>;
-export function parseUrl(url: string, options?: ParseUrlOptions | Record<string, any>): ParsedUrl;
+export function parseUrl(url: string, options?: ParseUrlOptions & { decodeSearchAsString?: false }): ParsedUrl;
+export function parseUrl(url: string, options?: ParseUrlOptions | Record<string, any>): ParsedUrl<string | Record<string, any>>;
 export function parseUrl(url: string, options?: ParseUrlOptions): ParsedUrl<string | Record<string, any>> {
   const parsed = document.createElement('a');
   if (options && 'noDecodeWholeURL' in options && options.noDecodeWholeURL) {
