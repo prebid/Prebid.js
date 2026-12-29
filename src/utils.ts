@@ -24,14 +24,6 @@ export const logMessage = logging.logMessage;
 export const prefixLog = logging.prefixLog;
 export const debugTurnedOn = debug.debugTurnedOn;
 
-const prebidInternal = {};
-/**
- * Returns object that is used as internal prebid namespace
- */
-export function getPrebidInternal(): Record<string, unknown> {
-  return prebidInternal;
-}
-
 /* utility method to get incremental integer starting from 1 */
 var getIncrementalInteger = (function (): () => number {
   var count = 0;
@@ -161,7 +153,7 @@ function isValidGPTSingleSize(singleSize: unknown): singleSize is Size {
 /**
  * The top window of `win`'s frame tree.
  */
-export function getWindowTop(win: Window = window): Window {
+export function getWindowTop(win: Window = window): Window | null {
   // eslint-disable-next-line prebid/no-window-top
   return win.top;
 }
@@ -499,12 +491,16 @@ export function getBidderCodes(adUnits: Array<{ bids?: Array<{ bidder?: string }
     .reduce(flatten, [])).reduce(flatten, []).filter((bidder) => typeof bidder !== 'undefined').filter(uniques);
 }
 
-export function isGptPubadsDefined(): boolean {
-  return !!(window.googletag && isFn(window.googletag.pubads) && isFn(window.googletag.pubads().getSlots));
+export function isGptPubadsDefined(): true | undefined {
+  if (window.googletag && isFn(window.googletag.pubads) && isFn(window.googletag.pubads().getSlots)) {
+    return true;
+  }
 }
 
-export function isApnGetTagDefined(): boolean {
-  return !!(window.apntag && isFn(window.apntag.getTag));
+export function isApnGetTagDefined(): true | undefined {
+  if (window.apntag && isFn(window.apntag.getTag)) {
+    return true;
+  }
 }
 
 export const sortByHighestCpm = (a: { cpm: number }, b: { cpm: number }): number => {
@@ -1049,7 +1045,7 @@ export function safeJSONParse<T>(data: string): T | undefined {
   } catch (e) {}
 }
 
-export function safeJSONEncode(data: unknown): string {
+export function safeJSONEncode(data: unknown): string | undefined {
   try {
     return JSON.stringify(data);
   } catch (e) {
