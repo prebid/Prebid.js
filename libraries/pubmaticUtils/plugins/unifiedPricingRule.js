@@ -147,10 +147,7 @@ function findRejectedBidsForAdUnit(auction, code) {
 
 // Find a rejected bid due to price floor
 function findRejectedFloorBid(rejectedBids) {
-  return rejectedBids.find(bid => {
-    return bid.rejectionReason === REJECTION_REASON.FLOOR_NOT_MET &&
-      (bid.floorData?.floorValue && bid.cpm < bid.floorData.floorValue);
-  });
+  return rejectedBids.find(bid => bid.rejectionReason === REJECTION_REASON.FLOOR_NOT_MET && bid.floorData?.floorValue);
 }
 
 // Find the winning or highest bid for an ad unit

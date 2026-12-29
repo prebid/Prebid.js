@@ -4,6 +4,15 @@ import { expect } from 'chai';
 import * as unifiedPricingRule from '../../../../../libraries/pubmaticUtils/plugins/unifiedPricingRule.js';
 import * as prebidGlobal from '../../../../../src/prebidGlobal.js';
 import * as utils from '../../../../../src/utils.js';
+import adapterManager from '../../../../../src/adapterManager.js';
+import { auctionManager } from '../../../../../src/auctionManager.js';
+import { createBid } from '../../../../../src/bidfactory.js';
+import { config } from '../../../../../src/config.js';
+import { REJECTION_REASON } from '../../../../../src/constants.js';
+import { hook } from '../../../../../src/hook.js';
+import '../../../../../src/prebid.js';
+import '../../../../../modules/currency.js';
+import '../../../../../modules/priceFloors.js';
 
 // Helper profile configuration with multipliers defined at config.json level
 const profileConfigs = {
@@ -322,6 +331,55 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
     expect(targeting[AD_UNIT_CODE].pm_ym_flrv).to.equal('2.00'); // 2 * default 1.0
   });
 
+  describe('Rejected bids', () => {
+    function getTargetingForRejectedBids(...bidsRejected) {
+      pbjsStub.getHighestCpmBids.withArgs(AD_UNIT_CODE).returns([]);
+      const bidRequest = {
+        adUnitCode: AD_UNIT_CODE,
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        floorData: { floorProvider: 'PM', skipped: false },
+        getFloor: () => ({ currency: 'USD', floor: 10 })
+      };
+      const auction = buildAuction({
+        adUnits: [{ code: AD_UNIT_CODE, bids: [bidRequest] }],
+        bidderRequests: [{ bids: [bidRequest] }],
+        bidsRejected: bidsRejected.map(bid => ({ adUnitCode: AD_UNIT_CODE, ...bid }))
+      });
+      return unifiedPricingRule.getTargeting([AD_UNIT_CODE], {}, {}, auction)[AD_UNIT_CODE];
+    }
+
+    const FLOORED = { pm_ym_flrs: 1, pm_ym_flrv: '6.00', pm_ym_bid_s: 2 }; // 2 * 3
+    const NO_BID = { pm_ym_flrs: 1, pm_ym_flrv: '40.00', pm_ym_bid_s: 0 }; // 10 * 4
+
+    [
+      ['adjusted CPM is below the floor but the bid CPM is above it', 3, { floorValue: 2, cpmAfterAdjustments: 1.5 }],
+      ['adjusted CPM is 0', 3, { floorValue: 2, cpmAfterAdjustments: 0 }],
+      ['adjusted CPM is not available', 1, { floorValue: 2 }]
+    ].forEach(([description, cpm, floorData]) => {
+      it(`Floored bid - ${description}`, () => {
+        const targeting = getTargetingForRejectedBids({ cpm, floorData, rejectionReason: REJECTION_REASON.FLOOR_NOT_MET });
+        expect(targeting).to.deep.equal(FLOORED);
+      });
+    });
+
+    it('Floored bid - uses the first bid rejected for its floor', () => {
+      const targeting = getTargetingForRejectedBids(
+        { adUnitCode: 'other', cpm: 1, floorData: { floorValue: 7, cpmAfterAdjustments: 1 }, rejectionReason: REJECTION_REASON.FLOOR_NOT_MET },
+        { cpm: 1, floorData: { floorValue: 8, cpmAfterAdjustments: 1 }, rejectionReason: REJECTION_REASON.BIDDER_DISALLOWED },
+        { cpm: 3, floorData: { floorValue: 2, cpmAfterAdjustments: 1.5 }, rejectionReason: REJECTION_REASON.FLOOR_NOT_MET },
+        { cpm: 1, floorData: { floorValue: 5, cpmAfterAdjustments: 0.5 }, rejectionReason: REJECTION_REASON.FLOOR_NOT_MET }
+      );
+      expect(targeting).to.deep.equal(FLOORED);
+    });
+
+    it('No bid - bid below the floor was rejected for another reason', () => {
+      const targeting = getTargetingForRejectedBids(
+        { cpm: 1, floorData: { floorValue: 2, cpmAfterAdjustments: 1 }, rejectionReason: REJECTION_REASON.BIDDER_DISALLOWED }
+      );
+      expect(targeting).to.deep.equal(NO_BID);
+    });
+  });
+
   it('RTD floor not applied - pm_ym_flrs should be 0 only', () => {
     // Floor data indicates skipped OR different provider
     const nonRtdBid = {
@@ -355,5 +413,72 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
 
     const targeting = unifiedPricingRule.getTargeting([AD_UNIT_CODE], {}, {}, {});
     expect(targeting).to.deep.equal({});
+  });
+});
+
+describe('UnifiedPricingRule - bids floored by the Price Floors module', () => {
+  const BIDDER = 'flooredBidder';
+  const AD_UNIT_CODE = 'floored-div';
+  const MULTIPLIER = { win: 2, floored: 3, nobid: 4 };
+  let bidderSettings;
+
+  before(() => hook.ready());
+
+  beforeEach(() => {
+    bidderSettings = prebidGlobal.getGlobal().bidderSettings;
+  });
+
+  afterEach(() => {
+    prebidGlobal.getGlobal().bidderSettings = bidderSettings;
+    delete adapterManager.bidderRegistry[BIDDER];
+    config.setConfig({ floors: { enabled: false }, currency: {} });
+    config.resetConfig();
+    auctionManager.clearAllAuctions();
+  });
+
+  async function runAuction({ cpm, adjustment = 1, adServerCurrency = 'USD', multiplier = MULTIPLIER }) {
+    adapterManager.registerBidAdapter({
+      callBids({ bids: [bidRequest] }, addBidResponse, done) {
+        addBidResponse(AD_UNIT_CODE, Object.assign(createBid(bidRequest), {
+          cpm, currency: 'USD', width: 300, height: 250, ad: '<p></p>', creativeId: 'creative', ttl: 300, netRevenue: true, mediaType: 'banner'
+        }));
+        done();
+      },
+      getSpec: () => ({ code: BIDDER })
+    }, BIDDER);
+    prebidGlobal.getGlobal().bidderSettings = { [BIDDER]: { bidCpmAdjustment: value => value * adjustment } };
+    config.setConfig({
+      currency: { adServerCurrency, rates: { USD: { USD: 1, JPY: 100 } } },
+      floors: { data: { floorProvider: 'PM', currency: 'USD', schema: { fields: ['mediaType'] }, values: { banner: 2 } } }
+    });
+    unifiedPricingRule.init('unifiedPricingRule', {
+      getYMConfig: () => ({ plugins: { dynamicFloors: { pmTargetingKeys: { enabled: true, multiplier } } } })
+    });
+
+    const { auctionId } = await prebidGlobal.getGlobal().requestBids({
+      adUnits: [{ code: AD_UNIT_CODE, mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: BIDDER, params: {} }] }]
+    });
+    const auction = auctionManager.index.getAuction({ auctionId }).getProperties();
+    return {
+      rejectedBid: auction.bidsRejected[0],
+      targeting: unifiedPricingRule.getTargeting([AD_UNIT_CODE], {}, {}, auction)[AD_UNIT_CODE]
+    };
+  }
+
+  [
+    ['no adjustment', { cpm: 1 }, { cpm: 1, adjusted: 1, flrv: '6.00' }],
+    ['bidCpmAdjustment', { cpm: 3, adjustment: 0.5 }, { cpm: 3, adjusted: 1.5, flrv: '6.00' }],
+    ['bidCpmAdjustment and default multipliers', { cpm: 3, adjustment: 0.5, multiplier: {} }, { cpm: 3, adjusted: 1.5, flrv: '2.00' }],
+    ['bidCpmAdjustment to 0', { cpm: 3, adjustment: 0 }, { cpm: 3, adjusted: 0, flrv: '6.00' }],
+    ['currency conversion', { cpm: 1, adServerCurrency: 'JPY' }, { cpm: 100, adjusted: 1, flrv: '6.00' }],
+    ['currency conversion and default multipliers', { cpm: 1, adServerCurrency: 'JPY', multiplier: {} }, { cpm: 100, adjusted: 1, flrv: '2.00' }]
+  ].forEach(([description, input, { cpm, adjusted, flrv }]) => {
+    it(`reports a floored bid with ${description}`, async () => {
+      const { rejectedBid, targeting } = await runAuction(input);
+      expect(rejectedBid.rejectionReason).to.equal(REJECTION_REASON.FLOOR_NOT_MET);
+      expect(rejectedBid.cpm).to.equal(cpm);
+      expect(rejectedBid.floorData.cpmAfterAdjustments).to.equal(adjusted);
+      expect(targeting).to.deep.equal({ pm_ym_flrs: 1, pm_ym_flrv: flrv, pm_ym_bid_s: 2 });
+    });
   });
 });
