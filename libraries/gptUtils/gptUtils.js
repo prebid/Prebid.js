@@ -37,6 +37,13 @@ export function setKeyValueOn(key, value, gpt = window.googletag) {
 }
 
 /**
+ * @summary The page's GPT slots, or [] before GPT has loaded
+ */
+export function getGptSlots() {
+  return isGptPubadsDefined() ? window.googletag.pubads().getSlots() : [];
+}
+
+/**
  * @summary Uses the adUnit's code in order to find a matching gpt slot object on the page
  */
 export function getGptSlotForAdUnitCode(adUnitCode) {
@@ -98,7 +105,31 @@ export function getSegments(fpd, sections, segtax) {
  * @param {Function} callback
  */
 export function subscribeToGamEvent(event, callback) {
-  const register = () => window.googletag.pubads().addEventListener(event, callback);
+  whenPubadsReady(() => window.googletag.pubads().addEventListener(event, callback));
+}
+
+/**
+ * Register a GPT request hook, which runs with the slots of each ad request before it is sent.
+ * Does nothing on GPT builds without `registerRequestHook`.
+ * @param {function({slots: Slot[]}): Promise<void>} hook
+ * @param {String} hookId
+ * @returns {function(): void} unregisters the hook, or cancels the registration if GPT hasn't loaded yet
+ */
+export function registerRequestHook(hook, hookId) {
+  let unregister;
+  let cancelled = false;
+  whenPubadsReady(() => {
+    if (!cancelled) {
+      unregister = window.googletag.pubads().registerRequestHook?.(hook, hookId);
+    }
+  });
+  return () => {
+    cancelled = true;
+    unregister?.();
+  };
+}
+
+function whenPubadsReady(register) {
   if (isGptPubadsDefined()) {
     register();
     return;
