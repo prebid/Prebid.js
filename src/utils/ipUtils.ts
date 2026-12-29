@@ -1,4 +1,4 @@
-const IPV4_PART = /^\d+$/;
+const IPV4_PART = /^(?:0|[1-9]\d{0,2})$/;
 const HEXTET = /^[0-9a-fA-F]{1,4}$/;
 
 /**
@@ -80,6 +80,7 @@ export function scrubIPv4(ip: string | null): string | null {
  * Truncates an IPv6 address to its first 64 bits, e.g. '2001:db8::abcd:1' -> '2001:db8:0:0:0:0:0:0'.
  * IPv4-mapped addresses (`::ffff:a.b.c.d`, in either notation) keep the mapping and have the embedded
  * IPv4 address truncated like `scrubIPv4`, e.g. '::ffff:192.0.2.1' -> '0:0:0:0:0:ffff:c000:200'.
+ * For 6to4 addresses, the IPv4 address embedded in the /64 is also truncated to /24.
  * Zone IDs are dropped. Returns null if `ip` is not a valid IPv6 address.
  */
 export function scrubIPv6(ip: string | null): string | null {
@@ -96,6 +97,10 @@ export function scrubIPv6(ip: string | null): string | null {
     masked = [0, 0, 0, 0, 0, 0xffff, (octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]];
   } else {
     masked = groups.slice(0, 4).concat([0, 0, 0, 0]);
+    if (groups[0] === 0x2002) {
+      // 6to4 carries the IPv4 address in bits 16–47, inside the retained prefix.
+      masked[2] &= 0xff00;
+    }
   }
   return masked.map(group => group.toString(16)).join(':');
 }

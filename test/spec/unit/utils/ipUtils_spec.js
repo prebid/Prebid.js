@@ -32,6 +32,10 @@ describe('ipUtils', () => {
     it('should return null for parts that are not decimal numbers in 0-255', () => {
       [
         'abc.2.3.4',
+        '01.2.3.4',
+        '1.00.3.4',
+        '1.2.003.4',
+        '1.2.3.04',
         '256.2.3.4',
         '1.2.3.256',
         '1.2.3.4a',
@@ -124,6 +128,19 @@ describe('ipUtils', () => {
     it('should drop zone IDs', () => {
       expect(scrubIPv6('fe80::1%eth0')).to.equal('fe80:0:0:0:0:0:0:0');
       expect(scrubIPv6('fe80::abcd:1234%12')).to.equal('fe80:0:0:0:0:0:0:0');
+    });
+
+    it('masks the embedded IPv4 host octet in 6to4 and preserves the subnet', () => {
+      const masked = '2002:c000:200:abcd:0:0:0:0';
+      expect(scrubIPv6('2002:c000:0201:abcd::1')).to.equal(masked);
+      expect(scrubIPv6('2002:c000:02ff:abcd:1:2:3:4')).to.equal(masked);
+      expect(scrubIPv6(masked)).to.equal(masked);
+      expect(scrubIPv6('2001:c000:0201:abcd::1')).to.equal('2001:c000:201:abcd:0:0:0:0');
+    });
+
+    it('rejects leading zeros in a dotted IPv4 tail', () => {
+      expect(scrubIPv6('::ffff:192.0.02.1')).to.equal(null);
+      expect(scrubIPv6('64:ff9b::192.0.2.01')).to.equal(null);
     });
 
     describe('IPv4-mapped addresses', () => {

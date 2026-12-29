@@ -332,6 +332,12 @@ describe('redactor', () => {
           expect(ortb2.device.ipv6).to.eql('2001:db8:0:0:0:0:0:0');
         });
 
+        it('should drop ambiguous IPv4 input and mask the IPv4 host octet in 6to4', () => {
+          const ortb2 = { device: { ip: '01.2.3.4', ipv6: '2002:c000:0201::1' } };
+          redactor.ortb2(ortb2);
+          expect(ortb2.device).to.eql({ ipv6: '2002:c000:200:0:0:0:0:0' });
+        });
+
         it('should remove ip addresses that cannot be parsed', () => {
           const ortb2 = { device: { ip: '256.2.3.4', ipv6: 'not-an-ip' } };
           redactor.ortb2(ortb2);
