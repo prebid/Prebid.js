@@ -487,7 +487,7 @@ export function getValue(obj: Record<string, unknown>, key: string): unknown {
 
 export function getBidderCodes(adUnits: Array<{ bids?: Array<{ bidder?: string }> }>): string[] {
   // this could memoize adUnits
-  return adUnits.map(unit => unit.bids.map(bid => bid.bidder)
+  return adUnits.map(unit => (unit.bids ?? []).map(bid => bid.bidder)
     .reduce(flatten, [])).reduce(flatten, []).filter((bidder) => typeof bidder !== 'undefined').filter(uniques);
 }
 
@@ -1088,7 +1088,7 @@ export function memoize<T extends AnyFunction>(fn: T, key: (...args: Parameters<
  * @param {string} timeUnit defaults to days (or 'd'), use 'm' for minutes. Any parameter that isn't 'd' or 'm' will return Date.now().
  * @returns {number}
  */
-export function getUnixTimestampFromNow(timeValue: number = 0, timeUnit: 'm' | 'd' = 'd'): number {
+export function getUnixTimestampFromNow(timeValue: number = 0, timeUnit: string = 'd'): number {
   const acceptableUnits = ['m', 'd'];
   if (acceptableUnits.indexOf(timeUnit) < 0) {
     return Date.now();
