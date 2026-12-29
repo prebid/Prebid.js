@@ -1,3 +1,7 @@
+import type { EventTrackerResponse } from './types/ortb/native.d.ts';
+
+export type ParsedEventTrackers = { [type: number]: { [method: number]: string[] } };
+
 export const TRACKER_METHOD_IMG = 1;
 export const TRACKER_METHOD_JS = 2;
 export const EVENT_TYPE_IMPRESSION = 1;
@@ -13,8 +17,8 @@ export const EVENT_TYPE_VIEWABLE = 2;
  *  in the ORTB native 1.2 spec (https://www.iab.com/wp-content/uploads/2018/03/OpenRTB-Native-Ads-Specification-Final-1.2.pdf, section 5.8)
  * @returns {{[type: string]: {[method: string]: string[]}}}
  */
-export function parseEventTrackers(eventTrackers) {
-  return (eventTrackers ?? []).reduce((tally, { event, method, url }) => {
+export function parseEventTrackers(eventTrackers?: EventTrackerResponse[] | null): ParsedEventTrackers {
+  return (eventTrackers ?? []).reduce<ParsedEventTrackers>((tally, { event, method, url }) => {
     const trackersForType = tally[event] = tally[event] ?? {};
     const trackersForMethod = trackersForType[method] = trackersForType[method] ?? [];
     trackersForMethod.push(url);
