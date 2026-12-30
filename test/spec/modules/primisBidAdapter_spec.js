@@ -59,6 +59,13 @@ describe('Primis bid adapter tests', () => {
       bannerBid.params = { 'placement': 'testad' };
       expect(spec.isBidRequestValid(bannerBid)).to.be.equal(true);
     });
+
+    [undefined, {}, { tagId: '' }, { tagId: true }, { tagId: {} }, { tagId: 123 }, { placement: '' }, { placement: [] }].forEach((params) => {
+      it(`rejects params without a non-empty string identifier: ${JSON.stringify(params)}`, () => {
+        bannerBid.params = params;
+        expect(spec.isBidRequestValid(bannerBid)).to.be.equal(false);
+      });
+    });
   });
 
   it('declares both Primis\' and Nexx360\'s GVL IDs', () => {
@@ -229,6 +236,33 @@ describe('Primis bid adapter tests', () => {
     });
   });
 
+  describe('publisher first-party data', () => {
+    const buildData = ({ ortb2 = {}, ortb2Imp = {} } = {}) => {
+      const bid = {
+        bidder: 'primis',
+        params: { tagId: 'luvxjvgn' },
+        mediaTypes: { banner: { sizes: [[300, 250]] } },
+        ortb2Imp,
+        adUnitCode: 'div-1',
+        bidId: '44a2706ac3574',
+      };
+      return spec.buildRequests([bid], { bidderCode: 'primis', bids: [bid], ortb2 }).data;
+    };
+
+    it('keeps the publisher\'s currency', () => {
+      expect(buildData({ ortb2: { cur: ['EUR'] } }).cur).to.deep.equal(['EUR']);
+    });
+    it('falls back to USD without a currency', () => {
+      expect(buildData().cur).to.deep.equal(['USD']);
+    });
+    it('keeps the publisher\'s tagid', () => {
+      expect(buildData({ ortb2Imp: { tagid: 'inventory-tag' } }).imp[0].tagid).to.equal('inventory-tag');
+    });
+    it('falls back to the ad unit code without a tagid', () => {
+      expect(buildData().imp[0].tagid).to.equal('div-1');
+    });
+  });
+
   describe('We test interpretResponse', () => {
     it('empty response', () => {
       const response = {
@@ -313,6 +347,11 @@ describe('Primis bid adapter tests', () => {
       const syncs = spec.getUserSyncs({}, [response], DEFAULT_OPTIONS.gdprConsent);
       const expectedSyncs = [{ type: 'image', url: 'http://www.cookie.sync.org/' }];
       expect(syncs).to.eql(expectedSyncs);
+    });
+    it('returns no user sync when COPPA applies', () => {
+      const coppaResponse = { body: { ext: { cookies: [{ type: 'image', url: 'http://www.cookie.sync.org/' }] } } };
+      expect(spec.getUserSyncs({}, [coppaResponse], undefined, undefined, undefined, true)).to.eql([]);
+      expect(spec.getUserSyncs({}, [coppaResponse], undefined, undefined, undefined, false)).to.have.lengthOf(1);
     });
     it('Verifies user sync with no bid response', () => {
       var syncs = spec.getUserSyncs({}, null, DEFAULT_OPTIONS.gdprConsent, DEFAULT_OPTIONS.uspConsent);
