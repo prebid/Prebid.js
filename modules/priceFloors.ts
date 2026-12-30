@@ -127,15 +127,20 @@ const getHostname = (() => {
 
 /**
  * @summary Check if a bidRequest contains any user IDs from the specified tiers
- * Returns an object with keys like 'userId.tierName' with boolean values (0/1)
+ * Returns an object with keys like 'userId.tierName' with boolean values (0/1);
+ * a request without EIDs resolves every tier to 0
  */
 export function resolveTierUserIds(tiers, bidRequest) {
-  if (!tiers || !bidRequest?.userIdAsEid?.length) {
+  if (!tiers) {
     return {};
   }
 
+  // EIDs live on `ortb2.user.ext.eids`; `userIdAsEids` is a non-enumerable alias for them, so
+  // copies made with object spread (as in getFloor) only carry the former
+  const eids = bidRequest?.ortb2?.user?.ext?.eids ?? bidRequest?.userIdAsEids;
+
   // Get all available EID sources from the bidRequest (single pass)
-  const availableSources = bidRequest.userIdAsEid.reduce((acc: Set<string>, eid: { source?: string }) => {
+  const availableSources = (Array.isArray(eids) ? eids : []).reduce((acc: Set<string>, eid: { source?: string }) => {
     if (eid?.source) {
       acc.add(eid.source);
     }

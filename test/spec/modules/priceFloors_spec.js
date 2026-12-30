@@ -2745,7 +2745,7 @@ describe('Price Floors User ID Tiers', function() {
   describe('resolveTierUserIds', function() {
     it('returns empty object when no tiers provided', function() {
       const bidRequest = {
-        userIdAsEid: [
+        userIdAsEids: [
           { source: 'liveintent.com', uids: [{ id: 'test123' }] },
           { source: 'sharedid.org', uids: [{ id: 'test456' }] }
         ]
@@ -2754,13 +2754,32 @@ describe('Price Floors User ID Tiers', function() {
       expect(result).to.deep.equal({});
     });
 
-    it('returns empty object when no userIdAsEid in bidRequest', function() {
+    it('resolves every tier to 0 when the bidRequest has no EIDs', function() {
       const tiers = {
         tierOne: ['liveintent.com', 'sharedid.org'],
         tierTwo: ['pairid.com']
       };
-      const result = resolveTierUserIds(tiers, {});
-      expect(result).to.deep.equal({});
+      const expected = {
+        'userId.tierOne': 0,
+        'userId.tierTwo': 0
+      };
+      expect(resolveTierUserIds(tiers, {})).to.deep.equal(expected);
+      expect(resolveTierUserIds(tiers, { userIdAsEids: [] })).to.deep.equal(expected);
+      expect(resolveTierUserIds(tiers, { ortb2: { user: { ext: { eids: [] } } } })).to.deep.equal(expected);
+    });
+
+    it('reads EIDs from ortb2.user.ext.eids', function() {
+      const tiers = {
+        tierOne: ['liveintent.com'],
+        tierTwo: ['pairid.com']
+      };
+      const bidRequest = {
+        ortb2: { user: { ext: { eids: [{ source: 'pairid.com', uids: [{ id: 'test123' }] }] } } }
+      };
+      expect(resolveTierUserIds(tiers, bidRequest)).to.deep.equal({
+        'userId.tierOne': 0,
+        'userId.tierTwo': 1
+      });
     });
 
     it('correctly identifies tier matches for present EIDs', function() {
@@ -2770,7 +2789,7 @@ describe('Price Floors User ID Tiers', function() {
       };
 
       const bidRequest = {
-        userIdAsEid: [
+        userIdAsEids: [
           { source: 'liveintent.com', uids: [{ id: 'test123' }] },
           { source: 'sharedid.org', uids: [{ id: 'test456' }] }
         ]
@@ -2791,7 +2810,7 @@ describe('Price Floors User ID Tiers', function() {
       };
 
       const bidRequest = {
-        userIdAsEid: [
+        userIdAsEids: [
           { source: 'sharedid.org', uids: [{ id: 'test456' }] }
         ]
       };
@@ -2827,7 +2846,7 @@ describe('Price Floors User ID Tiers', function() {
 
     const mockBidRequest = {
       mediaType: 'banner',
-      userIdAsEid: [
+      userIdAsEids: [
         { source: 'liveintent.com', uids: [{ id: 'test123' }] }
       ]
     };
@@ -2857,7 +2876,7 @@ describe('Price Floors User ID Tiers', function() {
     it('selects correct floor when different userId tier is present', function() {
       const bidRequest = {
         ...mockBidRequest,
-        userIdAsEid: [
+        userIdAsEids: [
           { source: 'pairid.com', uids: [{ id: 'test123' }] }
         ]
       };
@@ -2874,7 +2893,7 @@ describe('Price Floors User ID Tiers', function() {
     it('selects correct floor when no userId tiers are present', function() {
       const bidRequest = {
         ...mockBidRequest,
-        userIdAsEid: [
+        userIdAsEids: [
           { source: 'unknown.com', uids: [{ id: 'test123' }] }
         ]
       };
@@ -2888,10 +2907,34 @@ describe('Price Floors User ID Tiers', function() {
       expect(result.matchingFloor).to.equal(0.1);
     });
 
+    it('selects the rule for tier value 0 when the bidRequest has no EIDs', function() {
+      const result = getFirstMatchingFloor(
+        { ...mockFloorData.data, matchingInputs: undefined },
+        { mediaType: 'banner' },
+        { mediaType: 'banner' }
+      );
+
+      expect(result.matchingFloor).to.equal(0.1);
+      expect(result.matchingData).to.equal('banner|0|0');
+    });
+
+    it('uses the EIDs on ortb2 when the bidRequest is a spread copy', function() {
+      const bidRequest = { mediaType: 'banner', ortb2: { user: { ext: { eids: [{ source: 'liveintent.com', uids: [{ id: 'test123' }] }] } } } };
+      Object.defineProperty(bidRequest, 'userIdAsEids', { get: () => bidRequest.ortb2.user.ext.eids });
+
+      const result = getFirstMatchingFloor(
+        { ...mockFloorData.data, matchingInputs: undefined },
+        { ...bidRequest },
+        { mediaType: 'banner' }
+      );
+
+      expect(result.matchingFloor).to.equal(1.0);
+    });
+
     it('selects correct floor when both userId tiers are present', function() {
       const bidRequest = {
         ...mockBidRequest,
-        userIdAsEid: [
+        userIdAsEids: [
           { source: 'liveintent.com', uids: [{ id: 'test123' }] },
           { source: 'pairid.com', uids: [{ id: 'test456' }] }
         ]
