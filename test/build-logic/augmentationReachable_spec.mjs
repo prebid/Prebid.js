@@ -1,5 +1,7 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect } from 'chai';
 import { RuleTester } from 'eslint';
@@ -137,6 +139,36 @@ describe('checkFiles', () => {
 
   it('checks every file it is given', () => {
     expect(check('augmentsCore.ts', 'broken.ts', 'orphan.ts', 'directiveDisabled.ts', 'optional.ts').length).to.equal(2);
+  });
+
+  it('checks emitted declarations with a declaration entry point', () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'augmentation-reachable-'));
+    try {
+      const tsconfig = fixture('tsconfig.json');
+      execFileSync(
+        process.execPath,
+        [
+          require.resolve('typescript/bin/tsc'),
+          '--project', tsconfig,
+          '--declaration',
+          '--emitDeclarationOnly',
+          '--outDir', outDir
+        ],
+        { stdio: 'pipe' }
+      );
+
+      const dtsFiles = fs.readdirSync(outDir)
+        .filter(name => name.endsWith('.d.ts'))
+        .map(name => path.join(outDir, name));
+
+      const dtsOptions = { ...options[0], coreEntry: path.join(outDir, 'core.d.ts') };
+
+      expect(checkFiles([path.join(outDir, 'augmentsCore.d.ts')], dtsOptions)).to.eql([]);
+      expect(checkFiles([path.join(outDir, 'broken.d.ts')], dtsOptions).length).to.equal(1);
+      expect(checkFiles(dtsFiles, dtsOptions).length).to.be.greaterThan(0);
+    } finally {
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
   });
 
   it('does not check files under an ignored directory', () => {
