@@ -58,6 +58,8 @@ const ALL_TARGETING_KEYS = [...CONTEXT_KEYS, ...TRAFFIC_QUALITY_KEYS, ...VIEWABI
 const AP_KEYS = ['a0', 'a1', 'p0', 'p1'];
 const VIEWABILITY_FIELDS = ['likely_viewable', 'probability', 'bucket_percent', 'confidence'];
 const viewabilityTargetingData = new Map();
+const publisherTargetingKeys = new Set();
+let publisherTargetingUrl;
 
 export const MAX_CACHE_SIZE = 10;
 export const VIEWABILITY_TARGETING_MAX_CACHE_SIZE = 100;
@@ -252,7 +254,32 @@ export function setTargeting(config, contextData) {
     .filter(([key]) => config.publisherTargeting.includes(key))
     .reduce(makeContextDataToKeyValuesReducer(config), []);
 
-  keyValues.forEach(([key, value]) => setKeyValue(key, value));
+  keyValues.forEach(([key, value]) => {
+    publisherTargetingKeys.add(key);
+    setKeyValue(key, value);
+  });
+}
+
+/**
+ * Page-level GPT targeting outlives a client-side navigation, so keys set for the previous URL are
+ * removed before the new ones are requested.
+ *
+ * @param {MobianResolvedConfig} config
+ * @returns {Promise<void>}
+ */
+function applyPublisherTargeting(config) {
+  const pageUrl = getPageUrl();
+  if (pageUrl !== publisherTargetingUrl) {
+    publisherTargetingKeys.forEach((key) => setKeyValue(key, null));
+    publisherTargetingKeys.clear();
+    publisherTargetingUrl = pageUrl;
+  }
+  return getContextAndTrafficQualityData(config.publisherTargeting)
+    .then((contextData) => {
+      if (getPageUrl() === pageUrl) {
+        setTargeting(config, contextData);
+      }
+    });
 }
 
 /**
@@ -432,9 +459,9 @@ export function storeViewabilityDataForAdUnits(adUnits, config) {
 function init(rawConfig) {
   logMessage('init', rawConfig);
   const config = getConfig(rawConfig);
+  publisherTargetingKeys.clear();
   if (config.publisherTargeting.length) {
-    getContextAndTrafficQualityData(config.publisherTargeting)
-      .then((contextData) => setTargeting(config, contextData));
+    applyPublisherTargeting(config);
   }
   return true;
 }
@@ -448,11 +475,11 @@ function getBidRequestData(bidReqConfig, callback, rawConfig) {
   logMessage('getBidRequestData', bidReqConfig);
 
   const config = getConfig(rawConfig);
-  const { advertiserTargeting } = config;
+  const { advertiserTargeting, publisherTargeting } = config;
   const shouldRequestViewabilityData = advertiserTargeting.some((key) => VIEWABILITY_KEYS.includes(key)) &&
     Boolean(config.viewabilityTargetingPlacementSource);
 
-  if (!advertiserTargeting.length) {
+  if (!advertiserTargeting.length && !publisherTargeting.length) {
     callback();
     return;
   }
@@ -464,6 +491,10 @@ function getBidRequestData(bidReqConfig, callback, rawConfig) {
       .then((contextData) => {
         extendBidRequestConfig(bidReqConfig, contextData, config);
       }));
+  }
+
+  if (publisherTargeting.length) {
+    requests.push(applyPublisherTargeting(config));
   }
 
   // Ad units are only available in `getBidRequestData`, so request and store

@@ -1216,6 +1216,95 @@ describe('Mobian RTD Submodule', function () {
     });
   });
 
+  describe('publisher targeting across navigation', function () {
+    const responses = {
+      '/mobian-safe': { mobianRisk: 'low', mobianThemes: ['food'] },
+      '/mobian-unsafe': { mobianRisk: 'high', mobianContentCategories: ['terrorism'] },
+    };
+    const rawConfig = { params: { publisherTargeting: true, advertiserTargeting: true } };
+    let originalHref;
+    let pageTargeting;
+    let pending;
+
+    function respond(path) {
+      pending.filter((request) => request.path === path)
+        .forEach((request) => request.success(JSON.stringify({ results: responses[path] })));
+    }
+
+    beforeEach(function () {
+      originalHref = getPageUrl();
+      pageTargeting = {};
+      pending = [];
+      setKeyValueSpy.restore();
+      setKeyValueSpy = sinon.stub(gptUtils, 'setKeyValue').callsFake((key, value) => {
+        if (value == null) {
+          delete pageTargeting[key];
+        } else {
+          pageTargeting[key] = value;
+        }
+      });
+      sinon.stub(dep, 'getContextData').callsFake(makeMemoizedFetch());
+      ajaxStub = sinon.stub(dep, 'ajaxBuilder').returns((url, { success }) => {
+        pending.push({ path: new URL(new URL(url).searchParams.get('url')).pathname, success });
+      });
+    });
+
+    afterEach(function () {
+      dep.getContextData.restore();
+      history.replaceState({}, '', originalHref);
+      mobianBrandSafetySubmodule.init({ params: { publisherTargeting: false } });
+    });
+
+    function auction(config = rawConfig) {
+      return new Promise((resolve) => mobianBrandSafetySubmodule.getBidRequestData(bidReqConfig, resolve, config));
+    }
+
+    it('should replace the previous page\'s targeting on the next auction', async function () {
+      history.pushState({}, '', '/mobian-safe');
+      mobianBrandSafetySubmodule.init(rawConfig);
+      const first = auction();
+      respond('/mobian-safe');
+      await first;
+      expect(pageTargeting).to.deep.equal({ mobian_risk: 'low', mobian_sentiment: 'unknown', mobian_themes: ['food'] });
+
+      history.pushState({}, '', '/mobian-unsafe');
+      const second = auction();
+      expect(pageTargeting).to.deep.equal({});
+      respond('/mobian-unsafe');
+      await second;
+      expect(pageTargeting).to.deep.equal({ mobian_risk: 'high', mobian_sentiment: 'unknown', mobian_categories: ['terrorism'] });
+    });
+
+    it('should ignore a response that arrives after the page has changed', async function () {
+      history.pushState({}, '', '/mobian-safe');
+      mobianBrandSafetySubmodule.init(rawConfig);
+      const first = auction();
+      history.pushState({}, '', '/mobian-unsafe');
+      const second = auction();
+      respond('/mobian-unsafe');
+      await second;
+      respond('/mobian-safe');
+      await first;
+      expect(pageTargeting.mobian_risk).to.equal('high');
+      expect(pageTargeting).to.not.have.property('mobian_themes');
+    });
+
+    it('should hold the auction for publisher targeting when advertiser targeting is off', async function () {
+      const publisherOnly = { params: { publisherTargeting: true, advertiserTargeting: false } };
+      history.pushState({}, '', '/mobian-safe');
+      mobianBrandSafetySubmodule.init(publisherOnly);
+      const callback = sinon.spy();
+      mobianBrandSafetySubmodule.getBidRequestData(bidReqConfig, callback, publisherOnly);
+      await Promise.resolve();
+      expect(callback.called).to.equal(false);
+      respond('/mobian-safe');
+      await auction(publisherOnly);
+      expect(callback.calledOnce).to.equal(true);
+      expect(pageTargeting.mobian_risk).to.equal('low');
+      expect(bidReqConfig.ortb2Fragments.global.site.ext.data).to.deep.equal({});
+    });
+  });
+
   describe('request cache integration', function () {
     it('should share context and IVT requests between init and getBidRequestData and only key context by URL', async function () {
       const originalHref = getPageUrl();
