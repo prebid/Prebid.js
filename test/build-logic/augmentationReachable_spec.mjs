@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath } from 'node:url';
 import { expect } from 'chai';
 import { RuleTester } from 'eslint';
 import tseslint from 'typescript-eslint';
