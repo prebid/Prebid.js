@@ -1,8 +1,8 @@
-import puppeteer from 'puppeteer'
+import { chromium } from 'playwright'
 import process from 'process';
 
 export default async () => {
-  const browser = await puppeteer.launch({
+  const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN ?? '/usr/bin/google-chrome',
     args: [
       '--no-sandbox',
