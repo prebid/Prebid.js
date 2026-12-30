@@ -201,6 +201,7 @@ export const spec = {
       const bidData = {
         bidId: bidRequest.bidId,
         size: getLargestSize(bidRequest.sizes),
+        mediaTypes: bidRequest.mediaTypes,
       };
       bidDataMap.addBidData(bidData, bidDataKeys);
 
@@ -352,7 +353,7 @@ export const spec = {
 
       // Step through and grab pertinent data
       let bidResponse, adUnit;
-      seatbids.forEach((seatbid, i) => {
+      seatbids.forEach((seatbid) => {
         seatbid.bid.forEach((bid) => {
           adUnit = this.getAdUnitData(body.id, bid);
 
@@ -370,7 +371,7 @@ export const spec = {
             meta: {
               advertiserDomains: bid.adomain,
             },
-            mediaType: getMediaType(request.bidderRequest.bids[i]),
+            mediaType: getMediaType(adUnit),
           };
 
           if (bid.ext) extData[bid.id] = bid.ext;
@@ -432,7 +433,7 @@ export const spec = {
       params = appendQSParamString(
         params,
         'us_privacy',
-        encodeURIComponent(uspConsent.uspConsent)
+        encodeURIComponent(uspConsent)
       );
     }
 
