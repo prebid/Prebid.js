@@ -134,6 +134,7 @@ export function getGPTSlotsForAdUnits(adUnitCodes: AdUnitCode[], getSlots = () =
   * 1. The bidLimit property of the adUnit object
   * 2. The bidLimit parameter passed to this function
   * 3. The global sendBidsControl.bidLimit config property
+  * The first of these that is defined wins; a limit of 0 means no limit.
   *
   * @param adUnitCodes
   * @param bidLimit
@@ -146,7 +147,7 @@ export function getAdUnitBidLimitMap(adUnitCodes: AdUnitCode[], bidLimit: number
   const result: ByAdUnit<number> = {};
   for (const au of auctionManager.getAdUnits()) {
     if (adUnitCodesSet.has(au.code)) {
-      result[au.code] = au?.bidLimit || bidLimit || bidLimitConfigValue;
+      result[au.code] = au?.bidLimit ?? bidLimit ?? bidLimitConfigValue;
     }
   }
 
@@ -290,7 +291,7 @@ export function newTargeting(auctionManager) {
 
     presetGPTTargeting(adUnits: AdUnitCode[]) {
       if (config.getConfig('targetingControls.presetGPTTargeting') !== false && isGptPubadsDefined()) {
-        targeting.updateGPTTargeting(targeting.getAllTargeting(adUnits, 0, []), 'pre-set');
+        targeting.updateGPTTargeting(targeting.getAllTargeting(adUnits, undefined, []), 'pre-set');
       }
     },
 
@@ -598,7 +599,12 @@ export function newTargeting(auctionManager) {
     const auctionKeysThreshold = config.getConfig('targetingControls.auctionKeyMaxChars');
     if (auctionKeysThreshold) {
       logInfo(`Detected 'targetingControls.auctionKeyMaxChars' was active for this auction; set with a limit of ${auctionKeysThreshold} characters.  Running checks on auction keys...`);
-      flatTargeting = filterTargetingKeys(flatTargeting, auctionKeysThreshold);
+      const filteredTargeting = filterTargetingKeys(flatTargeting, auctionKeysThreshold);
+      // ad ids are recorded on GPT slots only for ad units whose targeting is sent
+      Object.keys(flatTargeting)
+        .filter(code => filteredTargeting[code] == null)
+        .forEach(code => delete targetedAdIdsByAdUnit[code]);
+      flatTargeting = filteredTargeting;
     }
 
     adUnitCodes.forEach(code => {
@@ -764,7 +770,7 @@ export function newTargeting(auctionManager) {
   }
 
   /**
-   * normlizes input to a `adUnit.code` array
+   * normalizes input to an `adUnit.code` array
    * @param  adUnitCode
    * @return AdUnit code array
    */

@@ -673,7 +673,7 @@ describe('targeting tests', function () {
         }
       ]));
 
-      const adUnitBidLimitMap = getAdUnitBidLimitMap(['adunit1', 'adunit2', 'adunit3'], 0);
+      const adUnitBidLimitMap = getAdUnitBidLimitMap(['adunit1', 'adunit2', 'adunit3'], undefined);
 
       expect(adUnitBidLimitMap).to.deep.equal({
         'adunit1': 2,
@@ -681,6 +681,27 @@ describe('targeting tests', function () {
         'adunit3': undefined
       });
       getAdUnitsStub.restore();
+    });
+
+    it('getAdUnitBidLimitMap lets an explicit bidLimit of 0 (unlimited) override the global sendBidsControl.bidLimit', function() {
+      enableSendAllBids = true;
+      config.setConfig({ sendBidsControl: { bidLimit: 2 } });
+      sandbox.stub(auctionManager, 'getAdUnits').callsFake(() => ([
+        { code: 'adunit1', bidLimit: 0 },
+        { code: 'adunit2', bidLimit: 5 },
+        { code: 'adunit3' }
+      ]));
+
+      expect(getAdUnitBidLimitMap(['adunit1', 'adunit2', 'adunit3'], undefined)).to.deep.equal({
+        'adunit1': 0,
+        'adunit2': 5,
+        'adunit3': 2
+      });
+      expect(getAdUnitBidLimitMap(['adunit1', 'adunit2', 'adunit3'], 3)).to.deep.equal({
+        'adunit1': 0,
+        'adunit2': 5,
+        'adunit3': 3
+      });
     });
 
     describe('targetingControls.allowZeroCpmBids', function () {
@@ -2276,6 +2297,42 @@ describe('targeting tests', function () {
         expect(slotHasTargetedAdId(slotB, 'ad-a')).to.equal(false);
         expect(findSlotElementIdByAdId('ad-a', () => slots)).to.equal(adUnitA);
         expect(findSlotElementIdByAdId('ad-b', () => slots)).to.equal(adUnitB);
+      });
+
+      it('does not record ad ids for ad units whose targeting auctionKeyMaxChars removed', () => {
+        const adUnitA = 'div-a';
+        const adUnitB = 'div-b';
+        const mkSlot = (code) => ({
+          getAdUnitPath: sinon.stub().returns(code),
+          getSlotElementId: sinon.stub().returns(code),
+          setConfig: sinon.stub()
+        });
+        const slotA = mkSlot(adUnitA);
+        const slotB = mkSlot(adUnitB);
+        slots = [slotA, slotB];
+        config.setConfig({ targetingControls: { auctionKeyMaxChars: 300 } });
+
+        sandbox.stub(auctionManager, 'getBidsReceived').returns([
+          winningBid({ adUnitCode: adUnitA, adId: 'ad-a' }),
+          winningBid({
+            adUnitCode: adUnitB,
+            adId: 'ad-b',
+            bidderCode: 'appnexus',
+            bidder: 'appnexus',
+            cpm: 1.5,
+            adserverTargeting: {
+              hb_bidder: 'appnexus',
+              hb_pb: '1.50',
+              hb_deal: 'd'.repeat(500)
+            }
+          })
+        ]);
+
+        targetingInstance.setTargetingForGPT([adUnitA, adUnitB]);
+
+        expect(slotHasTargetedAdId(slotA, 'ad-a')).to.equal(true);
+        expect(slotHasTargetedAdId(slotB, 'ad-b')).to.equal(false);
+        expect(findSlotElementIdByAdId('ad-b', () => slots)).to.equal(null);
       });
 
       it('does not record losing bid ad ids from custom targeting when sendAllBids is off', () => {
