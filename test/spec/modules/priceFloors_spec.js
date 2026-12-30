@@ -27,12 +27,14 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { guardTids } from '../../../src/adapters/bidderFactory.js';
 import * as activities from '../../../src/activities/rules.js';
 import { server } from '../../mocks/xhr.js';
+import { schedulingCases, stubTimeoutQueueDelay } from '../../helpers/timeoutQueue.js';
 
 describe('the price floors module', function () {
   let logErrorSpy;
   let logWarnSpy;
   let sandbox;
   let clock;
+  let urgentDelay;
   const basicFloorData = {
     modelVersion: 'basic model',
     modelWeight: 10,
@@ -137,6 +139,7 @@ describe('the price floors module', function () {
   beforeEach(function() {
     clock = sinon.useFakeTimers();
     sandbox = sinon.createSandbox();
+    urgentDelay = stubTimeoutQueueDelay(sandbox);
     logErrorSpy = sinon.spy(utils, 'logError');
     logWarnSpy = sinon.spy(utils, 'logWarn');
   });
@@ -1400,6 +1403,27 @@ describe('the price floors module', function () {
         floor: 4.0 // '*': 4.0
       });
     });
+    schedulingCases.forEach(({ scheduling, urgent }) => {
+      it(`schedules the floor timeout with ${scheduling ?? 'default'} scheduling`, () => {
+        handleSetFloorsConfig({
+          ...basicFloorConfig,
+          auctionDelay: 250,
+          auctionDelayScheduling: scheduling,
+          endpoint: { url: 'https://example.com/floors.json' }
+        });
+        try {
+          runStandardAuction();
+          expect(urgentDelay.calledWithExactly(250)).to.equal(urgent);
+          clock.tick(249);
+          expect(exposedAdUnits).to.be.undefined;
+          clock.tick(1);
+          expect(exposedAdUnits).to.not.be.undefined;
+        } finally {
+          server.respond();
+        }
+      });
+    });
+
     it('Should continue auction of delay is hit without a response from floor provider', function () {
       handleSetFloorsConfig({ ...basicFloorConfig, auctionDelay: 250, endpoint: { url: 'http://www.fakefloorprovider.json//' } });
 
