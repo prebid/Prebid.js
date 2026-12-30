@@ -78,6 +78,7 @@
       "adlooxRtdProvider",
       "adlaneRtdProvider",
       "adnuntiusRtdProvider",
+      "adRenderBlockRtdProvider",
       "agenticAudienceRtdProvider",
       "airgridRtdProvider",
       "anonymisedRtdProvider",
