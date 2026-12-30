@@ -5,7 +5,7 @@ import * as percentInViewLib from '../../../libraries/percentInView/percentInVie
 import * as winDimensions from 'src/utils/winDimensions.js';
 import * as adUnits from 'src/utils/adUnits';
 
-import assert from 'assert';
+import { assert } from 'chai';
 import sinon from 'sinon';
 
 describe('placementPositionInfo', function () {

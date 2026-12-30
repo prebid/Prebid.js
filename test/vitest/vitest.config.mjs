@@ -234,7 +234,7 @@ export default defineConfig({
     // doesn't see through plugins.mjs); a package missing here shows up as "dependency optimized: <name>".
     entries: [],
     include: [
-      'chai', 'chai/index.js', 'chai/index.mjs', 'sinon', 'nise', 'faker', 'assert', 'lodash', 'lodash/cloneDeep', 'lodash/unset',
+      'chai', 'chai/index.js', 'chai/index.mjs', 'sinon', 'nise', 'faker', 'lodash', 'lodash/cloneDeep', 'lodash/unset',
       'dset', 'dlv/index.js', 'klona/json', 'fun-hooks/no-eval/index.js', 'live-connect-js', 'url-parse', 'whatwg-fetch',
       'video.js', 'videojs-ima', 'videojs-contrib-ads', 'videojs-playlist',
     ],
