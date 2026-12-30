@@ -13,6 +13,12 @@ import {
   startAuctionFpdValidationHook,
   validateOrtb2ForDebug,
 } from '../../../modules/debugging/fpdValidation.js';
+import {
+  bidderCapacityHook,
+  configureCapacityDiagnostics,
+  pbsCapacityHook,
+  resetCapacityDiagnostics,
+} from '../../../modules/debugging/capacityDiagnostics.js';
 import { config } from '../../../src/config.js';
 import { hook } from '../../../src/hook.js';
 import {
@@ -302,6 +308,24 @@ describe('Debugging config', () => {
     getConfig({ enabled: false }, { getStorage, logger: { logError }, hook, utils });
     expect(logError.called).to.be.true;
   });
+
+  it('registers the capacity hooks only while debugging is enabled', () => {
+    const logger = { logMessage: sinon.stub(), logError: sinon.stub() };
+    const storage = { setItem: sinon.stub(), removeItem: sinon.stub() };
+    const registered = () => [
+      hook.get('processBidderRequests').getHooks({ hook: bidderCapacityHook }).length,
+      hook.get('processPBSRequest').getHooks({ hook: pbsCapacityHook }).length,
+    ];
+    try {
+      expect(registered()).to.eql([0, 0]);
+      getConfig({ enabled: true }, { getStorage: () => storage, DEBUG_KEY: 'key', config, hook, logger, utils });
+      expect(registered()).to.eql([1, 1]);
+    } finally {
+      getConfig({ enabled: false }, { getStorage: () => storage, DEBUG_KEY: 'key', config, hook, logger, utils });
+      config.resetConfig();
+    }
+    expect(registered()).to.eql([0, 0]);
+  });
 });
 
 describe('fpdValidation', () => {
@@ -407,6 +431,166 @@ describe('fpdValidation', () => {
     expect(() => startAuctionFpdValidationHook(next, req)).to.not.throw();
     expect(next.calledOnce).to.be.true;
     expect(next.firstCall.args[0]).to.equal(req);
+  });
+});
+
+describe('capacityDiagnostics', () => {
+  let entries, logger, ajax, next;
+
+  function respondingAjax() {
+    return sinon.stub().callsFake((url, callback) => callback.success('{}'));
+  }
+
+  function callBidder({ bidderCode = 'bidderA', alwaysHasCapacity, url = 'https://bid.example/auction' } = {}) {
+    ajax = respondingAjax();
+    next = sinon.stub().callsFake((spec, bids, bidderRequest, wrappedAjax) => {
+      wrappedAjax(url, { success: sinon.stub(), error: sinon.stub() }, 'data', { method: 'POST' });
+    });
+    bidderCapacityHook(next, { code: bidderCode }, [], { bidderCode, alwaysHasCapacity }, ajax, sinon.stub(), {});
+  }
+
+  function setProtocol(url, nextHopProtocol) {
+    entries.push({ name: url, nextHopProtocol });
+  }
+
+  beforeEach(() => {
+    entries = [];
+    logger = { logWarn: sinon.stub(), logInfo: sinon.stub() };
+    resetCapacityDiagnostics();
+    configureCapacityDiagnostics({
+      logger,
+      schedule: (fn) => fn(),
+      performance: () => ({
+        getEntriesByType: () => entries.slice(),
+      }),
+    });
+  });
+
+  after(() => {
+    resetCapacityDiagnostics();
+    configureCapacityDiagnostics({
+      logger: prefixLog('DEBUG:'),
+      schedule: (fn) => setTimeout(fn, 0),
+      performance: () => window.performance,
+    });
+  });
+
+  it('passes the request and its arguments through to ajax', () => {
+    const success = sinon.stub();
+    ajax = respondingAjax();
+    bidderCapacityHook((spec, bids, bidderRequest, wrappedAjax, ...rest) => {
+      expect(rest).to.eql(['wrap', 'cbs']);
+      wrappedAjax('https://bid.example/auction', { success }, 'data', { method: 'POST' });
+    }, { code: 'bidderA' }, [], { bidderCode: 'bidderA' }, ajax, 'wrap', 'cbs');
+    sinon.assert.calledWith(ajax, 'https://bid.example/auction', sinon.match.object, 'data', { method: 'POST' });
+    sinon.assert.calledWith(success, '{}');
+  });
+
+  it('warns when a bidder with alwaysHasCapacity answers over HTTP/1.1', () => {
+    setProtocol('https://bid.example/auction', 'http/1.1');
+    callBidder({ alwaysHasCapacity: true });
+    sinon.assert.calledOnce(logger.logWarn);
+    expect(logger.logWarn.firstCall.args[0]).to.contain(`Bidder 'bidderA' sets alwaysHasCapacity, but https://bid.example answered over http/1.1`);
+    sinon.assert.notCalled(logger.logInfo);
+  });
+
+  ['h2', 'h3'].forEach((protocol) => {
+    it(`suggests alwaysHasCapacity when a bidder without it answers over ${protocol}`, () => {
+      setProtocol('https://bid.example/auction', protocol);
+      callBidder();
+      sinon.assert.calledOnce(logger.logInfo);
+      expect(logger.logInfo.firstCall.args[0]).to.contain(`Bidder 'bidderA': https://bid.example answered over ${protocol}, so it could set alwaysHasCapacity: true`);
+      sinon.assert.notCalled(logger.logWarn);
+    });
+  });
+
+  it('is silent for HTTP/2 with the flag and HTTP/1.1 without it', () => {
+    setProtocol('https://h2.example/auction', 'h2');
+    setProtocol('https://h1.example/auction', 'http/1.1');
+    callBidder({ bidderCode: 'h2Bidder', alwaysHasCapacity: true, url: 'https://h2.example/auction' });
+    callBidder({ bidderCode: 'h1Bidder', url: 'https://h1.example/auction' });
+    sinon.assert.notCalled(logger.logWarn);
+    sinon.assert.notCalled(logger.logInfo);
+  });
+
+  it('is silent when the protocol is empty or the entry is missing, and checks the next request', () => {
+    setProtocol('https://bid.example/auction', '');
+    callBidder({ alwaysHasCapacity: true });
+    callBidder({ alwaysHasCapacity: true, url: 'https://bid.example/missing' });
+    sinon.assert.notCalled(logger.logWarn);
+    sinon.assert.notCalled(logger.logInfo);
+    setProtocol('https://bid.example/auction', 'http/1.1');
+    callBidder({ alwaysHasCapacity: true });
+    sinon.assert.calledOnce(logger.logWarn);
+  });
+
+  it('logs once per bidder', () => {
+    setProtocol('https://bid.example/auction', 'h2');
+    callBidder();
+    callBidder();
+    callBidder({ bidderCode: 'bidderB' });
+    sinon.assert.calledTwice(logger.logInfo);
+    expect(logger.logInfo.secondCall.args[0]).to.contain(`Bidder 'bidderB'`);
+  });
+
+  it('checks after error responses and function callbacks too', () => {
+    setProtocol('https://bid.example/auction', 'h2');
+    ajax = sinon.stub().callsFake((url, callback) => callback.error('timeout'));
+    bidderCapacityHook((spec, bids, bidderRequest, wrappedAjax) => {
+      wrappedAjax('https://bid.example/auction', { error: sinon.stub() });
+    }, { code: 'bidderA' }, [], { bidderCode: 'bidderA' }, ajax);
+    ajax = sinon.stub().callsFake((url, onResponse) => onResponse('{}'));
+    bidderCapacityHook((spec, bids, bidderRequest, wrappedAjax) => {
+      wrappedAjax('https://bid.example/auction', sinon.stub());
+    }, { code: 'bidderB' }, [], { bidderCode: 'bidderB' }, ajax);
+    sinon.assert.calledTwice(logger.logInfo);
+  });
+
+  it('does not let a failing check affect the request', () => {
+    configureCapacityDiagnostics({ performance: () => { throw new Error(); } });
+    const success = sinon.stub();
+    ajax = respondingAjax();
+    expect(() => bidderCapacityHook((spec, bids, bidderRequest, wrappedAjax) => {
+      wrappedAjax('https://bid.example/auction', { success });
+    }, { code: 'bidderA' }, [], { bidderCode: 'bidderA' }, ajax)).to.not.throw();
+    sinon.assert.calledOnce(success);
+  });
+
+  describe('Prebid Server instances', () => {
+    function callPbs(s2sConfig, url) {
+      ajax = respondingAjax();
+      pbsCapacityHook((s2sBidRequest, bidRequests, wrappedAjax) => {
+        wrappedAjax(url, { success: sinon.stub() }, 'data', {});
+      }, { s2sConfig }, [], ajax, {});
+    }
+
+    it('warns about s2sConfig.alwaysHasCapacity on HTTP/1.1, naming the instance', () => {
+      setProtocol('https://pbs.example/openrtb2/auction?gzip=1', 'http/1.1');
+      callPbs({ name: 'pbsA', alwaysHasCapacity: true, endpoint: { p1Consent: 'https://pbs.example/openrtb2/auction' } }, 'https://pbs.example/openrtb2/auction?gzip=1');
+      sinon.assert.calledOnce(logger.logWarn);
+      expect(logger.logWarn.firstCall.args[0]).to.contain(`Prebid Server 'pbsA' sets s2sConfig.alwaysHasCapacity`);
+    });
+
+    it('suggests the flag once per instance, keyed by endpoint when unnamed', () => {
+      setProtocol('https://pbs1.example/auction', 'h2');
+      setProtocol('https://pbs2.example/auction', 'h3');
+      const first = { endpoint: { p1Consent: 'https://pbs1.example/auction' } };
+      const second = { endpoint: { p1Consent: 'https://pbs2.example/auction' } };
+      callPbs(first, 'https://pbs1.example/auction');
+      callPbs(first, 'https://pbs1.example/auction');
+      callPbs(second, 'https://pbs2.example/auction');
+      sinon.assert.calledTwice(logger.logInfo);
+      expect(logger.logInfo.firstCall.args[0]).to.contain(`Prebid Server 'https://pbs1.example/auction'`);
+      expect(logger.logInfo.firstCall.args[0]).to.contain('s2sConfig.alwaysHasCapacity: true');
+      expect(logger.logInfo.secondCall.args[0]).to.contain(`Prebid Server 'https://pbs2.example/auction'`);
+    });
+
+    it('is silent when the instance sets the flag and answers over HTTP/2', () => {
+      setProtocol('https://pbs.example/auction', 'h2');
+      callPbs({ name: 'pbsA', alwaysHasCapacity: true, endpoint: { p1Consent: 'https://pbs.example/auction' } }, 'https://pbs.example/auction');
+      sinon.assert.notCalled(logger.logWarn);
+      sinon.assert.notCalled(logger.logInfo);
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { makebidInterceptor } from './bidInterceptor.js';
 import { makePbsInterceptor } from './pbsInterceptor.js';
 import { addHooks, removeHooks } from './legacy.js';
 import { configureFpdValidation, startAuctionFpdValidationHook } from './fpdValidation.js';
+import { bidderCapacityHook, configureCapacityDiagnostics, pbsCapacityHook } from './capacityDiagnostics.js';
 
 /**
  * @typedef {import('./debuggingModule.d.ts').DebugModuleConfiguration} DebugModuleConfiguration
@@ -135,6 +136,11 @@ export function install({ DEBUG_KEY, config, hook, createBid, logger, utils, BAN
   registerBidInterceptor(() => hook.get('processBidderRequests'), makeBidderBidInterceptor({ utils }));
   registerBidInterceptor(() => hook.get('processPBSRequest'), pbsBidInterceptor);
   hook.get('startAuction').before(startAuctionFpdValidationHook);
+  configureCapacityDiagnostics({ logger });
+  interceptorHooks.push(
+    [() => hook.get('processBidderRequests'), bidderCapacityHook],
+    [() => hook.get('processPBSRequest'), pbsCapacityHook],
+  );
   sessionLoader({ DEBUG_KEY, config, hook, logger });
   config.getConfig('debugging', ({ debugging }) => getConfig(debugging, { DEBUG_KEY, config, hook, logger, utils }), { init: true });
 }
