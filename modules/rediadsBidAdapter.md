@@ -36,3 +36,40 @@ Please reach out to support@rediads.com for more information.
         }
     ];
 ```
+
+# Parameters
+
+| Name | Required | Type | Description |
+|---|---|---|---|
+| `account_id` | yes | string or number | RediAds account ID |
+| `slot` | no | string or number | Slot name, sent as `imp.tagid` |
+| `endpoint` | no | string | Host label(s) in front of `rediads.com`, e.g. `bidding2` or `eu.bidding`. Values with paths, ports or other characters are ignored. Use only when the RediAds team provides one. |
+
+# Configuration
+
+Gzip request bodies are off by default. Turn them on with bidder settings:
+
+```
+pbjs.bidderSettings = {
+    rediads: { gzipEnabled: true }
+};
+```
+
+Prebid sends the body uncompressed in debug mode (`?pbjs_debug=true`) and in browsers without gzip support.
+
+# User sync
+
+The adapter returns one iframe sync per page (`https://cdn.rediads.com/cookie.html`) with the GDPR, US Privacy and GPP values when present. Allow iframe syncs for `rediads` to use it.
+
+# Debugging
+
+Add `#rediads_debug=<options>` to the page URL. Options, comma separated:
+
+| Option | Effect |
+|---|---|
+| `staging` | Send bids to `stagingbidding.rediads.com` |
+| `test` | Mark the request as a test (`test: 1`) |
+| `raw` | Send the body uncompressed, without turning on `pbjs_debug` |
+| `all` | All of the above |
+
+The older `#rediads-staging` and `#rediads-test-bids` hashes still work.
