@@ -233,17 +233,30 @@ export class Uid2StorageManager {
   }
 }
 
-function refreshTokenAndStore(baseUrl, token, clientId, moduleName, storageManager, _logInfo, _logWarn) {
+/**
+ * Refresh `token` and store the result.
+ * @param {string} baseUrl
+ * @param {object} token the token to refresh
+ * @param {string} clientId
+ * @param {string} moduleName
+ * @param {Uid2StorageManager} storageManager
+ * @param {function} _logInfo
+ * @param {function} _logWarn
+ * @param {object} [original] what the refreshed token was originally derived from, kept in storage so later page
+ * loads can tell whether it still belongs to the current user: `originalToken` (the token the publisher supplied,
+ * defaults to `token`) and `originalIdentity` (for client-side token generation).
+ * @returns {Promise<object>} the stored tokens.
+ */
+function refreshTokenAndStore(baseUrl, token, clientId, moduleName, storageManager, _logInfo, _logWarn, original = {}) {
   _logInfo('UID2 base url provided: ', baseUrl);
   const client = new Uid2ApiClient({ baseUrl, moduleName }, clientId, _logInfo, _logWarn);
   return client.callRefreshApi(token).then((response) => {
     _logInfo('Refresh endpoint responded with:', response);
     const tokens = {
-      originalToken: token,
+      originalToken: original.originalToken ?? token,
       latestToken: response.identity,
     };
-    const storedTokens = storageManager.getStoredValueWithFallback();
-    if (storedTokens?.originalIdentity) tokens.originalIdentity = storedTokens.originalIdentity;
+    if (original.originalIdentity) tokens.originalIdentity = original.originalIdentity;
     storageManager.storeValue(tokens);
     return tokens;
   });
@@ -325,6 +338,11 @@ if (FEATURES.UID2_CSTG) {
       }
     },
 
+    // Whether opts names an identity (valid or not) for getValidIdentity to check.
+    hasSuppliedIdentity(opts) {
+      return ['emailHash', 'phoneHash', 'email', 'phone'].some((key) => opts[key]);
+    },
+
     isStoredTokenInvalid(cstgIdentity, storedTokens, _logInfo, _logWarn) {
       if (storedTokens) {
         if (storedTokens.latestToken === 'optout') {
@@ -394,7 +412,10 @@ if (FEATURES.UID2_CSTG) {
       }
 
       try {
-        return btoa(atob(value)) === value;
+        // A SHA-256 hash is 32 bytes. 44 Base64 characters can also encode 33 bytes (with no padding), so check the
+        // decoded length too.
+        const decoded = atob(value);
+        return decoded.length === 32 && btoa(decoded) === value;
       } catch (err) {
         return false;
       }
@@ -744,6 +765,12 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
 
   if (FEATURES.UID2_CSTG && isCstgEnabled) {
     const cstgIdentity = clientSideTokenGenerator.getValidIdentity(config.cstg, _logWarn);
+    if (!cstgIdentity && clientSideTokenGenerator.hasSuppliedIdentity(config.cstg)) {
+      // The publisher supplied an identity, but it is invalid. The stored tokens may belong to a different user, so
+      // no ID is returned.
+      logInfo('CSTG supplied identity is invalid - ignoring stored value.');
+      return { id: null };
+    }
     if (cstgIdentity) {
       if (storedTokens && clientSideTokenGenerator.isStoredTokenInvalid(cstgIdentity, storedTokens, logInfo, _logWarn)) {
         storedTokens = null;
@@ -771,12 +798,18 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
   const useSuppliedToken = !(storedTokens?.latestToken) || (suppliedToken && suppliedToken.identity_expires > storedTokens.latestToken.identity_expires);
   const newestAvailableToken = useSuppliedToken ? suppliedToken : storedTokens.latestToken;
   logInfo('UID2 module selected latest token', useSuppliedToken, newestAvailableToken);
+  // Whatever we store keeps pointing at the token the publisher supplied (or the CSTG identity), across any number of
+  // refreshes, so that the originalToken / originalIdentity checks above keep accepting it on later page loads.
+  const original = {
+    originalToken: suppliedToken ?? storedTokens?.originalToken,
+    originalIdentity: storedTokens?.originalIdentity,
+  };
   if ((!newestAvailableToken || Date.now() > newestAvailableToken.refresh_expires)) {
     logInfo('Newest available token is expired and not refreshable.');
     return { id: null };
   }
   if (Date.now() > newestAvailableToken.identity_expires) {
-    const promise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, config.moduleName, storageManager, logInfo, _logWarn);
+    const promise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, config.moduleName, storageManager, logInfo, _logWarn, original);
     promise.catch(() => {});
     logInfo('Token is expired but can be refreshed, attempting refresh.');
     return {
@@ -789,11 +822,11 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
     };
   }
   const tokens = {
-    originalToken: suppliedToken ?? storedTokens?.originalToken,
+    originalToken: original.originalToken,
     latestToken: newestAvailableToken,
   };
   if (FEATURES.UID2_CSTG && isCstgEnabled) {
-    tokens.originalIdentity = storedTokens?.originalIdentity;
+    tokens.originalIdentity = original.originalIdentity;
   }
   storageManager.storeValue(tokens);
 
@@ -801,7 +834,7 @@ export function Uid2GetId(config, prebidStorageManager, _logInfo, _logWarn) {
   // Return both immediate id and callback so idObj gets updated when refresh completes.
   if (Date.now() > newestAvailableToken.refresh_from) {
     logInfo(`Refreshing token in background with low priority.`);
-    const refreshPromise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, config.moduleName, storageManager, logInfo, _logWarn);
+    const refreshPromise = refreshTokenAndStore(config.apiBaseUrl, newestAvailableToken, config.clientId, config.moduleName, storageManager, logInfo, _logWarn, original);
     refreshPromise.catch(() => {});
     return {
       id: tokens,
