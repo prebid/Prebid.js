@@ -30,8 +30,12 @@ export function findUtiqService(storage: any, refreshUserIds: () => void, logPre
   logInfo(`${logPrefix}: frame found: `, Boolean(utiqFrame));
   if (utiqFrame) {
     window.addEventListener('message', (event) => {
+      // Only the frame that received the getIdGraphEntry request may answer it
+      if (event.source !== utiqFrame || event.data == null || typeof event.data !== 'object') {
+        return;
+      }
       const { action, idGraphData, description } = event.data;
-      if (action === 'returnIdGraphEntry' && description.moduleName === moduleName) {
+      if (action === 'returnIdGraphEntry' && description?.moduleName === moduleName) {
         // Use the IDs received from the parent website
         if (event.origin !== window.origin) {
           logInfo(`${logPrefix}: Setting local storage pass: `, idGraphData);

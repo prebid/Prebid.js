@@ -35,8 +35,8 @@ describe('Utiq service discovery', () => {
     return addEventListener.firstCall.args[1];
   }
 
-  function reply(listener, { origin = 'https://publisher.example', action = 'returnIdGraphEntry', description = { moduleName }, idGraphData } = {}) {
-    listener({ origin, data: { action, description, idGraphData } });
+  function reply(listener, { source = window, origin = 'https://publisher.example', action = 'returnIdGraphEntry', description = { moduleName }, idGraphData } = {}) {
+    listener({ source, origin, data: { action, description, idGraphData } });
   }
 
   it('leaves storage and listeners unchanged when no frame has a Utiq locator', () => {
@@ -102,5 +102,44 @@ describe('Utiq service discovery', () => {
       expect(storage.removeDataFromLocalStorage.called).to.be.false;
       expect(refreshUserIds.called).to.be.false;
     });
+  });
+
+  it('ignores an ID graph reply that does not come from the frame containing the Utiq locator', () => {
+    const listener = discover();
+    const other = document.createElement('iframe');
+    document.body.appendChild(other);
+    try {
+      reply(listener, { source: other.contentWindow, idGraphData: { atid: 'other-frame-token' } });
+      reply(listener, { source: other.contentWindow, idGraphData: null });
+      reply(listener, { source: null, idGraphData: { atid: 'no-source-token' } });
+    } finally {
+      other.remove();
+    }
+
+    expect(storage.setDataInLocalStorage.called).to.be.false;
+    expect(storage.removeDataFromLocalStorage.called).to.be.false;
+    expect(refreshUserIds.called).to.be.false;
+  });
+
+  [null, undefined, 'returnIdGraphEntry', 42].forEach(data => {
+    it(`ignores a message from the Utiq frame whose data is ${String(data)}`, () => {
+      const listener = discover();
+
+      expect(() => listener({ source: window, origin: 'https://publisher.example', data })).to.not.throw();
+      expect(storage.setDataInLocalStorage.called).to.be.false;
+      expect(refreshUserIds.called).to.be.false;
+    });
+  });
+
+  it('ignores an ID graph reply without a description', () => {
+    const listener = discover();
+
+    expect(() => listener({
+      source: window,
+      origin: 'https://publisher.example',
+      data: { action: 'returnIdGraphEntry', idGraphData: { atid: 'no-description-token' } }
+    })).to.not.throw();
+    expect(storage.setDataInLocalStorage.called).to.be.false;
+    expect(refreshUserIds.called).to.be.false;
   });
 });
