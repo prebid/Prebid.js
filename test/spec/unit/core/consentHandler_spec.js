@@ -33,6 +33,23 @@ describe('Consent data handler', () => {
     }
   });
 
+  it('reports an error to a later reader without rejecting an unused promise', async () => {
+    handler.enable();
+    const error = new Error('lookup failed');
+    const rejections = [];
+    const onRejection = event => rejections.push(event.reason);
+    window.addEventListener('unhandledrejection', onRejection);
+    try {
+      handler.error(error);
+      // The browser can report an unhandled rejection after the next timer.
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(rejections).not.to.include(error);
+      expect(await handler.promise.catch(e => e)).to.equal(error);
+    } finally {
+      window.removeEventListener('unhandledrejection', onRejection);
+    }
+  });
+
   it('does not settle on a disabled read: after enable() a later read waits for consent', async () => {
     expect(await handler.promise).to.equal(null);
     handler.enable();

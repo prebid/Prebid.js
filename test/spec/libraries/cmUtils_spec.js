@@ -425,6 +425,15 @@ describe('consent management utils', () => {
         getConsentConfig({});
       });
 
+      it('rejects with a useful error when static consent data is missing', async () => {
+        const { loadConsentData } = getConsentConfig({ [namespace]: { cmpApi: 'static' } });
+        const error = await loadConsentData().then(() => null, e => e);
+        expect(error).to.be.instanceOf(Error);
+        expect(error.message).to.include("cmpApi: 'static' did not specify consentData");
+        sinon.assert.calledWith(consentDataHandler.error, error);
+        sinon.assert.calledWith(utils.logError, error.message);
+      });
+
       describe('when a lookup starts while another is waiting for the CMP', () => {
         function startLookup(cmConfig = { cmpApi: 'iab', waitForCmp: true, timeout: 1000 }) {
           return getConsentConfig({ [namespace]: cmConfig }).loadConsentData().catch(() => null);
