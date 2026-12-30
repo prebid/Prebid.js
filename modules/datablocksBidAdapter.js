@@ -1,4 +1,4 @@
-import { getFrameLocationPart } from '../libraries/urlUtils/urlUtils.js';
+import { getFrameLocationPart, toOrigin } from '../libraries/urlUtils/urlUtils.js';
 import { getDevicePixelRatio } from '../libraries/devicePixelRatio/devicePixelRatio.js';
 import { deepAccess, getWinDimensions, getWindowTop, isGptPubadsDefined, inIframe } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
@@ -17,6 +17,19 @@ import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 export const storage = getStorageManager({ bidderCode: 'datablocks' });
 
 const ACP_ID = 3172; // Google Additional Consent provider ID
+
+const syncFrameOrigins = new Set();
+let syncListenerAdded = false;
+
+function receiveSyncData(event) {
+  const data = event.data;
+  if (!data || typeof data !== 'object' || !syncFrameOrigins.has(event.origin)) {
+    return;
+  }
+  if (data.sentinel === 'dblks_syncData' && data.syncs) {
+    spec.store_syncs(data.syncs);
+  }
+}
 
 // DEFINE THE PREBID BIDDER SPEC
 export const spec = {
@@ -307,17 +320,12 @@ export const spec = {
   getUserSyncs: function(options, rtbResponse, gdprConsent) {
     const syncs = [];
     const bidResponse = rtbResponse?.[0]?.body ?? null;
-    const scope = this;
 
     // LISTEN FOR SYNC DATA FROM IFRAME TYPE SYNC
-    window.addEventListener('message', function (event) {
-      if (event.data.sentinel && event.data.sentinel === 'dblks_syncData') {
-        // STORE FOUND SYNCS
-        if (event.data.syncs) {
-          scope.store_syncs(event.data.syncs);
-        }
-      }
-    });
+    if (!syncListenerAdded) {
+      window.addEventListener('message', receiveSyncData);
+      syncListenerAdded = true;
+    }
 
     // POPULATE GDPR INFORMATION
     const gdprData = {
@@ -345,6 +353,16 @@ export const spec = {
       bidResponse.ext.syncs.forEach(sync => {
         if (checkValid(sync)) {
           syncs.push(addParams(sync));
+          if (sync.type === 'iframe') {
+            // RELATIVE SYNC URLS LOAD AGAINST THIS DOCUMENT
+            let origin = null;
+            try {
+              origin = toOrigin(new URL(sync.url, document.baseURI).href);
+            } catch (e) {}
+            if (origin) {
+              syncFrameOrigins.add(origin);
+            }
+          }
         }
       });
     }

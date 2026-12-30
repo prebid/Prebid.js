@@ -428,6 +428,64 @@ describe('DatablocksAdapter', function() {
     it('Should return array of syncs', function() {
       expect(spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [res_object], { gdprApplies: true, gdpr: 1, gdpr_consent: 'consent_string' }, {})).to.be.an('array');
     });
+
+    describe('sync data messages', function () {
+      const syncOrigin = 'https://sync-frame.example';
+      let storeSpy;
+
+      function postSyncData(data, origin) {
+        window.dispatchEvent(new MessageEvent('message', { data, origin }));
+      }
+
+      beforeEach(function () {
+        const response = deepClone(res_object);
+        response.body.ext.syncs = [{ type: 'iframe', url: `${syncOrigin}/sync?a=1` }];
+        spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response], { gdprApplies: true, consentString: 'consent_string' });
+        storeSpy = sinon.spy(spec, 'store_syncs');
+      });
+
+      afterEach(function () {
+        storeSpy.restore();
+      });
+
+      it('stores syncs posted from the origin of a returned iframe sync', function () {
+        postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'frame', uid: 'abc' }] }, syncOrigin);
+        expect(storeSpy.calledOnce).to.be.true;
+        expect(storeSpy.firstCall.args[0]).to.deep.equal([{ id: 'frame', uid: 'abc' }]);
+      });
+
+      it('stores syncs posted from the origin of a protocol-relative iframe sync', function () {
+        const response = deepClone(res_object);
+        response.body.ext.syncs = [{ type: 'iframe', url: '//relative-sync.example/sync' }];
+        spec.getUserSyncs({ iframeEnabled: true, pixelEnabled: true }, [response], { gdprApplies: true, consentString: 'consent_string' });
+        const relativeOrigin = new URL('//relative-sync.example', document.baseURI).origin;
+        postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'rel', uid: 'def' }] }, relativeOrigin);
+        expect(storeSpy.calledOnce).to.be.true;
+        expect(storeSpy.firstCall.args[0]).to.deep.equal([{ id: 'rel', uid: 'def' }]);
+      });
+
+      it('ignores sync data posted from any other origin', function () {
+        postSyncData({ sentinel: 'dblks_syncData', syncs: [{ id: 'other', uid: 'xyz' }] }, 'https://other.example');
+        expect(storeSpy.called).to.be.false;
+      });
+
+      it('ignores messages without object data', function () {
+        const listenerErrors = [];
+        const onError = (event) => {
+          listenerErrors.push(event.error);
+          event.preventDefault();
+        };
+        window.addEventListener('error', onError);
+        try {
+          postSyncData(null, syncOrigin);
+          postSyncData('dblks_syncData', syncOrigin);
+        } finally {
+          window.removeEventListener('error', onError);
+        }
+        expect(listenerErrors).to.deep.equal([]);
+        expect(storeSpy.called).to.be.false;
+      });
+    });
   });
 
   describe('onSetTargeting', function() {
