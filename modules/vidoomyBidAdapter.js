@@ -69,7 +69,7 @@ function serializeSupplyChainObj(schainObj) {
   }
   const nodeProps = ['asi', 'sid', 'hp', 'rid', 'name', 'domain'];
   const serializedNodes = schainObj.nodes.map(node =>
-    nodeProps.map(prop => encodeURIComponentWithExlamation(node[prop] || '')).join(',')
+    nodeProps.map(prop => encodeURIComponentWithExlamation(node[prop] ?? '')).join(',')
   ).join('!');
 
   const serializedSchain = `${schainObj.ver},${schainObj.complete}!${serializedNodes}`;

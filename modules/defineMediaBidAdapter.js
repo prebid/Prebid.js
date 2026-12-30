@@ -126,23 +126,19 @@ export const spec = {
       const endpointUrl = isDevMode ? ENDPOINT_URL_DEV : ENDPOINT_URL_PROD;
 
       // Configure supply chain transparency (sellers.json compliance)
-      // Preserve existing schain if present, otherwise create minimal schain
-      if (bidderRequest?.source?.schain) {
-        // Preserve existing schain structure from bidderRequest
-        ortbRequest.source = bidderRequest.source;
-      } else {
-        // Create minimal schain only if none exists
-        if (!ortbRequest.source) {
-          ortbRequest.source = {};
-        }
-        if (!ortbRequest.source.schain) {
-          ortbRequest.source.schain = {
-            complete: 1, // Indicates this is a complete supply chain
-            nodes: [{
-              asi: params.supplierDomainName // Advertising system identifier
-            }]
-          };
-        }
+      // Preserve the publisher's schain if present, otherwise create minimal schain
+      if (!ortbRequest.source) {
+        ortbRequest.source = {};
+      }
+      if (!ortbRequest.source.schain && !ortbRequest.source.ext?.schain) {
+        ortbRequest.source.schain = {
+          ver: '1.0',
+          complete: 1, // Indicates this is a complete supply chain
+          nodes: [{
+            asi: params.supplierDomainName, // Advertising system identifier
+            hp: 1
+          }]
+        };
       }
 
       logInfo(`[${BIDDER_CODE}] Mapped ORTB Request from`, oneBidRequest, ' to ', ortbRequest, ' with bidderRequest ', bidderRequest);

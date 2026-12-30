@@ -135,8 +135,10 @@ const converter = ortbConverter({
 
     const schain = bid.ortb2?.source?.ext?.schain;
     if (schain && isArray(schain.nodes) && schain.nodes.length) {
-      request.source.schain = schain;
-      schain.nodes[0].rid = request.id;
+      request.source.schain = {
+        ...schain,
+        nodes: schain.nodes.map((node, i) => i === 0 && node?.rid == null ? { ...node, rid: request.id } : node)
+      };
     }
 
     return request;

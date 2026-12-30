@@ -292,7 +292,7 @@ export const spec = {
     const nodesProperties = ['asi', 'sid', 'hp', 'rid', 'name', 'domain'];
     return `&schain=${schain.ver},${schain.complete}!` +
       schain.nodes.map(node => nodesProperties.map(prop =>
-        node[prop] ? encodeURIComponent(node[prop]) : '')
+        node[prop] != null ? encodeURIComponent(node[prop]) : '')
         .join(','))
         .join('!');
   },

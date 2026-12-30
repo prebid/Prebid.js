@@ -56,7 +56,7 @@ export function fpdValidator({ logWarn, isNumber, isEmpty, deepAccess, deepClone
     let check = true;
 
     required.forEach(key => {
-      if (!obj[key] || isEmptyData(obj[key])) {
+      if (obj[key] == null || isEmptyData(obj[key])) {
         check = false;
         logWarn(`${label} ${parent}[] value at index ${i} in ortb2 data: missing required property ${key}`);
       }

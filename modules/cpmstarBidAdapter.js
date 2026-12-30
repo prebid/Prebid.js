@@ -80,7 +80,7 @@ export const spec = {
           schainString += '!' +
             (node.asi || '') + ',' +
             (node.sid || '') + ',' +
-            (node.hp || '') + ',' +
+            (node.hp ?? '') + ',' +
             (node.rid || '') + ',' +
             (node.name || '') + ',' +
             (node.domain || '');
