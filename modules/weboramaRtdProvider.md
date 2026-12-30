@@ -94,6 +94,8 @@ This is the main configuration section
 | params | Object | | Optional |
 | params.setPrebidTargeting | Boolean | If true, may use the profile to set the prebid (GPT/GAM or AST) targeting of all adunits managed by prebid.js | Optional. Affects the `weboCtxConf`, `weboUserDataConf` and `sfbxLiteDataConf` sections |
 | params.sendToBidders | Boolean or Array | If true, may send the profile to all bidders. If an array, will specify the bidders to send data | Optional. Affects the `weboCtxConf`, `weboUserDataConf` and `sfbxLiteDataConf` sections |
+| params.useSiteKeywords | Boolean | If true, will also send the profile to the `siteKeywordsBidders` as ortb2 `site.keywords` (see [Site keywords](#site-keywords-equativ)) | Optional. Default is `false`. Affects the `weboCtxConf` and `weboUserDataConf` sections |
+| params.siteKeywordsBidders | Array | Bidder codes or adapter names receiving the profile as ortb2 `site.keywords` when `useSiteKeywords` is true | Optional. Default is `['equativ']`. Affects the `weboCtxConf` and `weboUserDataConf` sections |
 | params.weboCtxConf | Object | Weborama Contextual Site-Centric Configuration | Optional |
 | params.weboUserDataConf | Object | Weborama WAM User-Centric Configuration | Optional |
 | params.sfbxLiteDataConf | Object | Sfbx LiTE Site-Centric Configuration | Optional |
@@ -112,6 +114,8 @@ On this section we will explain the `params.weboCtxConf` subconfiguration:
 | assetID | Function or String | if provided, we will call the document-profile api using this asset id. |Optional|
 | setPrebidTargeting|Various|If true, will use the contextual profile to set the prebid (GPT/GAM or AST) targeting of all adunits managed by prebid.js| Optional. Default is `params.setPrebidTargeting` (if any) or `true`.|
 | sendToBidders|Various|If true, will send the contextual profile to all bidders. If an array, will specify the bidders to send data| Optional. Default is `params.sendToBidders` (if any) or `true`.|
+| useSiteKeywords|Boolean|If true, will also send the contextual profile to the `siteKeywordsBidders` as ortb2 `site.keywords` (see [Site keywords](#site-keywords-equativ))| Optional. Default is `params.useSiteKeywords` (if any) or `false`.|
+| siteKeywordsBidders|Array|Bidder codes or adapter names for `useSiteKeywords`| Optional. Default is `params.siteKeywordsBidders` (if any) or `['equativ']`.|
 | defaultProfile | Object | default value of the profile to be used when there are no response from contextual api (such as timeout)| Optional. Default is `{}` |
 | onData | Callback | If set, will receive the profile and metadata | Optional. Default is `params.onData` (if any) or log via prebid debug |
 | enabled | Boolean| if false, will ignore this configuration| Default is `true` if this section is present|
@@ -129,6 +133,8 @@ On this section we will explain the `params.weboUserDataConf` subconfiguration:
 | accountId|Number|WAM account id. If you don't have it, please contact weborama. | Recommended.|
 | setPrebidTargeting|Various|If true, will use the user profile to set the prebid (GPT/GAM or AST) targeting of all adunits managed by prebid.js| Optional. Default is `params.setPrebidTargeting` (if any) or `true`.|
 | sendToBidders|Various|If true, will send the user profile to all bidders| Optional. Default is `params.sendToBidders` (if any) or `true`.|
+| useSiteKeywords|Boolean|If true, will also send the user profile to the `siteKeywordsBidders` as ortb2 `site.keywords` (see [Site keywords](#site-keywords-equativ))| Optional. Default is `params.useSiteKeywords` (if any) or `false`.|
+| siteKeywordsBidders|Array|Bidder codes or adapter names for `useSiteKeywords`| Optional. Default is `params.siteKeywordsBidders` (if any) or `['equativ']`.|
 | onData | Callback | If set, will receive the profile and site flag | Optional. Default is `params.onData` (if any) or log via prebid debug |
 | defaultProfile | Object | default value of the profile to be used when there are no response from contextual api (such as timeout)| Optional. Default is `{}` |
 | localStorageProfileKey| String | can be used to customize the local storage key | Optional |
@@ -583,6 +589,44 @@ pbjs.que.push(function () {
 We currently support the following bidder adapters with dedicated code:
 
 * AppNexus SSP
+* Equativ (opt-in, see below)
+
+#### Site keywords (Equativ)
+
+The `equativ` bidder reads key-value targeting from the ortb2 `site.keywords` field, as semicolon-separated `key=value` pairs.
+When `useSiteKeywords` is `true`, the contextual (`weboCtxConf`) and user (`weboUserDataConf`) profiles are also sent this way to the `siteKeywordsBidders` (by default the `equativ` bidder and its aliases), for example:
+
+```javascript
+pbjs.setConfig({
+    realTimeData: {
+        dataProviders: [{
+            name: "weborama",
+            waitForIt: true,
+            params: {
+                useSiteKeywords: true, // or set it on each section
+                // siteKeywordsBidders: ['equativ'], // default
+                weboCtxConf: {
+                    token: "<<token provided by weborama>>",
+                },
+                weboUserDataConf: {
+                    accountId: 12345,
+                },
+            }
+        }]
+    }
+});
+```
+
+will send `site.keywords` such as `news,sport;webo_ctx=foo;webo_ds=bar;webo_audiences=123;webo_cs=456` to these bidders:
+
+* the keywords already on the page (or already set for this bidder) are kept, and the profile pairs are added after them, without repeating a pair already present;
+* nothing is sent this way if the `transmitPageDetail` activity is denied for the `weborama` RTD module;
+* a profile value is sent as one `key=value` pair per value; values containing `;` are skipped;
+* `site` is shared by every ad unit of the request, so if `sendToBidders` selects the bidder for at least one ad unit, the profile is sent for the whole request;
+* the user profile is sent only if the `enrichUfpd` activity is allowed for the `weborama` RTD module and the `transmitUfpd` activity is allowed for the bidder (and for every enabled Prebid Server configuration listing it), in addition to the user consent check of the `weboUserDataConf` section;
+* the Sfbx LiTE profile is never sent as `site.keywords`.
+
+The profiles are still sent as `site.ext.data` and `user.ext.data`, as for other bidders.
 
 We also set the bidder (and global, if no specific bidders are set on `sendToBidders`) ortb2 `site.ext.data` and `user.ext.data` sections (as arbitrary data). The following bidders may support it, to be sure, check the `First Party Data Support` on the feature list for the particular bidder from [here](https://docs.prebid.org/dev-docs/bidders).
 

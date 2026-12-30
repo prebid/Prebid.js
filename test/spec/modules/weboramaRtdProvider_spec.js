@@ -12,6 +12,9 @@ import {
 import 'src/prebid.js';
 import * as refererDetection from 'src/refererDetection.js';
 import { config } from 'src/config.js';
+import adapterManager from 'src/adapterManager.js';
+import { registerActivityControl } from 'src/activities/rules.js';
+import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_PAGE_DETAIL, ACTIVITY_TRANSMIT_UFPD } from 'src/activities/activities.js';
 
 const responseHeader = {
   'Content-Type': 'application/json'
@@ -3927,5 +3930,418 @@ describe('weboramaRtdProvider default targetURL', function() {
     config.setConfig({ pageDetail: { reduce: true } });
 
     expect(requestedTargetURL()).to.equal(window.location.origin + '/');
+  });
+});
+
+describe('weboramaRtdProvider site.keywords', function() {
+  const ctxData = {
+    webo_ctx: ['foo', 'bar'],
+    webo_ds: ['baz'],
+  };
+  const wamData = {
+    webo_cs: [12, 345],
+    webo_audiences: ['qux'],
+  };
+
+  let sandbox;
+  let unregisterRules;
+
+  beforeEach(function() {
+    sandbox = sinon.createSandbox();
+    unregisterRules = [];
+    adapterManager.aliasRegistry.equativAlias = 'equativ';
+
+    storage.removeDataFromLocalStorage(DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY);
+    storage.removeDataFromLocalStorage(DEFAULT_LOCAL_STORAGE_LITE_PROFILE_KEY);
+  });
+
+  afterEach(function() {
+    sandbox.restore();
+    unregisterRules.forEach((unregister) => unregister());
+    delete adapterManager.aliasRegistry.equativAlias;
+    config.resetConfig();
+  });
+
+  function stubLocalStorage(entries) {
+    sandbox.stub(storage, 'hasLocalStorage').returns(true);
+    sandbox.stub(storage, 'localStorageIsEnabled').returns(true);
+    const getData = sandbox.stub(storage, 'getDataFromLocalStorage');
+    Object.entries(entries).forEach(([key, entry]) => {
+      getData.withArgs(key).returns(JSON.stringify(entry));
+    });
+  }
+
+  function buildReqBidsConfigObj(ortb2Fragments, bidders = ['equativ', 'equativAlias', 'smartadserver', 'appnexus']) {
+    return {
+      ortb2Fragments: ortb2Fragments || { global: {}, bidder: {} },
+      adUnits: ['adunit1', 'adunit2'].map((code) => ({
+        code: code,
+        bids: bidders.map((bidder) => ({ bidder })),
+      })),
+    };
+  }
+
+  function runAuction(moduleConfig, reqBidsConfigObj) {
+    const onDoneSpy = sinon.spy();
+
+    expect(weboramaSubmodule.init(moduleConfig)).to.be.true;
+    weboramaSubmodule.getBidRequestData(reqBidsConfigObj, onDoneSpy, moduleConfig);
+
+    if (moduleConfig.params.weboCtxConf) {
+      const request = server.requests[server.requests.length - 1];
+      request.respond(200, responseHeader, JSON.stringify(ctxData));
+    }
+
+    expect(onDoneSpy.calledOnce).to.be.true;
+  }
+
+  it('should not set site.keywords by default', function() {
+    const moduleConfig = {
+      params: {
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj();
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    ['equativ', 'equativAlias', 'smartadserver', 'appnexus'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder]).to.deep.equal({
+        site: {
+          ext: {
+            data: ctxData,
+          },
+        },
+      });
+    });
+  });
+
+  it('should send contextual and wam profiles as site.keywords to equativ bidders after the page keywords', function() {
+    stubLocalStorage({
+      [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+    });
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+        weboUserDataConf: {
+          accountId: 12345,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj({
+      global: { site: { keywords: 'news,sport' } },
+      bidder: {},
+    });
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    const expectedKeywords = 'news,sport;webo_ctx=foo;webo_ctx=bar;webo_ds=baz;' +
+      'webo_cs=12;webo_cs=345;webo_audiences=qux';
+
+    ['equativ', 'equativAlias'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder]).to.deep.equal({
+        site: {
+          keywords: expectedKeywords,
+          ext: {
+            data: ctxData,
+          },
+        },
+        user: {
+          ext: {
+            data: wamData,
+          },
+        },
+      });
+    });
+    ['smartadserver', 'appnexus'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder].site.keywords).to.be.undefined;
+    });
+    expect(reqBidsConfigObj.ortb2Fragments.global.site.keywords).to.equal('news,sport');
+  });
+
+  it('should send site.keywords to the configured bidders only', function() {
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        siteKeywordsBidders: ['smartadserver', 'equativAlias'],
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj();
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    ['smartadserver', 'equativAlias'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder].site.keywords).to.equal(
+        'webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+      );
+    });
+    ['equativ', 'appnexus'].forEach((bidder) => {
+      expect(reqBidsConfigObj.ortb2Fragments.bidder[bidder].site.keywords).to.be.undefined;
+    });
+  });
+
+  it('should not initialize with an invalid siteKeywordsBidders', function() {
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        siteKeywordsBidders: 'equativ',
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+      },
+    };
+
+    expect(weboramaSubmodule.init(moduleConfig)).to.be.false;
+  });
+
+  it('should keep every bidder-specific keyword and not repeat pairs already present', function() {
+    const moduleConfig = {
+      params: {
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+          useSiteKeywords: true,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj({
+      global: { site: { keywords: 'news,sport' } },
+      bidder: {
+        equativ: { site: { keywords: 'iid=8984466;webo_ctx=manual;webo_ctx=bar;other=1' } },
+      },
+    }, ['equativ']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal(
+      'iid=8984466;webo_ctx=manual;webo_ctx=bar;other=1;webo_ctx=foo;webo_ds=baz'
+    );
+  });
+
+  it('should not set site.keywords if transmitPageDetail is denied for the module', function() {
+    unregisterRules.push(registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'weborama test', (params) => {
+      return params.componentName === 'weborama' ? { allow: false } : undefined;
+    }));
+    const moduleConfig = {
+      params: {
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+          useSiteKeywords: true,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj({
+      global: { site: { keywords: 'news,sport' } },
+      bidder: {},
+    }, ['equativ']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ?.site?.keywords).to.be.undefined;
+    expect(reqBidsConfigObj.ortb2Fragments.global.site.keywords).to.equal('news,sport');
+  });
+
+  it('should allow a section to override the module option', function() {
+    stubLocalStorage({
+      [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+    });
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+          useSiteKeywords: false,
+        },
+        weboUserDataConf: {
+          accountId: 12345,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal(
+      'webo_cs=12;webo_cs=345;webo_audiences=qux'
+    );
+  });
+
+  it('should respect sendToBidders', function() {
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+          sendToBidders: ['equativAlias'],
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ', 'equativAlias']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ).to.be.undefined;
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativAlias.site.keywords).to.equal(
+      'webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+    );
+  });
+
+  it('should not send wam profile as site.keywords if transmitUfpd is denied for the bidder', function() {
+    stubLocalStorage({
+      [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+    });
+    unregisterRules.push(registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'weborama test', (params) => {
+      return params.componentName === 'equativ' ? { allow: false } : undefined;
+    }));
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        weboCtxConf: {
+          token: 'foo',
+          targetURL: 'https://prebid.org',
+        },
+        weboUserDataConf: {
+          accountId: 12345,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ', 'equativAlias']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal(
+      'webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+    );
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativAlias.site.keywords).to.equal(
+      'webo_ctx=foo;webo_ctx=bar;webo_ds=baz;webo_cs=12;webo_cs=345;webo_audiences=qux'
+    );
+  });
+
+  describe('should not send wam profile as site.keywords if ufpd activities are denied', function() {
+    const testcases = {
+      'enrichUfpd for the module': () => registerActivityControl(ACTIVITY_ENRICH_UFPD, 'weborama test', (params) => {
+        return params.componentName === 'weborama' ? { allow: false } : undefined;
+      }),
+      'transmitUfpd for a prebid server routing the bidder': () => {
+        config.setConfig({
+          s2sConfig: [{ enabled: true, bidders: ['equativ'] }, { enabled: false, bidders: ['equativAlias'] }],
+        });
+        return registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'weborama test', (params) => {
+          return params.componentType === 'prebid' ? { allow: false } : undefined;
+        });
+      },
+    };
+
+    Object.entries(testcases).forEach(([label, denyRule]) => {
+      it(`check ${label}`, function() {
+        stubLocalStorage({
+          [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+        });
+        unregisterRules.push(denyRule());
+        const moduleConfig = {
+          params: {
+            useSiteKeywords: true,
+            weboCtxConf: {
+              token: 'foo',
+              targetURL: 'https://prebid.org',
+            },
+            weboUserDataConf: {
+              accountId: 12345,
+            },
+          },
+        };
+        const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ']);
+
+        runAuction(moduleConfig, reqBidsConfigObj);
+
+        expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal(
+          'webo_ctx=foo;webo_ctx=bar;webo_ds=baz'
+        );
+      });
+    });
+
+    it('check transmitUfpd only for prebid servers routing the bidder', function() {
+      stubLocalStorage({
+        [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: wamData },
+      });
+      unregisterRules.push(testcases['transmitUfpd for a prebid server routing the bidder']());
+      const moduleConfig = {
+        params: {
+          useSiteKeywords: true,
+          weboUserDataConf: {
+            accountId: 12345,
+          },
+        },
+      };
+      const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativAlias']);
+
+      runAuction(moduleConfig, reqBidsConfigObj);
+
+      expect(reqBidsConfigObj.ortb2Fragments.bidder.equativAlias.site.keywords).to.equal(
+        'webo_cs=12;webo_cs=345;webo_audiences=qux'
+      );
+    });
+  });
+
+  it('should not send sfbx lite profile as site.keywords', function() {
+    const liteData = {
+      lite_occupation: ['gérant', 'bénévole'],
+    };
+    stubLocalStorage({
+      [DEFAULT_LOCAL_STORAGE_LITE_PROFILE_KEY]: { webo: liteData },
+    });
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        sfbxLiteDataConf: {
+          useSiteKeywords: true,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ).to.deep.equal({
+      site: {
+        ext: {
+          data: liteData,
+        },
+      },
+    });
+  });
+
+  it('should skip values containing the separator', function() {
+    stubLocalStorage({
+      [DEFAULT_LOCAL_STORAGE_USER_PROFILE_KEY]: { targeting: { webo_cs: ['a;b', 'c'] } },
+    });
+    const moduleConfig = {
+      params: {
+        useSiteKeywords: true,
+        weboUserDataConf: {
+          accountId: 12345,
+        },
+      },
+    };
+    const reqBidsConfigObj = buildReqBidsConfigObj(undefined, ['equativ']);
+
+    runAuction(moduleConfig, reqBidsConfigObj);
+
+    expect(reqBidsConfigObj.ortb2Fragments.bidder.equativ.site.keywords).to.equal('webo_cs=c');
   });
 });
