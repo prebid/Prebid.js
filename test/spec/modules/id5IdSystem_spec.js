@@ -20,6 +20,7 @@ import * as refererDetection from '../../../src/refererDetection.js';
 import { expect } from 'chai';
 import { PbPromise } from '../../../src/utils/promise.js';
 import { createEidsArray } from '../../../modules/userId/eids.js';
+import { loadExternalScriptStub } from '../../mocks/adloaderStub.js';
 
 const PAGE_URL = 'https://www.publisher.com/article/secret-path?token=secret-query#secret-frag';
 const FULL_URLS_REFERER_INFO = {
@@ -1297,6 +1298,23 @@ describe('ID5 ID System', function () {
         const submoduleResponsePromise = callSubmoduleGetId(config, undefined, undefined);
 
         // Still we have a server-side request triggered as fallback
+        const fetchRequest = await xhrServerMock.expectFetchRequest();
+        fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
+
+        const submoduleResponse = await submoduleResponsePromise;
+        expect(submoduleResponse).to.deep.equal(id5PrebidResponse(ID5_JSON_RESPONSE, config));
+      });
+
+      it('should fallback to regular logic if the external module script errors', async function () {
+        loadExternalScriptStub.callsFake((url, moduleType, moduleCode, callback) => {
+          callback?.error?.(new Error('load failed'));
+        });
+        const xhrServerMock = new XhrServerMock(server);
+        const config = getId5FetchConfig();
+        config.params.externalModuleUrl = 'https://test-me.test';
+
+        const submoduleResponsePromise = callSubmoduleGetId(config, undefined, undefined);
+
         const fetchRequest = await xhrServerMock.expectFetchRequest();
         fetchRequest.respond(200, responseHeader, JSON.stringify(ID5_JSON_RESPONSE));
 

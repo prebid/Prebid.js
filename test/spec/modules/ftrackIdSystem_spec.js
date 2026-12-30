@@ -1,4 +1,4 @@
-import { ftrackIdSubmodule } from 'modules/ftrackIdSystem.js';
+import { ftrackIdSubmodule, FTRACK_TIMEOUT_MS } from 'modules/ftrackIdSystem.js';
 import * as utils from 'src/utils.js';
 
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
@@ -582,6 +582,61 @@ describe('FTRACK ID System', () => {
           }
         }]
       }]);
+    });
+  });
+
+  describe('getId() callback settles', () => {
+    const STORAGE_KEYS = ['ftrackId', 'ftrackId_exp', 'ftrackId_privacy', 'ftrackId_privacy_exp'];
+    let sandbox, clock, scriptCallbacks, callbackSpy;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      clock = sandbox.useFakeTimers();
+      sandbox.stub(utils, 'logError');
+      loadExternalScriptStub.callsFake((url, moduleType, moduleCode, callback) => {
+        scriptCallbacks = callback;
+        return document.createElement('script');
+      });
+      callbackSpy = sinon.spy();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      STORAGE_KEYS.forEach(key => localStorage.removeItem(key));
+      delete window.D9r;
+      delete window.D9v;
+    });
+
+    it('calls back once with no id when the D9 script fails to load', () => {
+      ftrackIdSubmodule.getId(configMock, null, null).callback(callbackSpy);
+      scriptCallbacks.error(new Error('load failed'));
+      expect(callbackSpy.calledOnceWithExactly(undefined)).to.be.true;
+      expect(clock.countTimers()).to.equal(0);
+    });
+
+    it('calls back with no id after the timeout when the D9 script never answers', () => {
+      ftrackIdSubmodule.getId(configMock, null, null).callback(callbackSpy);
+      clock.tick(FTRACK_TIMEOUT_MS - 1);
+      expect(callbackSpy.called).to.be.false;
+      clock.tick(1);
+      expect(callbackSpy.calledOnceWithExactly(undefined)).to.be.true;
+    });
+
+    it('ignores an answer that arrives after the timeout', () => {
+      ftrackIdSubmodule.getId(configMock, null, null).callback(callbackSpy);
+      clock.tick(FTRACK_TIMEOUT_MS);
+      window.D9r.callback({ DeviceID: ['late-device-id'] });
+      expect(callbackSpy.calledOnceWithExactly(undefined)).to.be.true;
+    });
+
+    it('clears the timeout when the D9 script answers', () => {
+      const response = { DeviceID: ['device-id'] };
+      ftrackIdSubmodule.getId(configMock, null, null).callback(callbackSpy);
+      window.D9r.callback(response);
+      expect(callbackSpy.calledOnceWithExactly(response)).to.be.true;
+      expect(clock.countTimers()).to.equal(0);
+      clock.tick(FTRACK_TIMEOUT_MS);
+      expect(callbackSpy.calledOnce).to.be.true;
     });
   });
 });

@@ -29,6 +29,8 @@ const MODE_BASIC = 'BASIC';
 const MODE_COMBINED = 'COMBINED';
 const DEFAULT_MODE = MODE_BASIC;
 
+export const JUST_ID_TIMEOUT_MS = 8000;
+
 export const EX_URL_REQUIRED = new Error(`params.url is required in ${MODE_COMBINED} mode`);
 export const EX_INVALID_MODE = new Error(`Invalid params.mode. Allowed values: ${MODE_BASIC}, ${MODE_COMBINED}`);
 
@@ -76,6 +78,18 @@ export const justIdSubmodule = {
 
     return configWrapper && {
       callback: function(cbFun) {
+        let completed = false;
+        const complete = function(...args) {
+          if (completed) return;
+          completed = true;
+          clearTimeout(timeoutId);
+          cbFun(...args);
+        };
+        const timeoutId = setTimeout(() => {
+          utils.logError(LOG_PREFIX, 'timed out waiting for uid');
+          complete();
+        }, JUST_ID_TIMEOUT_MS);
+
         try {
           utils.logInfo(LOG_PREFIX, 'fetching uid...');
 
@@ -86,16 +100,17 @@ export const justIdSubmodule = {
           uidProvider.getUid(justId => {
             if (utils.isEmptyStr(justId)) {
               utils.logError(LOG_PREFIX, 'empty uid!');
-              cbFun();
+              complete();
               return;
             }
-            cbFun({ uid: justId });
+            complete({ uid: justId });
           }, err => {
             utils.logError(LOG_PREFIX, 'error during fetching', err);
-            cbFun();
+            complete();
           });
         } catch (e) {
           utils.logError(LOG_PREFIX, 'Error during fetching...', e);
+          complete();
         }
       }
     };
@@ -155,26 +170,28 @@ const CombinedUidProvider = function(configWrapper, consentData, cacheIdObj) {
   const url = configWrapper.getUrl();
 
   this.getUid = function(idCallback, errCallback) {
-    const scriptTag = loadExternalScript(url, MODULE_TYPE_UID, EXTERNAL_SCRIPT_MODULE_CODE, () => {
-      utils.logInfo(LOG_PREFIX, 'script loaded', url);
+    const scriptTag = loadExternalScript(url, MODULE_TYPE_UID, EXTERNAL_SCRIPT_MODULE_CODE, {
+      success: () => {
+        utils.logInfo(LOG_PREFIX, 'script loaded', url);
 
-      const eventDetails = {
-        detail: {
-          config: configWrapper.getConfig(),
-          consentData: consentData,
-          cacheIdObj: cacheIdObj
-        }
-      };
+        const eventDetails = {
+          detail: {
+            config: configWrapper.getConfig(),
+            consentData: consentData,
+            cacheIdObj: cacheIdObj
+          }
+        };
 
-      scriptTag.dispatchEvent(new CustomEvent('prebidGetId', eventDetails));
+        scriptTag.dispatchEvent(new CustomEvent('prebidGetId', eventDetails));
+      },
+      error: errCallback
     });
 
-    scriptTag.addEventListener('justIdReady', event => {
+    // undefined when loading the script is not allowed; `error` is called in that case
+    scriptTag?.addEventListener('justIdReady', event => {
       utils.logInfo(LOG_PREFIX, 'received justId', event);
       idCallback(event.detail && event.detail.justId);
     });
-
-    scriptTag.onerror = errCallback;
   };
 };
 

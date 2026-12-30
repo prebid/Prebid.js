@@ -577,7 +577,7 @@ async function loadExternalModule(url) {
       resolve();
     } else {
       try {
-        loadExternalScript(url, MODULE_TYPE_UID, 'id5', resolve);
+        loadExternalScript(url, MODULE_TYPE_UID, 'id5', { success: resolve, error: reject });
       } catch (error) {
         reject(error);
       }
