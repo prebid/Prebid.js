@@ -959,27 +959,73 @@ describe('GPT pre-auction module', () => {
       expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(1000 - REQUEST_HOOK_TIMEOUT_BUFFER_MS);
       sinon.assert.calledOnce(warnSpy);
       expect(warnSpy.lastCall.args[0]).to.include('3000ms to 900ms');
+      expect(warnSpy.lastCall.args[1]).to.deep.equal({
+        reason: 'requestHookTimeoutCapped',
+        adUnitCodes: ['div1'],
+        bidderTimeout: 3000,
+        cappedTimeout: 900,
+        timeoutMs: 1000
+      });
 
-      // 3. Very small timeoutMs (<= buffer) clamps to 1ms so Prebid does not fall back to bidderTimeout
+      // 3. Non-positive or non-finite timeoutMs leaves timeout unset without warning
       warnSpy.resetHistory();
-      await gptRequestHook({ slots: [slot], timeoutMs: REQUEST_HOOK_TIMEOUT_BUFFER_MS });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(1);
-      sinon.assert.calledOnce(warnSpy);
+      for (const timeoutMs of [0, -1, Number.NaN, Infinity]) {
+        await gptRequestHook({ slots: [slot], timeoutMs });
+        expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(undefined);
+        sinon.assert.notCalled(warnSpy);
+      }
+    });
 
-      warnSpy.resetHistory();
-      await gptRequestHook({ slots: [slot], timeoutMs: 50 });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(1);
-      sinon.assert.calledOnce(warnSpy);
+    it('skips bidding and targeting when the GPT hook timeout cannot cover the buffer', async () => {
+      const pbjs = getGlobal();
+      pbjs.adUnits = [{ code: 'div1' }];
+      const requestBids = sandbox.stub(pbjs, 'requestBids').resolves({});
+      const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+      const warn = sandbox.spy(utils, 'logWarn');
 
-      // 4. Non-positive or non-finite timeoutMs leaves timeout unset without warning
-      warnSpy.resetHistory();
-      await gptRequestHook({ slots: [slot], timeoutMs: 0 });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(undefined);
-      sinon.assert.notCalled(warnSpy);
+      for (const timeoutMs of [50, REQUEST_HOOK_TIMEOUT_BUFFER_MS]) {
+        await gptRequestHook({ slots: [testSlots[0]], timeoutMs });
+        sinon.assert.notCalled(requestBids);
+        sinon.assert.notCalled(setTargeting);
+        sinon.assert.calledOnceWithExactly(warn, sinon.match.string, {
+          reason: 'requestHookBudgetExhausted', adUnitCodes: ['div1'], timeoutMs
+        });
+        warn.resetHistory();
+      }
+    });
 
-      await gptRequestHook({ slots: [slot], timeoutMs: Number.NaN });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(undefined);
-      sinon.assert.notCalled(warnSpy);
+    it('emits auctionDebug only when the auction finishes after the GPT deadline', async () => {
+      const pbjs = getGlobal();
+      pbjs.adUnits = [{ code: 'div1' }];
+      config.setConfig({ bidderTimeout: 500 });
+      let now = 100;
+      sandbox.stub(utils, 'getPerformanceNow').callsFake(() => now);
+      sandbox.stub(pbjs, 'requestBids').callsFake(async () => {
+        now += 1000;
+        return { auctionId: 'late-auction' };
+      });
+      const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+      const onDebug = sinon.spy();
+      pbjs.onEvent('auctionDebug', onDebug);
+      try {
+        await gptRequestHook({ slots: [testSlots[0]], timeoutMs: 1000 });
+        sinon.assert.notCalled(onDebug);
+
+        await gptRequestHook({ slots: [testSlots[0]], timeoutMs: 999 });
+        sinon.assert.calledOnce(onDebug);
+        const warning = onDebug.firstCall.args[0];
+        expect(warning.type).to.equal('WARNING');
+        expect(warning.arguments[1]).to.deep.equal({
+          reason: 'requestHookDeadlineExceeded',
+          auctionId: 'late-auction',
+          adUnitCodes: ['div1'],
+          timeoutMs: 999,
+          elapsedMs: 1000
+        });
+        sinon.assert.calledTwice(setTargeting);
+      } finally {
+        pbjs.offEvent('auctionDebug', onDebug);
+      }
     });
 
     it('caps intercepted per-call timeout against GPT hook timeoutMs in test mode', async () => {
@@ -1006,6 +1052,7 @@ describe('GPT pre-auction module', () => {
       expect(startAuctionSpy.lastCall.args[0].timeout).to.equal(1000 - REQUEST_HOOK_TIMEOUT_BUFFER_MS);
       sinon.assert.calledOnce(warnSpy);
       expect(warnSpy.lastCall.args[0]).to.include('1500ms to 900ms');
+      expect(warnSpy.lastCall.args[1].bidderTimeout).to.equal(1500);
     });
   });
 });

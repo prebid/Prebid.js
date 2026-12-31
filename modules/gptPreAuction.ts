@@ -6,6 +6,7 @@ import { getHook } from '../src/hook.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import {
   deepSetValue,
+  getPerformanceNow,
   isAdUnitCodeMatchingSlot,
   isGptPubadsDefined,
   logError,
@@ -181,9 +182,10 @@ export type GPTPreAuctionRequestHookConfig = {
    *   as do requests whose ad units match no defined GPT slot once
    *   googletag.pubads().getSlots() is populated. Calls made before GPT slots exist
    *   are intercepted and auctioned when GPT later requests matching slots.
-   *   When GPT passes a positive finite timeoutMs to the hook, the auction timeout
-   *   is capped to Math.min(bidderTimeout, timeoutMs - 100) (using any intercepted
-   *   per-call timeout in place of bidderTimeout), logging a warning when capped.
+   *   With a positive finite timeoutMs, the hook reserves 100 ms for GPT and skips
+   *   the auction if no time remains. It caps bidderTimeout (or the intercepted
+   *   per-call timeout) to the remaining budget and emits auctionDebug warnings
+   *   for skipped, capped or late auctions.
    */
   mode?: 'disabled' | 'test';
 };
@@ -395,22 +397,25 @@ const resolveStubbedRequest = (pbjs: any, reqBidOptions: any) => {
 
 const resolveHookAuctionTimeout = (
   requestedTimeout: number | undefined,
-  hookTimeoutMs: number | undefined
-): number | undefined => {
-  if (typeof hookTimeoutMs !== 'number' || !Number.isFinite(hookTimeoutMs) || hookTimeoutMs <= 0) {
-    return requestedTimeout;
-  }
-
+  hookTimeoutMs: number,
+  adUnitCodes: string[]
+): number => {
   const baseTimeout =
     typeof requestedTimeout === 'number' && requestedTimeout > 0
       ? requestedTimeout
       : config.getConfig('bidderTimeout');
-  // Prebid's requestBids treats 0 as falsy and falls back to bidderTimeout.
   const cappedBudget = Math.max(1, hookTimeoutMs - REQUEST_HOOK_TIMEOUT_BUFFER_MS);
   if (typeof baseTimeout === 'number' && baseTimeout > 0) {
     if (cappedBudget < baseTimeout) {
       logWarn(
-        `${MODULE_NAME}: Capping Prebid auction timeout from ${baseTimeout}ms to ${cappedBudget}ms to fit GPT request hook timeout (${hookTimeoutMs}ms).`
+        `${MODULE_NAME}: Capping Prebid auction timeout from ${baseTimeout}ms to ${cappedBudget}ms to fit GPT request hook timeout (${hookTimeoutMs}ms).`,
+        {
+          reason: 'requestHookTimeoutCapped',
+          adUnitCodes: adUnitCodes.slice(),
+          bidderTimeout: baseTimeout,
+          cappedTimeout: cappedBudget,
+          timeoutMs: hookTimeoutMs
+        }
       );
       return cappedBudget;
     }
@@ -420,6 +425,7 @@ const resolveHookAuctionTimeout = (
 };
 
 export const gptRequestHook = async ({ slots, timeoutMs }: { slots: GptSlot[]; timeoutMs?: number }) => {
+  const start = getPerformanceNow();
   const pbjs: any = getGlobal();
   if (typeof pbjs.requestBids !== 'function') {
     return;
@@ -436,15 +442,40 @@ export const gptRequestHook = async ({ slots, timeoutMs }: { slots: GptSlot[]; t
     return;
   }
 
-  const hookRequestOverrides = activeSession?.store.applyToHookRequest(adUnitCodes, globalAdUnits) || {};
-  const timeout = resolveHookAuctionTimeout(hookRequestOverrides.timeout, timeoutMs);
+  const hasDeadline = typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0;
+  if (hasDeadline && timeoutMs <= REQUEST_HOOK_TIMEOUT_BUFFER_MS) {
+    logWarn(
+      `${MODULE_NAME}: Skipping auction because the GPT request hook timeout (${timeoutMs}ms) leaves no time for bids.`,
+      { reason: 'requestHookBudgetExhausted', adUnitCodes, timeoutMs }
+    );
+    return;
+  }
 
-  await pbjs.requestBids({
+  const hookRequestOverrides = activeSession?.store.applyToHookRequest(adUnitCodes, globalAdUnits) || {};
+  const timeout = hasDeadline
+    ? resolveHookAuctionTimeout(hookRequestOverrides.timeout, timeoutMs, adUnitCodes)
+    : hookRequestOverrides.timeout;
+
+  const result = await pbjs.requestBids({
     adUnitCodes,
     [INTERNAL_REQUEST_SYM]: true,
     ...hookRequestOverrides,
     ...(timeout !== undefined ? { timeout } : {})
   });
+
+  const elapsedMs = getPerformanceNow() - start;
+  if (hasDeadline && elapsedMs > timeoutMs) {
+    logWarn(
+      `${MODULE_NAME}: Auction finished after the GPT request hook timeout (${timeoutMs}ms).`,
+      {
+        reason: 'requestHookDeadlineExceeded',
+        auctionId: result?.auctionId,
+        adUnitCodes: adUnitCodes.slice(),
+        timeoutMs,
+        elapsedMs
+      }
+    );
+  }
 
   if (typeof pbjs.setTargetingForGPTAsync === 'function') {
     pbjs.setTargetingForGPTAsync(adUnitCodes);
