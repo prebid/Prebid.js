@@ -5,6 +5,7 @@ import { getGlobalVarName, shouldDefineGlobal } from './buildOptions.js';
 import { auctionManager } from './auctionManager.js';
 import { getBufferedTTL, getEffectiveMinBidCacheTTL } from './bidTTL.js';
 import { isBidUsable } from './targeting/filters.js';
+import { on as onEvent } from './events.js';
 import { standaloneModuleLoader } from './standaloneModuleLoader.js';
 
 const MODULE_NAME = 'devtoolsMcp';
@@ -20,6 +21,7 @@ const DEPS = {
   isBidUsable,
   getGlobalVarName,
   shouldDefineGlobal,
+  onEvent,
 };
 
 /**

@@ -1,5 +1,6 @@
 import type { AuctionProperties } from '../../src/auction.ts';
 import type { AdUnitCode } from '../../src/types/common.d.ts';
+import { type CapacityRecommendation, getCapacityRecommendation, getNextHopProtocol, resolveUrl } from '../../libraries/capacityUtils/capacityUtils.js';
 
 const TOOL_GROUP_NAME = 'Prebid.js DevTools';
 
@@ -57,6 +58,11 @@ export interface DevToolsDeps {
   isBidUsable: typeof import('../../src/targeting/filters.js').isBidUsable;
   getGlobalVarName: typeof import('../../src/buildOptions.js').getGlobalVarName;
   shouldDefineGlobal: typeof import('../../src/buildOptions.js').shouldDefineGlobal;
+  /**
+   * `on` from `src/events`, which passes handlers every event argument. Without it `summary` has no endpoint protocol
+   * fields.
+   */
+  onEvent?: (event: any, handler: (...args: any[]) => void) => void;
 }
 
 /**
@@ -125,6 +131,33 @@ function summarizeRequest(bidRequest: any, bidderRequest: any) {
   });
 }
 
+const RECOMMENDATIONS: Record<CapacityRecommendation, (flag: string) => string> = {
+  remove: (flag) => `Unset ${flag}: the endpoint answered over HTTP/1.x, where the browser queues requests beyond its per-origin connection limit.`,
+  add: (flag) => `Set ${flag}: true to skip the maxRequestsPerOrigin throttle: the endpoint answered over HTTP/2 or HTTP/3.`,
+};
+
+/**
+ * The protocol `url` answered over and what that means for `alwaysHasCapacity`. `protocol` and
+ * `recommendation` are null when resource timing does not reveal the protocol of a request made at or after `since`.
+ */
+function capacityFields(url: string, since: number | undefined, alwaysHasCapacity: unknown, flag: string) {
+  const endpoint = resolveUrl(url)?.origin ?? url;
+  const protocol = getNextHopProtocol(url, globalThis.performance, since);
+  const recommendation = getCapacityRecommendation(protocol, alwaysHasCapacity === true);
+  return {
+    endpoint,
+    protocol,
+    alwaysHasCapacity: alwaysHasCapacity === true,
+    recommendation: recommendation == null ? null : RECOMMENDATIONS[recommendation](flag),
+  };
+}
+
+function s2sEndpoints(s2sConfig: any): string[] {
+  const endpoint = s2sConfig?.endpoint;
+  if (typeof endpoint === 'string') return [endpoint];
+  return [endpoint?.p1Consent, endpoint?.noP1Consent].filter((url) => typeof url === 'string');
+}
+
 function tool(name: string, description: string, inputSchema: JSONSchema7, execute: (input: Record<string, unknown>) => unknown): ToolDefinition {
   return { name, description, inputSchema, execute };
 }
@@ -141,6 +174,40 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
     getEffectiveMinBidCacheTTL,
     isBidUsable,
   } = deps;
+
+  const now = () => globalThis.performance?.now?.();
+  const bidderEndpoints = new Map<string, { url: string, since: number | undefined, alwaysHasCapacity: unknown }>();
+  // most recent last
+  const pbsEndpoints: { url: string, since: number | undefined }[] = [];
+  deps.onEvent?.('beforeBidderHttp', (bidderRequest, request) => {
+    if (bidderRequest?.bidderCode != null && typeof request?.url === 'string') {
+      bidderEndpoints.set(bidderRequest.bidderCode, { url: request.url, since: now(), alwaysHasCapacity: bidderRequest.alwaysHasCapacity });
+    }
+  });
+  deps.onEvent?.('beforePBSHttp', (requestData) => {
+    const url = requestData?.endpointUrl;
+    if (typeof url !== 'string') return;
+    const seen = pbsEndpoints.findIndex((sent) => sent.url === url);
+    if (seen >= 0) pbsEndpoints.splice(seen, 1);
+    pbsEndpoints.push({ url, since: now() });
+  });
+
+  function withBidderCapacity(byBidder: Record<string, Record<string, unknown>>) {
+    bidderEndpoints.forEach(({ url, since, alwaysHasCapacity }, bidder) => {
+      byBidder[bidder] = { bids: 0, wins: 0, noBids: 0, ...byBidder[bidder], ...capacityFields(url, since, alwaysHasCapacity, 'alwaysHasCapacity') };
+    });
+    return byBidder;
+  }
+
+  function prebidServerCapacity(s2sConfig: unknown) {
+    const configs = (Array.isArray(s2sConfig) ? s2sConfig : [s2sConfig]).filter((cfg) => cfg != null && typeof cfg === 'object');
+    return Object.fromEntries(configs.flatMap((cfg: any) => {
+      const endpoints = s2sEndpoints(cfg);
+      const sent = pbsEndpoints.slice().reverse().find(({ url }) => endpoints.includes(url));
+      if (sent == null) return [];
+      return [[cfg.name ?? endpoints[0], capacityFields(sent.url, sent.since, cfg.alwaysHasCapacity, 's2sConfig.alwaysHasCapacity')]];
+    }));
+  }
 
   function getAuctions() {
     return auctionManager.getAuctions().map(auction => auction.getProperties());
@@ -263,7 +330,7 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
         winningBids: auctionManager.getAllWinningBids().length,
         noBids: auctionManager.getNoBids().length,
       },
-      byBidder: auctions.flatMap(auction => auction.winningBids).reduce((acc, bid) => {
+      byBidder: withBidderCapacity(auctions.flatMap(auction => auction.winningBids).reduce((acc, bid) => {
         const bidder = bid.bidder || 'unknown';
         acc[bidder] = acc[bidder] || { bids: 0, wins: 0, noBids: 0 };
         acc[bidder].wins++;
@@ -278,7 +345,8 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
         acc[bidder] = acc[bidder] || { bids: 0, wins: 0, noBids: 0 };
         acc[bidder].bids++;
         return acc;
-      }, {}))),
+      }, {})))),
+      byPrebidServer: prebidServerCapacity(pbjs.getConfig('s2sConfig')),
       latestAuction: auctions[auctions.length - 1],
     };
   }
@@ -342,7 +410,7 @@ export function getPrebidDevTools(win: DevToolsWindow = window): ToolGroup {
     name: TOOL_GROUP_NAME,
     description: 'Inspect Prebid.js auctions, bid eligibility, TTL, floors, event timing, modules, and runtime configuration.',
     tools: [
-      tool('summary', 'Summarize each Prebid.js instance on the page: runtime, latest auction, installed modules, cache TTL settings, and bidder win/bid counts. Returns one summary per instance, tagged with its instance id.', {
+      tool('summary', 'Summarize each Prebid.js instance on the page: runtime, latest auction, installed modules, cache TTL settings, bidder win/bid counts, and the protocol each bidder and Prebid Server endpoint answered over, with a recommendation when the alwaysHasCapacity setting disagrees with it. Returns one summary per instance, tagged with its instance id.', {
         type: 'object',
         properties: {
           instance: INSTANCE_FILTER
