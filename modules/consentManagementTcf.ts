@@ -66,6 +66,9 @@ function lookupIabConsent(setProvisionalConsent, cmp) {
     function cmpResponseCallback(tcfData, success) {
       logInfo('Received a response from CMP', tcfData);
       if (success) {
+        if (tcfData.listenerId !== null && tcfData.listenerId !== undefined) {
+          tcfCmpEventManager?.setCmpListenerId(tcfData.listenerId);
+        }
         try {
           setProvisionalConsent(parseConsentData(tcfData));
         } catch (e) {
@@ -73,9 +76,6 @@ function lookupIabConsent(setProvisionalConsent, cmp) {
 
         if (tcfData.gdprApplies === false || tcfData.eventStatus === 'tcloaded' || tcfData.eventStatus === 'useractioncomplete') {
           try {
-            if (tcfData.listenerId !== null && tcfData.listenerId !== undefined) {
-              tcfCmpEventManager?.setCmpListenerId(tcfData.listenerId);
-            }
             gdprDataHandler.setConsentData(parseConsentData(tcfData));
             resolve();
           } catch (e) {

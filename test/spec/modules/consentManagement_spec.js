@@ -483,6 +483,26 @@ describe('consentManagement', function () {
         });
       });
 
+      it('should unregister the CMP listener when disabled while consent is pending', async () => {
+        const removeEventListener = sinon.stub();
+        window.__tcfapi = (command, version, callback, parameter) => {
+          if (command === 'addEventListener') {
+            callback({ eventStatus: 'cmpuishown', gdprApplies: true, tcString: 'pending', listenerId: 123 }, true);
+          } else if (command === 'removeEventListener') {
+            removeEventListener(parameter);
+          }
+        };
+        try {
+          setConsentConfig({ cmpApi: 'iab', timeout: 5000 });
+          consentConfig.requestBidsHook(() => {}, {});
+          await new Promise(resolve => setTimeout(resolve));
+          setConsentConfig({ cmpApi: 'iab', enabled: false });
+          sinon.assert.calledOnceWithExactly(removeEventListener, 123);
+        } finally {
+          delete window.__tcfapi;
+        }
+      });
+
       it('should poll again to check if it appears later', async () => {
         await setConsentConfig({
           cmpApi: 'iab',
