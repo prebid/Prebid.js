@@ -5,9 +5,12 @@
  * real-time contextual signals for programmatic advertising optimization.
  */
 
-import { auctionManager } from '../src/auctionManager.js';
 import { submodule } from '../src/hook.js';
-import { logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep } from '../src/utils.js';
+import {
+  logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep, generateUUID,
+  sizeTupleToRtbSize, parseGPTSingleSizeArrayToRtbSize
+} from '../src/utils.js';
+import { validateSizes } from '../src/utils/objects.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
@@ -93,10 +96,22 @@ const MODULE_VERSION = '1.0.0';
 const DEFAULT_ENDPOINT = 'https://prebid.scope3.com/prebid';
 const DEFAULT_TIMEOUT = 1000;
 const DEFAULT_CACHE_TTL = 300000; // 5 minutes
+// Auctions that have not ended this long after their request are considered abandoned
+const AUCTION_STATE_TTL = 300000; // 5 minutes
 
 let storage: ReturnType<typeof getStorageManager> | null = null;
 let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
+interface AuctionCacheKey {
+  cacheKey: string;
+  // the request's adUnitCodes array, which the auction keeps and reports on AUCTION_END
+  adUnitCodes: unknown;
+  timestamp: number;
+}
+
+// Cache key of each auction's request, read back when GAM targeting is set. Keyed by auction ID,
+// with one entry per request, since publishers may run concurrent auctions under one ID.
+const auctionCacheKeys: Map<string, AuctionCacheKey[]> = new Map();
 
 /**
  * Initialize the Scope3 RTD Provider
@@ -133,20 +148,16 @@ function extractOrtb2Data(reqBidsConfigObj: StartAuctionOptions): any {
   // Deep clone to avoid modifying the original
   const ortb2Request = deepClone(ortb2);
 
-  // Build impression array from ad units with full mediaType information
+  // RTD runs before ad unit validation normalizes a single [w, h] to [[w, h]].
   ortb2Request.imp = reqBidsConfigObj.adUnits?.map(adUnit => ({
     id: adUnit.code,
     banner: adUnit.mediaTypes?.banner ? {
-      format: adUnit.mediaTypes.banner.sizes?.map(size => ({
-        w: size[0],
-        h: size[1]
-      })),
+      format: adUnit.mediaTypes.banner.sizes && validateSizes(adUnit.mediaTypes.banner.sizes).map(sizeTupleToRtbSize),
       pos: adUnit.mediaTypes.banner.pos
     } : undefined,
     video: adUnit.mediaTypes?.video ? {
       ...adUnit.mediaTypes.video,
-      w: adUnit.mediaTypes.video.playerSize?.[0]?.[0],
-      h: adUnit.mediaTypes.video.playerSize?.[0]?.[1]
+      ...parseGPTSingleSizeArrayToRtbSize(validateSizes(adUnit.mediaTypes.video.playerSize)[0])
     } : undefined,
     native: adUnit.mediaTypes?.native ? {
       ...adUnit.mediaTypes.native
@@ -158,16 +169,83 @@ function extractOrtb2Data(reqBidsConfigObj: StartAuctionOptions): any {
 }
 
 /**
- * Generate cache key for the request
+ * Compact description of an impression: ID, GPID, and media types with their sizes.
+ * Other imp fields (such as transaction IDs, or deals written to ortb2Imp.ext) change between
+ * auctions for the same slot and are left out so that they do not defeat the cache.
  */
-function generateCacheKey(ortb2Data: any): string {
-  const keyParts = [
+function describeImp(imp: any): string {
+  const parts = [imp.id ?? '', imp.ext?.gpid ?? ''];
+  if (imp.banner) {
+    const formats = (imp.banner.format || []).map(f => `${f?.w}x${f?.h}`).join(',');
+    parts.push(`banner:${formats}:${imp.banner.pos ?? ''}`);
+  }
+  if (imp.video) {
+    parts.push(`video:${imp.video.w}x${imp.video.h}:${imp.video.context ?? ''}`);
+  }
+  if (imp.native) {
+    parts.push('native');
+  }
+  return JSON.stringify(parts);
+}
+
+/**
+ * Generate cache key for the request from the site, user, impressions and requested bidders,
+ * so that a cached response is only reused for the same request context
+ */
+function generateCacheKey(ortb2Data: any, bidders: string[]): string {
+  return JSON.stringify([
     ortb2Data.site?.domain || '',
     ortb2Data.site?.page || '',
     ortb2Data.user?.id || '',
-    JSON.stringify(ortb2Data.user?.ext?.eids || [])
-  ];
-  return keyParts.join('|');
+    ortb2Data.user?.ext?.eids || [],
+    (ortb2Data.imp || []).map(describeImp).sort(),
+    Array.from(new Set(bidders || [])).sort()
+  ]);
+}
+
+/**
+ * Remember the cache key of an auction's request until the auction ends. Entries of auctions
+ * that never end (for example when no ad unit is left to auction) are dropped after AUCTION_STATE_TTL.
+ */
+function trackAuctionCacheKey(reqBidsConfigObj: StartAuctionOptions, cacheKey: string): void {
+  const now = Date.now();
+  auctionCacheKeys.forEach((entries, id) => {
+    const live = entries.filter(entry => now - entry.timestamp <= AUCTION_STATE_TTL);
+    if (live.length) {
+      auctionCacheKeys.set(id, live);
+    } else {
+      auctionCacheKeys.delete(id);
+    }
+  });
+  const entry = { cacheKey, adUnitCodes: reqBidsConfigObj.adUnitCodes, timestamp: now };
+  auctionCacheKeys.set(reqBidsConfigObj.auctionId, [...(auctionCacheKeys.get(reqBidsConfigObj.auctionId) || []), entry]);
+}
+
+/**
+ * Find the entry of the request that started this auction: among requests with its ID, the one
+ * whose adUnitCodes array the auction holds, or the only one when there is no array to compare
+ */
+function findAuctionCacheKey(auction): AuctionCacheKey | undefined {
+  const entries = auctionCacheKeys.get(auction?.auctionId);
+  if (!entries) return undefined;
+  const match = entries.find(entry => entry.adUnitCodes != null && entry.adUnitCodes === auction.adUnitCodes);
+  if (match) return match;
+  if (entries.length === 1 && (entries[0].adUnitCodes == null || auction.adUnitCodes == null)) return entries[0];
+  return undefined;
+}
+
+/**
+ * Forget the request that started this auction
+ */
+function endAuction(auction): void {
+  const entry = findAuctionCacheKey(auction);
+  if (!entry) return;
+  const remaining = auctionCacheKeys.get(auction.auctionId).filter(other => other !== entry);
+  if (remaining.length) {
+    auctionCacheKeys.set(auction.auctionId, remaining);
+  } else {
+    auctionCacheKeys.delete(auction.auctionId);
+  }
 }
 
 /**
@@ -320,16 +398,20 @@ function applyAgentDecisions(
 }
 
 /**
+ * Bidders to request signals for: the configured bidders, or else all bidders in the ad units
+ */
+function getRequestedBidders(reqBidsConfigObj: StartAuctionOptions): string[] {
+  const bidders = moduleConfig?.bidders;
+  if (!bidders || bidders.length === 0) {
+    return getBidderCodes(reqBidsConfigObj.adUnits);
+  }
+  return bidders;
+}
+
+/**
  * Prepare the payload for the Scope3 API
  */
-function preparePayload(ortb2Data: any, reqBidsConfigObj: StartAuctionOptions): any {
-  // Get bidder list - use configured bidders or extract from ad units
-  let bidders = moduleConfig?.bidders;
-  if (!bidders || bidders.length === 0) {
-    // Get all bidders from the ad units
-    bidders = getBidderCodes(reqBidsConfigObj.adUnits);
-  }
-
+function preparePayload(ortb2Data: any, bidders: string[]): any {
   return {
     orgId: moduleConfig?.orgId,
     ortb2: ortb2Data,
@@ -376,9 +458,14 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
 
       // Extract complete OpenRTB data
       const ortb2Data = extractOrtb2Data(reqBidsConfigObj);
+      const bidders = getRequestedBidders(reqBidsConfigObj);
+
+      // The auction runs under this ID, which getTargetingData uses to find this request's cache key
+      reqBidsConfigObj.auctionId = reqBidsConfigObj.auctionId || generateUUID();
 
       // Check cache first
-      const cacheKey = generateCacheKey(ortb2Data);
+      const cacheKey = generateCacheKey(ortb2Data, bidders);
+      trackAuctionCacheKey(reqBidsConfigObj, cacheKey);
       const cachedData = getCachedData(cacheKey);
 
       if (cachedData) {
@@ -388,7 +475,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
       }
 
       // Prepare payload
-      const payload = preparePayload(ortb2Data, reqBidsConfigObj);
+      const payload = preparePayload(ortb2Data, bidders);
 
       // Make API request
       ajaxBuilder(moduleConfig.timeout)(
@@ -434,11 +521,8 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const ortb = auctionManager.index
-      .getAuction(auction)
-      .getFPD().global;
-    const cacheKey = generateCacheKey(ortb);
-    const cachedData = getCachedData(cacheKey);
+    const cacheKey = findAuctionCacheKey(auction)?.cacheKey;
+    const cachedData = cacheKey == null ? null : getCachedData(cacheKey);
 
     if (!cachedData) {
       return targetingData;
@@ -476,6 +560,10 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
     });
 
     return targetingData;
+  },
+
+  onAuctionEndEvent(auction) {
+    endAuction(auction);
   },
 };
 
