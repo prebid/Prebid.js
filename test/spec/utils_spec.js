@@ -220,6 +220,11 @@ describe('Utils', function () {
       assert.equal(output, 'valueA');
     });
 
+    it('preserves numeric parameters and falls back to an empty string for zero', function () {
+      expect(utils.getBidIdParameter('bidfloor', { bidfloor: 1.25 })).to.equal(1.25);
+      expect(utils.getBidIdParameter('bidfloor', { bidfloor: 0 })).to.equal('');
+    });
+
     it('should return empty string, if the key is not existsed in the object', function () {
       var obj = {
         a: 'valueA',
@@ -313,6 +318,10 @@ describe('Utils', function () {
       'single size, numerical': {
         in: [1, 2],
         out: [[1, 2]]
+      },
+      'numeric strings in a tuple': {
+        in: ['300', '250'],
+        out: [['300', '250']]
       },
       'single size, numerical, nested': {
         in: [[1, 2]],
@@ -456,10 +465,8 @@ describe('Utils', function () {
       assert.deepEqual(output, { w: 300, h: 250 });
     });
 
-    it('should return size string with input single size array', function () {
-      var size = ['300', '250'];
-      var output = utils.parseGPTSingleSizeArrayToRtbSize(size);
-      assert.deepEqual(output, { w: 300, h: 250 });
+    it('preserves numeric strings in an RTB size', function () {
+      expect(utils.parseGPTSingleSizeArrayToRtbSize(['300', '250'])).to.deep.equal({ w: '300', h: '250' });
     });
 
     it('return undefined using string input', function () {

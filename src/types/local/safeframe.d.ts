@@ -35,7 +35,7 @@ declare global {
   }
 
   interface SafeFrameGeometry {
-    self?: { x: number; y: number; w: number; h: number };
+    self?: { t: number; r: number; b: number; l: number; w: number; h: number };
     exp?: { t: number; b: number; l: number; r: number };
     win?: { w: number; h: number };
     view?: { x: number; y: number; w: number; h: number };

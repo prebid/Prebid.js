@@ -31,6 +31,8 @@ const POST = 'POST';
 const CTYPE = 'Content-Type';
 const KEEPALIVE_MAX_BODY_SIZE = 64 * 1024;
 export interface AjaxOptions {
+  /** GET requests merge data into the parsed query parameters. */
+  decodeSearchAsString?: false;
   /**
    * HTTP method.
    */
