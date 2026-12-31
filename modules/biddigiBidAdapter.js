@@ -19,18 +19,12 @@ import { isNumber, isStr, logWarn } from '../src/utils.js';
  * OpenRTB 2.5+ request against BidDigi's own auction endpoint, and interprets the response
  * back into standard Prebid bid objects.
  *
- * Endpoint: packages/auction-service's real `POST /openrtb2/auction` handler, live on
- * Cloudflare Workers (see packages/auction-service/README.md "Cloudflare Workers deployment
- * (Phase 9)") at biddigi-auction-service.biddigi25.workers.dev. One global Worker, not one host
- * per region — Cloudflare's edge network already routes each request to the nearest PoP, so
- * the region-keyed BIDDIGI_ENDPOINTS map below intentionally resolves every region to the same
- * URL rather than standing up separate regional hostnames. `region` stays a closed enum (not an
- * arbitrary publisher-supplied URL) so a compromised/malicious ad unit config can't redirect
- * BidDigi's bid traffic anywhere — Prebid.org's adapter review rejects that pattern outright.
- * TODO: point at custom domains (e.g. auction.biddigi.com) once those exist — see
- * packages/auction-service/README.md's "custom domain" note for why that's not live yet
- * (Cloudflare Workers Custom Domains need biddigi.com's nameservers on Cloudflare; the
- * workers.dev URL is fully functional in the meantime).
+ * Endpoint: `POST /openrtb2/auction` on bid.biddigirtb.com, BidDigi's production exchange host.
+ * It is the same host that runs BidDigi's auctions for its OpenRTB and VAST integrations and the
+ * one BidDigi's Prebid Server adapter calls. The region-keyed BIDDIGI_ENDPOINTS map below resolves
+ * every region to that one host. `region` stays a closed enum (not an arbitrary
+ * publisher-supplied URL) so a compromised/malicious ad unit config can't redirect BidDigi's bid
+ * traffic anywhere — Prebid.org's adapter review rejects that pattern outright.
  */
 const BIDDER_CODE = 'biddigi';
 // The currency this adapter DECLARES to BidDigi, and the fallback it labels a response with when
@@ -52,7 +46,7 @@ const BIDDER_CODE = 'biddigi';
 const DEFAULT_CURRENCY = 'USD';
 const DEFAULT_TTL = 300;
 
-const BIDDIGI_AUCTION_URL = 'https://biddigi-auction-service.biddigi25.workers.dev/openrtb2/auction';
+const BIDDIGI_AUCTION_URL = 'https://bid.biddigirtb.com/openrtb2/auction';
 const BIDDIGI_ENDPOINTS = {
   in: BIDDIGI_AUCTION_URL,
   us: BIDDIGI_AUCTION_URL,
