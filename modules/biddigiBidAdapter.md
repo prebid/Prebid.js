@@ -94,10 +94,7 @@ const adUnits = [
 
 # Notes for reviewers
 
-BidDigi's oRTB endpoint (`biddigi-auction-service.biddigi25.workers.dev`, a Cloudflare Worker) is
-live. This adapter has been verified end-to-end against it: unit tests via the real
-`gulp test-only`/`eslint` harness, plus an integration test that runs the built bundle through a
-real headless-Chromium auction. `region` (`in`/`us`) currently resolves to the same global
-Worker URL — Cloudflare's own edge network handles geographic routing, so no per-region backend
-host is needed. A custom domain (`auction.biddigi.com`) isn't wired up yet; the `workers.dev` URL
-is what's live and what this adapter ships with.
+BidDigi's oRTB endpoint (`bid.biddigirtb.com`, BidDigi's production exchange host) is live. This
+adapter has been verified end-to-end against it: unit tests via the real `gulp test-only`/`eslint`
+harness, plus an integration test that runs the built bundle through a real headless-Chromium
+auction. `region` (`in`/`us`) currently resolves to that same host.
