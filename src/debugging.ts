@@ -8,7 +8,7 @@ import { BANNER, NATIVE, VIDEO } from './mediaTypes.js';
 import { Renderer } from './Renderer.js';
 import { getCoreStorageManager } from './storageManager.js';
 import { hasPubcidOptout } from '../libraries/fpdUtils/pubcidOptout.js';
-import { standaloneModuleLoader } from './standaloneModuleLoader.js';
+import { standaloneModuleLoader, type ModuleLoader, type ModuleLoaderOptions } from './standaloneModuleLoader.js';
 
 import { getGlobalVarName } from './buildOptions.js';
 
@@ -20,7 +20,7 @@ export function getPubcidOptout() {
 
 export const DEBUG_KEY = `__${getGlobalVarName()}_debugging__`;
 
-export function debuggingModuleLoader({ alreadyInstalled, script } = {}) {
+export function debuggingModuleLoader({ alreadyInstalled, script }: Partial<ModuleLoaderOptions> = {}): ModuleLoader {
   return standaloneModuleLoader({
     moduleName: 'debugging',
     installProp: '_installDebugging',
@@ -43,10 +43,10 @@ export function debuggingModuleLoader({ alreadyInstalled, script } = {}) {
   });
 }
 
-export function debuggingControls({ load = debuggingModuleLoader(), hook = getHook('requestBids') } = {}) {
-  let promise = null;
+export function debuggingControls({ load = debuggingModuleLoader(), hook = getHook('requestBids') }: { load?: ModuleLoader, hook?: ReturnType<typeof getHook> } = {}) {
+  let promise: Promise<void> | null = null;
   let enabled = false;
-  function waitForDebugging(next, ...args) {
+  function waitForDebugging(this: unknown, next: (...args: any[]) => any, ...args: any[]) {
     return (promise || PbPromise.resolve())
       .catch((e) => {
         logError(`Could not load debugging module`, e);
@@ -75,7 +75,7 @@ export function debuggingControls({ load = debuggingModuleLoader(), hook = getHo
 const ctl = debuggingControls();
 export const reset = ctl.reset;
 
-export function loadSession() {
+export function loadSession(): void {
   let storage = null;
   try {
     // eslint-disable-next-line no-restricted-properties

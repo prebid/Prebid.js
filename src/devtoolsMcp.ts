@@ -5,7 +5,7 @@ import { getGlobalVarName, shouldDefineGlobal } from './buildOptions.js';
 import { auctionManager } from './auctionManager.js';
 import { getBufferedTTL, getEffectiveMinBidCacheTTL } from './bidTTL.js';
 import { isBidUsable } from './targeting/filters.js';
-import { standaloneModuleLoader } from './standaloneModuleLoader.js';
+import { standaloneModuleLoader, type ModuleLoader, type ModuleLoaderOptions } from './standaloneModuleLoader.js';
 
 const MODULE_NAME = 'devtoolsMcp';
 const STANDALONE_BUNDLE = `${MODULE_NAME}-standalone.js`;
@@ -27,7 +27,7 @@ const DEPS = {
  * dependencies. Unlike the debugging loader this has no relation to auctions -
  * it simply pulls in the bundle.
  */
-export function devtoolsMcpLoader({ alreadyInstalled, script, deps = DEPS } = {}) {
+export function devtoolsMcpLoader({ alreadyInstalled, script, deps = DEPS }: Partial<ModuleLoaderOptions> = {}): ModuleLoader {
   return standaloneModuleLoader({
     moduleName: MODULE_NAME,
     installProp: '_installDevtoolsMcp',
@@ -38,7 +38,7 @@ export function devtoolsMcpLoader({ alreadyInstalled, script, deps = DEPS } = {}
   });
 }
 
-export function shouldLoadDevtoolsMcp() {
+export function shouldLoadDevtoolsMcp(): boolean {
   return debugTurnedOn();
 }
 
@@ -46,7 +46,7 @@ export function shouldLoadDevtoolsMcp() {
  * Watch for the load condition (debug turned on) and pull in the module the
  * first time it is met.
  */
-export function initDevtoolsMcp({ load = devtoolsMcpLoader(), shouldLoad = shouldLoadDevtoolsMcp } = {}) {
+export function initDevtoolsMcp({ load = devtoolsMcpLoader(), shouldLoad = shouldLoadDevtoolsMcp }: { load?: ModuleLoader, shouldLoad?: () => boolean } = {}) {
   let requested = false;
   function check() {
     if (!requested && shouldLoad()) {

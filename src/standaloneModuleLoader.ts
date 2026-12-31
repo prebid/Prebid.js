@@ -5,6 +5,17 @@ import { PbPromise } from './utils/promise.js';
 import { MODULE_TYPE_PREBID } from './activities/modules.js';
 import { getDistUrlBase } from './buildOptions.js';
 
+export type ModuleLoader = () => Promise<void>;
+
+export type ModuleLoaderOptions = {
+  moduleName: string;
+  installProp: string;
+  bundle: string;
+  deps?: unknown;
+  alreadyInstalled?: () => boolean;
+  script?: (url: string) => Promise<void>;
+};
+
 /**
  * Build a loader for a module that can be bundled separately and pulled in on
  * demand (a "standalone" bundle). The returned function, on its first call:
@@ -30,11 +41,11 @@ export function standaloneModuleLoader({
   deps,
   alreadyInstalled = () => getGlobal().installedModules.includes(moduleName),
   script = (url) => fetchExternalScript(url, MODULE_TYPE_PREBID, moduleName)
-} = {}) {
-  let loading = null;
+}: ModuleLoaderOptions): ModuleLoader {
+  let loading: Promise<void> | null = null;
   return function () {
     if (loading == null) {
-      loading = new PbPromise((resolve, reject) => {
+      loading = new PbPromise<void>((resolve, reject) => {
         // run this in a 0-delay timeout to give installedModules time to be populated
         setTimeout(() => {
           if (alreadyInstalled()) {
