@@ -13,6 +13,7 @@ import {
   REQUEST_HOOK_TIMEOUT_BUFFER_MS,
   requestBidsStub
 } from 'modules/gptPreAuction.js';
+import { auctionManager } from 'src/auctionManager.js';
 import { config } from 'src/config.js';
 import { getHook } from 'src/hook.js';
 import { getGlobal } from 'src/prebidGlobal.js';
@@ -976,7 +977,7 @@ describe('GPT pre-auction module', () => {
       }
     });
 
-    it('skips bidding and targeting when the GPT hook timeout cannot cover the buffer', async () => {
+    it('skips requestBids and setTargetingForGPTAsync when the GPT timeout cannot cover the buffer', async () => {
       const pbjs = getGlobal();
       pbjs.adUnits = [{ code: 'div1' }];
       const requestBids = sandbox.stub(pbjs, 'requestBids').resolves({});
@@ -992,6 +993,44 @@ describe('GPT pre-auction module', () => {
         });
         warn.resetHistory();
       }
+    });
+
+    it('clears expired and evicted bids on a skipped refresh and leaves live slots alone', async () => {
+      const pbjs = getGlobal();
+      window.googletag.pubads().setSlots([]);
+      const slots = ['first', 'second', 'third'].map(divId => makeSlot({ code: divId, divId }));
+      const bids = slots.map(slot => {
+        const code = slot.getSlotElementId();
+        return {
+          adUnitCode: code,
+          adId: code,
+          cpm: 2,
+          bidderCode: 'bidder',
+          responseTimestamp: Date.now(),
+          ttl: 60,
+          adserverTargeting: { hb_adid: code, hb_pb: '2.00' }
+        };
+      });
+      pbjs.adUnits = bids.map(({ adUnitCode }) => ({ code: adUnitCode }));
+      config.setConfig({ useBidCache: true });
+      sandbox.stub(auctionManager, 'getBidsReceived').returns(bids);
+      sandbox.stub(auctionManager, 'setStatusForBids');
+      pbjs.setTargetingForGPTAsync(['first', 'second', 'third']);
+      slots[0].setConfig({ targeting: { page: 'sports' } });
+      expect(slots[0].targeting.hb_adid).to.deep.equal(['first']);
+
+      const requestBids = sandbox.stub(pbjs, 'requestBids');
+      const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+      expect(slots[2].targeting.hb_adid).to.deep.equal(['third']);
+      bids[0].responseTimestamp -= 120000;
+      bids.pop();
+      await gptRequestHook({ slots, timeoutMs: 50 });
+
+      sinon.assert.notCalled(requestBids);
+      sinon.assert.notCalled(setTargeting);
+      expect(slots[0].targeting).to.deep.equal({ page: ['sports'] });
+      expect(slots[1].targeting.hb_adid).to.deep.equal(['second']);
+      expect(slots[2].targeting).to.deep.equal({});
     });
 
     it('emits auctionDebug only when the auction finishes after the GPT deadline', async () => {

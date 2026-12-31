@@ -4,6 +4,9 @@ import { config } from '../src/config.js';
 import { TARGETING_KEYS } from '../src/constants.js';
 import { getHook } from '../src/hook.js';
 import { getGlobal } from '../src/prebidGlobal.js';
+import { targeting } from '../src/targeting.js';
+import { bidFilters } from '../src/targeting/filters.js';
+import { getTargetedAdIdsForSlot } from '../src/utils/gptTargeting.js';
 import {
   deepSetValue,
   getPerformanceNow,
@@ -183,7 +186,8 @@ export type GPTPreAuctionRequestHookConfig = {
    *   googletag.pubads().getSlots() is populated. Calls made before GPT slots exist
    *   are intercepted and auctioned when GPT later requests matching slots.
    *   With a positive finite timeoutMs, the hook reserves 100 ms for GPT and skips
-   *   the auction if no time remains. It caps bidderTimeout (or the intercepted
+   *   the auction if no time remains. In that case normal GPT preset cleanup
+   *   applies to slots with stale bid targeting. Otherwise, it caps bidderTimeout (or the intercepted
    *   per-call timeout) to the remaining budget and emits auctionDebug warnings
    *   for skipped, capped or late auctions.
    */
@@ -258,6 +262,22 @@ const matchAdUnitCodesForSlots = (slots: GptSlot[] | undefined, candidateCodes: 
   (slots || [])
     .flatMap(slot => candidateCodes.filter(isAdUnitCodeMatchingSlot(slot)))
     .filter(uniques);
+
+// A skipped auction has no AUCTION_INIT to reset targeting left by a previous request.
+const resetExpiredTargeting = (slots: GptSlot[], adUnitCodes: string[]) => {
+  const targeted = slots.filter(slot => getTargetedAdIdsForSlot(slot)?.size);
+  if (!targeted.length) {
+    return;
+  }
+  const liveIds = new Set(auctionManager.getBidsReceived()
+    .filter(bid => bidFilters.isBidNotExpired(bid) && bidFilters.isUnusedBid(bid))
+    .map(bid => bid.adId));
+  const stale = targeted.filter(slot => Array.from(getTargetedAdIdsForSlot(slot)).some(id => !liveIds.has(id)));
+  const codes = matchAdUnitCodesForSlots(stale, adUnitCodes);
+  if (codes.length) {
+    targeting.presetGPTTargeting(codes);
+  }
+};
 
 const getInterceptCodes = (reqBidOptions: any): string[] | null => {
   if (reqBidOptions?.[INTERNAL_REQUEST_SYM]) {
@@ -448,6 +468,7 @@ export const gptRequestHook = async ({ slots, timeoutMs }: { slots: GptSlot[]; t
       `${MODULE_NAME}: Skipping auction because the GPT request hook timeout (${timeoutMs}ms) leaves no time for bids.`,
       { reason: 'requestHookBudgetExhausted', adUnitCodes, timeoutMs }
     );
+    resetExpiredTargeting(slots, adUnitCodes);
     return;
   }
 
