@@ -5,9 +5,8 @@
  * real-time contextual signals for programmatic advertising optimization.
  */
 
-import { auctionManager } from '../src/auctionManager.js';
 import { submodule } from '../src/hook.js';
-import { logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep } from '../src/utils.js';
+import { logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep, generateUUID } from '../src/utils.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
@@ -93,10 +92,23 @@ const MODULE_VERSION = '1.0.0';
 const DEFAULT_ENDPOINT = 'https://prebid.scope3.com/prebid';
 const DEFAULT_TIMEOUT = 1000;
 const DEFAULT_CACHE_TTL = 300000; // 5 minutes
+// Auctions that have not ended this long after their request are considered abandoned
+const AUCTION_STATE_TTL = 300000; // 5 minutes
+
+interface AuctionState {
+  signals: AEESignals | null;
+  // the request's adUnitCodes array, which the auction keeps and reports on AUCTION_END
+  adUnitCodes: unknown;
+  timestamp: number;
+}
 
 let storage: ReturnType<typeof getStorageManager> | null = null;
 let moduleConfig: any | null = null;
 let responseCache: Map<string, CacheEntry> = new Map();
+// Signals applied to each auction, read back when GAM targeting is set; kept apart from the
+// optional response cache, which only serves reuse across requests. Keyed by auction ID, with
+// one entry per request, since publishers may run concurrent auctions under one ID.
+const auctionStates: Map<string, AuctionState[]> = new Map();
 
 /**
  * Initialize the Scope3 RTD Provider
@@ -211,6 +223,53 @@ function setCachedData(cacheKey: string, data: AEESignals): void {
       responseCache.delete(key);
     }
   });
+}
+
+/**
+ * Start tracking the state of an auction's request. It is kept until the auction ends; states of
+ * auctions that never end (for example when no ad unit is left to auction) are dropped after
+ * AUCTION_STATE_TTL.
+ */
+function trackAuction(reqBidsConfigObj: StartAuctionOptions): AuctionState {
+  const now = Date.now();
+  auctionStates.forEach((states, id) => {
+    const live = states.filter(state => now - state.timestamp <= AUCTION_STATE_TTL);
+    if (live.length) {
+      auctionStates.set(id, live);
+    } else {
+      auctionStates.delete(id);
+    }
+  });
+  const state: AuctionState = { signals: null, adUnitCodes: reqBidsConfigObj.adUnitCodes, timestamp: now };
+  auctionStates.set(reqBidsConfigObj.auctionId, [...(auctionStates.get(reqBidsConfigObj.auctionId) || []), state]);
+  return state;
+}
+
+/**
+ * State of the request that started this auction: among requests with its ID, the one whose
+ * adUnitCodes array the auction holds, or the only one when there is no array to compare
+ */
+function getAuctionState(auction): AuctionState | undefined {
+  const states = auctionStates.get(auction?.auctionId);
+  if (!states) return undefined;
+  const match = states.find(state => state.adUnitCodes != null && state.adUnitCodes === auction.adUnitCodes);
+  if (match) return match;
+  if (states.length === 1 && (states[0].adUnitCodes == null || auction.adUnitCodes == null)) return states[0];
+  return undefined;
+}
+
+/**
+ * Forget the request that started this auction
+ */
+function endAuction(auction): void {
+  const state = getAuctionState(auction);
+  if (!state) return;
+  const remaining = auctionStates.get(auction.auctionId).filter(other => other !== state);
+  if (remaining.length) {
+    auctionStates.set(auction.auctionId, remaining);
+  } else {
+    auctionStates.delete(auction.auctionId);
+  }
 }
 
 /**
@@ -377,11 +436,16 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
       // Extract complete OpenRTB data
       const ortb2Data = extractOrtb2Data(reqBidsConfigObj);
 
+      // The auction runs under this ID, which getTargetingData uses to find this auction's signals
+      reqBidsConfigObj.auctionId = reqBidsConfigObj.auctionId || generateUUID();
+      const auctionState = trackAuction(reqBidsConfigObj);
+
       // Check cache first
       const cacheKey = generateCacheKey(ortb2Data);
       const cachedData = getCachedData(cacheKey);
 
       if (cachedData) {
+        auctionState.signals = cachedData;
         applyAgentDecisions(reqBidsConfigObj, cachedData);
         callback();
         return;
@@ -402,6 +466,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
               if (data.aee_signals) {
                 // Cache the response
                 setCachedData(cacheKey, data.aee_signals);
+                auctionState.signals = data.aee_signals;
 
                 // Apply the signals
                 applyAgentDecisions(reqBidsConfigObj, data.aee_signals);
@@ -434,31 +499,27 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const ortb = auctionManager.index
-      .getAuction(auction)
-      .getFPD().global;
-    const cacheKey = generateCacheKey(ortb);
-    const cachedData = getCachedData(cacheKey);
+    const signals = getAuctionState(auction)?.signals;
 
-    if (!cachedData) {
+    if (!signals) {
       return targetingData;
     }
 
-    const mappedCachedData = {};
-    if (cachedData.include) {
-      mappedCachedData[moduleConfig.includeKey] = cachedData.include;
+    const mappedSignals = {};
+    if (signals.include) {
+      mappedSignals[moduleConfig.includeKey] = signals.include;
     }
-    if (cachedData.exclude) {
-      mappedCachedData[moduleConfig.excludeKey] = cachedData.exclude;
+    if (signals.exclude) {
+      mappedSignals[moduleConfig.excludeKey] = signals.exclude;
     }
-    if (cachedData.macro) {
-      mappedCachedData[moduleConfig.macroKey] = cachedData.macro;
+    if (signals.macro) {
+      mappedSignals[moduleConfig.macroKey] = signals.macro;
     }
 
     // Merge the targeting data into the ad units
     adUnits.forEach((adUnit) => {
       targetingData[adUnit] = targetingData[adUnit] || {};
-      mergeDeep(targetingData[adUnit], mappedCachedData);
+      mergeDeep(targetingData[adUnit], mappedSignals);
     });
 
     // If the key contains no data, remove it
@@ -476,6 +537,10 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
     });
 
     return targetingData;
+  },
+
+  onAuctionEndEvent(auction) {
+    endAuction(auction);
   },
 };
 

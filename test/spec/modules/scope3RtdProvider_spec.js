@@ -1,6 +1,6 @@
-import { auctionManager } from 'src/auctionManager.js';
 import { scope3SubModule } from 'modules/scope3RtdProvider.js';
 import * as utils from 'src/utils.js';
+import { deepClone } from 'src/utils.js';
 import { server } from 'test/mocks/xhr.js';
 
 describe('Scope3 RTD Module', function() {
@@ -579,12 +579,7 @@ describe('Scope3 RTD Module', function() {
         JSON.stringify(responseData)
       );
 
-      const getAuctionStub = sinon.stub(auctionManager.index, 'getAuction').returns({
-        adUnits: reqBidsConfigObj.adUnits,
-        getFPD: () => { return reqBidsConfigObj.ortb2Fragments; }
-      });
-
-      const targetingData = scope3SubModule.getTargetingData([reqBidsConfigObj.adUnits[0].code], config, {}, { adUnits: reqBidsConfigObj.adUnits });
+      const targetingData = scope3SubModule.getTargetingData([reqBidsConfigObj.adUnits[0].code], config, {}, { auctionId: reqBidsConfigObj.auctionId, adUnits: reqBidsConfigObj.adUnits });
       expect(targetingData['test-ad-unit-nocache']).to.be.an('object');
       expect(targetingData['test-ad-unit-nocache']['axei']).to.be.an('array');
       expect(targetingData['test-ad-unit-nocache']['axei'].length).to.equal(1);
@@ -593,8 +588,148 @@ describe('Scope3 RTD Module', function() {
       expect(targetingData['test-ad-unit-nocache']['axex'].length).to.equal(1);
       expect(targetingData['test-ad-unit-nocache']['axex']).to.contain('c4x9');
       expect(targetingData['test-ad-unit-nocache']['axem']).to.equal('ctx9h3v8s5');
+    });
 
-      getAuctionStub.restore();
+    function respondWith(request, signals) {
+      request.respond(200, { 'Content-Type': 'application/json' }, JSON.stringify({ aee_signals: signals }));
+    }
+
+    function newRequest(page) {
+      const req = deepClone(reqBidsConfigObj);
+      req.ortb2Fragments.global.site.page = page;
+      return req;
+    }
+
+    it('returns targeting when the response cache is disabled', function() {
+      const noCacheConfig = { params: { ...config.params, cacheEnabled: false } };
+      scope3SubModule.init(noCacheConfig);
+      const req = newRequest('https://example1.com/no-cache');
+      scope3SubModule.getBidRequestData(req, callback, noCacheConfig);
+      respondWith(server.requests[server.requests.length - 1], { include: ['inc1'], exclude: ['exc1'], macro: 'mac1' });
+
+      expect(req.auctionId).to.be.a('string');
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, { auctionId: req.auctionId }))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['inc1'], axex: ['exc1'], axem: 'mac1' } });
+    });
+
+    it('gives each of two overlapping auctions its own signals', function() {
+      const noCacheConfig = { params: { ...config.params, cacheEnabled: false } };
+      scope3SubModule.init(noCacheConfig);
+      const first = newRequest('https://example1.com/overlap');
+      const second = newRequest('https://example1.com/overlap');
+      scope3SubModule.getBidRequestData(first, sinon.spy(), noCacheConfig);
+      const firstRequest = server.requests[server.requests.length - 1];
+      scope3SubModule.getBidRequestData(second, sinon.spy(), noCacheConfig);
+      const secondRequest = server.requests[server.requests.length - 1];
+      expect(secondRequest).to.not.equal(firstRequest);
+
+      // responses arrive in the opposite order
+      respondWith(secondRequest, { include: ['second'] });
+      respondWith(firstRequest, { include: ['first'] });
+
+      expect(first.auctionId).to.not.equal(second.auctionId);
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, { auctionId: first.auctionId }))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['first'] } });
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, { auctionId: second.auctionId }))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['second'] } });
+    });
+
+    it('returns the cached signals for an auction served from the cache', function() {
+      const page = 'https://example1.com/cached';
+      const first = newRequest(page);
+      scope3SubModule.getBidRequestData(first, sinon.spy(), config);
+      respondWith(server.requests[server.requests.length - 1], { include: ['cached'] });
+      const requestCount = server.requests.length;
+
+      const second = newRequest(page);
+      scope3SubModule.getBidRequestData(second, sinon.spy(), config);
+      expect(server.requests.length).to.equal(requestCount);
+
+      for (const auctionId of [first.auctionId, second.auctionId]) {
+        expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId }))
+          .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['cached'] } });
+      }
+    });
+
+    it('keeps an auction ID set by the publisher, and forgets the auction when it ends', function() {
+      const req = newRequest('https://example1.com/auction-end');
+      req.auctionId = 'pub-auction';
+      scope3SubModule.getBidRequestData(req, sinon.spy(), config);
+      respondWith(server.requests[server.requests.length - 1], { include: ['seg'] });
+
+      expect(req.auctionId).to.equal('pub-auction');
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: 'pub-auction' }))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['seg'] } });
+      scope3SubModule.onAuctionEndEvent({ auctionId: 'pub-auction' }, config, {});
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: 'pub-auction' })).to.deep.equal({});
+    });
+
+    it('returns no targeting for an auction it did not see', function() {
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: 'unknown-auction' })).to.deep.equal({});
+    });
+
+    it('keeps the signals of a concurrent auction that shares a publisher-set auction ID', function() {
+      const noCacheConfig = { params: { ...config.params, cacheEnabled: false } };
+      scope3SubModule.init(noCacheConfig);
+      // a request whose auction never starts, e.g. because no ad unit passes validation
+      const abandoned = newRequest('https://example1.com/shared-id');
+      const first = newRequest('https://example1.com/shared-id');
+      const second = newRequest('https://example1.com/shared-id');
+      for (const req of [abandoned, first, second]) {
+        req.auctionId = 'shared-auction';
+        req.adUnitCodes = req.adUnits.map(adUnit => adUnit.code);
+      }
+      scope3SubModule.getBidRequestData(abandoned, sinon.spy(), noCacheConfig);
+      respondWith(server.requests[server.requests.length - 1], { include: ['abandoned'] });
+      scope3SubModule.getBidRequestData(first, sinon.spy(), noCacheConfig);
+      const firstRequest = server.requests[server.requests.length - 1];
+      scope3SubModule.getBidRequestData(second, sinon.spy(), noCacheConfig);
+      respondWith(server.requests[server.requests.length - 1], { include: ['second'] });
+      respondWith(firstRequest, { include: ['first'] });
+
+      // the auctions hold their request's adUnitCodes array, and end in reverse order
+      const firstAuction = { auctionId: 'shared-auction', adUnitCodes: first.adUnitCodes };
+      const secondAuction = { auctionId: 'shared-auction', adUnitCodes: second.adUnitCodes };
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, secondAuction))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['second'] } });
+      scope3SubModule.onAuctionEndEvent(secondAuction, noCacheConfig, {});
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, firstAuction))
+        .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['first'] } });
+      scope3SubModule.onAuctionEndEvent(firstAuction, noCacheConfig, {});
+      expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], noCacheConfig, {}, firstAuction)).to.deep.equal({});
+    });
+
+    it('keeps the signals of every auction that has not ended, however many overlap', function() {
+      const page = 'https://example1.com/many';
+      const first = newRequest(page);
+      scope3SubModule.getBidRequestData(first, sinon.spy(), config);
+      respondWith(server.requests[server.requests.length - 1], { include: ['many'] });
+      const requests = [first];
+      for (let i = 0; i < 60; i++) {
+        const req = newRequest(page);
+        scope3SubModule.getBidRequestData(req, sinon.spy(), config);
+        requests.push(req);
+      }
+      for (const req of requests) {
+        expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: req.auctionId }))
+          .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['many'] } });
+      }
+    });
+
+    it('drops the signals of an auction that never ends once they are stale', function() {
+      const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+      try {
+        const stale = newRequest('https://example1.com/stale');
+        scope3SubModule.getBidRequestData(stale, sinon.spy(), config);
+        respondWith(server.requests[server.requests.length - 1], { include: ['stale'] });
+        expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: stale.auctionId }))
+          .to.deep.equal({ 'test-ad-unit-nocache': { axei: ['stale'] } });
+        clock.tick(300001);
+        scope3SubModule.getBidRequestData(newRequest('https://example1.com/fresh'), sinon.spy(), config);
+        expect(scope3SubModule.getTargetingData(['test-ad-unit-nocache'], config, {}, { auctionId: stale.auctionId })).to.deep.equal({});
+      } finally {
+        clock.restore();
+      }
     });
   });
 });
