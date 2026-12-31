@@ -142,7 +142,16 @@ import 'prebid.js/modules/adapexBidAdapter';
 import 'prebid.js/modules/appnexusBidAdapter';
 import 'prebid.js/modules/priceFloors';
 declare function expectType<T>(value: T): void;
-const defaults: BidderSettings<string> = {storageAllowed: false};
+const defaults: BidderSettings<string> = {
+  storageAllowed: false,
+  bidCpmAdjustment(cpm, _bid, request) { expectType<string>(request.bidder); return cpm; },
+  bidDesirabilityAdjustment(cpm, _bid, request) { expectType<string>(request.bidder); return cpm; },
+  adserverTargeting: [{key: 'hb_bidder', val: (bid) => bid.bidderCode}],
+  inverseBidAdjustment(floor, request) { expectType<string>(request.bidder); return floor; }
+};
+const shared: BidderSettings<'adapex'> = {
+  bidCpmAdjustment(cpm, _bid, request) { expectType<string>(request.params.seat); return cpm; }
+};
 const scoped: BidderScopedSettings<'adapex'> = {
   bidCpmAdjustment(cpm, _bid, request) {
     expectType<'adapex'>(request.bidder);
@@ -187,6 +196,10 @@ export function assignInlineSettings(owner: typeof pbjs) {
 export function assignScopedSettings(owner: typeof pbjs) {
   owner.bidderSettings.adapex = scoped;
 }
+// @ts-expect-error - priority bids are configured per bidder
+export const invalidStandardPriority: BidderSettingsMap = {standard: {allowPriorityBids: true}};
+// @ts-expect-error - house bids are configured per bidder
+export const invalidStandardHouse: BidderSettingsMap = {standard: {allowHouseBids: true}};
 // @ts-expect-error - a callback for a different bidder is rejected
 export const mismatchedBidder: NonNullable<typeof pbjs.bidderSettings.adapex> = {bidCpmAdjustment: (cpm: number, _bid: unknown, _request: BidRequest<'appnexus'>) => cpm};
 // @ts-expect-error - a named bidder's callback must accept all of that bidder's requests
