@@ -822,7 +822,7 @@ export const requestBids = (function() {
     let { bidsBackHandler, timeout, adUnits, adUnitCodes, labels, auctionId, ttlBuffer, ortb2, metrics, defer } = reqBidOptions ?? {};
     const cbTimeout = timeout || config.getConfig('bidderTimeout');
     ({ included: adUnits, adUnitCodes } = filterAdUnits(adUnits, adUnitCodes));
-    let ortb2Fragments = {
+    let ortb2Fragments: ORTBFragments = {
       global: mapAdServerCurrency(mergeDeep({}, config.getConfig('ortb2') || {}, ortb2 || {}), config.getConfig('currency.adServerCurrency')),
       bidder: Object.fromEntries(Object.entries<any>(config.getBidderConfig()).map(([bidder, cfg]) => [bidder, bidderOrtb2(cfg)]).filter(([_, ortb2]) => ortb2 != null))
     };

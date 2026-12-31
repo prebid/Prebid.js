@@ -1,5 +1,26 @@
 import { isEmptyStr, isStr, isEmpty } from '../utils.js';
 import { PbPromise } from '../utils/promise.js';
+import type { UserAgent, BrandVersion } from 'iab-openrtb/v26';
+
+export interface UADataBrandVersion {
+  brand: string;
+  version: string;
+}
+
+export interface UADataValues {
+  brands?: UADataBrandVersion[];
+  mobile?: boolean;
+  platform?: string;
+  architecture?: string;
+  bitness?: string;
+  model?: string;
+  platformVersion?: string;
+  fullVersionList?: UADataBrandVersion[];
+}
+
+export interface NavigatorUAData extends UADataValues {
+  getHighEntropyValues(hints: string[]): Promise<UADataValues>;
+}
 
 export const SUA_SOURCE_UNKNOWN = 0;
 export const SUA_SOURCE_LOW_ENTROPY = 1;
@@ -44,16 +65,16 @@ export const getHighEntropyValues = highEntropyValuesAccessor();
  */
 export const getHighEntropySUA = suaFromValuesAccessor(getHighEntropyValues);
 
-export function lowEntropySUAAccessor(uaData = window.navigator?.userAgentData) {
+export function lowEntropySUAAccessor(uaData: UADataValues | undefined = window.navigator?.userAgentData): () => UserAgent | null {
   const sua = (uaData && LOW_ENTROPY_HINTS.some(h => typeof uaData[h] !== 'undefined')) ? Object.freeze(uaDataToSUA(SUA_SOURCE_LOW_ENTROPY, uaData)) : null;
   return function () {
     return sua;
   };
 }
 
-function cacheByHints(fn) {
-  const cache = {};
-  const keys = new WeakMap();
+function cacheByHints<R>(fn: (hints: string[]) => R): (hints?: string[]) => R {
+  const cache: Record<string, R> = {};
+  const keys = new WeakMap<string[], string>();
   return function (hints = HIGH_ENTROPY_HINTS) {
     if (!keys.has(hints)) {
       const sorted = Array.from(hints);
@@ -68,7 +89,7 @@ function cacheByHints(fn) {
   };
 }
 
-export function highEntropyValuesAccessor(uaData = window.navigator?.userAgentData) {
+export function highEntropyValuesAccessor(uaData: Pick<NavigatorUAData, 'getHighEntropyValues'> | undefined = window.navigator?.userAgentData): (hints?: string[]) => Promise<Readonly<UADataValues> | null> {
   return cacheByHints(hints => {
     try {
       return uaData.getHighEntropyValues(hints)
@@ -80,11 +101,11 @@ export function highEntropyValuesAccessor(uaData = window.navigator?.userAgentDa
   });
 }
 
-function suaFromValuesAccessor(getValues) {
+function suaFromValuesAccessor(getValues: (hints: string[]) => Promise<UADataValues | null>) {
   return cacheByHints(hints => getValues(hints).then(values => values == null ? null : Object.freeze(uaDataToSUA(SUA_SOURCE_HIGH_ENTROPY, values))));
 }
 
-export function highEntropySUAAccessor(uaData = window.navigator?.userAgentData) {
+export function highEntropySUAAccessor(uaData?: Pick<NavigatorUAData, 'getHighEntropyValues'>) {
   return suaFromValuesAccessor(highEntropyValuesAccessor(uaData));
 }
 
@@ -96,16 +117,16 @@ export function highEntropySUAAccessor(uaData = window.navigator?.userAgentData)
  * @param uaData https://developer.mozilla.org/en-US/docs/Web/API/NavigatorUAData/
  * @return {{}}
  */
-export function uaDataToSUA(source, uaData) {
-  function toBrandVersion(brand, version) {
-    const bv = { brand };
+export function uaDataToSUA(source: UserAgent['source'], uaData: UADataValues): UserAgent {
+  function toBrandVersion(brand: string, version?: string): BrandVersion {
+    const bv: BrandVersion = { brand };
     if (isStr(version) && !isEmptyStr(version)) {
       bv.version = version.split('.');
     }
     return bv;
   }
 
-  const sua = { source };
+  const sua: UserAgent = { source };
   if (uaData.platform) {
     sua.platform = toBrandVersion(uaData.platform, uaData.platformVersion);
   }
