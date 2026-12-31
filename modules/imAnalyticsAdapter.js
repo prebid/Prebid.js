@@ -6,7 +6,13 @@ import { sendBeacon } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { activityParams } from '../src/activities/activityParams.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { ACTIVITY_TRANSMIT_EIDS } from '../src/activities/activities.js';
+import { eidValue } from '../libraries/eidUtils/eidUtils.js';
+import { analyticsAuctionOrtb2 } from '../libraries/eidUtils/analyticsEids.js';
 
+// EID source of the IM-UID (`imuid`) from the imuIdSystem module
+const IM_UID_SOURCE = 'intimatemerger.com';
 const DEFAULT_BID_WON_TIMEOUT = 1500; // 1.5 second for initial batch
 const DEFAULT_CID = 5126;
 const DEFAULT_CACHE_TTL = 30 * 1000; // 30 seconds
@@ -178,8 +184,7 @@ const imAnalyticsAdapter = Object.assign(
       });
 
       const consentData = getConsentData();
-      // Since Prebid 10, user IDs are not set on bids (only as EIDs in ortb2.user.ext.eids)
-      const imUid = '';
+      const imUid = eidValue(analyticsAuctionOrtb2(args, ANALYTICS_CODE), IM_UID_SOURCE) ?? '';
       if (cache.auctions[args.auctionId]) {
         clearTimer(cache.auctions[args.auctionId].wonBidsTimer);
       }
@@ -293,7 +298,8 @@ const imAnalyticsAdapter = Object.assign(
       const consent = auction.consentData;
       const ts = auction.auctionInitTimestamp || Date.now();
       const bids = auction.wonBids;
-      const uid = auction.imUid;
+      // the IM-UID is an EID: omit it if transmitEids is denied at the time of sending
+      const uid = isActivityAllowed(ACTIVITY_TRANSMIT_EIDS, activityParams(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE)) ? auction.imUid : '';
       auction.wonBids = [];
       sendToApi(buildApiUrlWithOptions(this.options, 'won', auctionId), {
         bids,
