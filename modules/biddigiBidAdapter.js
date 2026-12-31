@@ -52,7 +52,7 @@ const BIDDER_CODE = 'biddigi';
 const DEFAULT_CURRENCY = 'USD';
 const DEFAULT_TTL = 300;
 
-const BIDDIGI_AUCTION_URL = 'https://biddigi-auction-service.biddigi25.workers.dev/openrtb2/auction';
+const BIDDIGI_AUCTION_URL = 'https://bid.biddigirtb.com/openrtb2/auction';
 const BIDDIGI_ENDPOINTS = {
   in: BIDDIGI_AUCTION_URL,
   us: BIDDIGI_AUCTION_URL,
