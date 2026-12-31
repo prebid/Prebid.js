@@ -1,4 +1,5 @@
 import { consentConfig, gdprScope, resetConsentData, setConsentConfig, tcfCmpEventManager } from 'modules/consentManagementTcf.js';
+import { TcfCmpEventManager } from 'libraries/cmp/cmpEventUtils.js';
 import { gdprDataHandler } from 'src/adapterManager.js';
 import * as utils from 'src/utils.js';
 import { config } from 'src/config.js';
@@ -702,12 +703,17 @@ describe('consentManagement', function () {
       });
 
       describe('v2 CMP workflow for normal pages:', function () {
+        let setCmpListenerIdSpy;
+
         beforeEach(function() {
           window.__tcfapi = function () { };
+          // on the prototype, so the spy sees calls from whichever manager instance the lookup uses
+          setCmpListenerIdSpy = sinon.spy(TcfCmpEventManager.prototype, 'setCmpListenerId');
         });
 
         afterEach(function () {
           delete window.__tcfapi;
+          setCmpListenerIdSpy.restore();
         });
 
         it('performs lookup check and stores consentData for a valid existing user', async function () {
@@ -865,20 +871,27 @@ describe('consentManagement', function () {
               tcString: 'mock-consent-string',
               vendorData: {}
             });
-            await setConsentConfig({
-              timeout: 1000,
-              actionTimeout: 100,
-              cmpApi: 'iab',
-              defaultGdprScope: true
-            });
-            let hookRan = false;
-            consentConfig.requestBidsHook(() => {
-              hookRan = true;
-            }, {});
-            return new Promise((resolve) => setTimeout(resolve, 200))
-              .then(() => {
-                expect(hookRan).to.be.true;
+            const clock = sinon.useFakeTimers();
+            try {
+              // not awaited: the lookup only settles when a timeout fires
+              setConsentConfig({
+                timeout: 1000,
+                actionTimeout: 100,
+                cmpApi: 'iab',
+                defaultGdprScope: true
               });
+              let hookRan = false;
+              consentConfig.requestBidsHook(() => {
+                hookRan = true;
+              }, {});
+              await clock.tickAsync(99);
+              expect(hookRan).to.be.false;
+              await clock.tickAsync(1);
+              expect(hookRan).to.be.true;
+              expect(gdprDataHandler.getConsentData().consentString).to.equal('mock-consent-string');
+            } finally {
+              clock.restore();
+            }
           });
 
           it('should still pick up consent data when actionTimeout is 0', async () => {
@@ -952,9 +965,6 @@ describe('consentManagement', function () {
             listenerId: 123
           };
 
-          // Create a spy that will be applied when tcfCmpEventManager is created
-          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
-
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData, true);
           });
@@ -962,10 +972,8 @@ describe('consentManagement', function () {
           await setConsentConfig(goodConfig);
           expect(await runHook()).to.be.true;
 
-          sinon.assert.calledOnce(setCmpListenerIdSpy);
-          sinon.assert.calledWith(setCmpListenerIdSpy, 123);
-
-          setCmpListenerIdSpy.restore();
+          sinon.assert.calledOnceWithExactly(setCmpListenerIdSpy, 123);
+          sinon.assert.calledOn(setCmpListenerIdSpy, tcfCmpEventManager);
         });
 
         it('should not set CMP listener ID when listenerId is null', async function () {
@@ -977,9 +985,6 @@ describe('consentManagement', function () {
             listenerId: null
           };
 
-          // Create a spy that will be applied when tcfCmpEventManager is created
-          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
-
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData, true);
           });
@@ -988,8 +993,6 @@ describe('consentManagement', function () {
           expect(await runHook()).to.be.true;
 
           sinon.assert.notCalled(setCmpListenerIdSpy);
-
-          setCmpListenerIdSpy.restore();
         });
 
         it('should not set CMP listener ID when listenerId is undefined', async function () {
@@ -1001,9 +1004,6 @@ describe('consentManagement', function () {
             listenerId: undefined
           };
 
-          // Create a spy that will be applied when tcfCmpEventManager is created
-          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
-
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData, true);
           });
@@ -1012,7 +1012,6 @@ describe('consentManagement', function () {
           expect(await runHook()).to.be.true;
 
           sinon.assert.notCalled(setCmpListenerIdSpy);
-          setCmpListenerIdSpy.restore();
         });
 
         it('should set CMP listener ID when listenerId is 0 (valid listener ID)', async function () {
@@ -1024,9 +1023,6 @@ describe('consentManagement', function () {
             listenerId: 0
           };
 
-          // Create a spy that will be applied when tcfCmpEventManager is created
-          let setCmpListenerIdSpy = sinon.spy(tcfCmpEventManager, 'setCmpListenerId');
-
           cmpStub = sinon.stub(window, '__tcfapi').callsFake((...args) => {
             args[2](testConsentData, true);
           });
@@ -1034,9 +1030,8 @@ describe('consentManagement', function () {
           await setConsentConfig(goodConfig);
           expect(await runHook()).to.be.true;
 
-          sinon.assert.calledOnce(setCmpListenerIdSpy);
-          sinon.assert.calledWith(setCmpListenerIdSpy, 0);
-          setCmpListenerIdSpy.restore();
+          sinon.assert.calledOnceWithExactly(setCmpListenerIdSpy, 0);
+          sinon.assert.calledOn(setCmpListenerIdSpy, tcfCmpEventManager);
         });
 
         it('should set CMP API reference when CMP is found', async function () {
