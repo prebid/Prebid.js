@@ -140,7 +140,7 @@ describe('biddigiAdapter', function () {
     it('builds a well-formed oRTB POST request for a banner bid', async function () {
       const built = spec.buildRequests([BANNER_BID_REQUEST], await addFPDToBidderRequest(bidderRequest));
       expect(built.method).to.equal('POST');
-      expect(built.url).to.equal('https://biddigi-auction-service.biddigi25.workers.dev/openrtb2/auction'); // default region 'in'
+      expect(built.url).to.equal('https://bid.biddigirtb.com/openrtb2/auction'); // default region 'in'
       expect(built.data).to.be.an('object');
       expect(built.data).to.have.property('id');
       expect(built.data).to.have.property('imp');
@@ -154,11 +154,10 @@ describe('biddigiAdapter', function () {
     });
 
     it('still resolves to the (single, global) endpoint when params.region is set', async function () {
-      // BidDigi's auction-service runs as one Cloudflare Worker on Cloudflare's global edge
-      // network rather than one host per region, so every region key in BIDDIGI_ENDPOINTS
-      // resolves to the same URL — this just confirms setting `region` doesn't break that.
+      // Every region key in BIDDIGI_ENDPOINTS resolves to BidDigi's single exchange host —
+      // this just confirms setting `region` doesn't break that.
       const built = spec.buildRequests([VIDEO_BID_REQUEST], await addFPDToBidderRequest(bidderRequest));
-      expect(built.url).to.equal('https://biddigi-auction-service.biddigi25.workers.dev/openrtb2/auction');
+      expect(built.url).to.equal('https://bid.biddigirtb.com/openrtb2/auction');
     });
 
     // FEATURES.VIDEO / FEATURES.NATIVE are webpack-injected globals (no import needed) --
