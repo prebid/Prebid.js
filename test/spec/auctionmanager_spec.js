@@ -798,43 +798,27 @@ describe('auctionmanager.js', function () {
 
       assert.equal(bid.cpm, 0.5);
 
-      getGlobal().bidderSettings =
-        {
-          brealtime: {
-            bidCpmAdjustment: function (bidCpm, bidObj) {
-              assert.deepEqual(bidObj, bid);
-              if (bidObj.adUnitCode === 'negative') {
-                return bidCpm * -0.5;
-              }
-              if (bidObj.adUnitCode === 'zero') {
-                return 0;
-              }
-              return bidCpm * 0.5;
-            },
-          },
-          standard: {
-            adserverTargeting: [
-            ]
-          }
-        };
+      const adjustment = sinon.spy((bidCpm, bidObj) => {
+        if (bidObj.adUnitCode === 'negative') return bidCpm * -0.5;
+        if (bidObj.adUnitCode === 'zero') return 0;
+        return bidCpm * 0.5;
+      });
+      const previousSettings = getGlobal().bidderSettings;
+      getGlobal().bidderSettings = { brealtime: { bidCpmAdjustment: adjustment } };
 
-      // negative
-      bid.adUnitCode = 'negative';
-      adjustBids(bid);
-      assert.equal(bid.cpm, 0.5);
-
-      // positive
-      bid.adUnitCode = 'normal';
-      adjustBids(bid);
-      assert.equal(bid.cpm, 0.25);
-
-      // zero
-      bid.adUnitCode = 'zero';
-      adjustBids(bid);
-      assert.equal(bid.cpm, 0);
-
-      // reset bidderSettings so we don't mess up further tests
-      getGlobal().bidderSettings = {};
+      try {
+        for (const [code, expected] of [['negative', 0.5], ['normal', 0.25], ['zero', 0]]) {
+          bid.adUnitCode = code;
+          const before = { ...bid };
+          adjustBids(bid);
+          const passedBid = adjustment.lastCall.args[1];
+          assert.notStrictEqual(passedBid, bid);
+          assert.deepEqual(passedBid, before);
+          assert.equal(bid.cpm, expected);
+        }
+      } finally {
+        getGlobal().bidderSettings = previousSettings;
+      }
     });
 
     it('should rank bids answering a request with allowPriorityBids on meta.deal.priorityAdjustedCpm', function () {
@@ -1906,7 +1890,7 @@ describe('auctionmanager.js', function () {
     });
 
     describe('when auction timeout is 20', function () {
-      let eventsEmitSpy, auctionDone, bidsBackCallback;
+      let eventsEmitSpy, auctionDone, bidsBackCallback, firstBidder;
 
       function respondToRequest(discriminator) {
         const request = typeof discriminator === 'function' ? server.requests.find(discriminator) : server.requests[discriminator];
@@ -1936,8 +1920,8 @@ describe('auctionmanager.js', function () {
 
         eventsEmitSpy = sinon.spy(events, 'emit');
         bids = [mockBid(), mockBid({ bidderCode: BIDDER_CODE1 })];
-        const spec1 = mockBidder(BIDDER_CODE, [bids[0]]);
-        registerBidder(spec1);
+        firstBidder = mockBidder(BIDDER_CODE, [bids[0]]);
+        registerBidder(firstBidder);
         const spec2 = mockBidder(BIDDER_CODE1, [bids[1]]);
         registerBidder(spec2);
         bidsBackCallback = sinon.stub().callsFake(() => { auctionDone(); });
@@ -2043,15 +2027,17 @@ describe('auctionmanager.js', function () {
         return pm;
       });
 
-      it('should NOT emit BID_TIMEOUT for bidders which responded in time but with an empty bid', function () {
-        const pm = runAuction().then(() => {
-          const bidTimeoutCall = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT).getCalls()[0];
-          const timedOutBids = bidTimeoutCall.args[1];
-          assert.equal(timedOutBids.length, 1);
-          assert.equal(timedOutBids[0].bidder, BIDDER_CODE1);
-        });
+      it('records an empty response as a no-bid and times out only the silent bidder', async function () {
+        firstBidder.interpretResponse.returns([]);
+        const completed = runAuction();
         respondToRequest(0);
-        return pm;
+        await completed;
+
+        expect(auction.getBidsReceived()).to.be.empty;
+        expect(auction.getNoBids().map(request => request.bidId)).to.eql([bids[0].requestId]);
+        const timeout = eventsEmitSpy.withArgs(EVENTS.BID_TIMEOUT);
+        sinon.assert.calledOnce(timeout);
+        expect(timeout.firstCall.args[1].map(request => request.bidId)).to.eql([bids[1].requestId]);
       });
 
       it('should NOT emit BID_TIMEOUT for bidders that replied through S2S', () => {
@@ -2127,17 +2113,16 @@ describe('auctionmanager.js', function () {
   });
 
   describe('addBidResponse #2', function () {
-    let createAuctionStub;
+    let sandbox;
     let adUnits;
     let adUnitCodes;
     let spec;
     let spec1;
     let auction;
-    let ajaxStub;
-
-    let bids, bids1;
+    let bids, bids1, bidRequests;
 
     beforeEach(function () {
+      sandbox = sinon.createSandbox();
       bids = [mockBid()];
       bids1 = [mockBid({ bidderCode: BIDDER_CODE1 })];
       adUnits = [{
@@ -2157,15 +2142,13 @@ describe('auctionmanager.js', function () {
       }];
       adUnitCodes = adUnits.map(({ code }) => code);
       auction = auctionModule.newAuction({ adUnits, adUnitCodes, callback: function() {}, cbTimeout: 3000 });
-      const bidRequests = [
+      bidRequests = [
         mockBidRequest(bids[0], { auctionId: auction.getAuctionId() }),
         mockBidRequest(bids1[0], { auctionId: auction.getAuctionId(), adUnitCode: ADUNIT_CODE1 })
       ];
-      const makeRequestsStub = sinon.stub(adapterManager, 'makeBidRequests');
-      makeRequestsStub.returns(bidRequests);
-      ajaxStub = sinon.stub(ajaxLib, 'qualifiedAjaxBuilder').callsFake(mockAjaxBuilder);
-      createAuctionStub = sinon.stub(auctionModule, 'newAuction');
-      createAuctionStub.returns(auction);
+      sandbox.stub(adapterManager, 'makeBidRequests').returns(bidRequests);
+      sandbox.stub(ajaxLib, 'qualifiedAjaxBuilder').callsFake(mockAjaxBuilder);
+      sandbox.stub(auctionModule, 'newAuction').returns(auction);
       indexAuctions = [auction];
 
       spec = mockBidder(BIDDER_CODE, bids);
@@ -2176,9 +2159,8 @@ describe('auctionmanager.js', function () {
     });
 
     afterEach(function () {
-      auctionModule.newAuction.restore();
-      ajaxStub.restore();
-      adapterManager.makeBidRequests.restore();
+      sandbox.restore();
+      config.resetConfig();
     });
 
     it('should not alter bid requestID', function () {
@@ -2202,54 +2184,51 @@ describe('auctionmanager.js', function () {
       assert.equal(length, 1);
     });
 
-    it('should run auction after video bids have been cached', async function () {
-      sinon.stub(store, 'store').callsArgWith(1, null, [{ uuid: 123 }]);
-      sinon.stub(config, 'getConfig').withArgs('cache.url').returns('cache-url');
+    if (FEATURES.VIDEO) {
+      describe('video caching', () => {
+        let cache;
+        beforeEach(() => {
+          cache = sandbox.stub(store, 'store');
+          config.setConfig({ cache: { url: 'https://test.cache.url/endpoint' } });
+          bidRequests.forEach(request => {
+            request.bids[0].mediaTypes.video.useCacheKey = true;
+          });
+        });
 
-      const bidsCopy = [Object.assign({}, bids[0], { mediaType: 'video' })];
-      const bids1Copy = [Object.assign({}, bids1[0], { mediaType: 'video' })];
+        for (const multiple of [false, true]) {
+          it(`waits for the video cache with ${multiple ? 'multiple bids' : 'one bid'} per response`, async () => {
+            const video = { mediaType: 'video', vastXml: '<VAST version="3.0"></VAST>' };
+            const first = [{ ...bids[0], ...video }];
+            const second = [{ ...bids1[0], ...video }];
+            if (multiple) {
+              first.push({ ...bids[0], mediaType: 'banner' });
+              second.push({ ...bids1[0], ...video });
+            }
+            spec.interpretResponse.returns(first);
+            spec1.interpretResponse.returns(second);
 
-      spec.interpretResponse.returns(bidsCopy);
-      spec1.interpretResponse.returns(bids1Copy);
+            auction.callBids();
+            await Promise.resolve();
+            const count = multiple ? 3 : 2;
+            sinon.assert.callCount(cache, count);
+            for (let i = 0; i < count; i++) {
+              expect(auction.getAuctionStatus()).to.equal(AUCTION_IN_PROGRESS);
+              cache.getCall(i).callArgWith(1, null, [{ uuid: `key-${i}` }]);
+            }
+            await auction.end;
 
-      auction.callBids();
-      await auction.end;
-
-      assert.equal(auction.getBidsReceived().length, 2);
-      assert.equal(auction.getAuctionStatus(), 'completed');
-
-      config.getConfig.restore();
-      store.store.restore();
-    });
-
-    it('runs auction after video responses with multiple bid objects have been cached', async function () {
-      sinon.stub(store, 'store').callsArgWith(1, null, [{ uuid: 123 }]);
-      sinon.stub(config, 'getConfig').withArgs('cache.url').returns('cache-url');
-
-      const bidsCopy = [
-        Object.assign({}, bids[0], { mediaType: 'video' }),
-        Object.assign({}, bids[0], { mediaType: 'banner' }),
-      ];
-      const bids1Copy = [
-        Object.assign({}, bids1[0], { mediaType: 'video' }),
-        Object.assign({}, bids1[0], { mediaType: 'video' }),
-      ];
-
-      spec.interpretResponse.returns(bidsCopy);
-      spec1.interpretResponse.returns(bids1Copy);
-
-      auction.callBids();
-      await auction.end;
-
-      assert.equal(auction.getBidsReceived().length, 4);
-      assert.equal(auction.getAuctionStatus(), 'completed');
-
-      config.getConfig.restore();
-      store.store.restore();
-    });
+            expect(auction.getAuctionStatus()).to.equal(AUCTION_COMPLETED);
+            const received = auction.getBidsReceived();
+            expect(received).to.have.lengthOf(multiple ? 4 : 2);
+            expect(received.filter(bid => bid.mediaType === 'video').map(bid => bid.videoCacheKey))
+              .to.eql(multiple ? ['key-0', 'key-1', 'key-2'] : ['key-0', 'key-1']);
+          });
+        }
+      });
+    }
 
     it('should reject bid for price higher than limit for the same currency', () => {
-      sinon.stub(auction, 'addBidRejected');
+      sandbox.stub(auction, 'addBidRejected');
       config.setConfig({
         maxBid: 1
       });
