@@ -1702,11 +1702,11 @@ const VALID_PAYLOAD_FOR_GPP_ORTB2 = {
   'tmax': config.getConfig('bidderTimeout')
 };
 describe('Media.net bid adapter', function () {
-  let sandbox, scrollX, scrollY;
+  let sandbox, scrollX, scrollY, innerWidth, innerHeight;
   beforeEach(function () {
     sandbox = sinon.createSandbox();
-    sandbox.stub(utils.getWindowTop(), 'innerHeight').value(780);
-    sandbox.stub(utils.getWindowTop(), 'innerWidth').value(440);
+    innerHeight = sandbox.stub(utils.getWindowTop(), 'innerHeight').value(780);
+    innerWidth = sandbox.stub(utils.getWindowTop(), 'innerWidth').value(440);
     scrollY = sandbox.stub(utils.getWindowTop(), 'scrollY').value(100);
     scrollX = sandbox.stub(utils.getWindowTop(), 'scrollX').value(50);
   });
@@ -1894,16 +1894,43 @@ describe('Media.net bid adapter', function () {
         w: 1000,
         h: 1000
       });
-      sandbox.stub(window.screen, 'width').value(1000);
-      sandbox.stub(window.screen, 'height').value(1000);
+      innerWidth.value(1000);
+      innerHeight.value(1000);
+      sandbox.stub(window.screen, 'width').value(2000);
+      sandbox.stub(window.screen, 'height').value(2000);
       elementStub = sandbox.stub(adUnits, 'getAdUnitElement');
     });
-    it('uses screen dimensions for a fully visible slot', function () {
+    it('uses viewport dimensions for a fully visible slot', function () {
       elementStub.returns({ getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 260, right: 310 }) });
       const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
       expect(data.imp[0].ext.viewability).to.equal(1);
       expect(data.imp[0].ext.visibility).to.equal(1);
     });
+    it('treats an ad beyond the viewport as hidden even when it is within the screen', function () {
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 100, left: 1100, bottom: 350, right: 1400 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(0);
+      expect(data.imp[0].ext.visibility).to.equal(2);
+    });
+
+    it('classifies a visible slot consistently when the page is scrolled', function () {
+      scrollX.value(600);
+      scrollY.value(900);
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 260, right: 310 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(1);
+      expect(data.imp[0].ext.visibility).to.equal(1);
+      expect(data.imp[0].ext.coordinates.top_left).to.deep.equal({ x: 610, y: 910 });
+    });
+
+    it('returns zero when the viewport size is unavailable', function () {
+      innerWidth.value(0);
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 260, right: 310 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(0);
+      expect(data.imp[0].ext.visibility).to.equal(2);
+    });
+
     it('slot visibility should be 2 and ratio 0 when ad unit is BTF', function () {
       const boundingRect = {
         top: 1010,

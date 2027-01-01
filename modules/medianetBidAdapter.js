@@ -210,7 +210,7 @@ function slotParams(bidRequest, bidderRequests) {
     const normCoordinates = normalizeCoordinates(coordinates);
     params.ext.coordinates = normCoordinates;
     params.ext.viewability = getSlotVisibility(coordinates.top_left, getMinSize(params.banner));
-    if (getSlotVisibility(normCoordinates.top_left, getMinSize(params.banner)) > 0.5) {
+    if (params.ext.viewability > 0.5) {
       params.ext.visibility = SLOT_VISIBILITY.ABOVE_THE_FOLD;
     } else {
       params.ext.visibility = SLOT_VISIBILITY.BELOW_THE_FOLD;
@@ -253,17 +253,16 @@ function setFloorInfo(bidRequest, mediaType, size, floorInfo) {
 
 function getSlotVisibility(topLeft, size) {
   const maxArea = size.w * size.h;
-  const { screen } = getWinDimensions(window);
-  const windowSize = { w: screen.width || -1, h: screen.height || -1 };
+  const { innerWidth, innerHeight } = getWinDimensions(window);
   const bottomRight = {
     x: topLeft.x + size.w,
     y: topLeft.y + size.h
   };
-  if (maxArea === 0 || windowSize.w === -1 || windowSize.h === -1) {
+  if (maxArea === 0 || !innerWidth || !innerHeight) {
     return 0;
   }
 
-  return getOverlapArea(topLeft, bottomRight, { x: 0, y: 0 }, { x: windowSize.w, y: windowSize.h }) / maxArea;
+  return getOverlapArea(topLeft, bottomRight, { x: 0, y: 0 }, { x: innerWidth, y: innerHeight }) / maxArea;
 }
 
 // find the overlapping area between two rectangles
