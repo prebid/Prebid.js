@@ -341,8 +341,11 @@ export type AnalyticsAdapter<P extends AnalyticsProvider> = StorageDisclosure & 
 function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidderCode, auctionId, bidderRequestId, adUnits, src, metrics, getTid }: GetBidsOptions<SRC, BIDDER>): BidRequest<BIDDER>[] {
   return adUnits.reduce((result, adUnit) => {
     const bids = adUnit.bids.filter(bid => bid.bidder === bidderCode);
-    if (bidderCode == null && adUnit.bids.length === 0 && (adUnit as PBSAdUnit).s2sBid != null) {
-      bids.push({ bidder: null, bid_id: (adUnit as PBSAdUnit).s2sBid.bid_id } as PBSAdUnitBid);
+    if (bidderCode == null && bids.length === 0) {
+      const stored = getStoredImpressionBid(adUnit as PBSAdUnit);
+      if (stored) {
+        bids.push({ bidder: null, bid_id: stored.bid_id } as PBSAdUnitBid);
+      }
     }
     result.push(
       bids.reduce((bids: BidRequest<BIDDER>[], bid: BidRequest<BIDDER>) => {
@@ -453,6 +456,14 @@ type PBSAdUnit = Omit<AdUnit, 'bids'> & {
   s2sBid?: PBSAdUnitBid;
   bids: PBSAdUnitBid[];
 };
+
+function getStoredImpressionBid(adUnit: PBSAdUnit) {
+  // A module on a named bidder's impression can also just supply OpenRTB fields.
+  const prebid = adUnit.ortb2Imp?.ext?.prebid as { storedrequest?: { id?: string } };
+  if (adUnit.bids.length === 0 || prebid?.storedrequest?.id != null) {
+    return adUnit.s2sBid;
+  }
+}
 
 function getAdUnitCopyForPrebidServer(adUnits: AdUnit[], s2sConfig) {
   let adUnitsCopy = deepClone(adUnits) as PBSAdUnit[];
@@ -769,8 +780,8 @@ const adapterManager = {
           }
         };
         serverBidders.forEach(addS2SRequest);
-        // A module-only impression needs a request ID even when it shares the HTTP request with named bidders.
-        if (!serverBidders.includes(null) && adUnitsS2SCopy.some(au => au.s2sBid != null && au.bids.length === 0)) {
+        // Stored impressions need request IDs even when they share the HTTP request with named bidders.
+        if (!serverBidders.includes(null) && adUnitsS2SCopy.some(getStoredImpressionBid)) {
           addS2SRequest(null);
         }
 

@@ -4177,34 +4177,41 @@ describe('S2S Adapter', function () {
         sinon.assert.calledWith(addBidResponse, sinon.match.any, sinon.match({ bidderCode: 'storedImpression', requestId: bidderRequests[0].bids[0].bidId }));
       });
 
-      it('links a module-only stored impression alongside a regular unit on the same server', () => {
-        config.setConfig({ s2sConfig: { ...CONFIG, name: 'stored', allowUnknownBidderCodes: true } });
-        const storedCode = response.seatbid[0].bid[0].impid;
-        const mediaTypes = { banner: { sizes: [[300, 250]] } };
-        const adUnits = [{
-          code: storedCode,
-          mediaTypes,
-          ortb2Imp: { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } },
-          bids: [{ module: 'pbsBidAdapter', params: { configName: 'stored' } }]
-        }, {
-          code: 'regular',
-          mediaTypes,
-          bids: [{ bidder: 'appnexus', params: { placementId: 1 } }]
-        }];
-        const fragments = { global: {}, bidder: {} };
-        const requests = adapterManager.makeBidRequests(adUnits, Date.now(), 'auction-id', 1000, [], fragments);
-        expect(requests.map(req => req.bidderCode)).to.have.members(['appnexus', null]);
-        const stored = requests.find(req => req.bidderCode === null);
-        expect(stored.bids.map(bid => bid.adUnitCode)).to.eql([storedCode]);
+      [
+        { scenario: 'a regular bid on another unit', mixed: false },
+        { scenario: 'a regular bid on the same unit', mixed: true },
+        { scenario: 'a regular bid on the same unit and an existing null request', mixed: true, explicit: true }
+      ].forEach(({ scenario, mixed, explicit }) => {
+        it(`links a module stored impression alongside ${scenario} on the same server`, () => {
+          config.setConfig({ s2sConfig: { ...CONFIG, name: 'stored', allowUnknownBidderCodes: true } });
+          const code = response.seatbid[0].bid[0].impid;
+          const mediaTypes = { banner: { sizes: [[300, 250]] } };
+          const ortb2Imp = { ext: { prebid: { storedrequest: { id: 'stored-imp' } } } };
+          const moduleBid = { module: 'pbsBidAdapter', params: { configName: 'stored' } };
+          const namedBid = { bidder: 'appnexus', params: { placementId: 1 } };
+          const units = mixed
+            ? [{ code, mediaTypes, bids: [namedBid, { ...moduleBid, ortb2Imp }] }]
+            : [{ code, mediaTypes, ortb2Imp, bids: [moduleBid] }, { code: 'regular', mediaTypes, bids: [namedBid] }];
+          if (explicit) {
+            units.push({ code: 'other', mediaTypes, bids: [{ bidder: null }] });
+          }
 
-        adapterManager.callBids(adUnits, requests, addBidResponse, done, undefined, 1000, sinon.stub(), fragments);
-        expect(server.requests).to.have.lengthOf(1);
-        const { imp } = JSON.parse(server.requests[0].requestBody);
-        expect(imp.map(i => i.id)).to.have.members([storedCode, 'regular']);
-        expect(imp.find(i => i.id === storedCode).ext.prebid.bidder).to.not.exist;
-        server.requests[0].respond(200, {}, JSON.stringify(response));
-        sinon.assert.calledWith(addBidResponse, storedCode, sinon.match({ bidderCode: 'storedImpression', requestId: stored.bids[0].bidId }));
-        sinon.assert.calledTwice(done);
+          const requests = adapterManager.makeBidRequests(units, Date.now(), 'auction-id', 1000, [], {});
+          expect(requests.map(req => req.bidderCode)).to.have.members(['appnexus', null]);
+          const stored = requests.find(req => req.bidderCode === null).bids.find(bid => bid.adUnitCode === code);
+          expect(stored).to.exist;
+          adapterManager.callBids(units, requests, addBidResponse, done, undefined, 1000, sinon.stub(), {});
+          expect(server.requests).to.have.lengthOf(1);
+          const { imp } = JSON.parse(server.requests[0].requestBody);
+          expect(imp.map(i => i.id)).to.have.members(units.map(unit => unit.code));
+          const prebid = imp.find(i => i.id === code).ext.prebid;
+          expect(prebid.storedrequest.id).to.equal('stored-imp');
+          expect(Object.keys(prebid.bidder ?? {})).to.eql(mixed ? ['appnexus'] : []);
+
+          server.requests[0].respond(200, {}, JSON.stringify(response));
+          sinon.assert.calledWith(addBidResponse, code, sinon.match({ bidderCode: 'storedImpression', requestId: stored.bidId }));
+          sinon.assert.calledTwice(done);
+        });
       });
 
       it('does not allow null requests (= stored impressions) if allowUnknownBidderCodes is not set', () => {
