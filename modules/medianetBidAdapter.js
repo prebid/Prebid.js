@@ -253,7 +253,7 @@ function setFloorInfo(bidRequest, mediaType, size, floorInfo) {
 
 function getSlotVisibility(topLeft, size) {
   const maxArea = size.w * size.h;
-  const windowSize = spec.getWindowSize();
+  const windowSize = getWinDimensions();
   const bottomRight = {
     x: topLeft.x + size.w,
     y: topLeft.y + size.h
