@@ -362,7 +362,8 @@ function getLoggingEndpoint(bidder) {
 
 function logEvent(event, data) {
   const logData = getLoggingData(data);
-  event.cid = customerId;
+  const eventCustomerId = data?.[0]?.params?.cid || data?.[0]?.params?.customerId || data?.[0]?.cid;
+  event.cid = eventCustomerId || customerId;
   const bidder = data?.[0]?.bidder;
   const loggingEndpoint = getLoggingEndpoint(bidder);
   errorLogger(event, logData, false, loggingEndpoint, data?.[0]?.adapterCode || bidder).send();
