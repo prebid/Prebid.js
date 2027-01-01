@@ -18,7 +18,7 @@ categories:
       - 'bug'
   - title: '🛠 Maintenance'
     labels: []
-change-template: '- $TITLE (#$NUMBER)'
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE)'
 version-resolver:
   major:
     labels:
