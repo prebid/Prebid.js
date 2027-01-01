@@ -1638,63 +1638,52 @@ describe('Utils', function () {
   });
 
   describe('isGzipCompressionSupported', () => {
-    let originalCompressionStream;
-
-    beforeEach(() => {
-      originalCompressionStream = global.CompressionStream;
+    it('keeps returning the same promise after the probe settles', async () => {
+      const first = isGzipCompressionSupported();
+      expect(isGzipCompressionSupported()).to.equal(first);
+      await first;
+      expect(isGzipCompressionSupported()).to.equal(first);
     });
 
-    afterEach(() => {
-      if (originalCompressionStream) {
-        global.CompressionStream = originalCompressionStream;
-      } else {
-        delete global.CompressionStream;
+    // The probe starts at module evaluation. Each fixture needs a separate module instance.
+    describe('round trip', () => {
+      let originals;
+      beforeEach(() => {
+        originals = { CompressionStream: window.CompressionStream, DecompressionStream: window.DecompressionStream };
+        window.CompressionStream = sinon.stub().callsFake(() => new TransformStream());
+        window.DecompressionStream = sinon.stub().callsFake(() => new TransformStream());
+      });
+
+      afterEach(() => {
+        Object.entries(originals).forEach(([name, value]) => {
+          if (value === undefined) delete window[name];
+          else window[name] = value;
+        });
+      });
+
+      async function checkProbe({ isGzipCompressionSupported: supported }, expected) {
+        const first = supported();
+        expect(await first).to.equal(expected);
+        expect(supported()).to.equal(first);
+        sinon.assert.calledOnceWithExactly(window.CompressionStream, 'gzip');
       }
-    });
 
-    it('should resolve true on successful round trip and cache the result', async () => {
-      let probeCount = 0;
-      global.CompressionStream = class {
-        constructor(type) {
-          probeCount++;
-          if (type !== 'gzip') {
-            throw new Error('Unsupported compression type');
-          }
-          this.readable = new ReadableStream({
-            start(controller) {
-              controller.enqueue(new Uint8Array([1, 2, 3, 4]));
-              controller.close();
-            }
-          });
-          this.writable = new WritableStream();
-        }
-      };
+      it('caches a positive result when the probe text survives both streams', async () => {
+        await checkProbe(await import('../../src/utils/gzip.js?round-trip'), true);
+        sinon.assert.calledOnceWithExactly(window.DecompressionStream, 'gzip');
+      });
 
-      const { isGzipCompressionSupported: isSupported } = await import(`../../src/utils/gzip.js?case=success-${Date.now()}`);
-      const first = await isSupported();
-      const second = await isSupported();
+      it('caches a negative result when decompression returns different text', async () => {
+        window.DecompressionStream.callsFake(() => new TransformStream({ transform() {} }));
+        await checkProbe(await import('../../src/utils/gzip.js?mismatch'), false);
+        sinon.assert.calledOnceWithExactly(window.DecompressionStream, 'gzip');
+      });
 
-      expect(first).to.equal(true);
-      expect(second).to.equal(true);
-      expect(probeCount).to.equal(1);
-    });
-
-    it('should resolve false on failed round trip and cache the result', async () => {
-      let probeCount = 0;
-      global.CompressionStream = class {
-        constructor() {
-          probeCount++;
-          throw new Error('Compression failed');
-        }
-      };
-
-      const { isGzipCompressionSupported: isSupported } = await import(`../../src/utils/gzip.js?case=failure-${Date.now()}`);
-      const first = await isSupported();
-      const second = await isSupported();
-
-      expect(first).to.equal(false);
-      expect(second).to.equal(false);
-      expect(probeCount).to.equal(1);
+      it('caches a negative result when the compression constructor throws', async () => {
+        window.CompressionStream.throws(new Error('Compression failed'));
+        await checkProbe(await import('../../src/utils/gzip.js?unsupported'), false);
+        sinon.assert.notCalled(window.DecompressionStream);
+      });
     });
   });
 
