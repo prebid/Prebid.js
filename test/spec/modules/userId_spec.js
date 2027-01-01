@@ -416,6 +416,7 @@ describe('User ID', function () {
         source: 'pubcid.org',
         uids: [{ id: 'altpubcid200000', atype: 1 }]
       }]);
+      sinon.assert.calledWithMatch(setCookieSpy, 'pubcid_alt', 'altpubcid200000', sinon.match.defined);
     });
 
     it('Extend cookie with pixelUrl: getUserIdsAsync resolves once the pixel loads', async function () {
