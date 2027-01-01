@@ -13,10 +13,12 @@ import {
   REQUEST_HOOK_TIMEOUT_BUFFER_MS,
   requestBidsStub
 } from 'modules/gptPreAuction.js';
+import { auctionManager } from 'src/auctionManager.js';
 import { config } from 'src/config.js';
 import { getHook } from 'src/hook.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import * as utils from 'src/utils.js';
+import { getTargetedAdIdsForSlot } from 'src/utils/gptTargeting.js';
 import { makeSlot } from '../integration/faker/googletag.js';
 import { taxonomies } from '../../../libraries/gptUtils/gptUtils.js';
 
@@ -959,27 +961,167 @@ describe('GPT pre-auction module', () => {
       expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(1000 - REQUEST_HOOK_TIMEOUT_BUFFER_MS);
       sinon.assert.calledOnce(warnSpy);
       expect(warnSpy.lastCall.args[0]).to.include('3000ms to 900ms');
+      expect(warnSpy.lastCall.args[1]).to.deep.equal({
+        reason: 'requestHookTimeoutCapped',
+        adUnitCodes: ['div1'],
+        bidderTimeout: 3000,
+        cappedTimeout: 900,
+        timeoutMs: 1000
+      });
 
-      // 3. Very small timeoutMs (<= buffer) clamps to 1ms so Prebid does not fall back to bidderTimeout
+      // 3. Non-positive or non-finite timeoutMs leaves timeout unset without warning
       warnSpy.resetHistory();
-      await gptRequestHook({ slots: [slot], timeoutMs: REQUEST_HOOK_TIMEOUT_BUFFER_MS });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(1);
-      sinon.assert.calledOnce(warnSpy);
+      for (const timeoutMs of [0, -1, Number.NaN, Infinity]) {
+        await gptRequestHook({ slots: [slot], timeoutMs });
+        expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(undefined);
+        sinon.assert.notCalled(warnSpy);
+      }
+    });
 
-      warnSpy.resetHistory();
-      await gptRequestHook({ slots: [slot], timeoutMs: 50 });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(1);
-      sinon.assert.calledOnce(warnSpy);
+    it('skips requestBids and setTargetingForGPTAsync when the GPT timeout cannot cover the buffer', async () => {
+      const pbjs = getGlobal();
+      pbjs.adUnits = [{ code: 'div1' }];
+      const requestBids = sandbox.stub(pbjs, 'requestBids').resolves({});
+      const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+      const warn = sandbox.spy(utils, 'logWarn');
 
-      // 4. Non-positive or non-finite timeoutMs leaves timeout unset without warning
-      warnSpy.resetHistory();
-      await gptRequestHook({ slots: [slot], timeoutMs: 0 });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(undefined);
-      sinon.assert.notCalled(warnSpy);
+      for (const timeoutMs of [50, REQUEST_HOOK_TIMEOUT_BUFFER_MS]) {
+        await gptRequestHook({ slots: [testSlots[0]], timeoutMs });
+        sinon.assert.notCalled(requestBids);
+        sinon.assert.notCalled(setTargeting);
+        sinon.assert.calledOnceWithExactly(warn, sinon.match.string, {
+          reason: 'requestHookBudgetExhausted', adUnitCodes: ['div1'], timeoutMs
+        });
+        warn.resetHistory();
+      }
+    });
 
-      await gptRequestHook({ slots: [slot], timeoutMs: Number.NaN });
-      expect(requestBidsSpy.lastCall.args[0].timeout).to.equal(undefined);
-      sinon.assert.notCalled(warnSpy);
+    it('clears expired and evicted bids on a skipped refresh and leaves live slots alone', async () => {
+      const pbjs = getGlobal();
+      window.googletag.pubads().setSlots([]);
+      const slots = ['first', 'second', 'third'].map(divId => makeSlot({ code: divId, divId }));
+      const bids = slots.map(slot => {
+        const code = slot.getSlotElementId();
+        return {
+          adUnitCode: code,
+          adId: code,
+          cpm: 2,
+          bidderCode: 'bidder',
+          responseTimestamp: Date.now(),
+          ttl: 60,
+          adserverTargeting: { hb_adid: code, hb_pb: '2.00' }
+        };
+      });
+      pbjs.adUnits = bids.map(({ adUnitCode }) => ({ code: adUnitCode }));
+      config.setConfig({ useBidCache: true });
+      sandbox.stub(auctionManager, 'getBidsReceived').returns(bids);
+      sandbox.stub(auctionManager, 'setStatusForBids');
+      pbjs.setTargetingForGPTAsync(['first', 'second', 'third']);
+      slots[0].setConfig({ targeting: { page: 'sports' } });
+      expect(slots[0].targeting.hb_adid).to.deep.equal(['first']);
+
+      const requestBids = sandbox.stub(pbjs, 'requestBids');
+      const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+      expect(slots[2].targeting.hb_adid).to.deep.equal(['third']);
+      bids[0].responseTimestamp -= 120000;
+      bids.pop();
+      sandbox.stub(utils, 'logWarn').callsFake((message, details) => {
+        details.adUnitCodes.length = 0;
+      });
+      await gptRequestHook({ slots, timeoutMs: 50 });
+
+      sinon.assert.notCalled(requestBids);
+      sinon.assert.notCalled(setTargeting);
+      expect(slots[0].targeting).to.deep.equal({ page: ['sports'] });
+      expect(slots[1].targeting.hb_adid).to.deep.equal(['second']);
+      expect(slots[2].targeting).to.deep.equal({});
+    });
+
+    [
+      { expired: 'loser', ttlA: 300, ttlB: 60, survivor: 'a', price: '5.00' },
+      { expired: 'winner', ttlA: 60, ttlB: 300, survivor: 'b', price: '1.00' }
+    ].forEach(({ expired, ttlA, ttlB, survivor, price }) => {
+      it(`preserves the live bid on a skipped refresh with an expired ${expired} on the same slot`, async () => {
+        const pbjs = getGlobal();
+        window.googletag.pubads().setSlots([]);
+        const slot = makeSlot({ code: 'div1', divId: 'div1' });
+        const bid = (bidderCode, cpm, ttl) => ({
+          adUnitCode: 'div1',
+          adId: `ad-${bidderCode}`,
+          bidderCode,
+          cpm,
+          ttl,
+          responseTimestamp: Date.now(),
+          adserverTargeting: { hb_adid: `ad-${bidderCode}`, hb_pb: cpm.toFixed(2) }
+        });
+        const bids = [bid('a', 5, ttlA), bid('b', 1, ttlB)];
+        pbjs.adUnits = [{ code: 'div1' }];
+        config.setConfig({ useBidCache: true, enableSendAllBids: true, targetingControls: { version: false } });
+        sandbox.stub(auctionManager, 'getBidsReceived').returns(bids);
+        sandbox.stub(auctionManager, 'setStatusForBids');
+        pbjs.setTargetingForGPTAsync(['div1']);
+        slot.setConfig({ targeting: { page: 'sports' } });
+        expect(slot.targeting).to.deep.equal({
+          page: ['sports'],
+          hb_adid: ['ad-a'],
+          hb_pb: ['5.00'],
+          hb_adid_a: ['ad-a'],
+          hb_pb_a: ['5.00'],
+          hb_adid_b: ['ad-b'],
+          hb_pb_b: ['1.00']
+        });
+
+        const requestBids = sandbox.stub(pbjs, 'requestBids');
+        const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+        bids.forEach(b => { b.responseTimestamp -= 90000; });
+        bids.push(bid('late', 10, 300));
+        await gptRequestHook({ slots: [slot], timeoutMs: 50 });
+
+        sinon.assert.notCalled(requestBids);
+        sinon.assert.notCalled(setTargeting);
+        expect(Array.from(getTargetedAdIdsForSlot(slot))).to.deep.equal([`ad-${survivor}`]);
+        expect(slot.targeting).to.deep.equal({
+          page: ['sports'],
+          hb_adid: [`ad-${survivor}`],
+          hb_pb: [price],
+          [`hb_adid_${survivor}`]: [`ad-${survivor}`],
+          [`hb_pb_${survivor}`]: [price]
+        });
+      });
+    });
+
+    it('emits auctionDebug only when the auction finishes after the GPT deadline', async () => {
+      const pbjs = getGlobal();
+      pbjs.adUnits = [{ code: 'div1' }];
+      config.setConfig({ bidderTimeout: 500 });
+      let now = 100;
+      sandbox.stub(utils, 'getPerformanceNow').callsFake(() => now);
+      sandbox.stub(pbjs, 'requestBids').callsFake(async () => {
+        now += 1000;
+        return { auctionId: 'late-auction' };
+      });
+      const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+      const onDebug = sinon.spy();
+      pbjs.onEvent('auctionDebug', onDebug);
+      try {
+        await gptRequestHook({ slots: [testSlots[0]], timeoutMs: 1000 });
+        sinon.assert.notCalled(onDebug);
+
+        await gptRequestHook({ slots: [testSlots[0]], timeoutMs: 999 });
+        sinon.assert.calledOnce(onDebug);
+        const warning = onDebug.firstCall.args[0];
+        expect(warning.type).to.equal('WARNING');
+        expect(warning.arguments[1]).to.deep.equal({
+          reason: 'requestHookDeadlineExceeded',
+          auctionId: 'late-auction',
+          adUnitCodes: ['div1'],
+          timeoutMs: 999,
+          elapsedMs: 1000
+        });
+        sinon.assert.calledTwice(setTargeting);
+      } finally {
+        pbjs.offEvent('auctionDebug', onDebug);
+      }
     });
 
     it('caps intercepted per-call timeout against GPT hook timeoutMs in test mode', async () => {
@@ -1006,6 +1148,7 @@ describe('GPT pre-auction module', () => {
       expect(startAuctionSpy.lastCall.args[0].timeout).to.equal(1000 - REQUEST_HOOK_TIMEOUT_BUFFER_MS);
       sinon.assert.calledOnce(warnSpy);
       expect(warnSpy.lastCall.args[0]).to.include('1500ms to 900ms');
+      expect(warnSpy.lastCall.args[1].bidderTimeout).to.equal(1500);
     });
   });
 });

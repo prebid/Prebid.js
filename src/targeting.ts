@@ -288,9 +288,11 @@ export function newTargeting(auctionManager) {
       });
     },
 
-    presetGPTTargeting(adUnits: AdUnitCode[]) {
+    presetGPTTargeting(adUnits: AdUnitCode[], retainedBids?: Bid[]) {
       if (config.getConfig('targetingControls.presetGPTTargeting') !== false && isGptPubadsDefined()) {
-        targeting.updateGPTTargeting(targeting.getAllTargeting(adUnits, 0, []), 'pre-set');
+        const { flatTargeting, targetedAdIdsByAdUnit } = computeAllTargeting(adUnits, 0, retainedBids ?? []);
+        // A skipped refresh must replace the slot's recorded IDs too, even if no bids survived.
+        targeting.updateGPTTargeting(flatTargeting, retainedBids == null ? 'pre-set' : 'set', undefined, targetedAdIdsByAdUnit);
       }
     },
 
