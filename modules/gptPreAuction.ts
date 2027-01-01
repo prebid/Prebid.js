@@ -269,13 +269,15 @@ const resetExpiredTargeting = (slots: GptSlot[], adUnitCodes: string[]) => {
   if (!targeted.length) {
     return;
   }
-  const liveIds = new Set(auctionManager.getBidsReceived()
-    .filter(bid => bidFilters.isBidNotExpired(bid) && bidFilters.isUnusedBid(bid))
-    .map(bid => bid.adId));
+  const liveBids = auctionManager.getBidsReceived()
+    .filter(bid => bidFilters.isBidNotExpired(bid) && bidFilters.isUnusedBid(bid));
+  const liveIds = new Set(liveBids.map(bid => bid.adId));
   const stale = targeted.filter(slot => Array.from(getTargetedAdIdsForSlot(slot)).some(id => !liveIds.has(id)));
   const codes = matchAdUnitCodesForSlots(stale, adUnitCodes);
   if (codes.length) {
-    targeting.presetGPTTargeting(codes);
+    // Only bids already on these slots can survive a skipped auction.
+    const previousIds = new Set(stale.flatMap(slot => Array.from(getTargetedAdIdsForSlot(slot))));
+    targeting.presetGPTTargeting(codes, liveBids.filter(bid => previousIds.has(bid.adId)));
   }
 };
 
@@ -466,7 +468,7 @@ export const gptRequestHook = async ({ slots, timeoutMs }: { slots: GptSlot[]; t
   if (hasDeadline && timeoutMs <= REQUEST_HOOK_TIMEOUT_BUFFER_MS) {
     logWarn(
       `${MODULE_NAME}: Skipping auction because the GPT request hook timeout (${timeoutMs}ms) leaves no time for bids.`,
-      { reason: 'requestHookBudgetExhausted', adUnitCodes, timeoutMs }
+      { reason: 'requestHookBudgetExhausted', adUnitCodes: adUnitCodes.slice(), timeoutMs }
     );
     resetExpiredTargeting(slots, adUnitCodes);
     return;

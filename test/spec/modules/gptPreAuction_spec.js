@@ -18,6 +18,7 @@ import { config } from 'src/config.js';
 import { getHook } from 'src/hook.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import * as utils from 'src/utils.js';
+import { getTargetedAdIdsForSlot } from 'src/utils/gptTargeting.js';
 import { makeSlot } from '../integration/faker/googletag.js';
 import { taxonomies } from '../../../libraries/gptUtils/gptUtils.js';
 
@@ -1024,6 +1025,9 @@ describe('GPT pre-auction module', () => {
       expect(slots[2].targeting.hb_adid).to.deep.equal(['third']);
       bids[0].responseTimestamp -= 120000;
       bids.pop();
+      sandbox.stub(utils, 'logWarn').callsFake((message, details) => {
+        details.adUnitCodes.length = 0;
+      });
       await gptRequestHook({ slots, timeoutMs: 50 });
 
       sinon.assert.notCalled(requestBids);
@@ -1031,6 +1035,59 @@ describe('GPT pre-auction module', () => {
       expect(slots[0].targeting).to.deep.equal({ page: ['sports'] });
       expect(slots[1].targeting.hb_adid).to.deep.equal(['second']);
       expect(slots[2].targeting).to.deep.equal({});
+    });
+
+    [
+      { expired: 'loser', ttlA: 300, ttlB: 60, survivor: 'a', price: '5.00' },
+      { expired: 'winner', ttlA: 60, ttlB: 300, survivor: 'b', price: '1.00' }
+    ].forEach(({ expired, ttlA, ttlB, survivor, price }) => {
+      it(`preserves the live bid on a skipped refresh with an expired ${expired} on the same slot`, async () => {
+        const pbjs = getGlobal();
+        window.googletag.pubads().setSlots([]);
+        const slot = makeSlot({ code: 'div1', divId: 'div1' });
+        const bid = (bidderCode, cpm, ttl) => ({
+          adUnitCode: 'div1',
+          adId: `ad-${bidderCode}`,
+          bidderCode,
+          cpm,
+          ttl,
+          responseTimestamp: Date.now(),
+          adserverTargeting: { hb_adid: `ad-${bidderCode}`, hb_pb: cpm.toFixed(2) }
+        });
+        const bids = [bid('a', 5, ttlA), bid('b', 1, ttlB)];
+        pbjs.adUnits = [{ code: 'div1' }];
+        config.setConfig({ useBidCache: true, enableSendAllBids: true, targetingControls: { version: false } });
+        sandbox.stub(auctionManager, 'getBidsReceived').returns(bids);
+        sandbox.stub(auctionManager, 'setStatusForBids');
+        pbjs.setTargetingForGPTAsync(['div1']);
+        slot.setConfig({ targeting: { page: 'sports' } });
+        expect(slot.targeting).to.deep.equal({
+          page: ['sports'],
+          hb_adid: ['ad-a'],
+          hb_pb: ['5.00'],
+          hb_adid_a: ['ad-a'],
+          hb_pb_a: ['5.00'],
+          hb_adid_b: ['ad-b'],
+          hb_pb_b: ['1.00']
+        });
+
+        const requestBids = sandbox.stub(pbjs, 'requestBids');
+        const setTargeting = sandbox.stub(pbjs, 'setTargetingForGPTAsync');
+        bids.forEach(b => { b.responseTimestamp -= 90000; });
+        bids.push(bid('late', 10, 300));
+        await gptRequestHook({ slots: [slot], timeoutMs: 50 });
+
+        sinon.assert.notCalled(requestBids);
+        sinon.assert.notCalled(setTargeting);
+        expect(Array.from(getTargetedAdIdsForSlot(slot))).to.deep.equal([`ad-${survivor}`]);
+        expect(slot.targeting).to.deep.equal({
+          page: ['sports'],
+          hb_adid: [`ad-${survivor}`],
+          hb_pb: [price],
+          [`hb_adid_${survivor}`]: [`ad-${survivor}`],
+          [`hb_pb_${survivor}`]: [price]
+        });
+      });
     });
 
     it('emits auctionDebug only when the auction finishes after the GPT deadline', async () => {
