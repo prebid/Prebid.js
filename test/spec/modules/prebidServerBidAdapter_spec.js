@@ -2457,18 +2457,20 @@ describe('S2S Adapter', function () {
         }]);
       });
 
-      it('should not set eidpermissions for unrequested bidders', () => {
-        req.ortb2Fragments.bidder.unknown = {
-          user: {
-            eids: [{ source: 'idC', id: 3 }, { source: 'idD', id: 4 }]
-          }
-        };
-        adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
-        const payload = JSON.parse(server.requests[0].requestBody);
-        expect(payload.ext.prebid.data.eidpermissions).to.eql([{
-          bidders: ['appnexus'],
-          source: 'idC'
-        }]);
+      ['user.eids', 'user.ext.eids'].forEach(path => {
+        it(`excludes unrequested bidders and their unique EIDs from ${path}`, () => {
+          const shared = { source: 'idC', id: 3 };
+          const user = eids => path === 'user.eids' ? { eids } : { ext: { eids } };
+          req.ortb2Fragments.bidder.appnexus.user = user([shared]);
+          req.ortb2Fragments.bidder.rubicon = { user: user([{ ...shared }, { source: 'idD', id: 4 }]) };
+          adapter.callBids(req, BID_REQUESTS, addBidResponse, done, ajax);
+          const payload = JSON.parse(server.requests[0].requestBody);
+          expect(payload.ext.prebid.data.eidpermissions).to.eql([{
+            bidders: ['appnexus'],
+            source: 'idC'
+          }]);
+          expect(payload.user.ext.eids.map(eid => eid.source)).to.have.members(['idA', 'idB', 'idC']);
+        });
       });
 
       it('should not include eidpermissions entries with empty bidder arrays when the only allowed bidder is not in s2s', () => {
@@ -4703,6 +4705,36 @@ describe('S2S Adapter', function () {
 
       afterEach(() => {
         resetSyncedStatus();
+      });
+
+      it('syncs each server once when a second server joins a later auction', () => {
+        setS2SConfigsWithSync({ a: ['appnexus'], b: ['rubicon'] });
+        const auctionA = () => runAuction([adUnit('au', [{ bidder: 'appnexus', params: { placementId: 1 } }])]);
+        auctionA();
+        auctionA();
+        runAuction([adUnit('au', [{ bidder: 'rubicon', params: { accountId: 1, siteId: 2, zoneId: 3 } }])]);
+        expect(requestsTo('a')).to.have.lengthOf(2);
+        expect(requestsTo('b')).to.have.lengthOf(1);
+        expect(biddersSyncedBy('a')).to.eql([['appnexus']]);
+        expect(biddersSyncedBy('b')).to.eql([['rubicon']]);
+
+        resetSyncedStatus();
+        auctionA();
+        expect(biddersSyncedBy('a')).to.have.lengthOf(2);
+      });
+
+      it('syncs a shared bidder when it is first routed to a previously used server', () => {
+        setS2SConfigs({ a: ['appnexus'], b: ['appnexus', 'openx'] }, {
+          b: { syncEndpoint: { p1Consent: SYNC_ENDPOINTS.b }, coopSync: false }
+        });
+        runAuction([adUnit('au', [{ bidder: 'openx', params: { unit: '1', delDomain: 'test' } }])]);
+        const routeToB = () => runAuction([adUnit('au', [
+          { bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: 'b' }
+        ])]);
+        routeToB();
+        routeToB();
+
+        expect(biddersSyncedBy('b')).to.eql([['openx'], ['appnexus']]);
       });
 
       it('syncs a bidder listed by several configs on the first of them and on the server its bid was sent to', () => {

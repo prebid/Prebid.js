@@ -45,7 +45,7 @@ import { browserSupportsUserSyncCookies, type SyncType } from "../../src/userSyn
 const getConfig = config.getConfig;
 
 const TYPE = S2S.SRC;
-let _syncCount = 0;
+let queuedBidders = new WeakMap<S2SConfig, Set<BidderCode>>();
 let _s2sConfigs: S2SConfig[];
 
 type Endpoint = string | {
@@ -276,25 +276,27 @@ function setS2sConfig(options) {
 }
 getConfig('s2sConfig', ({ s2sConfig }) => setS2sConfig(s2sConfig));
 
-/**
- * resets the _synced variable back to false, primiarily used for testing purposes
- */
 export function resetSyncedStatus() {
-  _syncCount = 0;
+  queuedBidders = new WeakMap<S2SConfig, Set<BidderCode>>();
 }
 
 /**
  * @param  {Array} bidderCodes list of bidders to request user syncs for.
  */
-function queueSync(bidderCodes, gdprConsent, uspConsent, gppConsent, s2sConfig: S2SConfig) {
+function queueSync(bidderCodes: BidderCode[], gdprConsent, uspConsent, gppConsent, s2sConfig: S2SConfig) {
   if (!browserSupportsUserSyncCookies()) {
     return;
   }
 
-  if (_s2sConfigs.length === _syncCount) {
-    return;
+  const queued = queuedBidders.get(s2sConfig);
+  if (queued == null) {
+    queuedBidders.set(s2sConfig, new Set(bidderCodes));
+  } else {
+    // A shared bidder can become eligible later when s2sConfigName routes its bid to this server.
+    bidderCodes = bidderCodes.filter(bidder => !queued.has(bidder));
+    if (!bidderCodes.length) return;
+    bidderCodes.forEach(bidder => queued.add(bidder));
   }
-  _syncCount++;
 
   let filterSettings = {};
   const userSyncFilterSettings = getConfig('userSync.filterSettings');
