@@ -4162,7 +4162,7 @@ describe('User ID', function () {
         it('should return the string base64 encryption if encryption is true', (done) => {
           const encrypt = true;
           (getGlobal()).getEncryptedEidsForSource(signalSources[0], encrypt).then((result) => {
-            expect(result.startsWith('1||')).to.true;
+            expect(result.startsWith('1||')).to.be.true;
             done();
           }).catch(done);
         });
