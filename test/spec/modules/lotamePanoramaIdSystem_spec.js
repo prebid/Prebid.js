@@ -1274,18 +1274,22 @@ describe('LotameId through the User ID module with storage configured', function
       expectCoreCopyRemoved();
     });
 
-    it(`should drop a stale stored copy when Lotame's server clears the id`, async function () {
-      startUserId();
-      const ids = getGlobal().getUserIdsAsync();
-      await waitForRequest();
-      server.requests[0].respond(200, responseHeader, JSON.stringify({
-        profile_id: 'profile',
-        expiry_ts: Date.now() + 60 * 60 * 1000,
-      }));
-      await ids;
+    describe("when Lotame's server clears the id", function () {
+      beforeEach(async function () {
+        startUserId();
+        const ids = getGlobal().getUserIdsAsync();
+        await waitForRequest();
+        server.requests[0].respond(200, responseHeader, JSON.stringify({
+          profile_id: 'profile',
+          expiry_ts: Date.now() + 60 * 60 * 1000,
+        }));
+        await ids;
+      });
 
-      expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
-      expectCoreCopyRemoved();
+      it('should drop the stale stored copy', function () {
+        expect(getGlobal().getUserIds().lotamePanoramaId).to.be.undefined;
+        expectCoreCopyRemoved();
+      });
     });
 
     it('should not serve a stale stored copy without client consent', async function () {
