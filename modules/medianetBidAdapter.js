@@ -253,7 +253,8 @@ function setFloorInfo(bidRequest, mediaType, size, floorInfo) {
 
 function getSlotVisibility(topLeft, size) {
   const maxArea = size.w * size.h;
-  const windowSize = getWinDimensions();
+  const { screen } = getWinDimensions(window);
+  const windowSize = { w: screen.width || -1, h: screen.height || -1 };
   const bottomRight = {
     x: topLeft.x + size.w,
     y: topLeft.y + size.h
@@ -473,17 +474,15 @@ export const spec = {
   },
   getUserSyncs: function(syncOptions, serverResponses) {
     const cookieSyncUrls = fetchCookieSyncUrls(serverResponses);
-    let userSyncs = [];
-
     if (syncOptions.iframeEnabled) {
-      userSyncs = userSyncs.concat(filterBidsListByFilters(cookieSyncUrls, { type: 'iframe' }));
+      return filterBidsListByFilters(cookieSyncUrls, { type: 'iframe' });
     }
 
     if (syncOptions.pixelEnabled) {
-      userSyncs = userSyncs.concat(filterBidsListByFilters(cookieSyncUrls, { type: 'image' }));
+      return filterBidsListByFilters(cookieSyncUrls, { type: 'image' });
     }
 
-    return userSyncs;
+    return [];
   },
 
   /**
