@@ -340,9 +340,13 @@ describe('placementPositionInfo', function () {
 
   describe('getViewableDistance edge cases', function () {
     let getPlacementInfo;
+    let getAdUnitElementStub;
+    let testElement;
 
     beforeEach(function () {
-      mockDocument.getElementById.returns({ id: 'test' });
+      testElement = { id: 'test' };
+      mockDocument.getElementById.returns(testElement);
+      getAdUnitElementStub = sandbox.stub(adUnits, 'getAdUnitElement').returns(testElement);
       percentInViewStub.returns(0);
 
       const placementUtils = getPlacementPositionUtils();
@@ -359,6 +363,8 @@ describe('placementPositionInfo', function () {
 
       const result = getPlacementInfo(bidReq);
 
+      assert.isTrue(getAdUnitElementStub.called);
+      assert.isTrue(getBoundingClientRectStub.calledWith(testElement));
       assert.strictEqual(result.DistanceToView, 0);
       assert.strictEqual(result.ElementHeight, 1);
     });
@@ -377,6 +383,8 @@ describe('placementPositionInfo', function () {
 
       const result = getPlacementInfo(bidReq);
 
+      assert.isTrue(getAdUnitElementStub.called);
+      assert.isTrue(getBoundingClientRectStub.calledWith(testElement));
       assert.strictEqual(result.DistanceToView, 0);
     });
 
@@ -394,6 +402,8 @@ describe('placementPositionInfo', function () {
 
       const result = getPlacementInfo(bidReq);
 
+      assert.isTrue(getAdUnitElementStub.called);
+      assert.isTrue(getBoundingClientRectStub.calledWith(testElement));
       assert.strictEqual(result.DistanceToView, 0);
     });
   });
