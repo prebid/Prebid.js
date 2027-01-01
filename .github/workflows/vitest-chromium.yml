@@ -72,7 +72,7 @@ jobs:
       # first, so their annotations show up on the PR within seconds of the tests starting. Per PR branch,
       # falling back to the base branch's. Keep test, head coverage and base coverage runs separate.
       - name: Restore Vitest results
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: node_modules/.vite/vitest
           key: vitest-results-${{ inputs.base-coverage && 'base-coverage' || inputs.coverage-only && 'coverage' || matrix.variant }}-${{ matrix.shard }}-${{ github.head_ref || github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
