@@ -339,72 +339,25 @@ describe('placementPositionInfo', function () {
   });
 
   describe('getViewableDistance edge cases', function () {
-    let getPlacementInfo;
-    let getAdUnitElementStub;
-    let testElement;
+    [
+      { name: 'the element has no bounding rectangle', rect: null, distance: 0, height: 1 },
+      { name: 'the element starts at the viewport top', rect: { top: 0, bottom: 100, height: 100 }, distance: 0, height: 100 },
+      { name: 'the element touches the viewport from above', rect: { top: -100, bottom: 0, height: 100 }, distance: 0, height: 100 },
+      { name: 'the element is one pixel above the viewport', rect: { top: -101, bottom: -1, height: 100 }, distance: -1, height: 100 },
+      { name: 'the element touches the viewport from below', rect: { top: 800, bottom: 900, height: 100 }, distance: 0, height: 100 },
+      { name: 'the element is one pixel below the viewport', rect: { top: 801, bottom: 901, height: 100 }, distance: 1, height: 100 }
+    ].forEach(({ name, rect, distance, height }) => {
+      it(`returns distance ${distance} when ${name}`, function () {
+        const element = document.createElement('div');
+        getBoundingClientRectStub.returns(rect);
+        percentInViewStub.returns(0);
 
-    beforeEach(function () {
-      testElement = { id: 'test' };
-      mockDocument.getElementById.returns(testElement);
-      getAdUnitElementStub = sandbox.stub(adUnits, 'getAdUnitElement').returns(testElement);
-      percentInViewStub.returns(0);
+        const result = getPlacementPositionUtils().getPlacementInfo({ element, sizes: [[300, 250]] });
 
-      const placementUtils = getPlacementPositionUtils();
-      getPlacementInfo = placementUtils.getPlacementInfo;
-    });
-
-    it('should handle getBoundingClientRect returning null', function () {
-      getBoundingClientRectStub.returns(null);
-
-      const bidReq = {
-        adUnitCode: 'test',
-        sizes: [[300, 250]]
-      };
-
-      const result = getPlacementInfo(bidReq);
-
-      assert.isTrue(getAdUnitElementStub.called);
-      assert.isTrue(getBoundingClientRectStub.calledWith(testElement));
-      assert.strictEqual(result.DistanceToView, 0);
-      assert.strictEqual(result.ElementHeight, 1);
-    });
-
-    it('should handle element exactly at viewport bottom edge', function () {
-      getBoundingClientRectStub.returns({
-        top: 800,
-        bottom: 900,
-        height: 100
+        assert.isTrue(getBoundingClientRectStub.calledOnceWithExactly(element));
+        assert.strictEqual(result.DistanceToView, distance);
+        assert.strictEqual(result.ElementHeight, height);
       });
-
-      const bidReq = {
-        adUnitCode: 'test',
-        sizes: [[300, 250]]
-      };
-
-      const result = getPlacementInfo(bidReq);
-
-      assert.isTrue(getAdUnitElementStub.called);
-      assert.isTrue(getBoundingClientRectStub.calledWith(testElement));
-      assert.strictEqual(result.DistanceToView, 0);
-    });
-
-    it('should handle element exactly at viewport top edge', function () {
-      getBoundingClientRectStub.returns({
-        top: 0,
-        bottom: 100,
-        height: 100
-      });
-
-      const bidReq = {
-        adUnitCode: 'test',
-        sizes: [[300, 250]]
-      };
-
-      const result = getPlacementInfo(bidReq);
-
-      assert.isTrue(getAdUnitElementStub.called);
-      assert.isTrue(getBoundingClientRectStub.calledWith(testElement));
-      assert.strictEqual(result.DistanceToView, 0);
     });
   });
 
