@@ -1,7 +1,6 @@
 /* eslint-disable no-console */
 
 const express = require('express');
-const morgan = require('morgan');
 const path = require('path');
 const { parseArgs } = require('node:util');
 const msftHandler = require('./responders/msft.js');
@@ -27,7 +26,15 @@ app.use('/static', express.static(path.join(__dirname, 'static')));
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 app.use(express.text({ type: 'text/plain' }));
-app.use(morgan('dev')); // used to log incoming requests
+
+// Log incoming requests with method, URL, status code, and response time
+app.use((req, res, next) => {
+  const start = process.hrtime.bigint();
+  res.on('finish', () => {
+    console.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${(Number(process.hrtime.bigint() - start) / 1e6).toFixed(3)} ms`);
+  });
+  next();
+});
 
 // Allow Cross Origin request from 'test.localhost:9999'
 app.use(function(req, res, next) {
