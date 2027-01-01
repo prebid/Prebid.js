@@ -22,7 +22,7 @@ import { hook } from '../../src/hook.js';
 import { auctionManager } from '../../src/auctionManager.js';
 import 'modules/debugging/index.js'; // some tests look for debugging side effects
 import { AuctionIndex } from '../../src/auctionIndex.js';
-import { expect } from 'chai';
+import { assert, expect } from 'chai';
 import { deepClone } from '../../src/utils.js';
 import { DEFAULT_PRIORITY, PRIORITY_INCREMENT } from '../../src/utils/desirability.js';
 import { IMAGE as ortbNativeRequest } from 'src/native.js';
@@ -37,8 +37,6 @@ import { getGlobal } from '../../src/prebidGlobal.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
  * @typedef {import('../src/adapters/bidderFactory.js').Bid} Bid
  */
-
-var assert = require('assert');
 
 /* use this method to test individual files instead of the whole prebid.js project */
 

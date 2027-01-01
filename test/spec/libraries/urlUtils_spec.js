@@ -1,5 +1,5 @@
 import { getFrameLocationPart, getTopmostLocationPart, toOrigin, tryAppendQueryString } from '../../../libraries/urlUtils/urlUtils.js';
-import assert from 'assert';
+import { assert } from 'chai';
 
 describe('tryAppendQueryString', function () {
   it('should append query string to existing url', function () {

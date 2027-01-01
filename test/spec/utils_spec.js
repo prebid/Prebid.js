@@ -1,5 +1,5 @@
 import { getAdServerTargeting } from 'test/fixtures/fixtures.js';
-import { expect } from 'chai';
+import { assert, expect } from 'chai';
 import { TARGETING_KEYS } from 'src/constants.js';
 import * as utils from 'src/utils.js';
 import {
@@ -15,8 +15,6 @@ import { convertCamelToUnderscore } from '../../libraries/appnexusUtils/anUtils.
 import * as winDimensions from '../../src/utils/winDimensions.js';
 import * as layoutEpoch from '../../src/utils/layoutEpoch.js';
 import { compressDataWithGZip, isGzipCompressionSupported } from '../../src/utils/gzip.js';
-
-var assert = require('assert');
 
 /**
  * Collect the images created with `new Image()` until `restore()` is called on the returned array.
@@ -459,7 +457,7 @@ describe('Utils', function () {
     it('should return size string with input single size array', function () {
       var size = ['300', '250'];
       var output = utils.parseGPTSingleSizeArrayToRtbSize(size);
-      assert.deepEqual(output, { w: 300, h: 250 });
+      assert.deepEqual(output, { w: '300', h: '250' });
     });
 
     it('return undefined using string input', function () {
@@ -709,11 +707,11 @@ describe('Utils', function () {
     });
 
     it('return iframe - height', function () {
-      assert.deepEqual(output.height, 0);
+      assert.equal(output.height, '0');
     });
 
     it('return iframe - width', function () {
-      assert.deepEqual(output.width, 0);
+      assert.equal(output.width, '0');
     });
 
     it('return iframe - hspace', function () {
