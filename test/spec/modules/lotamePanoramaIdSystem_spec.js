@@ -524,7 +524,7 @@ describe('LotameId', function() {
       expect(callBackSpy.calledOnce).to.be.true;
     });
 
-    it('should pass the gdpr consent string back', function() {
+    it('should not include gdpr parameters when consent data is absent', function() {
       expect(request.url).to.be.eq(`${requestHost}`);
     });
   });
