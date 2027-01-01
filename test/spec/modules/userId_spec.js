@@ -2369,8 +2369,9 @@ describe('User ID', function () {
         const err = new Error();
         mockIdCallback.callsFake(() => { throw err; });
         startInit();
-        return getGlobal().getUserIdsAsync().catch((e) =>
-          expect(e).to.equal(err)
+        return getGlobal().getUserIdsAsync().then(
+          () => { throw new Error('expected getUserIdsAsync to reject'); },
+          (e) => expect(e).to.equal(err)
         );
       });
     });
