@@ -4723,6 +4723,20 @@ describe('S2S Adapter', function () {
         expect(biddersSyncedBy('a')).to.have.lengthOf(2);
       });
 
+      it('syncs a shared bidder when it is first routed to a previously used server', () => {
+        setS2SConfigs({ a: ['appnexus'], b: ['appnexus', 'openx'] }, {
+          b: { syncEndpoint: { p1Consent: SYNC_ENDPOINTS.b }, coopSync: false }
+        });
+        runAuction([adUnit('au', [{ bidder: 'openx', params: { unit: '1', delDomain: 'test' } }])]);
+        const routeToB = () => runAuction([adUnit('au', [
+          { bidder: 'appnexus', params: { placementId: 1 }, s2sConfigName: 'b' }
+        ])]);
+        routeToB();
+        routeToB();
+
+        expect(biddersSyncedBy('b')).to.eql([['openx'], ['appnexus']]);
+      });
+
       it('syncs a bidder listed by several configs on the first of them and on the server its bid was sent to', () => {
         setS2SConfigsWithSync({ a: ['appnexus', 'rubicon'], b: ['appnexus', 'openx'] });
         runAuction([adUnit('au', [
