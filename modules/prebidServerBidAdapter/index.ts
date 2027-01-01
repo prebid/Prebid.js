@@ -45,7 +45,7 @@ import { browserSupportsUserSyncCookies, type SyncType } from "../../src/userSyn
 const getConfig = config.getConfig;
 
 const TYPE = S2S.SRC;
-let _syncCount = 0;
+let syncedConfigs = new WeakSet<S2SConfig>();
 let _s2sConfigs: S2SConfig[];
 
 type Endpoint = string | {
@@ -276,11 +276,8 @@ function setS2sConfig(options) {
 }
 getConfig('s2sConfig', ({ s2sConfig }) => setS2sConfig(s2sConfig));
 
-/**
- * resets the _synced variable back to false, primiarily used for testing purposes
- */
 export function resetSyncedStatus() {
-  _syncCount = 0;
+  syncedConfigs = new WeakSet<S2SConfig>();
 }
 
 /**
@@ -291,10 +288,10 @@ function queueSync(bidderCodes, gdprConsent, uspConsent, gppConsent, s2sConfig: 
     return;
   }
 
-  if (_s2sConfigs.length === _syncCount) {
+  if (syncedConfigs.has(s2sConfig)) {
     return;
   }
-  _syncCount++;
+  syncedConfigs.add(s2sConfig);
 
   let filterSettings = {};
   const userSyncFilterSettings = getConfig('userSync.filterSettings');
