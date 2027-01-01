@@ -2241,6 +2241,19 @@ describe('adapterManager tests', function () {
       expect(req.adUnitsS2SCopy[0].s2sBid.bid_id).to.equal(req.bids[0].bidId);
     });
 
+    it('uses a single null request for explicit and module-only stored impressions', () => {
+      config.setConfig({ s2sConfig: { enabled: true, adapter: 'mockS2S1', bidders: ['A'] } });
+      const units = [
+        { code: 'explicit', bids: [{ bidder: null }] },
+        { code: 'stored', bids: [{ module: 'pbsBidAdapter' }] },
+        { code: 'regular', bids: [{ bidder: 'A' }, { module: 'pbsBidAdapter' }] }
+      ];
+      const requests = adapterManager.makeBidRequests(units, 123, 'auction-id', 123, [], {});
+      expect(requests.map(req => req.bidderCode)).to.have.members(['A', null]);
+      const stored = requests.find(req => req.bidderCode === null);
+      expect(stored.bids.map(bid => bid.adUnitCode)).to.have.members(['explicit', 'stored']);
+    });
+
     describe('with named s2s configs', () => {
       beforeEach(() => {
         config.setConfig({
@@ -3110,6 +3123,7 @@ describe('adapterManager tests', function () {
   describe('getS2SBidderSet', () => {
     it('should always return the "null" bidder', () => {
       expect([...getS2SBidderSet({ bidders: [] })]).to.eql([null]);
+      expect([...getS2SBidderSet({ enabled: true })]).to.eql([null]);
     });
 
     it('should not consider disabled s2s adapters', () => {

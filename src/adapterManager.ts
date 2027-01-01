@@ -341,7 +341,7 @@ export type AnalyticsAdapter<P extends AnalyticsProvider> = StorageDisclosure & 
 function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidderCode, auctionId, bidderRequestId, adUnits, src, metrics, getTid }: GetBidsOptions<SRC, BIDDER>): BidRequest<BIDDER>[] {
   return adUnits.reduce((result, adUnit) => {
     const bids = adUnit.bids.filter(bid => bid.bidder === bidderCode);
-    if (bidderCode == null && bids.length === 0 && (adUnit as PBSAdUnit).s2sBid != null) {
+    if (bidderCode == null && adUnit.bids.length === 0 && (adUnit as PBSAdUnit).s2sBid != null) {
       bids.push({ bidder: null, bid_id: (adUnit as PBSAdUnit).s2sBid.bid_id } as PBSAdUnitBid);
     }
     result.push(
@@ -456,7 +456,6 @@ type PBSAdUnit = Omit<AdUnit, 'bids'> & {
 
 function getAdUnitCopyForPrebidServer(adUnits: AdUnit[], s2sConfig) {
   let adUnitsCopy = deepClone(adUnits) as PBSAdUnit[];
-  let hasModuleBids = false;
 
   adUnitsCopy.forEach((adUnit) => {
     // filter out client side bids
@@ -467,7 +466,6 @@ function getAdUnitCopyForPrebidServer(adUnits: AdUnit[], s2sConfig) {
       adUnit.s2sBid = s2sBids[0];
       // ties the stored-impression (null bidder) request to Prebid Server's responses for this ad unit
       adUnit.s2sBid.bid_id = getUniqueIdentifierStr();
-      hasModuleBids = true;
       adUnit.ortb2Imp = mergeDeep({}, adUnit.s2sBid.ortb2Imp, adUnit.ortb2Imp);
     } else if (s2sBids.length > 1) {
       logWarn('Multiple "module" bids for the same s2s configuration; all will be ignored', s2sBids);
@@ -486,7 +484,7 @@ function getAdUnitCopyForPrebidServer(adUnits: AdUnit[], s2sConfig) {
   });
 
   // don't send empty requests
-  return { adUnits: adUnitsCopy, hasModuleBids };
+  return adUnitsCopy;
 }
 
 function getAdUnitCopyForClientAdapters(adUnits: AdUnit[]) {
@@ -524,7 +522,7 @@ export function getS2SBidderSet(s2sConfigs) {
   // `null` represents the "no bid bidder" - when an ad unit is meant only for S2S adapters, like stored impressions
   const serverBidders = new Set([null]);
   s2sConfigs.filter((s2s) => s2s && s2s.enabled)
-    .flatMap((s2s) => s2s.bidders)
+    .flatMap((s2s) => s2s.bidders ?? [])
     .forEach((bidder) => serverBidders.add(bidder));
   return serverBidders;
 }
@@ -733,12 +731,11 @@ const adapterManager = {
     _s2sConfigs.forEach(s2sConfig => {
       const s2sParams = s2sActivityParams(s2sConfig);
       if (s2sConfig && s2sConfig.enabled && dep.isAllowed(ACTIVITY_FETCH_BIDS, s2sParams)) {
-        const { adUnits: adUnitsS2SCopy, hasModuleBids } = getAdUnitCopyForPrebidServer(adUnits, s2sConfig);
+        const adUnitsS2SCopy = getAdUnitCopyForPrebidServer(adUnits, s2sConfig);
 
         // uniquePbsTid is so we know which server to send which bids to during the callBids function
         const uniquePbsTid = generateUUID();
 
-        const requestCount = bidRequests.length;
         const addS2SRequest = (bidderCode: BidderCode | null) => {
           const bidderRequestId = generateUUID();
           const pageViewId = getPageViewIdForBidder(bidderCode);
@@ -772,8 +769,8 @@ const adapterManager = {
           }
         };
         serverBidders.forEach(addS2SRequest);
-        // stored impressions travel with the bidders' requests; only a server none of them reached needs its own
-        if (hasModuleBids && bidRequests.length === requestCount) {
+        // A module-only impression needs a request ID even when it shares the HTTP request with named bidders.
+        if (!serverBidders.includes(null) && adUnitsS2SCopy.some(au => au.s2sBid != null && au.bids.length === 0)) {
           addS2SRequest(null);
         }
 
