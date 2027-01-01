@@ -1385,6 +1385,15 @@ describe('fireImpressionTrackers', () => {
     urls.forEach(url => sinon.assert.calledWith(runMarkup, sinon.match(`script async src="${url}"`)));
   });
 
+  it('escapes native script URLs in both impression and legacy markup', () => {
+    const url = 'https://tracker.example/track?a=1&b="two"';
+    const resp = { eventtrackers: [{ event: 1, method: 2, url }] };
+    const markup = '<script async src="https://tracker.example/track?a=1&amp;b=&quot;two&quot;"></script>';
+    runTrackers(resp);
+    sinon.assert.calledOnceWithExactly(runMarkup, markup);
+    expect(toLegacyResponse(resp, {}).javascriptTrackers).to.equal(markup);
+  });
+
   it('should not fire trackers that are not impression trakcers', () => {
     runTrackers({
       link: {
@@ -1423,6 +1432,7 @@ describe('fireImpressionTrackers', () => {
       });
       const bidResponse = { adUnitId: 'au', requestId: 'req' };
       fireImpressionTrackers({
+        jstracker: 'legacy-js-markup',
         eventtrackers: [
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'img-url' },
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_JS, url: 'js-url' }
@@ -1442,13 +1452,14 @@ describe('fireImpressionTrackers', () => {
       });
       const bidResponse = { adUnitId: 'au', requestId: 'req' };
       fireImpressionTrackers({
+        jstracker: 'legacy-js-markup',
         eventtrackers: [
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'img-url' },
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_JS, url: 'js-url' }
         ]
       }, bidResponse, { runMarkup, fetchURL });
       sinon.assert.notCalled(fetchURL);
-      sinon.assert.calledWith(runMarkup, sinon.match('script async src="js-url"'));
+      sinon.assert.calledOnceWithExactly(runMarkup, '<script async src="js-url"></script>\nlegacy-js-markup');
     });
 
     it('should not fire any eventtrackers when request eventtrackers do not include impression', () => {
@@ -1461,6 +1472,7 @@ describe('fireImpressionTrackers', () => {
       });
       const bidResponse = { adUnitId: 'au', requestId: 'req' };
       fireImpressionTrackers({
+        jstracker: 'legacy-js-markup',
         eventtrackers: [
           { event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG, url: 'imp-img-url' }
         ]
@@ -1469,7 +1481,7 @@ describe('fireImpressionTrackers', () => {
       sinon.assert.notCalled(runMarkup);
     });
 
-    it('should still fire legacy imptrackers and jstracker when eventtrackers are filtered out', () => {
+    it('keeps legacy image pixels but suppresses jstracker for an empty allowlist', () => {
       getMediaTypesStub.returns({
         native: {
           ortb: {
@@ -1484,7 +1496,13 @@ describe('fireImpressionTrackers', () => {
         jstracker: 'legacy-js-markup'
       }, bidResponse, { runMarkup, fetchURL });
       sinon.assert.calledOnceWithExactly(fetchURL, 'legacy-imp-url');
-      sinon.assert.calledWith(runMarkup, 'legacy-js-markup');
+      sinon.assert.notCalled(runMarkup);
+    });
+
+    it('applies the image-only request to legacy adapter javascriptTrackers', () => {
+      getMediaTypesStub.returns({ native: { ortb: { eventtrackers: [{ event: 1, methods: [1] }] } } });
+      runTrackers(legacyPropertiesToOrtbNative({ javascriptTrackers: ['legacy-js-markup'] }));
+      sinon.assert.notCalled(runMarkup);
     });
 
     it('should use default allowed trackers when getMediaTypes returns empty', () => {
