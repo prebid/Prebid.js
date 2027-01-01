@@ -277,7 +277,7 @@ export default defineConfig({
       headless: !browserstack && !localSafari,
       // Vitest shows its UI in a headed browser unless CI is set, and scales the test iframe down inside it, which
       // breaks specs that measure layout
-      ...(browserstack || debug ? { ui: false } : {}),
+      ...(browserstack || localSafari || debug ? { ui: false } : {}),
       // Playwright's Chromium already passes the karma-chrome-launcher flags that matter (no popup blocking, no
       // background timer throttling) and --no-sandbox, as Karma's ChromeNoSandbox launcher did
       provider: debug ? withDebugInstance(await browserProvider()) : await browserProvider(),
