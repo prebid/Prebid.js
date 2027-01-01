@@ -49,10 +49,12 @@ describe('LotameId', function() {
   let removeFromLocalStorageStub;
 
   let requestHost;
+  let callBackSpy;
 
   const nowTimestamp = new Date().getTime();
   beforeEach(function () {
     sandbox = sinon.createSandbox();
+    callBackSpy = sandbox.spy();
     sandbox.stub(utils, 'logError');
     getCookieStub = sandbox.stub(storage, 'getCookie');
     setCookieStub = sandbox.stub(storage, 'setCookie');
@@ -78,10 +80,8 @@ describe('LotameId', function() {
 
   describe('caching initial data received from the remote server', function () {
     let request;
-    let callBackSpy;
 
     beforeEach(function() {
-      callBackSpy = sinon.spy();
       const submoduleCallback = lotamePanoramaIdSubmodule.getId({}).callback;
       submoduleCallback(callBackSpy);
 
@@ -146,7 +146,6 @@ describe('LotameId', function() {
   describe('No stored values', function() {
     describe('and receives the profile id but no panorama id', function() {
       let request;
-      const callBackSpy = sinon.spy();
 
       beforeEach(function() {
         const submoduleCallback = lotamePanoramaIdSubmodule.getId({}).callback;
@@ -210,7 +209,6 @@ describe('LotameId', function() {
 
     describe('and receives both the profile id and the panorama id', function () {
       let request;
-      const callBackSpy = sinon.spy();
 
       beforeEach(function () {
         const submoduleCallback = lotamePanoramaIdSubmodule.getId({}).callback;
@@ -293,7 +291,6 @@ describe('LotameId', function() {
 
     describe('and can try again', function () {
       let request;
-      const callBackSpy = sinon.spy();
 
       beforeEach(function () {
         getCookieStub.withArgs('panoramaId_expiry').returns('1000');
@@ -327,7 +324,6 @@ describe('LotameId', function() {
 
     describe('receives an optout request', function () {
       let request;
-      const callBackSpy = sinon.spy();
 
       beforeEach(function () {
         getCookieStub.withArgs('panoramaId_expiry').returns('1000');
@@ -409,7 +405,6 @@ describe('LotameId', function() {
 
     describe('and can try again', function () {
       let request;
-      const callBackSpy = sinon.spy();
 
       beforeEach(function () {
         getLocalStorageStub
@@ -441,7 +436,6 @@ describe('LotameId', function() {
 
   describe('when gdpr applies', function () {
     let request;
-    const callBackSpy = sinon.spy();
 
     beforeEach(function () {
       const submoduleCallback = lotamePanoramaIdSubmodule.getId({}, {
@@ -479,7 +473,6 @@ describe('LotameId', function() {
 
   describe('when gdpr applies but no consent string is available', function () {
     let request;
-    const callBackSpy = sinon.spy();
     const consentData = {
       gdpr: {
         gdprApplies: true,
@@ -509,7 +502,6 @@ describe('LotameId', function() {
 
   describe('when no consentData and no cookies', function () {
     let request;
-    const callBackSpy = sinon.spy();
     let consentData;
 
     beforeEach(function () {
@@ -532,7 +524,6 @@ describe('LotameId', function() {
 
   describe('with an empty cache, ignore profile id for error 111', function () {
     let request;
-    const callBackSpy = sinon.spy();
 
     beforeEach(function () {
       const submoduleCallback = lotamePanoramaIdSubmodule.getId({}).callback;
@@ -589,7 +580,6 @@ describe('LotameId', function() {
 
   describe('receives an optout request with an error 111', function () {
     let request;
-    const callBackSpy = sinon.spy();
 
     beforeEach(function () {
       getCookieStub.withArgs('panoramaId_expiry').returns('1000');
@@ -716,7 +706,6 @@ describe('LotameId', function() {
     describe('with no client expiry set', function () {
       describe('and no existing pano id', function () {
         let request;
-        const callBackSpy = sinon.spy();
 
         beforeEach(function () {
           const submoduleCallback = lotamePanoramaIdSubmodule.getId(
@@ -726,7 +715,9 @@ describe('LotameId', function() {
               },
             },
             {
-              gdprApplies: false,
+              gdpr: {
+                gdprApplies: false,
+              },
             }
           ).callback;
           submoduleCallback(callBackSpy);
@@ -745,7 +736,8 @@ describe('LotameId', function() {
           );
         });
 
-        it('should call the remote server when getId is called', function () {
+        it('should send the client ID and explicit GDPR applicability when requesting a new ID', function () {
+          expect(request.url).to.equal(`${requestHost}?gdpr_applies=false&c=1234`);
           expect(callBackSpy.calledOnce).to.be.true;
         });
 
@@ -777,7 +769,9 @@ describe('LotameId', function() {
               },
             },
             {
-              gdprApplies: false,
+              gdpr: {
+                gdprApplies: false,
+              },
             }
           );
         });
@@ -799,7 +793,6 @@ describe('LotameId', function() {
     });
     describe('when client consent has errors', function () {
       let request;
-      const callBackSpy = sinon.spy();
 
       beforeEach(function () {
         const submoduleCallback = lotamePanoramaIdSubmodule.getId(
