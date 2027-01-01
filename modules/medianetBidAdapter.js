@@ -472,14 +472,17 @@ export const spec = {
   },
   getUserSyncs: function(syncOptions, serverResponses) {
     const cookieSyncUrls = fetchCookieSyncUrls(serverResponses);
+    let userSyncs = [];
 
     if (syncOptions.iframeEnabled) {
-      return filterBidsListByFilters(cookieSyncUrls, { type: 'iframe' });
+      userSyncs = userSyncs.concat(filterBidsListByFilters(cookieSyncUrls, { type: 'iframe' }));
     }
 
     if (syncOptions.pixelEnabled) {
-      return filterBidsListByFilters(cookieSyncUrls, { type: 'image' });
+      userSyncs = userSyncs.concat(filterBidsListByFilters(cookieSyncUrls, { type: 'image' }));
     }
+
+    return userSyncs;
   },
 
   /**
