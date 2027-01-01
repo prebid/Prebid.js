@@ -38,3 +38,18 @@ describe('nexx360Utils createResponse ttl', () => {
     });
   });
 });
+
+describe('nexx360Utils createResponse native', () => {
+  const nativeBid = (adm) => bidWith({ adm, ext: { mediaType: 'native', ssp: 'test' } });
+
+  it('drops prototype pollution keys from the native adm', () => {
+    const adm = '{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"assets":[{"id":1,"title":{"text":"Title"}}]}';
+    const { ortb } = createResponse(nativeBid(adm), { cur: 'USD' }).native;
+    expect(Object.getOwnPropertyNames(ortb)).to.deep.equal(['assets']);
+    expect(ortb.assets).to.deep.equal([{ id: 1, title: { text: 'Title' } }]);
+  });
+
+  it('leaves native unset when the adm is not JSON', () => {
+    expect(createResponse(nativeBid('<div></div>'), { cur: 'USD' }).native).to.be.undefined;
+  });
+});
