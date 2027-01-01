@@ -131,7 +131,6 @@
     "node-html-parser": "^6.1.5",
     "playwright": "1.64.1",
     "plugin-error": "^2.0.1",
-    "puppeteer": "^25.16.0",
     "resolve-from": "^5.0.0",
     "sinon": "^22.0.0",
     "terser-webpack-plugin": "^5.6.1",
@@ -180,7 +179,6 @@
     "edgedriver": false,
     "geckodriver": false,
     "protobufjs": false,
-    "puppeteer": false,
     "unrs-resolver": false
   }
 }
