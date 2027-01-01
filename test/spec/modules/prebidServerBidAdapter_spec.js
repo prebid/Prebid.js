@@ -3728,6 +3728,27 @@ describe('S2S Adapter', function () {
       expect(event[1].customHeaders).to.deep.equal({});
     });
 
+    describe('configName in BEFORE_PBS_HTTP', () => {
+      function getEventPayload(s2sConfig) {
+        const s2sBidRequest = utils.deepClone(REQUEST);
+        s2sBidRequest.s2sConfig = { ...CONFIG, ...s2sConfig };
+        adapter.callBids(s2sBidRequest, BID_REQUESTS, addBidResponse, done, ajax);
+        return events.emit.getCalls().find(({ args }) => args[0] === EVENTS.BEFORE_PBS_HTTP).args[1];
+      }
+
+      it('is the name of the s2sConfig', () => {
+        expect(getEventPayload({ name: 'mock-name' }).configName).to.equal('mock-name');
+      });
+
+      it('prefers configName over name', () => {
+        expect(getEventPayload({ name: 'mock-name', configName: 'mock-config-name' }).configName).to.equal('mock-config-name');
+      });
+
+      it('is undefined when the s2sConfig has no name', () => {
+        expect(getEventPayload({}).configName).to.be.undefined;
+      });
+    });
+
     it('respects defaultTtl', function () {
       const s2sConfig = Object.assign({}, CONFIG, {
         defaultTtl: 30

@@ -17,7 +17,7 @@ import {
   uniques,
 } from '../../src/utils.js';
 import { DEBUG_MODE, EVENTS, REJECTION_REASON, S2S } from '../../src/constants.js';
-import adapterManager, { s2sActivityParams } from '../../src/adapterManager.js';
+import adapterManager, { getConfigName, s2sActivityParams } from '../../src/adapterManager.js';
 import { config } from '../../src/config.js';
 import { isValid } from '../../src/adapters/bidderFactory.js';
 import * as events from '../../src/events.js';
@@ -602,6 +602,11 @@ type PbsRequestData = {
   endpointUrl: string;
   requestJson: string;
   customHeaders: Record<string, string>;
+  /**
+   * Name of the s2sConfig that the request was built from, when it has one.
+   * This is informational; changing it has no effect on the request.
+   */
+  configName?: string;
 };
 
 /**
@@ -629,6 +634,7 @@ export const processPBSRequest = hook('async', function (s2sBidRequest, bidReque
     endpointUrl: getMatchingConsentUrl(s2sBidRequest.s2sConfig.endpoint, gdprConsent, s2sBidRequest.s2sConfig.hostGvlid),
     requestJson: request && JSON.stringify(request),
     customHeaders: s2sBidRequest?.s2sConfig?.customHeaders ?? {},
+    configName: getConfigName(s2sBidRequest.s2sConfig),
   };
   events.emit(EVENTS.BEFORE_PBS_HTTP, requestData);
   logInfo('BidRequest: ' + requestData);
