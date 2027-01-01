@@ -78,9 +78,10 @@ describe('LotameId', function() {
 
   describe('caching initial data received from the remote server', function () {
     let request;
-    const callBackSpy = sinon.spy();
+    let callBackSpy;
 
     beforeEach(function() {
+      callBackSpy = sinon.spy();
       const submoduleCallback = lotamePanoramaIdSubmodule.getId({}).callback;
       submoduleCallback(callBackSpy);
 
