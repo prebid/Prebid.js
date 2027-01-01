@@ -1,10 +1,10 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect } from 'chai';
 import { RuleTester } from 'eslint';
+import ts from 'typescript';
 import tseslint from 'typescript-eslint';
 import rule from '../../plugins/eslint/augmentationReachable.js';
 import { checkFiles } from '../../plugins/augmentationReachable.js';
@@ -141,31 +141,33 @@ describe('checkFiles', () => {
     expect(check('augmentsCore.ts', 'broken.ts', 'orphan.ts', 'directiveDisabled.ts', 'optional.ts').length).to.equal(2);
   });
 
-  it('checks emitted declarations with a declaration entry point', () => {
+  it('checks reachability from the emitted core declaration', function () {
+    this.timeout(15000);
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'augmentation-reachable-'));
     try {
-      const tsconfig = fixture('tsconfig.json');
-      execFileSync(
-        process.execPath,
-        [
-          require.resolve('typescript/bin/tsc'),
-          '--project', tsconfig,
-          '--declaration',
-          '--emitDeclarationOnly',
-          '--outDir', outDir
-        ],
-        { stdio: 'pipe' }
-      );
+      const names = ['core', 'augmentsCore', 'pullsInTarget', 'unrelated', 'broken', 'optional', 'optionalLineComment'];
+      const program = ts.createProgram(names.map(name => fixture(`${name}.ts`)), {
+        module: ts.ModuleKind.NodeNext,
+        types: [],
+        skipLibCheck: true,
+        declaration: true,
+        emitDeclarationOnly: true,
+        noEmitOnError: true,
+        outDir
+      });
+      const { diagnostics, emitSkipped } = program.emit();
+      expect(diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).to.eql([]);
+      expect(emitSkipped).to.be.false;
 
-      const dtsFiles = fs.readdirSync(outDir)
-        .filter(name => name.endsWith('.d.ts'))
-        .map(name => path.join(outDir, name));
+      const declaration = name => path.join(outDir, `${name}.d.ts`);
+      const problems = checkFiles(names.map(declaration), { coreEntry: declaration('core') });
 
-      const dtsOptions = { ...options[0], coreEntry: path.join(outDir, 'core.d.ts') };
-
-      expect(checkFiles([path.join(outDir, 'augmentsCore.d.ts')], dtsOptions)).to.eql([]);
-      expect(checkFiles([path.join(outDir, 'broken.d.ts')], dtsOptions).length).to.equal(1);
-      expect(checkFiles(dtsFiles, dtsOptions).length).to.be.greaterThan(0);
+      // An import in another fixture must not make orphan.d.ts reachable from broken.d.ts.
+      expect(problems.map(problem => problem.file)).to.eql([declaration('broken'), declaration('optionalLineComment')]);
+      problems.forEach(({ message }) => {
+        expect(message).to.contain('augmenting "./orphan"');
+        expect(message).to.contain('never applies');
+      });
     } finally {
       fs.rmSync(outDir, { recursive: true, force: true });
     }
