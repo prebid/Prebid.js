@@ -1,5 +1,6 @@
 import { mspaRule, setupRules, isTransmitUfpdConsentDenied, isTransmitGeoConsentDenied, isBasicConsentDenied, isConsentDenied } from '../../../../libraries/mspa/activityControls.js';
 import { ruleRegistry } from '../../../../src/activities/rules.js';
+import { NORMALIZATIONS } from '../../../../modules/gppControl_usstates.js';
 
 describe('Consent interpretation', () => {
   function mkConsent(flags) {
@@ -24,7 +25,46 @@ describe('Consent interpretation', () => {
       Version: 1
     }, flags);
   }
+
+  describe('Global Privacy Control', () => {
+    const activities = ['syncUser', 'enrichEids', 'transmitEids', 'enrichUfpd', 'transmitUfpd', 'transmitPreciseGeo'];
+    const sections = [
+      ['usnat', 7, [0, 0]],
+      ['usca', 8, [0, 0]],
+      ['usco', 10, 0],
+      ['usct', 12, [0, 0, 0]]
+    ];
+
+    sections.forEach(([api, sid, childConsents]) => {
+      [
+        { gpc: true, allowed: false },
+        { gpc: 1, allowed: false },
+        { gpc: false, allowed: true },
+        { gpc: 0, allowed: true },
+        { gpc: undefined, allowed: true }
+      ].forEach(({ gpc, allowed }) => {
+        it(`${allowed ? 'allows' : 'denies'} MSPA activities for ${api} with Gpc = ${gpc}`, () => {
+          const [register, isAllowed] = ruleRegistry();
+          const core = mkConsent({ KnownChildSensitiveDataConsents: childConsents });
+          delete core.Gpc;
+          const consent = {
+            applicableSections: [sid],
+            parsedSections: { [api]: gpc === undefined ? [core] : [core, { Gpc: gpc }] }
+          };
+          setupRules(api, [sid], undefined, NORMALIZATIONS[sid], register, () => consent);
+          activities.forEach(activity => {
+            expect(isAllowed(activity, {}), activity).to.equal(allowed);
+          });
+        });
+      });
+    });
+  });
+
   describe('isBasicConsentDenied', () => {
+    it('denies consent in service provider mode even when GPC is off', () => {
+      expect(isBasicConsentDenied(mkConsent({ MspaServiceProviderMode: 1, Gpc: false }))).to.be.true;
+    });
+
     it('should be false (basic consent conditions pass) with variety of notice and opt in', () => {
       const result = isBasicConsentDenied(mkConsent());
       expect(result).to.equal(false);
