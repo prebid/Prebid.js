@@ -22,6 +22,7 @@ import {
 import { bidderSettings } from '../../src/bidderSettings.js';
 import { config } from '../../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../../src/mediaTypes.js';
+import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 
 function sendTrackingPing(bid, url) {
   qualifiedAjaxBuilder(MODULE_TYPE_BIDDER, bid.adapterCode || bid.bidder)(url, null, undefined, { method: 'GET', keepalive: true, withCredentials: false });
@@ -501,7 +502,7 @@ function parseNativeOrtb(result) {
   let parsed = result?.ad;
   if (typeof parsed === 'string') {
     try {
-      parsed = JSON.parse(parsed);
+      parsed = parseUntrustedJSON(parsed);
     } catch (e) {
       return null;
     }

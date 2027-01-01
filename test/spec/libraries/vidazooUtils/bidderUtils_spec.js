@@ -1469,6 +1469,24 @@ describe('Vidazoo Bidder Utils Tests', function () {
       expect(bids[0].native.ortb).to.deep.equal(nativeOrtb);
     });
 
+    it('should drop prototype pollution keys from native ad JSON when supportNative is enabled', function () {
+      const interpretResponse = utilities.createInterpretResponseFn('vidazoo', true, { supportNative: true });
+      const serverResponse = {
+        body: {
+          results: [{
+            price: 2,
+            creativeId: 'c-native-hostile',
+            mediaType: 'native',
+            ad: '{"native":{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"assets":[{"id":1,"title":{"text":"Title"}}]}}'
+          }]
+        }
+      };
+      const bids = interpretResponse(serverResponse, NATIVE_REQUEST);
+      expect(bids).to.have.length(1);
+      expect(Object.getOwnPropertyNames(bids[0].native.ortb)).to.deep.equal(['assets']);
+      expect(bids[0].native.ortb.assets).to.deep.equal([{ id: 1, title: { text: 'Title' } }]);
+    });
+
     it('should skip native results with invalid ad JSON when supportNative is enabled', function () {
       const interpretResponse = utilities.createInterpretResponseFn('vidazoo', true, { supportNative: true });
       const serverResponse = {

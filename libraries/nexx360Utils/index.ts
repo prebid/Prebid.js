@@ -9,6 +9,7 @@ import { StorageManager } from '../../src/storageManager.js';
 import { BidRequest, ORTBImp, ORTBRequest, ORTBResponse } from '../../src/prebid.public.js';
 import { AdapterRequest, AdapterResponse, ServerResponse } from '../../src/adapters/bidderFactory.js';
 import { ClientBidderRequest } from '../../src/adapterManager.js';
+import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
 import { Nexx360ServerAuction } from './types.js';
 
 const OUTSTREAM_RENDERER_URL = 'https://acdn.adnxs.com/video/outstream/ANOutstreamVideo.js';
@@ -223,7 +224,7 @@ export function createResponse(bid:any, ortbResponse:any): BidResponse {
 
   if (bid.ext.mediaType === NATIVE) {
     try {
-      response.native = { ortb: JSON.parse(bid.adm) };
+      response.native = { ortb: parseUntrustedJSON(bid.adm) };
     } catch (e) {}
   }
   return response as BidResponse;

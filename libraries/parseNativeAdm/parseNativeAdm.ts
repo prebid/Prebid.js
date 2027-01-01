@@ -1,7 +1,9 @@
+import { parseUntrustedJSON } from '../../src/utils/untrustedJson.js';
+
 export function parseNativeAdm(adm: string): any {
   try {
-    return JSON.parse(adm);
+    return parseUntrustedJSON(adm);
   } catch (e) {
-    return JSON.parse(adm.replace(/\\/g, ''));
+    return parseUntrustedJSON(adm.replace(/\\/g, ''));
   }
 }
