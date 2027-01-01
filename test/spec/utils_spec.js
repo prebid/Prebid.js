@@ -1638,11 +1638,63 @@ describe('Utils', function () {
   });
 
   describe('isGzipCompressionSupported', () => {
-    it('should validate a gzip round trip and cache the result', async () => {
-      const firstCall = isGzipCompressionSupported();
-      const secondCall = isGzipCompressionSupported();
+    let originalCompressionStream;
 
-      expect(firstCall).to.equal(secondCall);
+    beforeEach(() => {
+      originalCompressionStream = global.CompressionStream;
+    });
+
+    afterEach(() => {
+      if (originalCompressionStream) {
+        global.CompressionStream = originalCompressionStream;
+      } else {
+        delete global.CompressionStream;
+      }
+    });
+
+    it('should resolve true on successful round trip and cache the result', async () => {
+      let probeCount = 0;
+      global.CompressionStream = class {
+        constructor(type) {
+          probeCount++;
+          if (type !== 'gzip') {
+            throw new Error('Unsupported compression type');
+          }
+          this.readable = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+              controller.close();
+            }
+          });
+          this.writable = new WritableStream();
+        }
+      };
+
+      const { isGzipCompressionSupported: isSupported } = await import(`../../src/utils/gzip.js?case=success-${Date.now()}`);
+      const first = await isSupported();
+      const second = await isSupported();
+
+      expect(first).to.equal(true);
+      expect(second).to.equal(true);
+      expect(probeCount).to.equal(1);
+    });
+
+    it('should resolve false on failed round trip and cache the result', async () => {
+      let probeCount = 0;
+      global.CompressionStream = class {
+        constructor() {
+          probeCount++;
+          throw new Error('Compression failed');
+        }
+      };
+
+      const { isGzipCompressionSupported: isSupported } = await import(`../../src/utils/gzip.js?case=failure-${Date.now()}`);
+      const first = await isSupported();
+      const second = await isSupported();
+
+      expect(first).to.equal(false);
+      expect(second).to.equal(false);
+      expect(probeCount).to.equal(1);
     });
   });
 
