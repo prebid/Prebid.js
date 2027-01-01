@@ -668,7 +668,9 @@ describe('LotameId', function() {
               },
             },
             {
-              gdprApplies: false,
+              gdpr: {
+                gdprApplies: false,
+              },
             }
           );
         });
@@ -694,7 +696,9 @@ describe('LotameId', function() {
               },
             },
             {
-              gdprApplies: false,
+              gdpr: {
+                gdprApplies: false,
+              },
             }
           );
         });
