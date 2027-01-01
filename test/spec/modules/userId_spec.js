@@ -250,6 +250,7 @@ describe('User ID', function () {
         storage: {
           name: 'mockStorage',
           type: 'cookie',
+          expires: 1,
           ...storageConfig
         }
       };
@@ -291,9 +292,35 @@ describe('User ID', function () {
         });
 
         it('should be left untouched when not specified', () => {
-          expect(getValidSubmoduleConfigs([mockConfig()])[0].storage[param]).to.not.exist;
-          sinon.assert.notCalled(utils.logWarn);
+          expect(getValidSubmoduleConfigs([mockConfig({ [param]: undefined })])[0].storage[param]).to.not.exist;
         });
+      });
+    });
+
+    describe('missing expires', () => {
+      const expiresWarning = sinon.match('storage.expires not set for \'mockModule\'');
+
+      it('should warn once, and accept the configuration', () => {
+        const config = mockConfig({ expires: undefined });
+        expect(getValidSubmoduleConfigs([config])).to.eql([config]);
+        expect(getValidSubmoduleConfigs([config])).to.eql([config]);
+        sinon.assert.calledOnce(utils.logWarn);
+        sinon.assert.calledWith(utils.logWarn, expiresWarning);
+      });
+
+      it('should warn when a non-numeric expires is dropped', () => {
+        getValidSubmoduleConfigs([mockConfig({ expires: 'garbage' })]);
+        sinon.assert.calledWith(utils.logWarn, expiresWarning);
+      });
+
+      it('should not warn when expires is set', () => {
+        getValidSubmoduleConfigs([mockConfig({ expires: 0 })]);
+        sinon.assert.notCalled(utils.logWarn);
+      });
+
+      it('should not warn without storage', () => {
+        getValidSubmoduleConfigs([{ name: 'mockModule', value: { mid: 'value' } }]);
+        sinon.assert.notCalled(utils.logWarn);
       });
     });
 
@@ -1389,7 +1416,8 @@ describe('User ID', function () {
                 name: 'mockId',
                 storage: {
                   type: 'html5',
-                  name: TEST_KEY
+                  name: TEST_KEY,
+                  expires: 1
                 }
               }
             ]
@@ -3861,6 +3889,102 @@ describe('User ID', function () {
       });
     });
 
+    describe('without storage.expires', () => {
+      const NAME = 'MOCKID_NO_EXPIRES';
+      const SUFFIXES = ['', '_exp', '_cst', '_last'];
+      let cookieWrites, mockIdSystem;
+
+      function clear() {
+        SUFFIXES.forEach(suffix => {
+          coreStorage.setCookie(NAME + suffix, '', EXPIRED_COOKIE_DATE);
+          coreStorage.removeDataFromLocalStorage(NAME + suffix);
+        });
+      }
+
+      beforeEach(() => {
+        clear();
+        allConsent.reset();
+        sandbox.stub(utils, 'logWarn');
+        const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+        cookieWrites = [];
+        Object.defineProperty(document, 'cookie', {
+          configurable: true,
+          get: () => cookie.get.call(document),
+          set: (value) => {
+            cookieWrites.push(value);
+            cookie.set.call(document, value);
+          }
+        });
+        sandbox.spy(Storage.prototype, 'setItem');
+        mockIdSystem = {
+          name: 'mockId',
+          getId: sinon.stub().returns({ id: 'new-id' }),
+          decode: (value) => ({ mid: value })
+        };
+      });
+
+      afterEach(() => {
+        delete document.cookie;
+        config.resetConfig();
+        clear();
+      });
+
+      const writesOf = (suffix) => cookieWrites.filter(write => write.startsWith(`${NAME}${suffix}=`));
+      const html5WritesOf = (suffix) => Storage.prototype.setItem.getCalls().filter(call => call.args[0] === NAME + suffix);
+
+      function run(storage) {
+        init(config);
+        attachIdSystem(mockIdSystem);
+        config.setConfig({
+          userSync: {
+            auctionDelay: 10,
+            userIds: [{ name: 'mockId', storage: { name: NAME, ...storage } }]
+          }
+        });
+        return getGlobal().getUserIdsAsync();
+      }
+
+      it('writes session cookies, which are read back within the page', async () => {
+        const ids = await run({ type: 'cookie', refreshInSeconds: 3600 });
+        expect(ids).to.eql({ mid: 'new-id' });
+        ['', '_cst', '_last'].forEach(suffix => {
+          expect(writesOf(suffix)).to.have.length(1);
+          expect(writesOf(suffix)[0]).to.not.match(/;\s*expires=/i);
+        });
+        expect(coreStorage.getCookie(NAME)).to.equal('new-id');
+        expect(await run({ type: 'cookie', refreshInSeconds: 3600 })).to.eql({ mid: 'new-id' });
+        sinon.assert.calledOnce(mockIdSystem.getId);
+      });
+
+      it('keeps nothing in html5 storage, so getId runs on every init', async () => {
+        expect(await run({ type: 'html5' })).to.eql({ mid: 'new-id' });
+        expect(html5WritesOf('')).to.eql([]);
+        expect(html5WritesOf('_exp')).to.eql([]);
+        expect(await run({ type: 'html5' })).to.eql({ mid: 'new-id' });
+        sinon.assert.calledTwice(mockIdSystem.getId);
+        SUFFIXES.forEach(suffix => expect(coreStorage.getDataFromLocalStorage(NAME + suffix)).to.not.exist);
+      });
+
+      it('ignores and removes html5 data stored with an expiry', async () => {
+        coreStorage.setDataInLocalStorage(NAME, 'old-id');
+        coreStorage.setDataInLocalStorage(`${NAME}_exp`, new Date(Date.now() + 60000).toUTCString());
+        coreStorage.setDataInLocalStorage(`${NAME}_cst`, getConsentHash());
+        expect(await run({ type: 'html5' })).to.eql({ mid: 'new-id' });
+        sinon.assert.calledOnce(mockIdSystem.getId);
+        SUFFIXES.forEach(suffix => expect(coreStorage.getDataFromLocalStorage(NAME + suffix)).to.not.exist);
+      });
+
+      it('keeps the expiry when expires is set', async () => {
+        await run({ type: 'cookie&html5', expires: 30 });
+        expect(writesOf('')).to.have.length(1);
+        expect(new Date(writesOf('')[0].match(/expires=([^;]*)/)[1]).getTime()).to.be.greaterThan(Date.now() + 29 * 24 * 3600 * 1000);
+        expect(coreStorage.getDataFromLocalStorage(NAME)).to.equal('new-id');
+        expect(new Date(coreStorage.getDataFromLocalStorage(`${NAME}_exp`)).getTime()).to.be.greaterThan(Date.now() + 29 * 24 * 3600 * 1000);
+        expect(await run({ type: 'cookie&html5', expires: 30 })).to.eql({ mid: 'new-id' });
+        sinon.assert.calledOnce(mockIdSystem.getId);
+      });
+    });
+
     describe('requestDataDeletion', () => {
       function idMod(name, value) {
         return {
@@ -4826,7 +4950,8 @@ describe('User ID', function () {
           name: UID_MODULE_NAME,
           storage: {
             type: STORAGE_TYPE_LOCALSTORAGE,
-            name: 'storageName'
+            name: 'storageName',
+            expires: 1
           }
         }
       ]
@@ -4885,7 +5010,8 @@ describe('User ID', function () {
             name: UID_MODULE_NAME,
             storage: {
               type: storageType,
-              name: 'storageName'
+              name: 'storageName',
+              expires: 1
             }
           }
         ];
