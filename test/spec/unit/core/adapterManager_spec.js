@@ -35,7 +35,8 @@ import {
   ACTIVITY_ACCESS_REQUEST_CREDENTIALS,
   ACTIVITY_FETCH_BIDS,
   ACTIVITY_REPORT_ANALYTICS,
-  ACTIVITY_TRANSMIT_PAGE_DETAIL
+  ACTIVITY_TRANSMIT_PAGE_DETAIL,
+  ACTIVITY_TRANSMIT_UFPD
 } from '../../../../src/activities/activities.js';
 import { reset as resetAdUnitCounters } from '../../../../src/adUnits.js';
 import {
@@ -2541,6 +2542,53 @@ describe('adapterManager tests', function () {
       afterEach(() => {
         config.resetConfig();
         delete adapterManager.bidderRegistry.mockS2S;
+      });
+
+      it('applies a PBS-only data restriction to an unnamed server without changing the auction FPD', () => {
+        const fragments = {
+          global: { site: { domain: 'example.com' }, user: { keywords: 'global' } },
+          bidder: { appnexus: { user: { yob: 1984 } } }
+        };
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'test', ({ component }) => {
+          if (component === 'prebid.pbsBidAdapter') return { allow: false };
+        });
+        try {
+          const units = [{ code: 'au', bids: [{ bidder: 'appnexus' }] }];
+          const [req] = adapterManager.makeBidRequests(units, 0, 'auction-id', 1000, [], fragments);
+          expect(req.src).to.equal(S2S.SRC);
+          expect(req.ortb2.site.domain).to.equal('example.com');
+          expect(req.ortb2.user?.keywords).to.not.exist;
+          expect(req.ortb2.user?.yob).to.not.exist;
+          expect(req.bids[0].ortb2).to.equal(req.ortb2);
+          expect(fragments.global.user.keywords).to.equal('global');
+          expect(fragments.bidder.appnexus.user.yob).to.equal(1984);
+        } finally {
+          unregister();
+        }
+      });
+
+      it('keeps bidder restrictions and isolates FPD between servers', () => {
+        config.setConfig({
+          s2sConfig: ['a', 'b'].map(name => ({ name, enabled: true, adapter: 'mockS2S', bidders: ['appnexus'] }))
+        });
+        const unregister = registerActivityControl(ACTIVITY_TRANSMIT_UFPD, 'test', ({ configName }) => {
+          if (configName === 'a') return { allow: false };
+        });
+        const denyPage = registerActivityControl(ACTIVITY_TRANSMIT_PAGE_DETAIL, 'test', ({ componentName }) => {
+          if (componentName === 'appnexus') return { allow: false };
+        });
+        try {
+          const units = [{ code: 'au', bids: [{ bidder: 'appnexus', s2sConfigName: ['a', 'b'] }] }];
+          const fragments = { global: { user: { keywords: 'global' }, site: { page: 'https://example.com/news' } } };
+          const [first, second] = adapterManager.makeBidRequests(units, 0, 'auction-id', 1000, [], fragments);
+          expect(first.ortb2.user?.keywords).to.not.exist;
+          expect(second.ortb2.user.keywords).to.equal('global');
+          expect(first.ortb2.site.page).to.equal('https://example.com/');
+          expect(second.ortb2.site.page).to.equal('https://example.com/');
+        } finally {
+          denyPage();
+          unregister();
+        }
       });
 
       it('should pass FPD', () => {

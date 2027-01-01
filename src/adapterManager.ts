@@ -636,22 +636,18 @@ const adapterManager = {
 
     const getTid = tidFactory();
 
-    const getCacheKey = (bidderCode: BidderCode, s2sActivityParams?): string => {
-      const s2sName = s2sActivityParams != null ? s2sActivityParams[ACTIVITY_PARAM_S2S_NAME] : '';
-      return s2sName ? `${bidderCode}:${s2sName}` : `${bidderCode}:`;
-    };
-
     const mergeBidderFpd = (() => {
-      const fpdCache: any = {};
+      const fpdCache = new Map<BidderCode, DeepPartial<ORTBRequest>>();
       return function(auctionId: string, bidderCode: BidderCode, s2sActivityParams?) {
-        const cacheKey = getCacheKey(bidderCode, s2sActivityParams);
         const redact = dep.redact(
           s2sActivityParams != null
             ? s2sActivityParams
             : activityParams(MODULE_TYPE_BIDDER, bidderCode)
         );
-        if (fpdCache[cacheKey] !== undefined) {
-          return [fpdCache[cacheKey], redact];
+        if (fpdCache.has(bidderCode)) {
+          const fpd = fpdCache.get(bidderCode);
+          // Redaction mutates its input. Apply each server's rules to a private copy of the bidder's FPD.
+          return [s2sActivityParams == null ? fpd : Object.freeze(redact.ortb2(deepClone(fpd))), redact];
         }
         const [tid, tidSource] = getTid(bidderCode, auctionId, bidderOrtb2[bidderCode]?.source?.tid ?? ortb2.source?.tid);
         const fpd = Object.freeze(redact.ortb2(mergeDeep(
@@ -663,7 +659,9 @@ const adapterManager = {
             }
           }
         )));
-        fpdCache[cacheKey] = fpd;
+        if (s2sActivityParams == null) {
+          fpdCache.set(bidderCode, fpd);
+        }
         return [fpd, redact];
       };
     })();
