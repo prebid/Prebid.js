@@ -160,7 +160,6 @@ describe('riptideBidAdapter', function () {
       expect(spec.gvlid).to.equal(undefined);
       expect(spec.aliases).to.deep.equal([]);
       expect(spec.supportedMediaTypes).to.deep.equal(['banner', 'video', 'native']);
-      expect(spec.disclosureURL).to.equal('local://modules/riptideBidAdapter.json');
       expect(ALIASES.riptide).to.deep.equal({ host: 'serve.riptideserve.com', gvlid: undefined });
     });
   });

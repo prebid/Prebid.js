@@ -150,8 +150,6 @@ function syncQuery(gdprConsent, uspConsent, gppConsent) {
 export const spec: BidderSpec<typeof BIDDER_CODE> = {
   code: BIDDER_CODE,
   gvlid: ALIASES[BIDDER_CODE].gvlid,
-  // The adapter stores nothing in the browser; the disclosure is empty.
-  disclosureURL: 'local://modules/riptideBidAdapter.json',
   aliases: Object.entries(ALIASES)
     .filter(([code]) => code !== BIDDER_CODE)
     .map(([code, row]) => ({ code, gvlid: row.gvlid })),
