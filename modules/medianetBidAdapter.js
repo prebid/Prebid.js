@@ -73,7 +73,7 @@ function siteDetails(site, bidderRequest) {
     page: site.page || urlData.page,
     ref: site.ref || urlData.ref || '',
     topMostLocation: urlData.topmostLocation,
-    isTop: site.isTop || urlData.reachedTop
+    isTop: site.isTop ?? urlData.reachedTop
   };
   const canonicalUrl = urlData.canonicalUrl;
   return Object.assign(siteData, canonicalUrl && { 'canonical_url': canonicalUrl });
