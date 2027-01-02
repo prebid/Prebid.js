@@ -21,6 +21,7 @@ export const storage = getStorageManager({ moduleType: MODULE_TYPE_UID, moduleNa
 const COOKIE = 'cookie';
 const LOCAL_STORAGE = 'html5';
 const OPTOUT_NAME = '_pubcid_optout';
+const OPTOUT_COOKIE_DAYS = 365;
 const PUB_COMMON_ID = 'PublisherCommonId';
 
 export type SharedIdSystemModuleName = 'sharedId' | 'pubCommonId';
@@ -36,6 +37,11 @@ export type SharedIdParams = {
    * Default is false: the id expires from the time it was initially created.
    */
   extend?: boolean;
+  /**
+   * Copy a localStorage-only opt-out to a 365-day cookie for first-party endpoints.
+   * Defaults to false so publishers can manage opt-in by clearing localStorage alone.
+   */
+  copyOptOutToCookie?: boolean;
   /**
    * For publisher server support only. Where to call out to for a server cookie.
    * Once the pixel loads, the ID follows what the endpoint left in storage: an ID it set is adopted, and one it
@@ -208,6 +214,30 @@ function hasOptedOut() {
     (storage.hasLocalStorage() && readValue(OPTOUT_NAME, LOCAL_STORAGE)));
 }
 
+function copyOptOutToCookie() {
+  if (!storage.cookiesAreEnabled()) {
+    logInfo('PubCommonId: cookies are not available, the opt-out is not copied to a cookie');
+  } else if (!readValue(OPTOUT_NAME, COOKIE)) {
+    const expires = new Date(Date.now() + OPTOUT_COOKIE_DAYS * 24 * 60 * 60 * 1000).toUTCString();
+    storage.setCookie(OPTOUT_NAME, '1', expires, 'Lax', sharedIdSystemSubmodule.domainOverride());
+    if (!readValue(OPTOUT_NAME, COOKIE)) {
+      logInfo('PubCommonId: could not write the opt-out cookie');
+    }
+  }
+}
+
+function enforceOptOut(params: SharedIdParams | undefined, storedId, handle?: IdHandle) {
+  if (params?.copyOptOutToCookie === true) {
+    copyOptOutToCookie();
+  }
+  if (storedId) {
+    handle?.remove();
+  } else {
+    // Another tab may have deleted the stored ID while this page still holds it in memory.
+    handle?.manage();
+  }
+}
+
 export const sharedIdSystemSubmodule: IdProviderSpec<'sharedId'> = {
   /**
    * used to link submodule with config
@@ -233,6 +263,7 @@ export const sharedIdSystemSubmodule: IdProviderSpec<'sharedId'> = {
   getId: function (config = {} as any, consentData, storedId, handle) {
     if (hasOptedOut()) {
       logInfo('PubCommonId: Has opted-out');
+      enforceOptOut(config.params, storedId, handle);
       return;
     }
     if (consentData?.coppa) {
@@ -276,6 +307,7 @@ export const sharedIdSystemSubmodule: IdProviderSpec<'sharedId'> = {
   extendId: function(config = {} as any, consentData, storedId, handle) {
     if (hasOptedOut()) {
       logInfo('PubCommonId: Has opted-out');
+      enforceOptOut(config.params, storedId, handle);
       return { id: undefined };
     }
     if (consentData?.coppa) {
