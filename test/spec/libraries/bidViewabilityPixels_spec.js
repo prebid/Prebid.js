@@ -142,6 +142,13 @@ describe('bidViewabilityPixels library', function () {
       };
     }
 
+    it('preserves mixed raw and HTML-escaped query separators in viewability scripts', function () {
+      fireViewabilityPixels(jsBid('https://tracker.example/pixel?a=1&amp;b=2&c=3'));
+      const markup = insertHtmlIntoIframeSpy.firstCall.args[0];
+      const doc = new DOMParser().parseFromString(markup, 'text/html');
+      expect(doc.querySelector('script').getAttribute('src')).to.equal('https://tracker.example/pixel?a=1&b=2&c=3');
+    });
+
     ['https://tracker.example/pixel', 'HTTPS://tracker.example/pixel'].forEach(url => {
       it(`should accept absolute https JS tracker URL ${url} unchanged`, function () {
         fireViewabilityPixels(jsBid(url));

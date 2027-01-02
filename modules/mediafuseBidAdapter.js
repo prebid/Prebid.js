@@ -9,6 +9,7 @@ import {
   deepAccess,
   deepSetValue,
   getParameterByName,
+  getUniqueIdentifierStr,
   isArray,
   isArrayOfNums,
   isEmpty,
@@ -59,8 +60,7 @@ const VIDEO_CONTEXT_MAP = {
 const USER_PARAMS = ['age', 'externalUid', 'segments', 'gender', 'dnt', 'language'];
 const OMID_FRAMEWORK = 6;
 const OMID_API = 7;
-const VIEWABILITY_URL_START = /\/\/cdn\.adnxs\.com\/v|\/\/cdn\.adnxs-simple\.com\/v/;
-const VIEWABILITY_FILE_NAME = 'trk.js';
+const VIEWABILITY_SCRIPT = /^<script\b[^>]*\ssrc=["'](?:https:)?\/\/cdn\.adnxs(?:-simple)?\.com\/v[^"'?#>]*\/trk\.js\b[^>]*>\s*<\/script>\s*$/i;
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 /**
  * Modernized Mediafuse Bid Adapter using ortbConverter.
@@ -510,27 +510,27 @@ const converter = ortbConverter({
       try {
         const adm = bid.adm;
         const nativeAdm = isStr(adm) ? JSON.parse(adm) : adm || {};
+        const nativeAd = nativeAdm.native || nativeAdm;
 
-        // 1. Viewability macro replacement
-        const eventtrackers = nativeAdm.native?.eventtrackers || nativeAdm.eventtrackers;
-        if (eventtrackers && isArray(eventtrackers)) {
-          eventtrackers.forEach(trackCfg => {
-            if (trackCfg.url && trackCfg.url.includes('dom_id=%native_dom_id%')) {
-              const prebidParams = 'pbjs_adid=' + (bidResponse.adId || bidResponse.requestId) + ';pbjs_auc=' + (bidRequest?.adUnitCode || '');
-              trackCfg.url = trackCfg.url.replace('dom_id=%native_dom_id%', prebidParams);
-            }
+        // The tracker frame is isolated, so its URL must be complete before the impression.
+        function replaceViewabilityMacro(value) {
+          if (!isStr(value)) return value;
+          return value.replace('dom_id=%native_dom_id%', () => {
+            bidResponse.adId ??= getUniqueIdentifierStr();
+            const unit = encodeURIComponent(bidRequest?.adUnitCode || '').replace(/'/g, '%27');
+            return `pbjs_adid=${bidResponse.adId};pbjs_auc=${unit}`;
           });
-          if (nativeAdm.native) {
-            nativeAdm.native.eventtrackers = eventtrackers;
-          } else {
-            nativeAdm.eventtrackers = eventtrackers;
-          }
         }
-        // Stringify native ADM to ensure 'ad' field is available for tracking
+
+        const eventtrackers = nativeAd.eventtrackers || nativeAdm.eventtrackers;
+        if (isArray(eventtrackers)) {
+          eventtrackers.forEach(tracker => {
+            if (tracker.url) tracker.url = replaceViewabilityMacro(tracker.url);
+          });
+          nativeAd.eventtrackers = eventtrackers;
+        }
         bidResponse.ad = JSON.stringify(nativeAdm);
 
-        // 2. Manual Mapping - OpenRTB 1.2 asset array format
-        const nativeAd = nativeAdm.native || nativeAdm;
         const native = {
           clickUrl: nativeAd.link?.url,
           clickTrackers: nativeAd.link?.clicktrackers || nativeAd.link?.click_trackers || [],
@@ -611,36 +611,19 @@ const converter = ortbConverter({
 
           bidResponse.native = native;
 
-          let jsTrackers = nativeAd.javascript_trackers;
-          const viewabilityConfig = deepAccess(bid, 'ext.appnexus.viewability.config');
-          if (viewabilityConfig) {
-            const jsTrackerDisarmed = viewabilityConfig.replace(/src=/g, 'data-src=');
-            if (jsTrackers == null) {
-              jsTrackers = [jsTrackerDisarmed];
-            } else if (isStr(jsTrackers)) {
-              jsTrackers = [jsTrackers, jsTrackerDisarmed];
-            } else if (isArray(jsTrackers)) {
-              jsTrackers = [...jsTrackers, jsTrackerDisarmed];
-            }
-          } else if (isArray(nativeAd.eventtrackers)) {
-            const trackers = nativeAd.eventtrackers
-              .filter(t => t.method === 1)
-              .map(t => (t.url && t.url.match(VIEWABILITY_URL_START) && t.url.indexOf(VIEWABILITY_FILE_NAME) > -1)
-                ? t.url.replace(/src=/g, 'data-src=')
-                : t.url
-              ).filter(url => url);
-
-            if (jsTrackers == null) {
-              jsTrackers = trackers;
-            } else if (isStr(jsTrackers)) {
-              jsTrackers = [jsTrackers, ...trackers];
-            } else if (isArray(jsTrackers)) {
-              jsTrackers = [...jsTrackers, ...trackers];
-            }
+          const jsTrackers = nativeAd.javascript_trackers;
+          const viewabilityConfig = extANData?.viewability?.config;
+          let additionalTrackers;
+          if (isStr(viewabilityConfig) && VIEWABILITY_SCRIPT.test(viewabilityConfig)) {
+            additionalTrackers = [replaceViewabilityMacro(viewabilityConfig)];
+          } else if (!viewabilityConfig && isArray(nativeAd.eventtrackers)) {
+            additionalTrackers = nativeAd.eventtrackers
+              .filter(t => t.method === 1 && t.url)
+              .map(t => t.url);
           }
-          if (bidResponse.native) {
-            bidResponse.native.javascriptTrackers = jsTrackers;
-          }
+          native.javascriptTrackers = additionalTrackers
+            ? [].concat(jsTrackers ?? [], additionalTrackers)
+            : jsTrackers;
         } catch (e) {
           logError('Mediafuse Native mapping error', e);
         }
@@ -922,85 +905,9 @@ export const spec = {
     return syncs;
   },
 
-  onBidWon: function (bid) {
-    if (bid.native) {
-      reloadViewabilityScriptWithCorrectParameters(bid);
-    }
-  },
-
   onBidderError: function ({ error, bidderRequest }) {
     logError(`Mediafuse Bidder Error: ${error.message || error}`, bidderRequest);
   }
 };
-
-function reloadViewabilityScriptWithCorrectParameters(bid) {
-  const viewJsPayload = getMediafuseViewabilityScriptFromJsTrackers(bid.native.javascriptTrackers);
-
-  if (viewJsPayload) {
-    const prebidParams = 'pbjs_adid=' + (bid.adId || bid.requestId) + ';pbjs_auc=' + bid.adUnitCode;
-    const jsTrackerSrc = getViewabilityScriptUrlFromPayload(viewJsPayload);
-    const newJsTrackerSrc = jsTrackerSrc.replace('dom_id=%native_dom_id%', prebidParams);
-
-    // find iframe containing script tag
-    const frameArray = document.getElementsByTagName('iframe');
-
-    // flag to modify only one script — prevents multiple scripts from pointing to the same creative
-    let modifiedAScript = false;
-
-    // loop on all iframes
-    for (let i = 0; i < frameArray.length && !modifiedAScript; i++) {
-      const currentFrame = frameArray[i];
-      try {
-        const nestedDoc = currentFrame.contentDocument || currentFrame.contentWindow.document;
-        if (nestedDoc) {
-          const scriptArray = nestedDoc.getElementsByTagName('script');
-          for (let j = 0; j < scriptArray.length && !modifiedAScript; j++) {
-            const currentScript = scriptArray[j];
-            if (currentScript.getAttribute('data-src') === jsTrackerSrc) {
-              currentScript.setAttribute('src', newJsTrackerSrc);
-              currentScript.removeAttribute('data-src');
-              modifiedAScript = true;
-            }
-          }
-        }
-      } catch (exception) {
-        if (!(exception instanceof DOMException && exception.name === 'SecurityError')) {
-          throw exception;
-        }
-      }
-    }
-  }
-}
-
-function strIsMediafuseViewabilityScript(str) {
-  const regexMatchUrlStart = str.match(VIEWABILITY_URL_START);
-  const viewUrlStartInStr = regexMatchUrlStart != null && regexMatchUrlStart.length >= 1;
-  const regexMatchFileName = str.match(VIEWABILITY_FILE_NAME);
-  const fileNameInStr = regexMatchFileName != null && regexMatchFileName.length >= 1;
-
-  return str.startsWith('<script') && fileNameInStr && viewUrlStartInStr;
-}
-
-function getMediafuseViewabilityScriptFromJsTrackers(jsTrackerArray) {
-  let viewJsPayload;
-  if (isStr(jsTrackerArray) && strIsMediafuseViewabilityScript(jsTrackerArray)) {
-    viewJsPayload = jsTrackerArray;
-  } else if (isArray(jsTrackerArray)) {
-    for (let i = 0; i < jsTrackerArray.length; i++) {
-      const currentJsTracker = jsTrackerArray[i];
-      if (strIsMediafuseViewabilityScript(currentJsTracker)) {
-        viewJsPayload = currentJsTracker;
-        break;
-      }
-    }
-  }
-  return viewJsPayload;
-}
-
-function getViewabilityScriptUrlFromPayload(viewJsPayload) {
-  const indexOfFirstQuote = viewJsPayload.indexOf('src="') + 5;
-  const indexOfSecondQuote = viewJsPayload.indexOf('"', indexOfFirstQuote);
-  return viewJsPayload.substring(indexOfFirstQuote, indexOfSecondQuote);
-}
 
 registerBidder(spec);

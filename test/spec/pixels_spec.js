@@ -11,6 +11,11 @@ import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
 import { buildActivityParams } from 'src/activities/params.js';
 import { fireNativeTrackers } from 'src/native.js';
+import { triggerBidViewable } from 'libraries/bidViewabilityPixels/index.js';
+import adapterManager from 'src/adapterManager.js';
+import * as events from 'src/events.js';
+import { EVENTS } from 'src/constants.js';
+import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, TRACKER_METHOD_JS } from 'src/eventTrackers.js';
 
 describe('pixel helpers', () => {
   const UNKNOWN = 'prebid.pixel';
@@ -50,14 +55,89 @@ describe('pixel helpers', () => {
   }
 
   function markupPolicy(insertHtmlIntoIframe) {
-    const before = new Set(document.querySelectorAll('iframe'));
+    const insert = sandbox.stub(utils, 'insertElement');
     insertHtmlIntoIframe('<p>tracker</p>');
-    const frame = Array.from(document.querySelectorAll('iframe')).find(el => !before.has(el));
-    const doc = frame.contentWindow.document;
-    frame.remove();
+    const [frame] = insert.firstCall.args;
+    expect(frame.getAttribute('sandbox')).to.equal('allow-scripts');
+    const doc = new DOMParser().parseFromString(frame.srcdoc, 'text/html');
     expect(doc.querySelector('p').textContent).to.eql('tracker');
-    return doc.querySelector('meta[name="referrer"]')?.content ?? '';
+    const policy = doc.querySelector('meta[name="referrer"]')?.content ?? '';
+    expect(frame.referrerPolicy).to.equal(policy);
+    return policy;
   }
+
+  it('runs tracker markup in an opaque origin', async () => {
+    const insert = sandbox.spy(utils, 'insertElement');
+    let frame, onMessage, timer;
+    try {
+      const ready = new Promise((resolve, reject) => {
+        onMessage = event => {
+          if (event.source === frame?.contentWindow && event.data === 'tracker-ready') resolve(event.origin);
+        };
+        window.addEventListener('message', onMessage);
+        timer = setTimeout(() => reject(new Error('Tracker did not run')), 2000);
+      });
+      const markup = '<script>parent.postMessage("tracker-ready", "*")</script>';
+      if (FEATURES.NATIVE) {
+        fireNativeTrackers({}, { bidder: 'testBidder', native: { ortb: { jstracker: markup } } });
+      } else {
+        qualifiedInsertHtmlIntoIframe(MODULE_TYPE_BIDDER, 'testBidder')(markup);
+      }
+      [frame] = insert.firstCall.args;
+      expect(await ready).to.equal('null');
+      expect(frame.contentDocument).to.equal(null);
+    } finally {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      frame?.remove();
+    }
+  });
+
+  it('skips tracker markup if the browser lacks sandbox or srcdoc support', () => {
+    const create = sandbox.stub(utils, 'createInvisibleIframe');
+    create.onFirstCall().returns({ srcdoc: '' });
+    create.onSecondCall().returns({ sandbox: {} });
+    const insert = sandbox.stub(utils, 'insertElement');
+    utils.insertHtmlIntoIframe('<p>tracker</p>');
+    utils.insertHtmlIntoIframe('<p>tracker</p>');
+    sinon.assert.notCalled(insert);
+  });
+
+  it('skips the tracker if the page rejects srcdoc', () => {
+    const frame = document.createElement('iframe');
+    sandbox.stub(utils, 'createInvisibleIframe').returns(frame);
+    sandbox.stub(frame, 'srcdoc').set(() => { throw new TypeError(); });
+    const insert = sandbox.stub(utils, 'insertElement');
+    utils.insertHtmlIntoIframe('<p>tracker</p>');
+    sinon.assert.notCalled(insert);
+  });
+
+  function checkTrackerFrame(fire) {
+    denied = BIDDER;
+    const insert = sandbox.stub(utils, 'insertElement');
+    fire();
+    sinon.assert.calledOnce(insert);
+    const [frame] = insert.firstCall.args;
+    expect(frame.getAttribute('sandbox')).to.equal('allow-scripts');
+    expect(frame.srcdoc).to.equal('<meta name="referrer" content="no-referrer"><script async src="https://tracker.example/script.js"></script>');
+  }
+
+  const tracker = { method: TRACKER_METHOD_JS, url: 'https://tracker.example/script.js' };
+  if (FEATURES.NATIVE) {
+    it('isolates native impression scripts before inserting the frame', () => {
+      const ortb = { eventtrackers: [{ ...tracker, event: EVENT_TYPE_IMPRESSION }] };
+      checkTrackerFrame(() => fireNativeTrackers({}, { bidder: 'testBidder', native: { ortb } }));
+    });
+  }
+
+  it('reports Prebid viewability independently of the sandboxed script loading', () => {
+    const emit = sandbox.stub(events, 'emit');
+    const notify = sandbox.stub(adapterManager, 'callBidViewableBidder');
+    const bid = { bidder: 'testBidder', eventtrackers: [{ ...tracker, event: EVENT_TYPE_VIEWABLE }] };
+    checkTrackerFrame(() => triggerBidViewable(bid));
+    sinon.assert.calledOnceWithExactly(notify, bid.bidder, bid);
+    sinon.assert.calledWithExactly(emit, EVENTS.BID_VIEWABLE, bid);
+  });
 
   Object.entries({
     triggerPixel: [qualifiedTriggerPixel, imagePolicy],

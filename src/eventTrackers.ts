@@ -1,4 +1,5 @@
 import type { EventTrackerResponse } from './types/ortb/native.d.ts';
+import { attributeValue } from './utils/xml.js';
 
 export type ParsedEventTrackers = { [type: number]: { [method: number]: string[] } };
 
@@ -7,6 +8,12 @@ export const TRACKER_METHOD_JS = 2;
 export const EVENT_TYPE_IMPRESSION = 1;
 export const EVENT_TYPE_WIN = 500;
 export const EVENT_TYPE_VIEWABLE = 2;
+
+export function trackerScript(url: string): string {
+  // Some bidders supply HTML character references. Leave one decoding pass to the browser.
+  const src = attributeValue(url).replace(/&amp;(?=(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+);)/gi, '&');
+  return `<script async src="${src}"></script>`;
+}
 
 /**
  * Returns a map from event type (EVENT_TYPE_*)

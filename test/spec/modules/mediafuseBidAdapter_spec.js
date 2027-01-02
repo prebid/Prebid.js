@@ -9,6 +9,8 @@ import { expect } from 'chai';
 import { spec, storage } from 'modules/mediafuseBidAdapter.js';
 import { deepClone } from '../../../src/utils.js';
 import { config } from '../../../src/config.js';
+import { fireNativeTrackers } from '../../../src/native.js';
+import { auctionManager } from '../../../src/auctionManager.js';
 import * as utils from '../../../src/utils.js';
 import sinon from 'sinon';
 
@@ -604,7 +606,7 @@ describe('mediafuseBidAdapter', function () {
         expect(native.javascriptTrackers).to.be.an('array').with.lengthOf(2);
       });
 
-      it('should disarm eventtrackers (trk.js) by replacing src= with data-src=', function () {
+      it('should preserve src query parameters when expanding event tracker macros', function () {
         const bid = deepClone(BASE_BID);
         bid.mediaTypes = { native: { title: { required: true } } };
         const [req] = spec.buildRequests([bid], deepClone(BASE_BIDDER_REQUEST));
@@ -634,43 +636,10 @@ describe('mediafuseBidAdapter', function () {
         };
 
         const bids = spec.interpretResponse(serverResponse, req);
-        const trackers = bids[0].native.javascriptTrackers;
-        expect(trackers).to.be.an('array');
-        // The trk.js tracker should be disarmed: 'src=' replaced with 'data-src='
-        const trkTracker = trackers.find(t => t.includes('trk.js'));
-        expect(trkTracker).to.include('data-src=');
-        // Verify the original 'src=1' param is now 'data-src=1' (not a bare 'src=')
-        expect(trkTracker).to.not.match(/[^-]src=1/);
-      });
-
-      it('should handle viewability.config disarming', function () {
-        const bid = deepClone(BASE_BID);
-        bid.mediaTypes = { native: { title: { required: true } } };
-        const [req] = spec.buildRequests([bid], deepClone(BASE_BIDDER_REQUEST));
-        const impId = req.data.imp[0].id;
-
-        const serverResponse = {
-          body: {
-            seatbid: [{
-              bid: [{
-                impid: impId,
-                price: 1.0,
-                adm: JSON.stringify({ native: { title: 'T' } }),
-                ext: {
-                  appnexus: {
-                    bid_ad_type: 3,
-                    viewability: { config: '<script src="https://cdn.adnxs.com/v/trk.js?id=123"></script>' }
-                  }
-                }
-              }]
-            }]
-          }
-        };
-
-        const bids = spec.interpretResponse(serverResponse, req);
-        const trackers = bids[0].native.javascriptTrackers;
-        expect(trackers).to.be.an('array');
-        expect(trackers[0]).to.include('data-src=');
+        expect(bids[0].native.javascriptTrackers).to.deep.equal([
+          `//cdn.adnxs.com/v/trk.js?src=1&pbjs_adid=${bids[0].adId};pbjs_auc=adunit-code`,
+          'https://other-tracker.com/pixel'
+        ]);
       });
 
       it('should handle malformed native adm gracefully', function () {
@@ -717,10 +686,6 @@ describe('mediafuseBidAdapter', function () {
       expect(syncs[0].url).to.not.include('gdpr=');
     });
   });
-
-  // -------------------------------------------------------------------------
-  // lifecycle — onBidWon
-  // -------------------------------------------------------------------------
 
   // -------------------------------------------------------------------------
   // interpretResponse — dchain from buyer_member_id
@@ -1167,65 +1132,82 @@ describe('mediafuseBidAdapter', function () {
   // -------------------------------------------------------------------------
   if (FEATURES.NATIVE) {
     describe('interpretResponse - native jsTrackers combinations', function () {
-      function buildNativeReq() {
+      function buildNativeReq(adUnitCode = BASE_BID.adUnitCode) {
         const bid = deepClone(BASE_BID);
+        bid.adUnitCode = adUnitCode;
         bid.mediaTypes = { native: { title: { required: true } } };
         const [req] = spec.buildRequests([bid], deepClone(BASE_BIDDER_REQUEST));
         return req;
       }
 
-      it('should combine string jsTracker with viewability.config into array [str, disarmed]', function () {
-        const req = buildNativeReq();
-        const impId = req.data.imp[0].id;
-        const serverResponse = {
-          body: {
-            seatbid: [{
-              bid: [{
-                impid: impId,
-                price: 1.0,
-                adm: JSON.stringify({ native: { title: 'T', javascript_trackers: 'https://existing-tracker.com/t.js' } }),
-                ext: {
-                  appnexus: {
-                    bid_ad_type: 3,
-                    viewability: { config: '<script src="https://cdn.adnxs.com/v/trk.js?id=123"></script>' }
-                  }
-                }
-              }]
-            }]
-          }
+      function viewabilityBid(config, javascriptTrackers, { adUnitCode, eventtrackers } = {}) {
+        const req = buildNativeReq(adUnitCode);
+        const bid = {
+          impid: req.data.imp[0].id,
+          price: 1.0,
+          adm: JSON.stringify({ native: { title: 'T', javascript_trackers: javascriptTrackers }, eventtrackers }),
+          ext: { appnexus: { bid_ad_type: 3, viewability: { config } } }
         };
-        const bids = spec.interpretResponse(serverResponse, req);
-        const trackers = bids[0].native.javascriptTrackers;
-        expect(trackers).to.be.an('array').with.lengthOf(2);
-        expect(trackers[0]).to.equal('https://existing-tracker.com/t.js');
-        expect(trackers[1]).to.include('data-src=');
+        return spec.interpretResponse({ body: { seatbid: [{ bid: [bid] }] } }, req)[0];
+      }
+
+      for (const host of ['cdn.adnxs.com', 'cdn.adnxs-simple.com']) {
+        it(`should activate ${host} viewability only on impression with the final ad ID`, function () {
+          const insert = sandbox.stub(utils, 'insertElement');
+          const bid = viewabilityBid(`<script async src="//${host}/v/trk.js#v;dom_id=%native_dom_id%;st=0"></script>`);
+          expect(bid.adId).to.be.a('string').and.not.equal(bid.requestId);
+          sinon.assert.notCalled(insert);
+
+          fireNativeTrackers({}, { ...bid, bidder: 'mediafuse' });
+
+          sinon.assert.calledOnce(insert);
+          const [frame] = insert.firstCall.args;
+          expect(frame.getAttribute('sandbox')).to.equal('allow-scripts');
+          const doc = new DOMParser().parseFromString(frame.srcdoc, 'text/html');
+          expect(doc.querySelectorAll('script')).to.have.lengthOf(1);
+          expect(doc.querySelector('script').getAttribute('src')).to.equal(
+            `//${host}/v/trk.js#v;pbjs_adid=${bid.adId};pbjs_auc=adunit-code;st=0`
+          );
+        });
+      }
+
+      it('should skip viewability when the ad unit requests image trackers only', function () {
+        const insert = sandbox.stub(utils, 'insertElement');
+        sandbox.stub(auctionManager.index, 'getMediaTypes').returns({
+          native: { ortb: { eventtrackers: [{ event: 1, methods: [1] }] } }
+        });
+        const bid = viewabilityBid('<script src="https://cdn.adnxs.com/v/trk.js?dom_id=%native_dom_id%"></script>');
+        fireNativeTrackers({}, { ...bid, bidder: 'mediafuse' });
+        sinon.assert.notCalled(insert);
       });
 
-      it('should push viewability.config into existing array jsTrackers', function () {
-        const req = buildNativeReq();
-        const impId = req.data.imp[0].id;
-        const serverResponse = {
-          body: {
-            seatbid: [{
-              bid: [{
-                impid: impId,
-                price: 1.0,
-                adm: JSON.stringify({ native: { title: 'T', javascript_trackers: ['https://tracker1.com/t.js'] } }),
-                ext: {
-                  appnexus: {
-                    bid_ad_type: 3,
-                    viewability: { config: '<script src="https://cdn.adnxs.com/v/trk.js?id=456"></script>' }
-                  }
-                }
-              }]
-            }]
-          }
-        };
-        const bids = spec.interpretResponse(serverResponse, req);
-        const trackers = bids[0].native.javascriptTrackers;
-        expect(trackers).to.be.an('array').with.lengthOf(2);
-        expect(trackers[0]).to.equal('https://tracker1.com/t.js');
-        expect(trackers[1]).to.include('data-src=');
+      it('should keep an existing viewability URL without a macro', function () {
+        const script = '<script src="https://cdn.adnxs.com/v/trk.js?id=123"></script>';
+        expect(viewabilityBid(script).native.javascriptTrackers).to.deep.equal([script]);
+      });
+
+      it('should share the ad ID and encode the unit code in both tracker formats', function () {
+        const url = 'https://cdn.adnxs.com/v/1/trk.js?dom_id=%native_dom_id%';
+        const bid = viewabilityBid(`<script src='${url}'></script>`, undefined, {
+          adUnitCode: "a'b&c",
+          eventtrackers: [{ method: 1, url }]
+        });
+        const expected = `https://cdn.adnxs.com/v/1/trk.js?pbjs_adid=${bid.adId};pbjs_auc=a%27b%26c`;
+        expect(JSON.parse(bid.ad).native.eventtrackers[0].url).to.equal(expected);
+        expect(bid.native.javascriptTrackers).to.deep.equal([`<script src='${expected}'></script>`]);
+      });
+
+      for (const trackers of ['https://existing.example/t.js', ['https://existing.example/t.js']]) {
+        it(`should append viewability after ${Array.isArray(trackers) ? 'an array of trackers' : 'a string tracker'}`, function () {
+          const script = '<script src="https://cdn.adnxs.com/v/trk.js?id=456"></script>';
+          expect(viewabilityBid(script, trackers).native.javascriptTrackers).to.deep.equal(['https://existing.example/t.js', script]);
+        });
+      }
+
+      it('should not activate unrelated scripts from viewability.config', function () {
+        const unrelated = '<script src="https://other.example/v/trk.js"></script>';
+        const existing = '<script src="https://existing.example/t.js"></script>';
+        expect(viewabilityBid(unrelated, existing).native.javascriptTrackers).to.equal(existing);
       });
 
       it('should combine string jsTracker with eventtrackers into array', function () {
@@ -1316,9 +1298,8 @@ describe('mediafuseBidAdapter', function () {
         const bids = spec.interpretResponse(serverResponse, req);
         const parsedAdm = JSON.parse(bids[0].ad);
         const trackers = parsedAdm.native?.eventtrackers || parsedAdm.eventtrackers;
-        expect(trackers[0].url).to.include('pbjs_adid=');
-        expect(trackers[0].url).to.include('pbjs_auc=');
-        expect(trackers[0].url).to.not.include('%native_dom_id%');
+        expect(bids[0].adId).to.be.a('string').and.not.equal(bids[0].requestId);
+        expect(trackers[0].url).to.equal(`https://cdn.adnxs.com/v/trk.js?pbjs_adid=${bids[0].adId};pbjs_auc=adunit-code&id=123`);
       });
     });
   } // FEATURES.NATIVE
@@ -1629,57 +1610,6 @@ describe('mediafuseBidAdapter', function () {
       });
     });
   }
-
-  // -------------------------------------------------------------------------
-  // onBidWon — viewability script reload
-  // -------------------------------------------------------------------------
-  describe('onBidWon - viewability', function () {
-    it('should not throw when bid has no native property', function () {
-      expect(() => spec.onBidWon({ cpm: 1.0, adUnitCode: 'test' })).to.not.throw();
-    });
-
-    it('should traverse viewability helpers for a string tracker matching cdn.adnxs.com pattern', function () {
-      const jsScript = '<script src="//cdn.adnxs.com/v/trk.js"></script>';
-      const bid = {
-        adId: 'ad-id-1',
-        adUnitCode: 'adunit-code',
-        native: { javascriptTrackers: jsScript }
-      };
-      // Exercises reloadViewabilityScriptWithCorrectParameters, strIsMediafuseViewabilityScript,
-      // getMediafuseViewabilityScriptFromJsTrackers, and getViewabilityScriptUrlFromPayload.
-      expect(() => spec.onBidWon(bid)).to.not.throw();
-    });
-
-    it('should handle array of trackers and pick the viewability one', function () {
-      const jsScript = '<script src="//cdn.adnxs.com/v/trk.js"></script>';
-      const bid = {
-        adId: 'ad-id-2',
-        adUnitCode: 'adunit-code',
-        native: { javascriptTrackers: ['<script src="//other.com/x.js"></script>', jsScript] }
-      };
-      // Exercises the array branch in getMediafuseViewabilityScriptFromJsTrackers.
-      expect(() => spec.onBidWon(bid)).to.not.throw();
-    });
-
-    it('should not throw when tracker string does not match viewability pattern', function () {
-      const bid = {
-        adId: 'ad-id-3',
-        adUnitCode: 'adunit-code',
-        native: { javascriptTrackers: '<script src="//other.example.com/track.js"></script>' }
-      };
-      expect(() => spec.onBidWon(bid)).to.not.throw();
-    });
-
-    it('should handle cdn.adnxs-simple.com pattern tracker', function () {
-      const jsScript = '<script src="//cdn.adnxs-simple.com/v/trk.js"></script>';
-      const bid = {
-        adId: 'ad-id-4',
-        adUnitCode: 'adunit-code',
-        native: { javascriptTrackers: jsScript }
-      };
-      expect(() => spec.onBidWon(bid)).to.not.throw();
-    });
-  });
 
   // -------------------------------------------------------------------------
   // onBidderError

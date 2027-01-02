@@ -1,8 +1,7 @@
-import { EVENT_TYPE_VIEWABLE, parseEventTrackers, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from '../../src/eventTrackers.js';
+import { EVENT_TYPE_VIEWABLE, parseEventTrackers, trackerScript, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from '../../src/eventTrackers.js';
 import { filterEventTrackers, legacyPropertiesToOrtbNative } from '../../src/native.js';
 import { qualifiedInsertHtmlIntoIframe, qualifiedTriggerPixel } from '../../src/pixels.js';
 import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
-import { attributeValue } from '../../src/utils/xml.js';
 import * as events from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import adapterManager from '../../src/adapterManager.js';
@@ -62,7 +61,7 @@ export function fireViewabilityPixels(bid) {
   img.forEach(url => qualifiedTriggerPixel(MODULE_TYPE_BIDDER, bid.bidder)(url));
   const safeJs = js.filter(isAbsoluteHttpsUrl);
   if (safeJs.length > 0) {
-    const markup = safeJs.map(url => `<script async src="${attributeValue(url)}"></script>`).join('\n');
+    const markup = safeJs.map(trackerScript).join('\n');
     qualifiedInsertHtmlIntoIframe(MODULE_TYPE_BIDDER, bid.bidder)(markup);
   }
 }

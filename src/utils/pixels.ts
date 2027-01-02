@@ -1,4 +1,4 @@
-import { createInvisibleIframe, insertElement, isFn, runBackgroundTask, waitForElementToLoad } from '../utils.js';
+import { createInvisibleIframe, insertElement, isFn, logWarn, runBackgroundTask, waitForElementToLoad } from '../utils.js';
 
 /*
  * Implementation of the pixel helpers. These do not run any activity check: use the qualified versions in
@@ -68,13 +68,22 @@ export function writeHtmlIntoIframe(html: string, referrerPolicy?: ReferrerPolic
     return;
   }
   const iframe = createInvisibleIframe();
-  insertElement(iframe, document, 'body');
-  const doc = iframe.contentWindow.document;
-  doc.open();
-  if (referrerPolicy) {
-    // the iframe's referrerpolicy attribute does not apply to markup written into it
-    doc.write(`<meta name="referrer" content="${referrerPolicy}">`);
+  if (!('sandbox' in iframe) || !('srcdoc' in iframe)) {
+    return;
   }
-  doc.write(html);
-  doc.close();
+  // Tracker scripts need their own opaque origin, even when the creative was rendered elsewhere.
+  iframe.setAttribute('sandbox', 'allow-scripts');
+  if (referrerPolicy) {
+    iframe.referrerPolicy = referrerPolicy;
+    // The frame's policy alone does not cover requests made by the markup.
+    html = `<meta name="referrer" content="${referrerPolicy}">` + html;
+  }
+  try {
+    iframe.srcdoc = html;
+  } catch {
+    // A Trusted Types policy can reject srcdoc. Skip the tracker without interrupting billing or events.
+    logWarn('Could not set tracker iframe srcdoc');
+    return;
+  }
+  insertElement(iframe, document, 'body');
 }

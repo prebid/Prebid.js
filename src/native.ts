@@ -25,8 +25,8 @@ import {
 import { NATIVE } from './mediaTypes.js';
 import { getRenderingData } from './adRendering.js';
 import { getCreativeDefaultRendererSource, PUC_MIN_VERSION } from './creativeRenderers.js';
-import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, parseEventTrackers, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from './eventTrackers.js';
-import type { Link, NativeRequest, NativeResponse } from "./types/ortb/native.d.ts";
+import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, parseEventTrackers, trackerScript, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from './eventTrackers.js';
+import type { EventTrackerResponse, Link, NativeRequest, NativeResponse } from "./types/ortb/native.d.ts";
 import type { Size } from "./types/common.d.ts";
 import type { Ext } from "./types/ortb/common.d.ts";
 import type { BidResponse, NativeBidResponse } from "./bidfactory.ts";
@@ -366,22 +366,26 @@ export function fireNativeTrackers(message, bidResponse) {
   return message.action;
 }
 
+/**
+ * The ad unit's impression methods also apply to legacy imptrackers (image) and jstracker (JavaScript).
+ * Omitting eventtrackers allows both methods. An empty list disables both.
+ */
 export function fireImpressionTrackers(nativeResponse, bidResponse, {
   runMarkup = qualifiedInsertHtmlIntoIframe(MODULE_TYPE_BIDDER, bidResponse.bidder),
   fetchURL = qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bidResponse.bidder)
 } = {}) {
-  const filteredEventTrackers = filterEventTrackers(nativeResponse, bidResponse);
+  const allowed = nativeTrackerFilter(bidResponse);
   let { [TRACKER_METHOD_IMG]: img = [], [TRACKER_METHOD_JS]: js = [] } = parseEventTrackers(
-    filteredEventTrackers || []
+    nativeResponse.eventtrackers?.filter(allowed)
   )[EVENT_TYPE_IMPRESSION] || {};
 
-  if (nativeResponse.imptrackers) {
+  if (nativeResponse.imptrackers && allowed({ event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG })) {
     img = img.concat(nativeResponse.imptrackers);
   }
   img.forEach(url => fetchURL(url));
 
-  js = js.map(url => `<script async src="${url}"></script>`);
-  if (nativeResponse.jstracker) {
+  js = js.map(trackerScript);
+  if (nativeResponse.jstracker && allowed({ event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_JS })) {
     // jstracker is already HTML markup
     js = js.concat([nativeResponse.jstracker]);
   }
@@ -413,7 +417,7 @@ export function fireClickTrackers(nativeResponse, assetId, { fetchURL }: { fetch
   }
 }
 
-export function filterEventTrackers(nativeResponse, bid) {
+function nativeTrackerFilter(bid) {
   const DEFAULT_ALLOWED_TRACKERS = [
     { event: EVENT_TYPE_IMPRESSION, methods: [TRACKER_METHOD_IMG, TRACKER_METHOD_JS] },
     { event: EVENT_TYPE_VIEWABLE, methods: [TRACKER_METHOD_IMG, TRACKER_METHOD_JS] },
@@ -422,9 +426,13 @@ export function filterEventTrackers(nativeResponse, bid) {
   const nativeMediaType = mediaTypes.native || {};
   const requestEventTrackers = nativeMediaType.ortb?.eventtrackers || DEFAULT_ALLOWED_TRACKERS;
 
-  const { eventtrackers = [] } = nativeResponse || {};
+  return ({ event, method }: EventTrackerResponse) => requestEventTrackers.some(
+    tracker => tracker.event === event && tracker.methods.includes(method)
+  );
+}
 
-  return eventtrackers.filter(tracker => requestEventTrackers.some(requestTracker => requestTracker.event === tracker.event && requestTracker.methods.includes(tracker.method)));
+export function filterEventTrackers(nativeResponse, bid) {
+  return (nativeResponse?.eventtrackers ?? []).filter(nativeTrackerFilter(bid));
 }
 
 export function setNativeResponseProperties(bid, adUnit) {
@@ -892,7 +900,7 @@ export function toLegacyResponse(ortbResponse: NativeResponse, ortbRequest: Nati
     }
   }
 
-  jsTrackers = jsTrackers.map(url => `<script async src="${url}"></script>`);
+  jsTrackers = jsTrackers.map(trackerScript);
   if (ortbResponse?.jstracker) { jsTrackers.push(ortbResponse.jstracker); }
   if (jsTrackers.length) {
     legacyResponse.javascriptTrackers = jsTrackers.join('\n');
