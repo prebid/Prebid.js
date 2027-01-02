@@ -1635,6 +1635,55 @@ describe('msftBidAdapter', function () {
         expect(bid.native.ortb.eventtrackers[0].event).to.equal(1);
         expect(bid.native.ortb.eventtrackers[0].method).to.equal(1);
         expect(bid.native.ortb.eventtrackers[0].url).to.include('https://nym2-ib.adnxs.com/it');
+        expect(bid.adId).to.be.undefined;
+      });
+
+      const macro = 'dom_id=%native_dom_id%';
+
+      function interpretTrackers(eventtrackers, { asObject = false, adUnitCode = 'native-slot' } = {}) {
+        const bidderRequest = deepClone(nativeBidderRequest);
+        bidderRequest.bids[0].adUnitCode = adUnitCode;
+        const [request] = spec.buildRequests(bidderRequest.bids, bidderRequest);
+        const response = deepClone(nativeBidResponse);
+        const serverBid = response.body.seatbid[0].bid[0];
+        const adm = { ...JSON.parse(serverBid.adm), eventtrackers };
+        serverBid.adm = asObject ? adm : JSON.stringify(adm);
+        return spec.interpretResponse(response, request)[0];
+      }
+
+      for (const [event, name] of [[1, 'impression'], [2, 'viewability']]) {
+        it(`expands the native ${name} tracker with the returned ad ID and ad unit code`, function () {
+          const url = `https://tracker.example/trk.js#v;${macro};st=0`;
+          const bid = interpretTrackers([{ event, method: 2, url }]);
+
+          expect(bid.adId).to.be.a('string').and.not.empty;
+          expect(bid.adId).to.not.equal(bid.requestId);
+          expect(bid.native.ortb.eventtrackers).to.deep.equal([{
+            event,
+            method: 2,
+            url: `https://tracker.example/trk.js#v;pbjs_adid=${bid.adId};pbjs_auc=native-slot;st=0`
+          }]);
+        });
+      }
+
+      it('shares one ad ID across trackers without changing the original native object', function () {
+        const trackers = [
+          { event: 1, method: 1, url: 'https://tracker.example/pixel?src=1' },
+          { event: 1, method: 2 },
+          { event: 1, method: 2, url: `https://tracker.example/imp?${macro}&src=1` },
+          { event: 2, method: 2, url: `https://tracker.example/view#v;${macro}` }
+        ];
+        const original = deepClone(trackers);
+        const bid = interpretTrackers(trackers, { asObject: true, adUnitCode: 'slot;A&B' });
+        const params = `pbjs_adid=${bid.adId};pbjs_auc=slot%3BA%26B`;
+        expect(bid.adId).to.be.a('string').and.not.empty;
+        expect(bid.native.ortb.eventtrackers).to.deep.equal([
+          original[0],
+          original[1],
+          { event: 1, method: 2, url: `https://tracker.example/imp?${params}&src=1` },
+          { event: 2, method: 2, url: `https://tracker.example/view#v;${params}` }
+        ]);
+        expect(trackers).to.deep.equal(original);
       });
     }
   });
