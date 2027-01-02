@@ -18,6 +18,7 @@ import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
+import { keepServerSetCookie } from '../libraries/serverSetUtils/index.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -60,7 +61,7 @@ const defaultStorageConfig = {
  * @param {SubmoduleConfig['storage']} storageConfig
  */
 function setProfileId(profileId, storageConfig) {
-  if (cookiesAreEnabled(storageConfig) && !keepServerSetCookie(KEY_PROFILE, profileId, storageConfig)) {
+  if (cookiesAreEnabled(storageConfig) && !keepServerSetCookie(storage, storageConfig, KEY_PROFILE, profileId)) {
     const expirationDate = new Date(timestamp() + NINE_MONTHS_MS).toUTCString();
     storage.setCookie(
       KEY_PROFILE,
@@ -73,26 +74,6 @@ function setProfileId(profileId, storageConfig) {
   }
   if (localStorageIsEnabled(storageConfig)) {
     storage.setDataInLocalStorage(KEY_PROFILE, profileId, undefined);
-  }
-}
-
-/**
- * With `storage.serverSet`, a first-party server sets these cookies for longer than script can (Safari caps
- * script-set cookies at 7 days), so rewriting an unchanged value from script would shorten its expiry.
- * @param {String} key
- * @param {String} value
- * @param {SubmoduleConfig['storage']} storageConfig
- * @returns {boolean} true if the cookie already holds `value` and should not be written again
- */
-function keepServerSetCookie(key, value, storageConfig) {
-  if (storageConfig.serverSet !== true) {
-    return false;
-  }
-  try {
-    return storage.getCookie(key, undefined) === String(value);
-  } catch (e) {
-    // e.g. a cookie that isn't valid URI encoding: writing the new value repairs it
-    return false;
   }
 }
 
@@ -140,7 +121,7 @@ function saveLotameCache(
 ) {
   if (key && value) {
     const expirationDate = new Date(expirationTimestamp).toUTCString();
-    if (cookiesAreEnabled(storageConfig) && !keepServerSetCookie(key, value, storageConfig)) {
+    if (cookiesAreEnabled(storageConfig) && !keepServerSetCookie(storage, storageConfig, key, value)) {
       storage.setCookie(
         key,
         value,
