@@ -401,8 +401,8 @@ export function runBackgroundTask(task: () => void): void {
 }
 
 /**
- * Inserts an empty iframe with the specified `html`, primarily used for tracking purposes
- * (though could be for other purposes)
+ * Inserts tracker markup in a sandboxed iframe with an opaque origin.
+ * Scripts can run, but cannot use the publisher DOM to locate or measure the creative.
  * @param {string} htmlCode snippet of HTML code used for tracking purposes
  *
  * Prefer `qualifiedInsertHtmlIntoIframe` (src/pixels.ts), which applies activity rules for the component using it.

@@ -11,7 +11,6 @@ import {
   pick
 } from './utils.js';
 import { validateSizes } from './utils/objects.js';
-import { attributeValue } from './utils/xml.js';
 import { qualifiedInsertHtmlIntoIframe, qualifiedPoliteTriggerPixel } from './pixels.js';
 import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 
@@ -26,7 +25,7 @@ import {
 import { NATIVE } from './mediaTypes.js';
 import { getRenderingData } from './adRendering.js';
 import { getCreativeDefaultRendererSource, PUC_MIN_VERSION } from './creativeRenderers.js';
-import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, parseEventTrackers, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from './eventTrackers.js';
+import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, parseEventTrackers, trackerScript, TRACKER_METHOD_IMG, TRACKER_METHOD_JS } from './eventTrackers.js';
 import type { EventTrackerResponse, Link, NativeRequest, NativeResponse } from "./types/ortb/native.d.ts";
 import type { Size } from "./types/common.d.ts";
 import type { Ext } from "./types/ortb/common.d.ts";
@@ -367,10 +366,10 @@ export function fireNativeTrackers(message, bidResponse) {
   return message.action;
 }
 
-function trackerScript(url: string) {
-  return `<script async src="${attributeValue(url)}"></script>`;
-}
-
+/**
+ * The ad unit's impression methods also apply to legacy imptrackers (image) and jstracker (JavaScript).
+ * Omitting eventtrackers allows both methods. An empty list disables both.
+ */
 export function fireImpressionTrackers(nativeResponse, bidResponse, {
   runMarkup = qualifiedInsertHtmlIntoIframe(MODULE_TYPE_BIDDER, bidResponse.bidder),
   fetchURL = qualifiedPoliteTriggerPixel(MODULE_TYPE_BIDDER, bidResponse.bidder)
@@ -380,7 +379,7 @@ export function fireImpressionTrackers(nativeResponse, bidResponse, {
     nativeResponse.eventtrackers?.filter(allowed)
   )[EVENT_TYPE_IMPRESSION] || {};
 
-  if (nativeResponse.imptrackers) {
+  if (nativeResponse.imptrackers && allowed({ event: EVENT_TYPE_IMPRESSION, method: TRACKER_METHOD_IMG })) {
     img = img.concat(nativeResponse.imptrackers);
   }
   img.forEach(url => fetchURL(url));

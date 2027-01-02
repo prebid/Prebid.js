@@ -11,7 +11,10 @@ import { ACTIVITY_TRANSMIT_PAGE_DETAIL } from 'src/activities/activities.js';
 import { MODULE_TYPE_BIDDER } from 'src/activities/modules.js';
 import { buildActivityParams } from 'src/activities/params.js';
 import { fireNativeTrackers } from 'src/native.js';
-import { fireViewabilityPixels } from 'libraries/bidViewabilityPixels/index.js';
+import { triggerBidViewable } from 'libraries/bidViewabilityPixels/index.js';
+import adapterManager from 'src/adapterManager.js';
+import * as events from 'src/events.js';
+import { EVENTS } from 'src/constants.js';
 import { EVENT_TYPE_IMPRESSION, EVENT_TYPE_VIEWABLE, TRACKER_METHOD_JS } from 'src/eventTrackers.js';
 
 describe('pixel helpers', () => {
@@ -127,10 +130,13 @@ describe('pixel helpers', () => {
     });
   }
 
-  it('isolates viewability scripts before inserting the frame', () => {
-    checkTrackerFrame(() => fireViewabilityPixels({
-      bidder: 'testBidder', eventtrackers: [{ ...tracker, event: EVENT_TYPE_VIEWABLE }]
-    }));
+  it('reports Prebid viewability independently of the sandboxed script loading', () => {
+    const emit = sandbox.stub(events, 'emit');
+    const notify = sandbox.stub(adapterManager, 'callBidViewableBidder');
+    const bid = { bidder: 'testBidder', eventtrackers: [{ ...tracker, event: EVENT_TYPE_VIEWABLE }] };
+    checkTrackerFrame(() => triggerBidViewable(bid));
+    sinon.assert.calledOnceWithExactly(notify, bid.bidder, bid);
+    sinon.assert.calledWithExactly(emit, EVENTS.BID_VIEWABLE, bid);
   });
 
   Object.entries({
