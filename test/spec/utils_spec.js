@@ -1638,11 +1638,52 @@ describe('Utils', function () {
   });
 
   describe('isGzipCompressionSupported', () => {
-    it('should validate a gzip round trip and cache the result', async () => {
-      const firstCall = isGzipCompressionSupported();
-      const secondCall = isGzipCompressionSupported();
+    it('keeps returning the same promise after the probe settles', async () => {
+      const first = isGzipCompressionSupported();
+      expect(isGzipCompressionSupported()).to.equal(first);
+      await first;
+      expect(isGzipCompressionSupported()).to.equal(first);
+    });
 
-      expect(firstCall).to.equal(secondCall);
+    // The probe starts at module evaluation. Each fixture needs a separate module instance.
+    describe('round trip', () => {
+      let originals;
+      beforeEach(() => {
+        originals = { CompressionStream: window.CompressionStream, DecompressionStream: window.DecompressionStream };
+        window.CompressionStream = sinon.stub().callsFake(() => new TransformStream());
+        window.DecompressionStream = sinon.stub().callsFake(() => new TransformStream());
+      });
+
+      afterEach(() => {
+        Object.entries(originals).forEach(([name, value]) => {
+          if (value === undefined) delete window[name];
+          else window[name] = value;
+        });
+      });
+
+      async function checkProbe({ isGzipCompressionSupported: supported }, expected) {
+        const first = supported();
+        expect(await first).to.equal(expected);
+        expect(supported()).to.equal(first);
+        sinon.assert.calledOnceWithExactly(window.CompressionStream, 'gzip');
+      }
+
+      it('caches a positive result when the probe text survives both streams', async () => {
+        await checkProbe(await import('../../src/utils/gzip.js?round-trip'), true);
+        sinon.assert.calledOnceWithExactly(window.DecompressionStream, 'gzip');
+      });
+
+      it('caches a negative result when decompression returns different text', async () => {
+        window.DecompressionStream.callsFake(() => new TransformStream({ transform() {} }));
+        await checkProbe(await import('../../src/utils/gzip.js?mismatch'), false);
+        sinon.assert.calledOnceWithExactly(window.DecompressionStream, 'gzip');
+      });
+
+      it('caches a negative result when the compression constructor throws', async () => {
+        window.CompressionStream.throws(new Error('Compression failed'));
+        await checkProbe(await import('../../src/utils/gzip.js?unsupported'), false);
+        sinon.assert.notCalled(window.DecompressionStream);
+      });
     });
   });
 
