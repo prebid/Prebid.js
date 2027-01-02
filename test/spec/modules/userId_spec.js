@@ -48,6 +48,7 @@ import {
 } from '../../../src/activities/params.js';
 import { isActivityAllowed, registerActivityControl } from '../../../src/activities/rules.js';
 import { activityParams } from '../../../src/activities/activityParams.js';
+import * as storageManager from '../../../src/storageManager.js';
 import {
   discloseStorageUse,
   getCoreStorageManager,
@@ -402,13 +403,19 @@ describe('User ID', function () {
       }]);
     });
 
-    it('Extend cookie', async function () {
-      let customConfig = getConfigMock(['pubCommonId', 'pubcid_alt', 'cookie']);
-      customConfig = addConfig(customConfig, 'params', { extend: true });
+    it('extends the existing cookie for the configured lifetime without changing the ID', async function () {
+      const customConfig = addConfig(getConfigMock(['pubCommonId', 'pubcid_alt', 'cookie', 30]), 'params', { extend: true });
+      const getCookie = sandbox.stub();
+      getCookie.withArgs('pubcid_alt').returns('altpubcid200000');
+      // A missing or stale consent hash would request a new ID instead of extending the stored one.
+      getCookie.withArgs('pubcid_alt_cst').returns(getConsentHash());
+      const setCookie = sandbox.spy();
+      sandbox.stub(storageManager, 'newStorageManager').returns({ cookiesAreEnabled: () => true, getCookie, setCookie });
+      const extendId = sandbox.spy(sharedIdSystemSubmodule, 'extendId');
 
       init(config);
       setSubmoduleRegistry([sharedIdSystemSubmodule]);
-
+      const start = Date.now();
       config.setConfig(customConfig);
 
       const eids = await getGlobalEids();
@@ -416,6 +423,12 @@ describe('User ID', function () {
         source: 'pubcid.org',
         uids: [{ id: 'altpubcid200000', atype: 1 }]
       }]);
+      sinon.assert.calledOnce(extendId);
+      const writes = setCookie.withArgs('pubcid_alt', 'altpubcid200000');
+      sinon.assert.calledOnce(writes);
+      const lifetime = 30 * 24 * 60 * 60 * 1000;
+      // UTC cookie dates have one-second precision.
+      expect(Date.parse(writes.firstCall.args[2])).to.be.within(start + lifetime - 999, Date.now() + lifetime);
     });
 
     it('Extend cookie with pixelUrl: getUserIdsAsync resolves once the pixel loads', async function () {
@@ -2365,13 +2378,12 @@ describe('User ID', function () {
         );
       });
 
-      it('should not get stuck when init fails', () => {
-        const err = new Error();
-        mockIdCallback.callsFake(() => { throw err; });
+      it('resolves with no IDs when the only submodule callback throws', async () => {
+        mockIdCallback.throws(new Error('submodule callback failed'));
         startInit();
-        return getGlobal().getUserIdsAsync().catch((e) =>
-          expect(e).to.equal(err)
-        );
+        const ids = await getGlobal().getUserIdsAsync();
+        sinon.assert.calledOnce(mockIdCallback);
+        expect(ids).to.deep.equal({});
       });
     });
 
@@ -4159,12 +4171,13 @@ describe('User ID', function () {
           });
         });
 
-        it('should return the string base64 encryption if encryption is true', (done) => {
-          const encrypt = true;
-          (getGlobal()).getEncryptedEidsForSource(signalSources[0], encrypt).then((result) => {
-            expect(result.startsWith('1||')).to.true;
-            done();
-          }).catch(done);
+        it('returns the version prefix and the complete Base64-encoded EID', async () => {
+          const result = await getGlobal().getEncryptedEidsForSource(signalSources[0], true);
+          expect(result.slice(0, 3)).to.equal('1||');
+          expect(JSON.parse(window.atob(result.slice(3)))).to.deep.equal({
+            source: 'pubcid.org',
+            uids: [{ id: '11111', atype: 1 }]
+          });
         });
 
         it('pbjs.getEncryptedEidsForSource should return string if custom function is defined', () => {
