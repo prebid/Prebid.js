@@ -41,6 +41,7 @@
     "serve": "gulp serve",
     "test": "gulp test",
     "lint": "gulp lint",
+    "pretest:vitest": "node --test dist/src/test/fuzz/ortbReplay.js",
     "test:vitest": "vitest run --config test/vitest/vitest.config.mjs",
     "test:vitest:watch": "vitest watch --config test/vitest/vitest.config.mjs"
   },
