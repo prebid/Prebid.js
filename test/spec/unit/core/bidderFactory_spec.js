@@ -517,6 +517,58 @@ describe('bidderFactory', () => {
         });
       });
 
+      [
+        ['test.url.com?a=1', 'test.url.com?a=1&arg=2'],
+        ['test.url.com?', 'test.url.com?arg=2'],
+        ['test.url.com?a=1&', 'test.url.com?a=1&arg=2'],
+        ['https://x/a#f', 'https://x/a?arg=2#f'],
+        ['https://x/a?b=1#f', 'https://x/a?b=1&arg=2#f'],
+      ].forEach(([url, expected]) => {
+        it(`should append GET params to the query string of ${url}`, function () {
+          const bidder = newBidder(spec);
+          spec.isBidRequestValid.returns(true);
+          spec.buildRequests.returns({ method: 'GET', url, data: { arg: 2 } });
+
+          bidder.callBids(MOCK_BIDS_REQUEST, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+
+          expect(ajaxStub.firstCall.args[0]).to.equal(expected);
+        });
+      });
+
+      it('should complete the bidder when buildRequests throws', function () {
+        const bidder = newBidder(spec);
+        spec.isBidRequestValid.returns(true);
+        spec.buildRequests.throws(new Error('buildRequests failed'));
+        sandbox.stub(utils, 'logError');
+        const eventEmitterSpy = sandbox.spy(events, 'emit');
+
+        expect(() => bidder.callBids(MOCK_BIDS_REQUEST, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback)).to.not.throw();
+
+        expect(ajaxStub.called).to.be.false;
+        sinon.assert.calledOnce(doneStub);
+        sinon.assert.calledOnce(onTimelyResponseStub);
+        sinon.assert.calledWithMatch(utils.logError, `${CODE} Bid Adapter emitted an uncaught error`);
+        expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
+      });
+
+      [undefined, null, []].forEach(result => {
+        it(`should complete the bidder quietly, in time, when buildRequests returns ${JSON.stringify(result)}`, function () {
+          const bidder = newBidder(spec);
+          spec.isBidRequestValid.returns(true);
+          spec.buildRequests.returns(result);
+          sandbox.stub(utils, 'logError');
+          const eventEmitterSpy = sandbox.spy(events, 'emit');
+
+          bidder.callBids(MOCK_BIDS_REQUEST, addBidResponseStub, doneStub, ajaxStub, onTimelyResponseStub, wrappedCallback);
+
+          expect(ajaxStub.called).to.be.false;
+          sinon.assert.calledOnce(doneStub);
+          sinon.assert.calledOnceWithExactly(onTimelyResponseStub, CODE);
+          sinon.assert.notCalled(utils.logError);
+          expect(eventEmitterSpy.getCalls().filter(call => call.args[0] === EVENTS.BIDDER_DONE)).to.have.length(1);
+        });
+      });
+
       it('should make multiple calls if the spec returns them', function () {
         const bidder = newBidder(spec);
         const url = 'test.url.com';
@@ -1869,6 +1921,19 @@ describe('bidderFactory', () => {
       expect(ajaxStub.calledOnce).to.be.true;
       expect(ajaxStub.firstCall.args[0]).to.include('gzip=1'); // Ensure the URL has gzip=1
       expect(ajaxStub.firstCall.args[2]).to.equal(compressedPayload); // Ensure compressed data is sent
+    });
+
+    it('should set gzip=1 on a compressed request whose url has gzip=0', async function () {
+      isGzipSupportedStub.resolves(true);
+      gzipStub.resolves('compressedData');
+      getParameterByNameStub.withArgs(DEBUG_MODE).returns('false');
+      debugTurnedOnStub.returns(false);
+      url = 'https://test.url.com/?gzip=0';
+
+      await runRequest();
+      expect(ajaxStub.calledOnce).to.be.true;
+      expect(ajaxStub.firstCall.args[0]).to.equal('https://test.url.com/?gzip=1');
+      expect(ajaxStub.firstCall.args[2]).to.equal('compressedData');
     });
 
     it('should send the request normally if gzip is not supported', async () => {
