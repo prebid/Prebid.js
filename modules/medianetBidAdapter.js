@@ -73,7 +73,7 @@ function siteDetails(site, bidderRequest) {
     page: site.page || urlData.page,
     ref: site.ref || urlData.ref || '',
     topMostLocation: urlData.topmostLocation,
-    isTop: site.isTop || urlData.reachedTop
+    isTop: site.isTop ?? urlData.reachedTop
   };
   const canonicalUrl = urlData.canonicalUrl;
   return Object.assign(siteData, canonicalUrl && { 'canonical_url': canonicalUrl });
@@ -210,7 +210,7 @@ function slotParams(bidRequest, bidderRequests) {
     const normCoordinates = normalizeCoordinates(coordinates);
     params.ext.coordinates = normCoordinates;
     params.ext.viewability = getSlotVisibility(coordinates.top_left, getMinSize(params.banner));
-    if (getSlotVisibility(normCoordinates.top_left, getMinSize(params.banner)) > 0.5) {
+    if (params.ext.viewability > 0.5) {
       params.ext.visibility = SLOT_VISIBILITY.ABOVE_THE_FOLD;
     } else {
       params.ext.visibility = SLOT_VISIBILITY.BELOW_THE_FOLD;
@@ -253,16 +253,16 @@ function setFloorInfo(bidRequest, mediaType, size, floorInfo) {
 
 function getSlotVisibility(topLeft, size) {
   const maxArea = size.w * size.h;
-  const windowSize = spec.getWindowSize();
+  const { innerWidth, innerHeight } = getWinDimensions(window);
   const bottomRight = {
     x: topLeft.x + size.w,
     y: topLeft.y + size.h
   };
-  if (maxArea === 0 || windowSize.w === -1 || windowSize.h === -1) {
+  if (maxArea === 0 || !innerWidth || !innerHeight) {
     return 0;
   }
 
-  return getOverlapArea(topLeft, bottomRight, { x: 0, y: 0 }, { x: windowSize.w, y: windowSize.h }) / maxArea;
+  return getOverlapArea(topLeft, bottomRight, { x: 0, y: 0 }, { x: innerWidth, y: innerHeight }) / maxArea;
 }
 
 // find the overlapping area between two rectangles
@@ -362,7 +362,8 @@ function getLoggingEndpoint(bidder) {
 
 function logEvent(event, data) {
   const logData = getLoggingData(data);
-  event.cid = customerId;
+  const eventCustomerId = data?.[0]?.params?.cid || data?.[0]?.params?.customerId || data?.[0]?.cid;
+  event.cid = eventCustomerId || customerId;
   const bidder = data?.[0]?.bidder;
   const loggingEndpoint = getLoggingEndpoint(bidder);
   errorLogger(event, logData, false, loggingEndpoint, data?.[0]?.adapterCode || bidder).send();
@@ -472,7 +473,6 @@ export const spec = {
   },
   getUserSyncs: function(syncOptions, serverResponses) {
     const cookieSyncUrls = fetchCookieSyncUrls(serverResponses);
-
     if (syncOptions.iframeEnabled) {
       return filterBidsListByFilters(cookieSyncUrls, { type: 'iframe' });
     }
@@ -480,6 +480,8 @@ export const spec = {
     if (syncOptions.pixelEnabled) {
       return filterBidsListByFilters(cookieSyncUrls, { type: 'image' });
     }
+
+    return [];
   },
 
   /**

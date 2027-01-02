@@ -1702,11 +1702,11 @@ const VALID_PAYLOAD_FOR_GPP_ORTB2 = {
   'tmax': config.getConfig('bidderTimeout')
 };
 describe('Media.net bid adapter', function () {
-  let sandbox, scrollX, scrollY;
+  let sandbox, scrollX, scrollY, innerWidth, innerHeight;
   beforeEach(function () {
     sandbox = sinon.createSandbox();
-    sandbox.stub(utils.getWindowTop(), 'innerHeight').value(780);
-    sandbox.stub(utils.getWindowTop(), 'innerWidth').value(440);
+    innerHeight = sandbox.stub(utils.getWindowTop(), 'innerHeight').value(780);
+    innerWidth = sandbox.stub(utils.getWindowTop(), 'innerWidth').value(440);
     scrollY = sandbox.stub(utils.getWindowTop(), 'scrollY').value(100);
     scrollX = sandbox.stub(utils.getWindowTop(), 'scrollX').value(50);
   });
@@ -1765,6 +1765,16 @@ describe('Media.net bid adapter', function () {
         w: 1000,
         h: 1000
       });
+    });
+
+    it('preserves an explicit false isTop and falls back only when absent', function () {
+      const bids = deepClone(VALID_BID_REQUEST);
+      const auction = deepClone(VALID_AUCTIONDATA);
+      auction.refererInfo.reachedTop = true;
+      bids[0].params.site.isTop = false;
+      expect(JSON.parse(spec.buildRequests(bids, auction).data).site.isTop).to.equal(false);
+      delete bids[0].params.site.isTop;
+      expect(JSON.parse(spec.buildRequests(bids, auction).data).site.isTop).to.equal(true);
     });
 
     it('should build valid payload on bid', function () {
@@ -1884,8 +1894,43 @@ describe('Media.net bid adapter', function () {
         w: 1000,
         h: 1000
       });
+      innerWidth.value(1000);
+      innerHeight.value(1000);
+      sandbox.stub(window.screen, 'width').value(2000);
+      sandbox.stub(window.screen, 'height').value(2000);
       elementStub = sandbox.stub(adUnits, 'getAdUnitElement');
     });
+    it('uses viewport dimensions for a fully visible slot', function () {
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 260, right: 310 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(1);
+      expect(data.imp[0].ext.visibility).to.equal(1);
+    });
+    it('treats an ad beyond the viewport as hidden even when it is within the screen', function () {
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 100, left: 1100, bottom: 350, right: 1400 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(0);
+      expect(data.imp[0].ext.visibility).to.equal(2);
+    });
+
+    it('classifies a visible slot consistently when the page is scrolled', function () {
+      scrollX.value(600);
+      scrollY.value(900);
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 260, right: 310 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(1);
+      expect(data.imp[0].ext.visibility).to.equal(1);
+      expect(data.imp[0].ext.coordinates.top_left).to.deep.equal({ x: 610, y: 910 });
+    });
+
+    it('returns zero when the viewport size is unavailable', function () {
+      innerWidth.value(0);
+      elementStub.returns({ getBoundingClientRect: () => ({ top: 10, left: 10, bottom: 260, right: 310 }) });
+      const data = JSON.parse(spec.buildRequests(VALID_BID_REQUEST, VALID_AUCTIONDATA).data);
+      expect(data.imp[0].ext.viewability).to.equal(0);
+      expect(data.imp[0].ext.visibility).to.equal(2);
+    });
+
     it('slot visibility should be 2 and ratio 0 when ad unit is BTF', function () {
       const boundingRect = {
         top: 1010,
@@ -1977,6 +2022,10 @@ describe('Media.net bid adapter', function () {
       expect(userSyncs).to.deep.equal(ENABLED_SYNC_IFRAME);
     });
 
+    it('returns no syncs when both types are disabled', function () {
+      expect(spec.getUserSyncs({ iframeEnabled: false, pixelEnabled: false }, SERVER_CSYNC_RESPONSE)).to.deep.equal([]);
+    });
+
     it('should have empty user sync array', function() {
       const userSyncs = spec.getUserSyncs(SYNC_OPTIONS_IFRAME_ENABLED, {});
       expect(userSyncs).to.deep.equal([]);
@@ -2023,6 +2072,19 @@ describe('Media.net bid adapter', function () {
     it('onTimeout exist as a function', () => {
       assert.typeOf(spec.onTimeout, 'function');
     });
+    it('uses the timed out bid customer ID instead of the most recently validated bid', function () {
+      spec.isBidRequestValid({ params: { cid: 'other-customer' } });
+      spec.onTimeout([{ bidder: 'medianet', timeout: 3000, params: { cid: 'original-customer' } }]);
+      const reqBody = new URLSearchParams(server.requests[0].requestBody);
+      expect(reqBody.get('cid')).to.equal('original-customer');
+    });
+
+    it('falls back to the last validated customer ID when a timeout has no customer ID', function () {
+      spec.isBidRequestValid({ params: { cid: 'fallback-customer' } });
+      spec.onTimeout([{ bidder: 'medianet', timeout: 3000 }]);
+      expect(new URLSearchParams(server.requests[0].requestBody).get('cid')).to.equal('fallback-customer');
+    });
+
     it('should send timeout data correctly', function () {
       const timeoutData = [{
         bidder: 'medianet',
@@ -2064,6 +2126,12 @@ describe('Media.net bid adapter', function () {
         }
       });
     });
+    it('uses the winning bid customer ID over the last validated customer', function () {
+      spec.isBidRequestValid({ params: { cid: 'other-customer' } });
+      spec.onBidWon({ bidder: 'medianet', cpm: 1, cid: 'winning-customer' });
+      expect(new URLSearchParams(server.requests[0].requestBody).get('cid')).to.equal('winning-customer');
+    });
+
     it('should send winning bid data correctly', function () {
       const bid = {
         bidder: 'medianet',
