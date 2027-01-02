@@ -42,8 +42,8 @@ function isApplicable(val) {
 }
 
 export function isBasicConsentDenied(cd) {
-  // service provider mode is always consent denied
-  return ['MspaServiceProviderMode', 'Gpc'].some(prop => cd[prop] === 1) ||
+  return cd.MspaServiceProviderMode === 1 ||
+    cd.Gpc === true || cd.Gpc === 1 ||
     // you cannot consent to what you were not notified of
     cd.PersonalDataConsents === 2 ||
     // minors 13+ who have not given consent
