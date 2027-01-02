@@ -16,6 +16,12 @@ import {
 } from '../src/utils.js';
 import { EVENT_TYPE_IMPRESSION, TRACKER_METHOD_IMG } from '../src/eventTrackers.js';
 import { convertCurrency } from '../libraries/currencyUtils/currency.js';
+import { isActivityAllowed } from '../src/activities/rules.js';
+import { activityParams } from '../src/activities/activityParams.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { ACTIVITY_TRANSMIT_EIDS, ACTIVITY_TRANSMIT_UFPD } from '../src/activities/activities.js';
+import { getStorageManager } from '../src/storageManager.js';
+import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 
 /**
  * @typedef {import('./panxoBidAdapter.d.ts').PanxoBidderParams} PanxoBidderParams
@@ -23,6 +29,8 @@ import { convertCurrency } from '../libraries/currencyUtils/currency.js';
 
 const BIDDER_CODE = 'panxo';
 const ENDPOINT_URL = 'https://panxo-sys.com/openrtb/2.6/bid';
+const SYNC_URL = 'https://panxo-sys.com/usersync';
+const USER_ID_KEY = 'panxo_uid';
 const DEFAULT_CURRENCY = 'USD';
 const TTL = 300;
 const NET_REVENUE = true;
@@ -40,6 +48,8 @@ const VIDEO_ORTB_FIELDS = new Set([
   'boxingallowed', 'playbackmethod', 'playbackend', 'delivery', 'pos',
   'companionad', 'api', 'companiontype', 'ext'
 ]);
+
+export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 
 function normalizeNonEmptyString(value) {
   if (typeof value !== 'string') return null;
@@ -65,7 +75,7 @@ function cloneOrtbValue(value) {
   return value;
 }
 
-// Remove known legacy identity fields; other extensions may carry identifiers.
+// Never forward raw device identifiers or IP addresses from the browser.
 const DEVICE_ID_FIELDS = new Set([
   'ifa', 'didsha1', 'didmd5', 'dpidsha1', 'dpidmd5', 'macsha1', 'macmd5',
   'ip', 'ipv6'
@@ -434,10 +444,45 @@ function convertDealFloors(imp, currency) {
   });
 }
 
-function buildUser(bidderRequest) {
-  // Keep existing OpenRTB consent locations without forwarding the user's
-  // identity, audience memberships, history or arbitrary extension payloads.
+function isBidderActivityAllowed(activity, bidderRequest) {
+  return isActivityAllowed(activity,
+    activityParams(MODULE_TYPE_BIDDER, (bidderRequest && bidderRequest.bidderCode) || BIDDER_CODE));
+}
+
+// Written by the Panxo runtime that panxoRtdProvider loads; the adapter only reads it.
+// Core redaction never sees this ID, so the adapter applies the buyeruid and
+// EID activities itself; Purpose 1 is required even without tcfControl.
+function getStoredUserId(bidderRequest, regs) {
+  if (!isBidderActivityAllowed(ACTIVITY_TRANSMIT_UFPD, bidderRequest) ||
+      !isBidderActivityAllowed(ACTIVITY_TRANSMIT_EIDS, bidderRequest)) return null;
+  if (regs.coppa === 1) return null;
+  if (typeof regs.us_privacy === 'string' && regs.us_privacy.trim().charAt(2) === 'Y') return null;
+  if (!hasPurpose1Consent(bidderRequest && bidderRequest.gdprConsent)) return null;
+  try {
+    return normalizeNonEmptyString(storage.getDataFromLocalStorage(USER_ID_KEY));
+  } catch (e) {
+    return null;
+  }
+}
+
+function buildUser(bidderRequest, regs) {
+  // Forward consent plus the standard identity and audience fields as Prebid
+  // core leaves them after the transmitEids / transmitUfpd activity checks.
+  // Other user fields and extensions are not forwarded.
   const user = { ext: {} };
+  const fpd = deepAccess(bidderRequest, 'ortb2.user');
+  if (isPlainObject(fpd)) {
+    const buyeruid = normalizeNonEmptyString(fpd.buyeruid);
+    if (buyeruid) user.buyeruid = buyeruid;
+    if (Array.isArray(fpd.eids) && fpd.eids.length > 0) user.eids = cloneOrtbValue(fpd.eids);
+    if (Array.isArray(fpd.data) && fpd.data.length > 0) user.data = cloneOrtbValue(fpd.data);
+    const extEids = deepAccess(fpd, 'ext.eids');
+    if (Array.isArray(extEids) && extEids.length > 0) user.ext.eids = cloneOrtbValue(extEids);
+  }
+  if (!user.buyeruid) {
+    const storedId = getStoredUserId(bidderRequest, regs);
+    if (storedId) user.buyeruid = storedId;
+  }
   const rootConsent = normalizeNonEmptyString(deepAccess(bidderRequest, 'ortb2.user.consent'));
   const legacyConsent = normalizeNonEmptyString(deepAccess(bidderRequest, 'ortb2.user.ext.consent'));
   if (rootConsent) user.consent = rootConsent;
@@ -510,6 +555,11 @@ function buildRegs(bidderRequest) {
 function buildDevice(bidderRequest) {
   const fpd = deepAccess(bidderRequest, 'ortb2.device');
   const device = cloneOrtbObjectExcept(fpd, new Set([...DEVICE_ID_FIELDS, 'ext']));
+  // No activity control covers device.ext, and a Panxo context there could
+  // carry an identifier, so device.ext.panxo is never forwarded.
+  if (isPlainObject(fpd && fpd.ext)) {
+    device.ext = cloneOrtbObjectExcept(fpd.ext, new Set(['panxo']));
+  }
 
   // Prebid owns device detection and activity-control normalization.
   // Preserve publisher-supplied App/CTV values without reading browser globals.
@@ -529,8 +579,13 @@ function buildDevice(bidderRequest) {
 
 function buildSite(bidderRequest) {
   const fpd = deepAccess(bidderRequest, 'ortb2.site');
-  // Full URLs may contain publisher identity; omit both locations entirely.
   const site = cloneOrtbObjectExcept(fpd, new Set(['page', 'ref', 'ext']));
+  // Core FPD enrichment fills page and ref from refererInfo unless the
+  // publisher set them; an empty publisher value suppresses the field.
+  ['page', 'ref'].forEach(key => {
+    const url = normalizeNonEmptyString(isPlainObject(fpd) ? fpd[key] : undefined);
+    if (url) site[key] = url;
+  });
   const ext = cloneInventoryExt(fpd && fpd.ext);
   if (ext) site.ext = ext;
   site.domain = site.domain || deepAccess(bidderRequest, 'refererInfo.domain') || '';
@@ -638,12 +693,15 @@ export const spec = {
         imp.bidfloor = Math.max(...floors.map(floor => floor.floor));
         imp.bidfloorcur = auctionCurrency;
 
-        // Preserve impression context and deals, omitting the extension container.
+        // Preserve impression context, deals and extensions. Core has already
+        // applied activity controls (e.g. transmitTid) to ortb2Imp.ext, which
+        // carries the GPID, the transaction ID and ext.data first-party data.
         const ortb2Imp = deepAccess(bid, 'ortb2Imp');
         if (isPlainObject(ortb2Imp)) {
           Object.keys(ortb2Imp).forEach(key => {
-            if (key === 'ext') return;
-            if (key === BANNER) {
+            if (key === 'ext') {
+              if (isPlainObject(ortb2Imp.ext)) imp.ext = cloneOrtbValue(ortb2Imp.ext);
+            } else if (key === BANNER) {
               if (isPlainObject(imp.banner) && isPlainObject(ortb2Imp.banner)) {
                 imp.banner = { ...cloneOrtbValue(ortb2Imp.banner), ...imp.banner };
               }
@@ -653,6 +711,13 @@ export const spec = {
               imp[key] = cloneOrtbValue(ortb2Imp[key]);
             }
           });
+        }
+        // Like Prebid's ORTB converter, mediaTypes.banner.pos applies unless the
+        // publisher set ortb2Imp.banner.pos explicitly.
+        const bannerPos = deepAccess(bid, 'mediaTypes.banner.pos');
+        if (isPlainObject(imp.banner) && imp.banner.pos === undefined &&
+            Number.isSafeInteger(bannerPos) && bannerPos >= 0) {
+          imp.banner.pos = bannerPos;
         }
         // imp.pmp is already cloned. Reject the whole impression when a deal's
         // floor cannot be honored; removing that deal could bypass its minimum.
@@ -667,7 +732,7 @@ export const spec = {
       if (impressions.length === 0) return;
 
       // Currency and floors were read from the original inputs above. Omit
-      // request extensions; build user, device and site without removed fields.
+      // request extensions; build user, device and site from normalized FPD.
       const normalizedOrtb2 = deepAccess(bidderRequest, 'ortb2');
       const openrtbRequest = cloneOrtbObjectExcept(normalizedOrtb2, new Set(['user', 'device', 'site', 'app', 'ext']));
 
@@ -691,13 +756,18 @@ export const spec = {
         openrtbRequest.app = app;
         delete openrtbRequest.site;
       } else {
-        openrtbRequest.site = buildSite(bidderRequest);
+        // As in core's one-client rule, DOOH inventory carries no site.
+        const dooh = deepAccess(bidderRequest, 'ortb2.dooh');
+        if (!isPlainObject(dooh) || Object.keys(dooh).length === 0) {
+          openrtbRequest.site = buildSite(bidderRequest);
+        }
         delete openrtbRequest.app;
       }
 
+      const regs = buildRegs(bidderRequest);
       openrtbRequest.device = buildDevice(bidderRequest);
-      openrtbRequest.user = buildUser(bidderRequest);
-      openrtbRequest.regs = buildRegs(bidderRequest);
+      openrtbRequest.user = buildUser(bidderRequest, regs);
+      openrtbRequest.regs = regs;
       openrtbRequest.source = buildSource(bidderRequest);
       openrtbRequest.at = 1;
       openrtbRequest.cur = [auctionCurrency];
@@ -707,7 +777,7 @@ export const spec = {
         method: 'POST',
         url: `${ENDPOINT_URL}?key=${encodeURIComponent(propertyKey)}&source=prebid`,
         data: openrtbRequest,
-        options: { contentType: 'text/plain', withCredentials: false },
+        options: { contentType: 'text/plain' },
         bidderRequest: bidderRequest
       });
     });
@@ -829,9 +899,24 @@ export const spec = {
     return bids;
   },
 
-  getUserSyncs() {
-    // This adapter does not register user syncs.
-    return [];
+  getUserSyncs(syncOptions, serverResponses, gdprConsent, uspConsent, gppConsent, coppa) {
+    if (!syncOptions || !syncOptions.pixelEnabled || coppa || !hasPurpose1Consent(gdprConsent)) return [];
+    const params = [['source', 'prebid']];
+    if (gdprConsent && typeof gdprConsent.gdprApplies === 'boolean') {
+      params.push(['gdpr', gdprConsent.gdprApplies ? '1' : '0']);
+    }
+    const consentString = normalizeNonEmptyString(gdprConsent && gdprConsent.consentString);
+    if (consentString) params.push(['gdpr_consent', consentString]);
+    const usPrivacy = normalizeNonEmptyString(uspConsent);
+    if (usPrivacy) params.push(['us_privacy', usPrivacy]);
+    const gppString = normalizeNonEmptyString(gppConsent && gppConsent.gppString);
+    if (gppString) {
+      params.push(['gpp', gppString]);
+      const sections = normalizeGppSections(gppConsent.applicableSections);
+      if (sections && sections.length > 0) params.push(['gpp_sid', sections.join(',')]);
+    }
+    const query = params.map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+    return [{ type: 'image', url: `${SYNC_URL}?${query}` }];
   },
 
   onBidWon(bid) {
