@@ -37,12 +37,24 @@ export class AuctionIndex {
   }
 
   /**
-   * Returns auction instance for `auctionId`
+   * Returns auction instance for `auctionId`.
+   * Publishers can supply the auctionId, so several auctions may share one: when they do and the query
+   * has a `requestId` (or `originalRequestId`), the auction holding that bid request is returned.
+   * Otherwise the first auction with a matching id is returned.
    */
-  getAuction({ auctionId }: Pick<IndexQuery, 'auctionId'>): Auction | undefined {
+  getAuction(query: RequestQuery): Auction | undefined {
+    const { auctionId } = query;
     if (auctionId != null) {
-      return this.#getAuctions()
-        .find(auction => auction.getAuctionId() === auctionId);
+      const auctions = this.#getAuctions().filter(auction => auction.getAuctionId() === auctionId);
+      if (auctions.length > 1) {
+        const requestId = resolveRequestId(query);
+        if (requestId != null) {
+          const owner = auctions.find(auction => auction.getBidRequests()
+            .some(ber => ber.bids?.some(br => br?.bidId === requestId)));
+          if (owner != null) return owner;
+        }
+      }
+      return auctions[0];
     }
   }
 
