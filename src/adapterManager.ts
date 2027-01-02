@@ -146,7 +146,7 @@ function getCachedS2SBidderOwners(s2sConfigs, getS2SBidders) {
 
 export const activityParams = activityParamsBuilder((alias) => adapterManager.resolveAlias(alias));
 
-function getConfigName(s2sConfig) {
+export function getConfigName(s2sConfig): string | undefined {
   // According to our docs, "module" bid (stored impressions)
   // have params.configName referring to s2sConfig.name,
   // but for a long while this was checking against s2sConfig.configName.
