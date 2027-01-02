@@ -22,6 +22,7 @@ import {
   deepAccess,
   deepSetValue,
   getParameterByName,
+  getUniqueIdentifierStr,
   isArray,
   isArrayOfNums,
   isNumber,
@@ -286,20 +287,18 @@ const converter = ortbConverter({
       });
     }
 
-    // replace the placeholder token for trk.js if it's present in eventtrackers
-    if (FEATURES.NATIVE && mediaType === NATIVE) {
-      try {
-        const nativeAdm = bid.adm ? JSON.parse(bid.adm) : {};
-        if (nativeAdm?.eventtrackers && isArray(nativeAdm.eventtrackers)) {
-          nativeAdm.eventtrackers.forEach(trackCfg => {
-            if (trackCfg.url.includes('dom_id=%native_dom_id%')) {
-              const prebidParams = 'pbjs_adid=' + bidResponse.adId + ';pbjs_auc=' + bidRequest.adUnitCode;
-              trackCfg.url = trackCfg.url.replace('dom_id=%native_dom_id%', prebidParams);
-            }
-          });
-        }
-      } catch (e) {
-        logError('MSFT Native adm parse error', e);
+    if (FEATURES.NATIVE && bidResponse.mediaType === NATIVE) {
+      const ortb = bidResponse.native?.ortb;
+      const macro = 'dom_id=%native_dom_id%';
+      const hasMacro = tracker => isStr(tracker?.url) && tracker.url.includes(macro);
+      if (isArray(ortb?.eventtrackers) && ortb.eventtrackers.some(hasMacro)) {
+        // Core assigns the ad ID after interpretResponse unless the adapter supplies one.
+        bidResponse.adId ??= getUniqueIdentifierStr();
+        const params = `pbjs_adid=${bidResponse.adId};pbjs_auc=${encodeURIComponent(bidRequest.adUnitCode)}`;
+        const eventtrackers = ortb.eventtrackers.map(tracker => hasMacro(tracker)
+          ? { ...tracker, url: tracker.url.replaceAll(macro, params) }
+          : tracker);
+        bidResponse.native.ortb = { ...ortb, eventtrackers };
       }
     }
 
